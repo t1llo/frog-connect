@@ -8,7 +8,7 @@ import kotlin.math.abs
 
 /**
  * The long-press panel's shape against Gboard's at 1080 px wide: a 420 x 300 px accent panel with
- * 81.5 px corners and a 120 px round selection (the capture device is 480 dpi, 360 dp).
+ * 91 px corners and a 120 px round selection (the capture device is 480 dpi, 360 dp).
  */
 class OverlayStyleTest {
 
@@ -22,24 +22,66 @@ class OverlayStyleTest {
         layout(6, keyCenterX = 271f, keyTop = 1000f, boardWidth = 1080f, minTop = -1000f, metrics = MoreKeysMetrics.forDensity(density))
     }
 
+    /**
+     * Where a rounded rectangle with whole-pixel edges and corner [radius] first covers half of a
+     * pixel, counted in from its straight side, in the pixel row [depth] rows in from its top or
+     * bottom edge (8 x 8 samples per pixel, as the captures were measured).
+     */
+    private fun cornerInset(radius: Float, depth: Int): Int {
+        for (x in 0 until 200) {
+            var inside = 0
+            for (i in 0 until 8) for (j in 0 until 8) {
+                val px = x + (i + 0.5f) / 8f
+                val py = depth + (j + 0.5f) / 8f
+                val dx = radius - px
+                val dy = radius - py
+                if (px >= radius || py >= radius || dx * dx + dy * dy <= radius * radius) inside++
+            }
+            if (inside >= 32) return x
+        }
+        return -1
+    }
+
     @Test fun panelCornersMatchGboard() {
-        val panel = accentPanel(3f)
-        assertEquals(300f, panel.bottom - panel.top, 0.5f)
-        near(80f, MoreKeysStyle.panelRadius(panel.bottom - panel.top, ref), 3f, "radius at 480 dpi")
-        // Corners follow the width like key glyphs, so another 1080 px phone (420 dpi, 411 dp) matches too.
-        val pixel = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f)
-        near(80f, MoreKeysStyle.panelRadius(300f, pixel), 3f, "radius at 420 dpi")
+        // Gboard 15.1 (r06 accent_e and accent_period, light and dark alike): the fill starts 66, 55 and
+        // 37 px in from the straight side 3, 7 and 17 px in from the top or bottom edge of the "e"
+        // panel, and 59, 48 and 31 px in on the period panel.
+        val accent = accentPanel(3f)
+        assertEquals(300f, accent.bottom - accent.top, 0.5f)
+        assertEquals(91f, accent.cornerRadius, 0.01f)
+        val period = MoreKeysPanel().apply {
+            layout(16, keyCenterX = 859f, keyTop = 2125f, boardWidth = 1080f, minTop = -1000f, metrics = MoreKeysMetrics.forDensity(3f))
+        }
+        assertEquals(82f, period.cornerRadius, 0.01f)
+        for ((panel, insets) in listOf(accent to listOf(66, 55, 37), period to listOf(59, 48, 31))) {
+            for ((k, depth) in listOf(3, 7, 17).withIndex()) {
+                val inset = cornerInset(panel.cornerRadius, depth)
+                assertTrue("inset at depth $depth of a ${panel.cornerRadius} px corner: $inset, Gboard ${insets[k]}", abs(inset - insets[k]) <= 1)
+            }
+        }
+        // The old fixed 81 px radius was 6 px short on the "e" panel.
+        assertTrue(cornerInset(81f, 3) < 66 - 1)
+    }
+
+    @Test fun cornersAreConcentricWithTheCornerCells() {
+        // Half a cell, the padding and a third of a dp, in pixels at any density.
+        assertEquals(60f + 30f + 1f, MoreKeysStyle.panelRadius(300f, cellHeight = 120f, padding = 30f, extra = 1f), 0f)
+        val pixel = MoreKeysMetrics.forDensity(2.625f)
+        val panel = MoreKeysPanel().apply {
+            layout(6, keyCenterX = 271f, keyTop = 1000f, boardWidth = 1080f, minTop = -1000f, metrics = pixel)
+        }
+        assertEquals((20f + 10f + 1f / 3f) * 2.625f, panel.cornerRadius, 0.01f)
     }
 
     @Test fun shortPanelsBecomePills() {
-        assertEquals(50f, MoreKeysStyle.panelRadius(100f, ref), 0f)
-        // A one-row panel (120 px cells + padding) keeps the full radius.
+        assertEquals(50f, MoreKeysStyle.panelRadius(100f, cellHeight = 120f, padding = 30f, extra = 1f), 0f)
+        // A one-row panel (120 px cells + padding) is a pill: its 91 px corners are capped at half its height.
         val oneRow = MoreKeysPanel().apply {
             layout(3, keyCenterX = 540f, keyTop = 1000f, boardWidth = 1080f, minTop = -1000f, metrics = MoreKeysMetrics.forDensity(3f))
         }
         val h = oneRow.bottom - oneRow.top
         assertEquals(180f, h, 0.5f)
-        near(81f, MoreKeysStyle.panelRadius(h, ref), 0.5f, "one-row radius")
+        assertEquals(90f, oneRow.cornerRadius, 0.01f)
     }
 
     @Test fun selectionIsACircleAsWideAsACell() {
@@ -52,19 +94,60 @@ class OverlayStyleTest {
     }
 
     @Test fun panelPopsInLikeGboards() {
-        // Gboard's "e" panel (r03 rec_accent_cursor, light): about 43%, 62%, 96% and full size in the
-        // frames 0, 34, 55 and 77 ms after its first, translucent at first. Frog's frames after the
-        // first reach the screen about 20 ms behind their clock, so its curve at t - 20 ms is compared.
-        near(0.40f, MoreKeysStyle.popInScale(0), 0.04f, "first frame")
-        near(0.62f, MoreKeysStyle.popInScale(34 - 20), 0.05f, "scale shown at 34 ms")
-        near(0.96f, MoreKeysStyle.popInScale(55 - 20), 0.05f, "scale shown at 55 ms")
-        assertEquals(1f, MoreKeysStyle.popInScale(77 - 20), 0f)
+        // Gboard's "e" panel (r06 rec_accent_cursor, light and dark): 0.43, 0.62, 0.95 and 1.0 of its
+        // size at alpha 0.40, 0.6, 0.94 and 1 in its frames about 0, 20, 54 and 73 ms after its first.
+        near(0.43f, MoreKeysStyle.popInScale(0), 0.01f, "first frame")
+        near(0.4f, MoreKeysStyle.popInAlpha(0), 0.01f, "alpha in the first frame")
+        // At 60 Hz the next frames come 16.7, 33.3, 50 and 66.7 ms after the first.
+        near(0.62f, MoreKeysStyle.popInScale(20), 0.05f, "scale at 20 ms")
+        near(0.6f, MoreKeysStyle.popInAlpha(20), 0.1f, "alpha at 20 ms")
+        near(0.60f, MoreKeysStyle.popInScale(17), 0.05f, "scale one frame in")
+        near(0.95f, MoreKeysStyle.popInScale(54), 0.05f, "scale at 54 ms")
+        near(0.94f, MoreKeysStyle.popInAlpha(54), 0.1f, "alpha at 54 ms")
+        near(0.94f, MoreKeysStyle.popInScale(50), 0.05f, "scale three frames in")
+        near(1f, MoreKeysStyle.popInScale(67), 0.01f, "scale four frames in")
         assertEquals(1f, MoreKeysStyle.popInScale(MoreKeysStyle.POP_IN_MS), 0f)
         assertEquals(1f, MoreKeysStyle.popInScale(500), 0f)
-        near(0.4f, MoreKeysStyle.popInAlpha(0), 0.01f, "alpha at 0 ms")
         assertEquals(1f, MoreKeysStyle.popInAlpha(MoreKeysStyle.POP_IN_MS), 0f)
-        // It decelerates: most of the growth happens early.
-        assertTrue(MoreKeysStyle.popInScale(15) - MoreKeysStyle.popInScale(0) > MoreKeysStyle.popInScale(50) - MoreKeysStyle.popInScale(35))
+        // Scale and alpha grow on the same curve, steadily: never backwards.
+        var last = 0f
+        for (t in 0L..MoreKeysStyle.POP_IN_MS) {
+            val p = MoreKeysStyle.popInProgress(t)
+            assertTrue("progress at $t ms", p >= last)
+            last = p
+        }
+        // Nearly linear at first, unlike the old decelerating quadratic (0.70 of the size one frame in).
+        assertTrue(MoreKeysStyle.popInScale(17) < 0.65f)
+    }
+
+    @Test fun thePopInEasingIsTheCubicBezier() {
+        // Ends and a straight line.
+        assertEquals(0f, MoreKeysStyle.cubicBezier(0f, 0.55f, 0.6f, 0.5f, 1f), 0f)
+        assertEquals(1f, MoreKeysStyle.cubicBezier(1f, 0.55f, 0.6f, 0.5f, 1f), 0f)
+        for (x in listOf(0.1f, 0.37f, 0.8f)) assertEquals(x, MoreKeysStyle.cubicBezier(x, 1f / 3f, 1f / 3f, 2f / 3f, 2f / 3f), 0.001f)
+        // CSS "ease-out" (0, 0, 0.58, 1) at x = 0.5 is about 0.684.
+        assertEquals(0.684f, MoreKeysStyle.cubicBezier(0.5f, 0f, 0f, 0.58f, 1f), 0.005f)
+    }
+
+    @Test fun thePanelPopsInFromThePressedKeysTopCentre() {
+        // Gboard's selection circle centre runs 1624, 1604, 1567 and 1563 px at 0.43, 0.62, 0.95 and full
+        // size: on the line from the full panel's to the "e" key's top centre (271, 1671).
+        val panel = MoreKeysPanel().apply {
+            layout(6, keyCenterX = 271f, keyTop = 1671f, boardWidth = 1080f, minTop = -1000f, metrics = MoreKeysMetrics.forDensity(3f))
+        }
+        assertEquals(271f, panel.pivotX, 0f)
+        assertEquals(1671f, panel.pivotY, 0f)
+        val circleY = panel.cellCenterY(0)
+        near(1563f, circleY, 1.5f, "circle centre at full size")
+        for ((scale, gboard) in listOf(0.433f to 1624f, 0.617f to 1604f, 0.95f to 1567f)) {
+            near(gboard, panel.pivotY + (circleY - panel.pivotY) * scale, 2f, "circle centre at $scale")
+        }
+        // An edge key pops its panel in from the key, not from the panel's (shifted) centre.
+        val edge = MoreKeysPanel().apply {
+            layout(8, keyCenterX = 113f, keyTop = 1822f, boardWidth = 1080f, minTop = -1000f, metrics = MoreKeysMetrics.forDensity(3f))
+        }
+        assertEquals(113f, edge.pivotX, 0f)
+        assertTrue(edge.pivotX < (edge.left + edge.right) / 2f)
     }
 
     @Test fun panelSitsWhereGboardsDoes() {
@@ -109,7 +192,7 @@ class OverlayStyleTest {
         near(MoreKeysStyle.POP_IN_FROM_SCALE, MoreKeysStyle.popInScale(5_016L - first), 0.001f, "first frame scale")
         // Later frames keep that start.
         assertEquals(first, MoreKeysStyle.popInStart(first, now = 5_033L))
-        near(0.62f, MoreKeysStyle.popInScale(5_030L - first), 0.05f, "scale shown 34 ms after the first frame")
+        near(0.62f, MoreKeysStyle.popInScale(5_036L - first), 0.05f, "scale 20 ms after the first frame")
     }
 
     @Test fun widePanelGlyphsAreSmaller() {
@@ -336,23 +419,23 @@ class OverlayStyleTest {
         }
     }
 
-    @Test fun aTypedChoiceClosesThePanelTheFrameAfterTheStripShowsItsWords() {
-        // Gboard 15.1 (r05 rec_accent_cursor, light): the frame at 2.297 s shows the panel over the new
-        // strip ("eat"), the next one, at 2.314 s, is without it.
+    @Test fun aTypedChoiceClosesThePanelTwoFramesAfterTheStripShowsItsWords() {
+        // Gboard 15.1 (r06 rec_accent_cursor): the panel is still up over the strip's new words and in
+        // the frame after, gone 54-56 ms after the field first changes (Frog with one frame: 18-30 ms).
         val t = CloseTimeline()
         t.frame()
         t.frame()
         t.liftOnChoice()
-        repeat(4) { t.frame() }
+        repeat(5) { t.frame() }
         val stripChanged = t.frames.indexOfFirst { it.first == "new" }
         val panelGone = t.frames.indexOfFirst { !it.second }
         assertEquals(2, stripChanged)
-        // The frame with the new words still shows the panel; the next one is without it.
+        // The frame with the new words and the next one still show the panel; the one after is without it.
         assertTrue(t.frames[stripChanged].second)
-        assertTrue(panelGone - stripChanged in 0..1)
-        assertEquals(stripChanged + 1, panelGone)
+        assertTrue(t.frames[stripChanged + 1].second)
+        assertEquals(stripChanged + 2, panelGone)
         assertTrue(t.frames.drop(panelGone).none { it.second })
-        assertEquals(1, OverlayStyle.CLOSE_LINGER_FRAMES)
+        assertEquals(2, OverlayStyle.CLOSE_LINGER_FRAMES)
     }
 
     @Test fun aClosingPanelCountsFramesAndCanBeReset() {
@@ -364,6 +447,7 @@ class OverlayStyleTest {
         assertTrue(close.isClosing)
         // A second close while closing changes nothing.
         close.choiceTyped()
+        assertTrue(close.frame())
         assertTrue(close.frame())
         assertFalse(close.frame())
         assertFalse(close.isClosing)

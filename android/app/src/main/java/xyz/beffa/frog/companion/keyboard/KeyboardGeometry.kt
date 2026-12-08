@@ -643,13 +643,18 @@ object LabelFitter {
 }
 
 /**
- * Gboard's long-press panel surface: the key colour, a corner radius of 81 px at 1080 px
- * (capped to half the panel height, so a one-row panel is a pill) and a selection drawn as a circle
- * as wide as a cell (its shadow and colours: [OverlayStyle]). Lengths are dp at Gboard's 360 dp
- * reference width, scaled like key glyphs.
+ * Gboard's long-press panel surface: the key colour, corners concentric with the corner cells'
+ * selection circles ([panelRadius]: 91 px on the accent panel, 82 px on the punctuation panel at
+ * 1080 px, capped to half the panel height, so a one-row panel is a pill) and a selection drawn as a
+ * circle as wide as a cell (its shadow and colours: [OverlayStyle]). Glyph lengths are dp at Gboard's
+ * 360 dp reference width, scaled like key glyphs.
  */
 object MoreKeysStyle {
-    const val PANEL_RADIUS_DP = 27f
+    /**
+     * How much rounder than concentric with the corner cells Gboard draws the panel's corners, in dp
+     * ([panelRadius]).
+     */
+    const val CORNER_EXTRA_DP = 1f / 3f
 
     /** Cell glyphs: 47 px caps (Gboard's accents are a little smaller than the key's own 50 px letter). */
     const val GLYPH_CAP_DP = 47f / 3f
@@ -657,7 +662,16 @@ object MoreKeysStyle {
     /** Multi-character choices (".com") use a smaller size. */
     const val TEXT_CHOICE_SCALE = 0.68f
 
-    fun panelRadius(panelHeight: Float, m: KeyboardMetrics): Float = min(m.glyph(PANEL_RADIUS_DP), panelHeight / 2f)
+    /**
+     * The panel's corner radius: half a cell plus the panel padding plus [extra] (the corner arc is
+     * concentric with the corner cell's selection circle), at most half the panel height. Fitted to
+     * Gboard 15.1's corners (r06 accent_e and accent_period, both themes, at 1080 px and 480 dpi): its
+     * fill starts 66, 55 and 37 px in from the straight side 3, 7 and 17 px from the top or bottom edge
+     * of the "e" panel (120 px cells: a 91 px circle), and 59, 48 and 31 px in on the period panel
+     * (102 px cells: 82 px). One fixed radius cannot fit both (the old 81 px was 6 px short on "e").
+     */
+    fun panelRadius(panelHeight: Float, cellHeight: Float, padding: Float, extra: Float): Float =
+        min(cellHeight / 2f + padding + extra, panelHeight / 2f)
 
     /** The selection circle's diameter: the cell pitch, so neighbouring selections would touch. */
     fun highlightDiameter(cellWidth: Float, cellHeight: Float): Float = min(cellWidth, cellHeight)
@@ -692,10 +706,27 @@ object MoreKeysStyle {
      */
     fun usesAccentInk(i: Int, selected: Int): Boolean = i == 0 && selected >= 0
 
-    /** The panel pops in from [POP_IN_FROM_SCALE] and [POP_IN_FROM_ALPHA] to full over this long. */
-    const val POP_IN_MS = 55L
-    const val POP_IN_FROM_SCALE = 0.4f
+    /**
+     * The panel pops in from [POP_IN_FROM_SCALE] and [POP_IN_FROM_ALPHA] to full over this long, about
+     * the pressed key's top centre ([MoreKeysPanel.pivotX], [MoreKeysPanel.pivotY]), on the eased
+     * curve [popInProgress]. Gboard 15.1 (r06 rec_accent_cursor, both themes, measured on the
+     * selection circle's size and centre and the panel fill's blend with the strip): its frames show
+     * 0.43, 0.62, 0.95 and 1.0 of the size at alpha 0.40, 0.6, 0.94 and 1, about 0, 20, 54 and 73 ms
+     * after its first (the same sizes in both themes), and the circle's centre moves on the line from
+     * the full panel's to the "e" key's top centre (1563, 1604, 1624 px against the key top at 1671).
+     */
+    const val POP_IN_MS = 75L
+    const val POP_IN_FROM_SCALE = 0.43f
     const val POP_IN_FROM_ALPHA = 0.4f
+
+    /**
+     * The pop-in's easing, a CSS-style cubic Bézier through (0, 0), ([EASE_X1], [EASE_Y1]),
+     * ([EASE_X2], 1) and (1, 1): nearly linear at first and settling at the end, fitted to Gboard's
+     * frames (a decelerating quadratic reaches 0.7 of the size by 16 ms, Gboard 0.62 by 20).
+     */
+    const val EASE_X1 = 0.55f
+    const val EASE_Y1 = 0.6f
+    const val EASE_X2 = 0.5f
 
     /** The panel's pop-in clock before its first frame is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
@@ -706,26 +737,48 @@ object MoreKeysStyle {
      */
     fun popInStart(shownAt: Long, now: Long): Long = if (shownAt == POP_IN_NOT_DRAWN) now else shownAt
 
-    /** Decelerating progress 0..1 of the pop-in, [elapsed] ms after the panel opened. */
+    /** Eased progress 0..1 of the pop-in, [elapsed] ms after its first frame ([cubicBezier]). */
     fun popInProgress(elapsed: Long): Float {
-        val t = (elapsed.toFloat() / POP_IN_MS).coerceIn(0f, 1f)
-        return 1f - (1f - t) * (1f - t)
+        if (elapsed <= 0L) return 0f
+        if (elapsed >= POP_IN_MS) return 1f
+        return cubicBezier(elapsed.toFloat() / POP_IN_MS, EASE_X1, EASE_Y1, EASE_X2, 1f)
     }
 
-    /**
-     * Scale of the panel about its bottom centre, [elapsed] ms after its first frame was drawn.
-     * Gboard's "e" panel (r03 rec_accent_cursor) shows about 0.43, 0.62, 0.96 and 1 in the frames 0,
-     * 34, 55 and 77 ms after its first; Frog's frames after the first reach the screen about 20 ms
-     * later than their clock (r03: 0.57, 0.77, 0.91 at 32, 53, 67 ms with a 75 ms curve), so this
-     * curve runs that much ahead. That is display latency, not a stall: the second frame was drawn one
-     * vsync after the first (its clock had moved 14 ms) but reached the screen 33 ms after it, as the
-     * first frame after an idle screen goes out a vsync sooner than the steady frames behind it. The
-     * same pipeline shows Gboard's frames, so the curves are matched as they reach the screen.
-     * A typed choice keeps it [OverlayStyle.CLOSE_LINGER_MS] more.
-     */
+    /** Scale of the panel about its pivot, [elapsed] ms after its first frame was drawn. */
     fun popInScale(elapsed: Long): Float = POP_IN_FROM_SCALE + (1f - POP_IN_FROM_SCALE) * popInProgress(elapsed)
 
+    /**
+     * Opacity of the panel's fill and cells, [elapsed] ms after its first frame. Its shadow fades with
+     * it but is not hidden under the translucent fill: Gboard's light panel looks darker than the
+     * strip in its first frames (its shadow shows through), as a fading view with an elevation shadow does.
+     */
     fun popInAlpha(elapsed: Long): Float = POP_IN_FROM_ALPHA + (1f - POP_IN_FROM_ALPHA) * popInProgress(elapsed)
+
+    /**
+     * y of the cubic Bézier from (0, 0) to (1, 1) with control points ([x1], [y1]) and ([x2], [y2]) at
+     * [x] in 0..1 (x1, x2 in 0..1, so x grows with the curve parameter). Bisection: allocation-free and
+     * exact to well under a thousandth after 20 steps.
+     */
+    fun cubicBezier(x: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        var lo = 0f
+        var hi = 1f
+        var t = x
+        repeat(BEZIER_STEPS) {
+            t = (lo + hi) / 2f
+            if (bezier(t, x1, x2) < x) lo = t else hi = t
+        }
+        return bezier((lo + hi) / 2f, y1, y2)
+    }
+
+    /** One coordinate of the curve at parameter [t], with the end points at 0 and 1. */
+    private fun bezier(t: Float, p1: Float, p2: Float): Float {
+        val u = 1f - t
+        return 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t
+    }
+
+    private const val BEZIER_STEPS = 20
 }
 
 /**

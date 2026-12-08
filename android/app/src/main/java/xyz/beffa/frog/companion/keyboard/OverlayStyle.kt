@@ -30,7 +30,7 @@ object OverlayStyle {
 
     /**
      * How far the shadow reaches beyond the panel on each side, in dp: the ambient layer's drop plus
-     * three blur sigmas (the area a pop-in layer must cover).
+     * three blur sigmas.
      */
     fun shadowExtentDp(): Float = SHADOW_AMBIENT_DY_DP + 3f * blurSigma(SHADOW_AMBIENT_RADIUS_DP)
 
@@ -46,14 +46,17 @@ object OverlayStyle {
     /**
      * After a text choice is typed the panel stays for this many frames: the first frame after the lift,
      * which is also the frame the suggestion strip is rebuilt in (its refresh runs as a frame callback
-     * of that same frame, [FrameCoalescer]), so the strip's new words show under the panel once and the
-     * panel is gone in the next frame. Gboard 15.1 (r05 rec_accent_cursor, light): the frame at 2.297 s
-     * shows the panel over the new strip ("eat"), the frame at 2.314 s is without it. A fixed time from
-     * the lift (the old 40 ms) let Frog's panel outlast its strip refresh by about 76 ms. A shortcut
-     * choice (emoji, one-handed, settings) and a panel left without a choice close at once. The key
-     * under it is back at full strength at once. Nothing types or hit-tests meanwhile.
+     * of that same frame, [FrameCoalescer]), and the one after it, so the strip's new words show under
+     * the panel twice and the panel is gone in the third frame. Gboard 15.1 (r06 rec_accent_cursor):
+     * the field changes twice as the choice lands, the strip shows its new words with the second change
+     * while the panel is still up, and the panel is gone 56 ms (light) and 54 ms (dark) after the first
+     * change, 26 and 24 ms after the strip's. With one frame Frog's panel went 30 and 18 ms after the
+     * first change, 14 and 0 ms after the strip's. A fixed time from the lift (the old 40 ms) let Frog's
+     * panel outlast its strip refresh by about 76 ms. A shortcut choice (emoji, one-handed, settings)
+     * and a panel left without a choice close at once. The key under it is back at full strength at
+     * once. Nothing types or hit-tests meanwhile.
      */
-    const val CLOSE_LINGER_FRAMES = 1
+    const val CLOSE_LINGER_FRAMES = 2
 
     /** No panel is closing. */
     const val NOT_CLOSING = -1

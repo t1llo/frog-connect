@@ -29,11 +29,25 @@ class MoreKeysPanelTest {
         // The digit sits right above the finger; cells are 40 dp (120 px).
         assertEquals(271f, panel.cellCenterX(0), 0.01f)
         assertEquals(120f, panel.cellWidth, 0.01f)
-        // Panel edges: x 61..481, bottom 17.5 px above the key (r02: Frog ended 2 px above Gboard at 19.5).
+        // Panel edges: x 61..481, bottom 17.5 px above the key (r02: Frog ended 2 px above Gboard at 19.5),
+        // on whole pixels.
         assertEquals(61f, panel.left, 0.01f)
         assertEquals(481f, panel.right, 0.01f)
-        assertEquals(1654.5f, panel.bottom, 0.01f)
-        assertEquals(1354.5f, panel.top, 0.01f)
+        assertEquals(1654f, panel.bottom, 0.01f)
+        assertEquals(1354f, panel.top, 0.01f)
+    }
+
+    @Test fun panelEdgesSitOnWholePixelsLikeGboards() {
+        // r06 accent_e: Gboard's "e" panel fills columns 61..480 and rows 1353..1652 exactly; Frog's,
+        // laid out from the key's fractional centre and top, started 0.35 px right and ended 0.7 px low.
+        panel.layout(6, keyCenterX = 271.35f, keyTop = 1671.2f, boardWidth = 1080f, minTop = -10_000f, metrics = metrics)
+        assertEquals(61f, panel.left, 0f)
+        assertEquals(481f, panel.right, 0f)
+        assertEquals(1353f, panel.top, 0f)
+        assertEquals(1653f, panel.bottom, 0f)
+        // The cells move with it, the default still over the finger to within a pixel.
+        assertEquals(271f, panel.cellCenterX(0), 0f)
+        assertEquals(1653f - 30f - 60f, panel.cellCenterY(0), 0f)
     }
 
     @Test fun periodMatchesGboard() {

@@ -785,10 +785,16 @@ class FrogKeyboardService :
 
     // region keys
 
+    /** Key-press haptics, also with the system's touch feedback off ([KeyHaptics]). */
+    private val keyHaptics by lazy(LazyThreadSafetyMode.NONE) { KeyHapticPlayer(this) }
+
     override fun onKeyFeedback(kind: KeyFeedback) {
+        // One haptic per press, none on release.
         if (prefs.vibrate) {
-            val haptic = if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
-            keys?.performHapticFeedback(haptic)
+            keyHaptics.perform(
+                keys,
+                if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP,
+            )
         }
         if (prefs.sound) {
             val fx = when (kind) {
