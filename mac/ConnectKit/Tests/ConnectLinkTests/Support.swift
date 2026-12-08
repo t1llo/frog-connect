@@ -37,7 +37,7 @@ protocol PhoneWire: Sendable {
 final class ByteBox: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: (data: Data(), closed: false))
     func append(_ data: Data) { state.withLock { $0.data.append(data) } }
-    func take() -> Data { state.withLock { defer { $0.data = Data() }; return $0.data } }
+    func take() -> Data { state.withLock { s in defer { s.data = Data() }; return s.data } }
     func markClosed() { state.withLock { $0.closed = true } }
     var isClosed: Bool { state.withLock { $0.closed } }
 }
