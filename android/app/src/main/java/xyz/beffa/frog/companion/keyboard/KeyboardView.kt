@@ -106,8 +106,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     var vibrateEnabled: Boolean = false
 
+    /** Long-press and cursor ticks, through the same path as key presses ([KeyHapticPlayer]). */
+    private val haptics by lazy(LazyThreadSafetyMode.NONE) { KeyHapticPlayer(context) }
+
     private fun tickHaptic(constant: Int) {
-        if (vibrateEnabled) performHapticFeedback(constant)
+        if (vibrateEnabled) haptics.perform(this, constant)
     }
 
     /**
