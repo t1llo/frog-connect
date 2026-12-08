@@ -942,15 +942,17 @@ class WordPredictorTest {
     /**
      * rec_typing, "how ar": the context's "are" (P 0.06 after "how" in the corpus; "how at" not listed) is the
      * bold centre and what Space commits, never the slip "at" for "ar". Likewise after "what", "you", "they".
+     * The right slot never holds a shorter word the letters type past ("a"), unless the context itself
+     * predicts it ("what a").
      */
     @Test fun aShortNonWordCompletesTheWordTheContextPredictsRatherThanASlip() {
-        for (before in listOf("hello how ", "how ", "what ", "you ", "they ")) {
-            val context = TextRules.typingContext(before)
-            val r = en.suggest("ar", context)
-            assertEquals(before, "are", r.autoCorrection)
-            assertEquals(before, TextRules.StripSlots(listOf("ar", "are", r.suggestions[1]), 1), typingStrip("ar", context))
-            // Space commits the bold word.
-            assertEquals("${before}are ", before + (r.autoCorrection ?: "ar") + " ")
+        val right = mapOf("hello how " to "area", "how " to "area", "what " to "a", "you " to "area", "they " to "area")
+        for ((before, third) in right) {
+            assertEquals(before, TextRules.StripSlots(listOf("ar", "are", third), 1), typingStrip("ar", TextRules.typingContext(before)))
+            // Space commits the bold word, as the keyboard commits each word typed ([committed]).
+            val after = committed(before + "ar")
+            assertEquals(before, "are", after.previous)
+            assertEquals(before, TextRules.typingContext("${before}are ").beforePrevious, after.beforePrevious)
         }
         // With no word before to predict it, "ar" is not completed by Space.
         for (context in listOf(TypingContext.NONE, TypingContext.START)) assertTrue(auto("ar", context) != "are")
