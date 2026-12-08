@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.zxing.android.embedded)
     implementation(libs.androidx.autofill)
+    implementation(libs.androidx.emoji2)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)

@@ -58,6 +58,8 @@ object EmojiData {
      */
     fun prepare(context: Context, searchLanguages: List<SuggestionLanguage>? = null, onReady: (() -> Unit)? = null) {
         val app = context.applicationContext
+        // The newer emoji artwork starts loading with the keyboard (once per process, off this thread).
+        EmojiFont.start(app, worker)
         val key = searchLanguages?.let(::langKey)
         if (catalog != null && (key == null || (searchKey == key && search != null))) {
             onReady?.invoke()
@@ -80,6 +82,7 @@ object EmojiData {
                     // The strip's smiley faces load with the catalog, so they are there whenever it is.
                     stripFaces = StripEmoji.Faces.parse(readAsset(app, "kw_en.txt").orEmpty())
                     catalog = it
+                    EmojiFont.onCatalog(it)
                 }
                 if (key != null && (searchKey != key || search == null)) {
                     search = buildSearch(app, cat, searchLanguages)

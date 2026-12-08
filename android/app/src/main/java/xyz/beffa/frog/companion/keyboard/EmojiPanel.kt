@@ -231,7 +231,19 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         }
     }
 
+    /** Redraws with the newer emoji artwork once [EmojiFont] has it. */
+    private val fontArrived: () -> Unit = {
+        grid.invalidate()
+        popup.invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        EmojiFont.addListener(fontArrived)
+    }
+
     override fun onDetachedFromWindow() {
+        EmojiFont.removeListener(fontArrived)
         handler.removeCallbacksAndMessages(null)
         popup.dismiss()
         super.onDetachedFromWindow()
@@ -687,7 +699,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                             canvas.drawText(sec.items[i], cx, baseline(emoticonPaint, cy), emoticonPaint)
                             emoticonPaint.textSize = base
                         } else {
-                            canvas.drawText(sec.items[i], cx, cy + emojiDy, emojiPaint)
+                            EmojiFont.drawCentered(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
                             if (sec.cells?.get(i)?.hasVariants == true) {
                                 canvas.save()
                                 canvas.translate(
@@ -1070,7 +1082,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                canvas.drawText(items[i], r.centerX(), r.centerY() + dy, emojiPaint)
+                EmojiFont.drawCentered(canvas, items[i], r.centerX(), r.centerY() + dy, emojiPaint)
             }
         }
     }

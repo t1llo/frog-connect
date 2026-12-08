@@ -10,6 +10,7 @@ serializationJson = "1.12.0"
 zxingEmbedded = "4.3.0"
 junit = "4.13.2"
 autofill = "1.3.0"
+emoji2 = "1.4.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -27,6 +28,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 androidx-autofill = { group = "androidx.autofill", name = "autofill", version.ref = "autofill" }
+androidx-emoji2 = { group = "androidx.emoji2", name = "emoji2", version.ref = "emoji2" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

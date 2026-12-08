@@ -838,7 +838,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         textPaint.textSize = StripGeometry.emojiTextSize(theme.density, s, geometry.textScale)
         textPaint.getFontMetrics(fontMetrics)
         val baseline = cy - (fontMetrics.ascent + fontMetrics.descent) / 2f
-        canvas.drawText(emoji, (left + right - textPaint.measureText(emoji)) / 2f, baseline, textPaint)
+        EmojiFont.drawCentered(canvas, emoji, (left + right) / 2f, baseline, textPaint)
         textPaint.textSize = wordSize
     }
 
