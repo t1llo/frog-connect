@@ -13,7 +13,7 @@ import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/** Finds any paired Mac through `_frogcompanion._tcp` whose TXT `id` matches (docs/companion-protocol.md section 6). */
+/** Finds any paired Mac through `_frogcompanion._tcp` whose TXT `id` matches (protocol/README.md section 6). */
 class NsdFinder(private val context: Context) {
     data class Endpoint(val host: String, val port: Int)
     data class Match(val macId: UUID, val host: String, val port: Int)

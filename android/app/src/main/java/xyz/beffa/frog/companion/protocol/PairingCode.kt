@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.UUID
 
-/** Contents of the pairing QR code (docs/companion-protocol.md section 1). */
+/** Contents of the pairing QR code (protocol/README.md section 1). */
 data class PairingCode(
     val macId: UUID,
     val macName: String,

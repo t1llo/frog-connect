@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.UUID
 
-/** The 52-byte cleartext handshake each side sends (docs/companion-protocol.md section 2). */
+/** The 52-byte cleartext handshake each side sends (protocol/README.md section 2). */
 class Handshake(val deviceId: UUID, val nonce: ByteArray) {
     init {
         require(nonce.size == NONCE_SIZE) { "nonce must be $NONCE_SIZE bytes" }

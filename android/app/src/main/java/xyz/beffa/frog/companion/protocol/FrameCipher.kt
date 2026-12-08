@@ -7,7 +7,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * One direction of AES-256-GCM framing (docs/companion-protocol.md section 4).
+ * One direction of AES-256-GCM framing (protocol/README.md section 4).
  * Nonce = 4 zero bytes || u64 big-endian counter; no AAD; output = ciphertext || 16-byte tag.
  * Not thread-safe: callers serialize use so counters match wire order.
  */

@@ -19,7 +19,7 @@ enum class ClipKind(val wire: String) {
     }
 }
 
-/** Plaintext of a frame (docs/companion-protocol.md section 5). */
+/** Plaintext of a frame (protocol/README.md section 5). */
 sealed interface Message {
     data class Hello(val name: String, val platform: String, val version: Int) : Message
 

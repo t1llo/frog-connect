@@ -20,7 +20,7 @@ import java.util.UUID
 
 /**
  * Client side of one Frog Companion connection over any [BytePipe]: handshake, keys, hello exchange,
- * then frames until either side closes (docs/companion-protocol.md sections 2 to 5).
+ * then frames until either side closes (protocol/README.md sections 2 to 5).
  */
 class Session(
     private val pipe: BytePipe,

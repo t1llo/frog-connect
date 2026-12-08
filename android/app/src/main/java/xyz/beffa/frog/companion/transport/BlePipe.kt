@@ -20,7 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** BLE UUIDs from docs/companion-protocol.md section 7. */
+/** BLE UUIDs from protocol/README.md section 7. */
 object CompanionBle {
     val SERVICE: UUID = UUID.fromString("F0C00001-2A32-4AC4-AF29-8824B655BF6F")
     val RX: UUID = UUID.fromString("F0C00002-2A32-4AC4-AF29-8824B655BF6F")
