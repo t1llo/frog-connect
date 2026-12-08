@@ -150,7 +150,7 @@ mac/                Frog Connect for Mac (Swift, SwiftUI and AppKit)        → 
 protocol/           the wire protocol both apps speak, and its shared test vectors
 scripts/            check-public.sh, the public-repository gate
 docs/screenshots/   the images in these READMEs
-.github/workflows/  CI: Android, Mac and a secret scan
+.github/workflows/  CI: Android, Mac, a secret scan and the public-repository gate
 ```
 
 ## Building

@@ -21,7 +21,8 @@ Before you open a pull request, run what you touched:
 scripts/check-public.sh
 ```
 
-CI runs the same commands on every pull request.
+CI runs them on pull requests too: the Android and Mac jobs when a pull request touches `android/`,
+`mac/` or `protocol/`, and the secret scan and `scripts/check-public.sh` on every pull request.
 
 ## Keep the protocol byte for byte
 
