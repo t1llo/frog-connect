@@ -288,6 +288,12 @@ class WordPredictorTest {
         assertEquals(heBefore, p.suggest("he", context).suggestions.take(2))
         assertEquals(helBefore, p.suggest("hel", context).suggestions.take(2))
         assertTrue(p.suggest("hel", context).suggestions.first() != "helo")
+        // Kept once, it completes no shorter word anywhere, however few words compete.
+        for (typed in listOf("h", "he", "hel")) {
+            for (where in listOf(context, TypingContext.START, TypingContext.NONE)) {
+                assertFalse("$typed in $where", p.suggest(typed, where).suggestions.contains("helo"))
+            }
+        }
         assertTrue(auto("hwlo", context, p) != "helo")
         assertTrue(auto("hrlo", TypingContext.NONE, p) != "helo")
         assertEquals(predicted, p.predict(context))
@@ -304,6 +310,94 @@ class WordPredictorTest {
         val r = p.suggest(typed, context)
         val emoji = if (r.typedIsValid && r.autoCorrection == null) ShippedEmoji.pick(typed, r.emoji) else null
         return TextRules.arrangeStrip(typed, r.suggestions, r.autoCorrection, emoji, r.besideEmoji)
+    }
+
+    /**
+     * The capture's scenes in their order (tools' capture.py), as Frog learns from them: each scene's field
+     * closes with its last word kept as typed ([SuggestionEngine.keep]), Space commits its autocorrection, a
+     * glided word is learned as committed. [atTyping] sees the rec_typing scene's context once
+     * "hello how are you teh " is typed, before "helo" (later deleted) and "world".
+     */
+    private fun captureRun(p: WordPredictor, history: UserHistory, atTyping: (TypingContext) -> Unit) {
+        fun type(text: String): TypingContext {
+            var context = TypingContext.START
+            for (word in text.split(' ')) {
+                val committed = p.suggest(word, context).autoCorrection ?: word
+                history.learn(committed, context.previous, 1, context.sentenceStart, context.secondWord)
+                context = context.then(committed)
+            }
+            return context
+        }
+        fun keep(word: String, context: TypingContext) {
+            val corrected = p.suggest(word, context).autoCorrection
+            history.learn(word, context.previous, 1, context.sentenceStart, context.secondWord)
+            if (corrected != null && !SuggestionEngine.sameSpelling(corrected, word)) history.keep(word)
+        }
+        keep("th", TypingContext.START) // typing_partial
+        keep("helo", TypingContext.START) // typo_helo
+        type("teh") // autocorrect_teh
+        type("how are") // nextword
+        type("i think its fine") // sentence
+        keep("pizza", type("i love")) // emoji_suggest
+        type("hello world") // glide_hello_world
+        val context = type("hello how are you teh") // rec_typing
+        atTyping(context)
+        keep("world", context)
+        type("hello world") // rec_glide
+    }
+
+    /**
+     * Gboard learns modestly, as its rec_typing strips show after the capture's scenes. In the first run
+     * ("hello" and "how" used twice, "helo" kept once) the learned words do not yet complete a prefix before
+     * the dictionary's words for "the ...": hel / hell / help, h / house / hospital. In the second run
+     * ("hello" used five times, "how" four, "helo" kept twice) they do: hel / hello / hell, he / hello / hell,
+     * h / how / house, while the kept "helo" completes nothing and is never offered in capitals.
+     */
+    @Test fun learningStaysModestLikeGboardsInTheCapturedTypingScene() {
+        val history = UserHistory()
+        val p = english(history)
+        captureRun(p, history) { context ->
+            assertEquals(TypingContext("the", "you", third = "are"), context)
+            assertEquals(StripSlotsOf("helo", "hello", "help"), stripOf(p, "helo", context))
+            assertEquals("help", stripOf(p, "hel", context).words[1])
+            assertEquals("house", stripOf(p, "h", context).words[1])
+            assertTrue(listOf("hel", "he", "h").none { "hello" in stripOf(p, it, context).words.take(2) })
+            assertEquals(StripSlotsOf("w", "way", "whole"), stripOf(p, "w", context))
+        }
+        captureRun(p, history) { context ->
+            assertEquals(2, history.count("helo"))
+            assertEquals(StripSlotsOf("helo", "hello", "help"), stripOf(p, "helo", context))
+            for ((typed, centre) in listOf("hel" to "hello", "he" to "hello")) {
+                val strip = stripOf(p, typed, context)
+                assertEquals(typed, listOf(typed, centre), strip.words.take(2))
+                assertTrue("$typed: ${strip.words}", strip.words.none { it.equals("helo", ignoreCase = true) })
+            }
+            assertEquals(StripSlotsOf("h", "how", "house"), stripOf(p, "h", context))
+            // "w" -> world, where Gboard shows what / with: Frog committed "the" where Gboard kept "teh", and
+            // "the world" is the dictionary's third "the w..." word (after way, whole), which four uses and one
+            // "the world" before (Gboard predicts "world" after "teh " from its own) put first, as "how" for "h".
+            assertEquals("world", stripOf(p, "w", context).words[1])
+        }
+    }
+
+    /**
+     * A word used once or twice does not outrank a dictionary word 20 times likelier on a one- or two-letter
+     * prefix: "hello" (8.5) under "he" (5.3) for "h", "world" (8.2) under "was" (5.2) for "w".
+     */
+    @Test fun aWordUsedTwiceNeverJumpsAFarLikelierWord() {
+        val history = UserHistory()
+        val p = english(history)
+        val fresh = english()
+        repeat(2) {
+            history.learn("hello", null)
+            history.learn("world", null)
+        }
+        for (typed in listOf("h", "he", "w", "wo")) {
+            assertEquals(typed, fresh.suggest(typed, TypingContext.NONE).suggestions.take(2), p.suggest(typed, TypingContext.NONE).suggestions.take(2))
+        }
+        // Used often, it is completed first: "he" -> hello.
+        repeat(3) { history.learn("hello", null) }
+        assertEquals("hello", p.suggest("he", TypingContext.NONE).suggestions.first())
     }
 
     /**
@@ -364,10 +458,13 @@ class WordPredictorTest {
         // With nothing else to offer, it is still offered: "zorb" -> zorbix.
         history.learn("zorbix", null)
         assertEquals("zorbix", p.suggest("zorb", TypingContext.NONE).suggestions.first())
-        // Used twice it is theirs: completed, a correction target, and valid as typed.
+        // Used twice it is theirs: valid as typed, completed first where they wrote it ("and the worr"), and
+        // elsewhere offered after the dictionary's likelier words, as a common word used twice would be.
         history.learn("worrld", "the", 1, beforePrevious = "and")
-        assertTrue(p.suggest("worr", TypingContext.NONE).suggestions.take(2).contains("worrld"))
         assertTrue(p.suggest("worrld", TypingContext.NONE).typedIsValid)
+        assertEquals("worrld", p.suggest("worr", TypingContext("the", "and")).suggestions.first())
+        assertEquals(fresh.suggest("wor", TypingContext.NONE).suggestions.take(2), p.suggest("wor", TypingContext.NONE).suggestions.take(2))
+        assertTrue(p.suggest("worrl", TypingContext.NONE).suggestions.contains("worrld"))
     }
 
     /** The keyboard's path: what the field left is kept through [SuggestionEngine.keep], stored, and reset with the rest. */

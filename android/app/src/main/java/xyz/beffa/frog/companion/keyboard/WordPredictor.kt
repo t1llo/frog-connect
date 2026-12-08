@@ -589,6 +589,9 @@ class WordPredictor(
             if (word.count < 1 || wordKey.length + 2 < key.length) return@forEachWord
             if (wordKey[0] != first && !model.isNeighbour(model.indexOf(wordKey[0]), model.indexOf(first))) return@forEachWord
             if (candidates.containsKey(wordKey)) return@forEachWord
+            // A word kept as typed once ("helo" left in a field) is offered typed in full, never as the
+            // completion of a shorter word ("hel"), until it is typed in full again.
+            if (oneUse(word) && wordKey.length > key.length && history.isKept(wordKey)) return@forEachWord
             val (channel, auto) = channelTo(wordKey)
             if (channel > maxChannel) return@forEachWord
             // Words a dictionary knows are scored through it; this adds only the person's own words.
@@ -605,10 +608,12 @@ class WordPredictor(
                 c.channel = channel
                 // Used once, a word no dictionary knows is the person's at most by chance (a typo left in place,
                 // "helo"): never what Space commits instead of another word, and ranked as a rare word, so it
-                // does not complete "hel" before "hello" ([oneUse]).
+                // does not complete "hel" before "hello" ([oneUse]). Used more, it is as likely as a common
+                // dictionary word they used as often ([OWN_WORD_COST], [learnedBoost]), and likelier after the
+                // words they wrote it after.
                 val once = oneUse(word)
                 c.autoChannel = if (once) NO_AUTO else auto
-                c.lm = if (once) ONE_USE_LM else ln(personalProbability(wordKey))
+                c.lm = if (once) ONE_USE_LM else ln(exp(-OWN_WORD_COST) * learnedBoost(wordKey) + pairProbability(wordKey))
                 c.score = c.lm - channel
                 c.common = word.count >= UserHistory.EXPLICIT
                 c.own = true
@@ -688,7 +693,10 @@ class WordPredictor(
     private fun isRareCapital(lex: Lexicon, w: Int, display: String): Boolean =
         !lex.isLowerCase(w) && display[0].isUpperCase() && lex.cost(w) > RARE_CAPITAL_COST
 
-    /** P(word | context) for word [w] of lexicon [lx], mixed with the person's own use of it. */
+    /**
+     * P(word | context) for word [w] of lexicon [lx], raised by the person's own use of it ([learnedBoost]) and
+     * of it after the word before ([pairProbability]).
+     */
     private fun languageModel(lx: Int, w: Int, key: String): Float {
         val uni = exp(-lexicons[lx].cost(w))
         val bigrams = contextBigrams[lx]
@@ -700,7 +708,7 @@ class WordPredictor(
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni
         }
-        return p * languageShare[lx] + personalProbability(key)
+        return p * languageShare[lx] * learnedBoost(key) + pairProbability(key)
     }
 
     private fun costOf(list: Lexicon.Followers, w: Int): Float? {
@@ -709,16 +717,24 @@ class WordPredictor(
         return null
     }
 
-    private fun personalProbability(key: String): Float {
-        var p = 0f
-        val count = history.word(key)?.count ?: 0
-        if (count > 0) p += USER_WEIGHT * count / (history.total + USER_SMOOTHING)
-        val prev = contextKey?.previous
-        if (prev != null) {
-            val pair = history.pairCount(prev, key)
-            if (pair > 0) p += USER_PAIR_WEIGHT * pair / (history.followerTotal(prev) + 2f)
-        }
-        return p
+    /**
+     * How many times likelier than the dictionaries say a word is for this person: doubled by each use after
+     * the first, up to [LEARNED_BOOST_USES] uses (1, 2, 4, 8, 16, 32). Gboard's learning, as its strips show it
+     * after the capture's scenes: a word used twice ("hello" glided and typed) does not yet complete "hel" or
+     * "he" before the dictionary's words for the context (hell, help), used four or five times it does ("how"
+     * for "h", "hello" for "he"). It scales the word's probability in its context, so a learned word never
+     * jumps a far likelier word there: used twice, not one 2x likelier.
+     */
+    private fun learnedBoost(key: String): Float {
+        val uses = history.word(key)?.count ?: 0
+        return if (uses <= 1) 1f else (1 shl (minOf(uses, LEARNED_BOOST_USES) - 1)).toFloat()
+    }
+
+    /** P(person's word [key] | the word before), from what they wrote after it: learned after one use. */
+    private fun pairProbability(key: String): Float {
+        val prev = contextKey?.previous ?: return 0f
+        val pair = history.pairCount(prev, key)
+        return if (pair > 0) USER_PAIR_WEIGHT * pair / (history.followerTotal(prev) + 2f) else 0f
     }
 
     private fun resolveContext(context: TypingContext) {
@@ -1028,6 +1044,17 @@ class WordPredictor(
         private const val ONE_USE_LM = -13f
 
         /**
+         * Unigram cost (-ln P) of a word only the person's history has, used at least twice, before its
+         * [learnedBoost]: the cost of the least common of the common dictionary words ([COMMON_COST]). Used
+         * twice ("helo" kept twice) it completes "hel" only after the dictionary's likely words; it is still a
+         * correction for a slip in it ("Tilo" -> "Tillo").
+         */
+        private const val OWN_WORD_COST = 11.5f
+
+        /** Uses up to which each one doubles how much likelier a word is for this person ([learnedBoost]). */
+        private const val LEARNED_BOOST_USES = 6
+
+        /**
          * Unigram cost (-ln P) from which a word typed right offers its capital beside the emoji
          * ([offersCapital]): fitted between Gboard's "hello | 🤗 | hellos" ("hello" 8.5, never "Hello") and
          * "pizza | 🍕 | Pizza" ("pizza" 10.2). The 1,500 commonest English words fall below it.
@@ -1114,8 +1141,6 @@ class WordPredictor(
          */
         private const val RARE_CAPITAL_COST = 13f
 
-        private const val USER_WEIGHT = 0.3f
-        private const val USER_SMOOTHING = 200f
         private const val USER_PAIR_WEIGHT = 0.5f
         private const val LANGUAGE_RATE = 0.2f
 
