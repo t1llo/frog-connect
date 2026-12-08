@@ -1,5 +1,6 @@
 package xyz.beffa.frog.companion.keyboard
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -30,10 +31,15 @@ class TouchConfig(
     /** Moving this far (Android's touch slop) before space's long-press fires cancels it. */
     val touchSlop = 8f * density
 
-    /** A horizontal drag this long on the space bar turns it into a cursor trackpad (about a third of a key). */
-    val trackpadStart = 12f * density
-    /** One character of cursor movement per this much travel. */
-    val cursorStep = 11f * density
+    /**
+     * A sideways drag this long on the space bar, once [TRACKPAD_MIN_MS] have passed since touch-down,
+     * turns it into a cursor trackpad and moves the cursor its first character; a lift before then
+     * types a space however far the finger drifted. Gboard 15.1, measured by Hex (about 45 px on a
+     * 2.625 density Pixel 8).
+     */
+    val trackpadStart = 17f * density
+    /** One more character of cursor movement per this much further travel (Gboard: about 33 px at 2.625). */
+    val cursorStep = 12.6f * density
 
     /** A leftward drag this long from Delete starts selecting words to delete. */
     val deleteSwipeStart = 18f * density
@@ -50,6 +56,11 @@ class TouchConfig(
         const val LONG_PRESS_MS = 300L
         /** Space's long-press (language card, 2+ languages only); the globe keeps [LONG_PRESS_MS]. */
         const val SPACE_LONG_PRESS_MS = 500L
+        /**
+         * The space bar becomes a cursor trackpad only this long after touch-down ([trackpadStart]): a
+         * quick flick that drifts sideways still types its space (Gboard 15.1, measured by Hex).
+         */
+        const val TRACKPAD_MIN_MS = 180L
         /** A second Shift press this soon after the first tap's release locks caps (ViewConfiguration double-tap timeout). */
         const val DOUBLE_TAP_SHIFT_MS = 300L
         /**
@@ -116,6 +127,18 @@ object TouchRules {
             raw < current -> if (dx <= cfg.deleteSwipeBase + (current - 1) * step - cfg.deleteSwipeHysteresis) raw else current
             else -> current
         }
+    }
+
+    /**
+     * Characters the cursor moves for a trackpad drag [dx] px from where the finger went down (negative
+     * = left): none before [TouchConfig.trackpadStart], the first one there, then one more per
+     * [TouchConfig.cursorStep].
+     */
+    fun cursorSteps(dx: Float, cfg: TouchConfig): Int {
+        val d = abs(dx)
+        if (d < cfg.trackpadStart) return 0
+        val n = ((d - cfg.trackpadStart) / cfg.cursorStep).toInt() + 1
+        return if (dx < 0f) -n else n
     }
 
     /** A trackpad step of [delta] characters, kept inside the text: [roomBefore] / [roomAfter] characters around the cursor. */

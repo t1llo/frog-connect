@@ -63,11 +63,29 @@ class TouchRulesTest {
         // Space opens the language card only with 2+ languages (the service turns it on), after 500 ms.
         assertFalse(cfg.spaceLongPressEnabled)
         assertEquals(500L, cfg.spaceLongPressMs)
-        // A drag starts before the trackpad does: slop 8 dp, trackpad 12 dp.
+        // A drag starts before the trackpad does: slop 8 dp, trackpad 17 dp.
         val dense = TouchConfig(density = 3f)
         assertEquals(24f, dense.touchSlop, 0.001f)
-        assertEquals(36f, dense.trackpadStart, 0.001f)
+        assertEquals(51f, dense.trackpadStart, 0.001f)
         assertTrue(dense.touchSlop < dense.trackpadStart)
+    }
+
+    @Test fun trackpadDistancesAreGboards() {
+        // Hex's Gboard measurements: about 45 px to the first character and 33 px per further one on a
+        // 2.625 density Pixel 8, so 17 dp and 12.6 dp; and only from 180 ms after touch-down.
+        val pixel8 = TouchConfig(density = 2.625f)
+        assertEquals(45f, pixel8.trackpadStart, 0.7f)
+        assertEquals(33f, pixel8.cursorStep, 0.2f)
+        assertEquals(180L, TouchConfig.TRACKPAD_MIN_MS)
+        assertEquals(0, TouchRules.cursorSteps(16.9f, cfg))
+        assertEquals(1, TouchRules.cursorSteps(17f, cfg))
+        assertEquals(1, TouchRules.cursorSteps(29.5f, cfg))
+        assertEquals(2, TouchRules.cursorSteps(29.7f, cfg))
+        assertEquals(-1, TouchRules.cursorSteps(-17f, cfg))
+        assertEquals(-3, TouchRules.cursorSteps(-43f, cfg))
+        assertEquals(0, TouchRules.cursorSteps(-5f, cfg))
+        // The r05 rec_accent_cursor drag, 280 px at 480 dpi: seven characters.
+        assertEquals(-7, TouchRules.cursorSteps(-280f, TouchConfig(density = 3f)))
     }
 
     @Test fun previewPopsThenLingersOpaqueAndGoesInOneFrame() {

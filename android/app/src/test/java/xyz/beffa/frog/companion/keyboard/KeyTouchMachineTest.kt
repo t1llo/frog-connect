@@ -308,15 +308,16 @@ class KeyTouchMachineTest {
     @Test fun aModifierLandingLeavesASpaceDragAlone() {
         down(0, "SPACE", 0)
         val (x, y) = center("SPACE")
-        move(0, x + 30f, y, 40)
+        move(0, x + 30f, y, 200)
         assertTrue(events.contains("trackpad:true"))
-        down(1, "SHIFT", 80)
+        down(1, "SHIFT", 240)
         // The trackpad finger is in a gesture: it is not typed (no space) and keeps moving the cursor.
         assertEquals("", typed.toString())
-        move(0, x + 60f, y, 120)
-        assertEquals(5, cursorTotal())
-        lift(1, 150)
-        machine.up(0, x + 60f, y, 200)
+        move(0, x + 60f, y, 280)
+        // 17 dp to the first character, 12.6 dp per further one: 60 dp is four.
+        assertEquals(4, cursorTotal())
+        lift(1, 300)
+        machine.up(0, x + 60f, y, 350)
         assertEquals("", typed.toString())
         assertEquals("trackpad:false", events.last { it.startsWith("trackpad") })
     }
@@ -1036,17 +1037,19 @@ class KeyTouchMachineTest {
     @Test fun spaceDragMovesTheCursor() {
         down(0, "SPACE", 0)
         val (x, y) = center("SPACE")
-        move(0, x + 11f, y, 20)
+        move(0, x + 16f, y, 200)
         assertFalse(events.contains("trackpad:true"))
-        move(0, x + 13f, y, 30)
+        move(0, x + 18f, y, 210)
         assertTrue(events.contains("trackpad:true"))
         assertEquals("cursor:1", events.last { it.startsWith("cursor:") })
-        move(0, x + 35f, y, 60)
+        // 17 + 2 x 12.6 dp: the third character.
+        move(0, x + 45f, y, 240)
         assertEquals("cursor:2", events.last { it.startsWith("cursor:") })
-        move(0, x - 10f, y, 90)
+        // Back within 17 dp of where it went down: the cursor is back where it began.
+        move(0, x - 10f, y, 270)
         assertEquals("cursor:-3", events.last { it.startsWith("cursor:") })
         // The finger may leave the space bar; the long-press never fires while dragging.
-        move(0, x - 10f, 10f, 120)
+        move(0, x - 10f, 10f, 300)
         machine.onTimer(800)
         assertFalse(events.contains("spaceLongPress"))
         machine.up(0, x - 10f, 10f, 900)
@@ -1057,10 +1060,46 @@ class KeyTouchMachineTest {
     @Test fun verticalDriftOnSpaceIsNotATrackpad() {
         down(0, "SPACE", 0)
         val (x, y) = center("SPACE")
-        move(0, x + 14f, y - 20f, 30)
+        move(0, x + 18f, y - 20f, 200)
         assertFalse(events.contains("trackpad:true"))
-        machine.up(0, x + 14f, y - 20f, 60)
+        machine.up(0, x + 18f, y - 20f, 260)
         assertEquals(" ", typed.toString())
+    }
+
+    @Test fun aQuickFlickOnSpaceTypesASpaceHoweverFarItDrifts() {
+        // Gboard (Hex's measurements): no cursor drag before 180 ms, whatever the travel.
+        down(0, "SPACE", 0)
+        val (x, y) = center("SPACE")
+        move(0, x + 8f, y, 40)
+        move(0, x + 20f, y, 90)
+        move(0, x + 45f, y, 150)
+        assertFalse(events.contains("trackpad:true"))
+        machine.up(0, x + 50f, y, 170)
+        assertEquals(" ", typed.toString())
+        assertFalse(events.any { it.startsWith("cursor:") || it.startsWith("trackpad") })
+    }
+
+    @Test fun aFlickLiftedAfter180msWithoutAnotherMoveStillTypesASpace() {
+        // The lift itself never starts a drag: only a move does.
+        down(0, "SPACE", 0)
+        val (x, y) = center("SPACE")
+        move(0, x - 20f, y, 60)
+        machine.up(0, x - 20f, y, 220)
+        assertEquals(" ", typed.toString())
+        assertFalse(events.contains("trackpad:true"))
+    }
+
+    @Test fun theSameSlideAfter180msMovesTheCursor() {
+        down(0, "SPACE", 0)
+        val (x, y) = center("SPACE")
+        move(0, x + 20f, y, 150)
+        assertFalse(events.contains("trackpad:true"))
+        // Still 20 dp out at 180 ms: now it is a drag, and the first character moves at once.
+        move(0, x + 20f, y, 180)
+        assertEquals(listOf("trackpad:true", "cursor:1"), events.takeLast(2))
+        machine.up(0, x + 20f, y, 230)
+        assertEquals("", typed.toString())
+        assertEquals("trackpad:false", events.last())
     }
 
     @Test fun spaceLongPressIsOffByDefault() {
@@ -1095,8 +1134,8 @@ class KeyTouchMachineTest {
     @Test fun oneLanguageHoldThenDragMovesTheCursor() {
         useCaptureDensity(languages = 1)
         holdThenDragSpaceLeft(holdMs = 300)
-        // 280 px at 11 dp (33 px) per character.
-        assertEquals(-8, cursorTotal())
+        // 280 px: the first character at 17 dp (51 px), then one per 12.6 dp (37.8 px).
+        assertEquals(-7, cursorTotal())
         assertTrue(events.contains("trackpad:true"))
         assertEquals("trackpad:false", events.last { it.startsWith("trackpad") })
         assertFalse(events.contains("spaceLongPress"))
@@ -1117,7 +1156,7 @@ class KeyTouchMachineTest {
     @Test fun twoLanguagesHoldThenDragMovesTheCursorWithoutTheCard() {
         useCaptureDensity(languages = 2)
         holdThenDragSpaceLeft(holdMs = 300)
-        assertEquals(-8, cursorTotal())
+        assertEquals(-7, cursorTotal())
         assertFalse(events.contains("spaceLongPress"))
         assertFalse(events.contains("spaceLongPressCancelled"))
         assertEquals("", typed.toString())
@@ -1133,13 +1172,13 @@ class KeyTouchMachineTest {
         assertEquals(1, events.count { it == "haptic:LONG_PRESS" })
         val (x, y) = center("SPACE")
         // Small moves after it fired keep the card.
-        move(0, x - 20f, y + 5f, 650)
+        move(0, x - 40f, y + 5f, 650)
         assertFalse(events.contains("spaceLongPressCancelled"))
-        // Past trackpadStart (12 dp = 36 px) sideways: the card closes and the cursor follows.
-        move(0, x - 40f, y, 700)
+        // Past trackpadStart (17 dp = 51 px) sideways: the card closes and the cursor follows.
+        move(0, x - 55f, y, 700)
         assertEquals(listOf("spaceLongPressCancelled", "trackpad:true", "cursor:-1"), events.takeLast(3))
         move(0, x - 140f, y, 780)
-        assertEquals(-4, cursorTotal())
+        assertEquals(-3, cursorTotal())
         machine.up(0, x - 140f, y, 800)
         assertEquals("trackpad:false", events.last())
         assertEquals(1, events.count { it == "spaceLongPress" })
