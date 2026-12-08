@@ -182,6 +182,49 @@ struct PhoneLinkTests {
         #expect(try await phone.next() == .ack(id: "r"))
     }
 
+    /// The phone on Wi-Fi and Bluetooth at once, sending one clip over Bluetooth and then again over Wi-Fi
+    /// while the Mac is still saving the first copy.
+    private func sendTwiceWhileSaving(_ fixture: LinkFixture, saveWorks: Bool) async throws -> (wifi: TestPhone, ble: TestPhone, clip: CompanionMessage) {
+        let wifi = try await fixture.pairPhone()
+        let pipe = MemoryPipe(transport: .bluetooth)
+        fixture.link.accept(pipe)
+        let ble = TestPhone(MemoryWire(pipe), id: wifi.id, secret: wifi.secret)
+        try await ble.connect()
+        #expect(!wifi.wire.isClosed, "Both links stay up")
+        let body = Data("Handed over".utf8)
+        let clip = CompanionMessage.clip(CompanionClipHeader(id: "handover-1", kind: .text, mime: "text/plain", size: body.count), body: body)
+        fixture.clipboard.holding = true
+        fixture.clipboard.works = saveWorks
+        ble.send(clip)
+        try await eventually { fixture.clipboard.heldCount == 1 }
+        wifi.send(clip)
+        try await wifi.expectSilence()
+        fixture.clipboard.releaseHeld()
+        return (wifi, ble, clip)
+    }
+
+    @Test func aCopyArrivingWhileTheFirstIsSavedIsAckedOnlyOnceThatWorked() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let (wifi, ble, _) = try await sendTwiceWhileSaving(fixture, saveWorks: true)
+        #expect(try await ble.next() == .ack(id: "handover-1"))
+        #expect(try await wifi.next() == .ack(id: "handover-1"))
+        #expect(fixture.clipboard.texts.map(\.0) == ["Handed over"], "Stored once")
+    }
+
+    @Test func aCopyArrivingWhileTheFirstSaveFailsIsNotAcked() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let (wifi, ble, clip) = try await sendTwiceWhileSaving(fixture, saveWorks: false)
+        try await ble.expectSilence()
+        try await wifi.expectSilence()
+        // The phone still has it, so it sends it again later; then it is stored.
+        fixture.clipboard.works = true
+        wifi.send(clip)
+        #expect(try await wifi.next() == .ack(id: "handover-1"))
+        #expect(fixture.clipboard.texts.map(\.0) == ["Handed over"])
+    }
+
     @Test func copiesGoToTheConnectedPhoneUntilAcked() async throws {
         let fixture = LinkFixture()
         await fixture.load()

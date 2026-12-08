@@ -169,8 +169,20 @@ final class FakeClipboard: ClipboardSink {
     var images: [(Data, String)] = []
     var works = true
     var connectivity: [Bool] = []
+    /// While set, writes wait for `releaseHeld()`, like a pasteboard owner that takes its time.
+    var holding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var heldCount: Int { held.count }
+
+    func releaseHeld() {
+        holding = false
+        let waiting = held
+        held = []
+        for continuation in waiting { continuation.resume() }
+    }
 
     func writeReceived(text: String, concealed: Bool) async -> Bool {
+        if holding { await withCheckedContinuation { held.append($0) } }
         guard works else { return false }
         texts.append((text, concealed))
         return true

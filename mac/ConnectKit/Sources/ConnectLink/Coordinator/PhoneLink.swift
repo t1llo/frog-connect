@@ -50,6 +50,8 @@ public final class PhoneLink {
     @ObservationIgnored private var connections: [UUID: Connection] = [:]
     @ObservationIgnored private var outbox = Outbox()
     @ObservationIgnored private var received = ReceivedClipLog()
+    /// Received clips being saved right now, by lowercased ID.
+    @ObservationIgnored private var saving: [String: Task<SessionConnection.ReceiveResult, Never>] = [:]
     @ObservationIgnored private var macIDPersisted = false
     @ObservationIgnored private var pairingTimer: Task<Void, Never>?
     @ObservationIgnored private var transports: LiveTransports?
@@ -477,12 +479,18 @@ public final class PhoneLink {
 
     // MARK: Receiving
 
+    /// Saves a clip once. The same clip can arrive over a second link while the first copy is still being
+    /// saved: the phone sends again what was in flight on Bluetooth when it moves to Wi-Fi. That copy waits
+    /// for the first save and is acknowledged only if it worked, since an ack makes the phone drop the clip.
     private func store(_ header: CompanionClipHeader, body: Data, from phoneName: String) async -> SessionConnection.ReceiveResult {
-        if received.contains(header.id) { return .duplicate }
-        // Claimed before the first await, so the same clip arriving over a second link is not stored twice.
-        received.insert(header.id)
-        let result = await save(header, body: body, from: phoneName)
-        if result == .failed { received.remove(header.id) }
+        let key = header.id.lowercased()
+        if received.contains(key) { return .duplicate }
+        if let running = saving[key] { return await running.value == .failed ? .failed : .duplicate }
+        let task = Task { await self.save(header, body: body, from: phoneName) }
+        saving[key] = task
+        let result = await task.value
+        saving[key] = nil
+        if result != .failed { received.insert(key) }
         return result
     }
 
