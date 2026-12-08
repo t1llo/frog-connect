@@ -114,6 +114,9 @@ public actor TCPServer: QueueActor {
     private let preferredPort: UInt16
     private let onEvent: @Sendable (Event) -> Void
     private var listener: NWListener?
+    /// Cancelled listeners until they report `.cancelled`, when their port is free again.
+    private var closing: [ObjectIdentifier: NWListener] = [:]
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
     private var stopped = true
     private var portTaken = false
     private var retryPending = false
@@ -141,11 +144,37 @@ public actor TCPServer: QueueActor {
         listen(on: NWEndpoint.Port(rawValue: preferredPort) ?? .any)
     }
 
-    public func stop() {
+    /// Stops listening; returns once the port is free for a new listener (at most about two seconds).
+    public func stop() async {
         stopped = true
-        listener?.cancel()
+        if let listener { cancel(listener) }
         listener = nil
         onEvent(.state(.stopped, portTaken: false))
+        await untilReleased()
+    }
+
+    private func cancel(_ listener: NWListener) {
+        closing[ObjectIdentifier(listener)] = listener
+        listener.cancel()
+    }
+
+    private func untilReleased() async {
+        guard !closing.isEmpty else { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+            queue.asyncAfter(deadline: .now() + 2) { [self] in onQueue { $0.resumeReleaseWaiters() } }
+        }
+    }
+
+    private func released(_ id: ObjectIdentifier) {
+        closing[id] = nil
+        if closing.isEmpty { resumeReleaseWaiters() }
+    }
+
+    private func resumeReleaseWaiters() {
+        let waiters = releaseWaiters
+        releaseWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     /// Tries again now after a failure, as when a network comes back.
@@ -180,7 +209,12 @@ public actor TCPServer: QueueActor {
             }
         }
         let fallback = port == .any && preferredPort != 0
+        let id = ObjectIdentifier(listener)
         listener.stateUpdateHandler = { [weak self, weak listener] state in
+            if case .cancelled = state {
+                self?.onQueue { server in server.released(id) }
+                return
+            }
             guard let listener else { return }
             self?.onQueue { server in server.listenerChanged(state, listener: listener, requested: port, fallback: fallback) }
         }
@@ -200,7 +234,7 @@ public actor TCPServer: QueueActor {
             if Self.isPolicyDenied(error) { onEvent(.state(.localNetworkDenied, portTaken: portTaken)) }
         case .failed(let error):
             Self.log.error("Listener failed: \(error.localizedDescription, privacy: .public)")
-            listener.cancel()
+            cancel(listener)
             self.listener = nil
             if requested != .any, case .posix(.EADDRINUSE) = error {
                 portTaken = true

@@ -54,7 +54,15 @@ public final class PhoneLink {
     @ObservationIgnored private var saving: [String: Task<SessionConnection.ReceiveResult, Never>] = [:]
     @ObservationIgnored private var macIDPersisted = false
     @ObservationIgnored private var pairingTimer: Task<Void, Never>?
-    @ObservationIgnored private var transports: LiveTransports?
+    @ObservationIgnored private let makeTransports: (@MainActor @Sendable (UUID, TransportEvents) -> any LinkTransports)?
+    @ObservationIgnored private var transports: (any LinkTransports)?
+    /// Counts transport sets, so events from a stopped one are dropped.
+    @ObservationIgnored private var transportGeneration = 0
+    /// The last stop, until the set it stopped let go of the TCP port.
+    @ObservationIgnored private var stopping: Task<Void, Never>?
+    @ObservationIgnored private var stopCount = 0
+    /// Pair a Phone… came before the pairings were loaded; the code shows once they are.
+    @ObservationIgnored private var pairingRequested = false
     @ObservationIgnored private var serviceName: String?
     @ObservationIgnored private var discovered: [DiscoveredServer] = []
     @ObservationIgnored private var portTaken = false
@@ -75,13 +83,22 @@ public final class PhoneLink {
     ///   - timers: runs the connections' and the pairing code's timers; tests turn them off and tick by hand.
     ///   - computerName: this Mac's name, read once at load (off the main thread in the app).
     ///   - addresses: the IPv4 addresses for the pairing code.
+    ///   - transports: makes the transports for a Mac ID; the real ones when `.live` and nil, none otherwise.
     public init(environment: LinkEnvironment, pairingStore: PairingStore, files: any ReceivedFileStore,
                 macName: String = "",
                 now: @escaping @Sendable () -> Date = Date.init,
                 timers: Bool = true,
                 computerName: @escaping @Sendable () async -> String = { "Mac" },
-                addresses: @escaping @Sendable () async -> [String] = { await LinkWork.currentAddresses() }) {
+                addresses: @escaping @Sendable () async -> [String] = { await LinkWork.currentAddresses() },
+                transports: (@MainActor @Sendable (UUID, TransportEvents) -> any LinkTransports)? = nil) {
         self.environment = environment
+        if let transports {
+            makeTransports = transports
+        } else if environment == .live {
+            makeTransports = { @MainActor @Sendable macID, events in LiveTransports(macID: macID, events: events) }
+        } else {
+            makeTransports = nil
+        }
         self.pairingStore = pairingStore
         self.files = files
         self.macName = macName
@@ -128,6 +145,10 @@ public final class PhoneLink {
         apply(snapshot)
         isLoaded = true
         updateTransports()
+        if pairingRequested {
+            pairingRequested = false
+            beginPairing()
+        }
     }
 
     /// Closes every connection and stops the transports.
@@ -136,6 +157,7 @@ public final class PhoneLink {
         let all = connections.values.map(\.connection)
         for connection in all { await connection.close(.local("Frog Connect quit")) }
         stopTransports()
+        await stopping?.value
     }
 
     private func apply(_ snapshot: PairingSnapshot) {
@@ -169,21 +191,46 @@ public final class PhoneLink {
 
     // MARK: Transports
 
+    /// Rule L1: transports run while a phone is paired or the pairing sheet is open, and only then.
     private func updateTransports() {
-        let shouldRun = environment == .live && isLoaded && (!phones.isEmpty || pairing.isActive)
-        if shouldRun, transports == nil, let macID {
-            let transports = LiveTransports(macID: macID, link: self)
-            self.transports = transports
+        let shouldRun = makeTransports != nil && isLoaded && (!phones.isEmpty || pairing.isActive)
+        if shouldRun, transports == nil, let macID, let makeTransports {
+            transportGeneration += 1
+            let started = makeTransports(macID, TransportEvents(generation: transportGeneration, link: self))
+            transports = started
             listener = .starting
-            transports.start()
+            if let previous = stopping {
+                // The set before still holds the port; a listener started now would fall back to another one.
+                Task { [weak self] in
+                    await previous.value
+                    guard let self, self.transports === started else { return }
+                    started.start()
+                }
+            } else {
+                started.start()
+            }
         } else if !shouldRun, transports != nil {
             stopTransports()
         }
     }
 
+    /// Whether events from this transport set still count.
+    func isCurrentTransports(_ generation: Int) -> Bool {
+        transports != nil && generation == transportGeneration
+    }
+
     private func stopTransports() {
-        transports?.stop()
-        transports = nil
+        if let old = transports {
+            transports = nil
+            transportGeneration += 1
+            stopCount += 1
+            let count = stopCount, previous = stopping
+            stopping = Task { [weak self] in
+                await previous?.value
+                await old.stop()
+                if let self, self.stopCount == count { self.stopping = nil }
+            }
+        }
         listener = .stopped
         bluetooth = .unknown
         serviceName = nil
@@ -236,7 +283,7 @@ public final class PhoneLink {
 
     /// Shows a new pairing code. The Mac ID is written first, so the code never names an ID the Mac forgets.
     public func beginPairing() {
-        guard isLoaded else { return }
+        guard isLoaded else { pairingRequested = true; return }
         let secret = CompanionBytes.random(count: CompanionProtocol.secretLength)
         pairing.begin(secret: secret, now: now())
         pairingStore.registry.setPending(secret, expiresAt: pairing.expiresAt)
@@ -261,6 +308,7 @@ public final class PhoneLink {
 
     /// Hides the code and forgets its secret.
     public func endPairing() {
+        pairingRequested = false
         pairing.cancel()
         pairingStore.registry.setPending(nil, expiresAt: nil)
         pairingURL = nil

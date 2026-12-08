@@ -207,7 +207,60 @@ final class FakeNotifier: LinkNotifier {
     func phonePaired(_ phoneName: String) { paired.append(phoneName) }
 }
 
-/// A link with no transports, an in-memory Keychain and a temporary folder.
+/// Transports that only record what the link asks of them.
+@MainActor
+final class FakeTransports: LinkTransports {
+    let macID: UUID
+    let events: TransportEvents
+    private let log: TransportLog
+    private(set) var started = false
+    private(set) var stopRequested = false
+    private(set) var stopped = false
+
+    init(macID: UUID, events: TransportEvents, log: TransportLog) {
+        self.macID = macID
+        self.events = events
+        self.log = log
+    }
+
+    var isRunning: Bool { started && !stopRequested }
+
+    func start() { started = true }
+
+    func stop() async {
+        stopRequested = true
+        if log.holdStops { await withCheckedContinuation { log.held.append($0) } }
+        stopped = true
+    }
+}
+
+/// Every transport set a link made, in order.
+@MainActor
+final class TransportLog {
+    private(set) var made: [FakeTransports] = []
+    /// While set, stopping waits for `releaseStops()`, like a listener slow to let go of its port.
+    var holdStops = false
+    fileprivate var held: [CheckedContinuation<Void, Never>] = []
+
+    var running: [FakeTransports] { made.filter(\.isRunning) }
+
+    func releaseStops() {
+        holdStops = false
+        let waiting = held
+        held = []
+        for continuation in waiting { continuation.resume() }
+    }
+
+    var factory: @MainActor @Sendable (UUID, TransportEvents) -> any LinkTransports {
+        { [self] macID, events in
+            let transports = FakeTransports(macID: macID, events: events, log: self)
+            made.append(transports)
+            return transports
+        }
+    }
+}
+
+/// A link with no transports (or fake ones), an in-memory Keychain and a temporary folder.
 @MainActor
 final class LinkFixture {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("frog-connect-link-\(UUID().uuidString)", isDirectory: true)
@@ -219,11 +272,12 @@ final class LinkFixture {
 
     var downloads: URL { folder.appendingPathComponent("Downloads", isDirectory: true) }
 
-    init(environment: LinkEnvironment = .test) {
+    init(environment: LinkEnvironment = .test, transports: TransportLog? = nil) {
         let store = PairingStore(fileURL: folder.appendingPathComponent(PairingStore.fileName), secrets: secrets, registry: PairingRegistry())
         let clock = self.clock
         link = PhoneLink(environment: environment, pairingStore: store, files: FolderFileStore(folder: folder.appendingPathComponent("Downloads")),
-                         macName: "Test Mac", now: { clock.now }, timers: false, addresses: { ["192.0.2.10"] })
+                         macName: "Test Mac", now: { clock.now }, timers: false, addresses: { ["192.0.2.10"] },
+                         transports: transports?.factory)
         link.clipboard = clipboard
         link.notifier = notifier
     }
