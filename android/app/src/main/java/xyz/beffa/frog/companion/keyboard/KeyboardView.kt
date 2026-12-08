@@ -1258,7 +1258,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private val bounds = Rect()
     private val panelRect = RectF()
     private val cellRect = RectF()
-    private val layerRect = RectF()
     /** The glide trail, drawn under previews and popups. */
     val glideTrail = GlideTrail(theme)
 
@@ -1390,7 +1389,10 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         if (panel != null && !panelClose.frame()) {
             dropChoices()
         } else if (panel != null) {
-            if (drawChoices(canvas, panel, now)) needsNextFrame = true
+            // The pop-in runs on the frame clock (this frame's vsync time, as view animations do), so
+            // each frame advances it by a whole frame however late its draw starts.
+            val frameTime = drawingTime.takeIf { it > 0L } ?: now
+            if (drawChoices(canvas, panel, frameTime)) needsNextFrame = true
             // A closing panel asks for the next frame, the one in which it is gone.
             if (panelClose.isClosing) needsNextFrame = true
         }
@@ -1435,36 +1437,46 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         canvas.restoreToCount(saved)
     }
 
-    /** Draws the panel at [now]; true while it is still popping in. */
+    /** Draws the panel at frame time [now]; true while it is still popping in. */
     private fun drawChoices(canvas: Canvas, panel: MoreKeysPanel, now: Long): Boolean {
         // Nothing behind the panel is dimmed (Gboard): only the panel and its shadow are drawn.
         val m = theme.metrics
         val dx = choicesDx
         val dy = choicesDy
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
-        // Gboard's pop-in: from 40% of its size and translucent to full, about the panel's bottom
+        // Gboard's pop-in: from 43% of its size and translucent to full, about the pressed key's top
         // centre. Only the drawing grows; the cells are hit-tested at full size at once.
         choicesShownAt = MoreKeysStyle.popInStart(choicesShownAt, now)
         val elapsed = now - choicesShownAt
         val popping = elapsed < MoreKeysStyle.POP_IN_MS
         val saved = canvas.save()
+        val radius = panel.cornerRadius
+        bg.color = theme.key
         if (popping) {
             val s = MoreKeysStyle.popInScale(elapsed)
-            canvas.scale(s, s, panelRect.centerX(), panelRect.bottom)
-            // One translucent layer over panel, shadow and glyphs, so the twice-drawn fill (once per
-            // shadow layer) and the glyphs fade in together. Only for the few pop-in frames.
-            val reach = m.glyph(OverlayStyle.shadowExtentDp())
-            layerRect.set(panelRect.left - reach, panelRect.top - reach, panelRect.right + reach, panelRect.bottom + reach)
-            canvas.saveLayerAlpha(layerRect, (MoreKeysStyle.popInAlpha(elapsed) * 255f).toInt().coerceIn(0, 255))
+            val alpha = MoreKeysStyle.popInAlpha(elapsed)
+            canvas.scale(s, s, panel.pivotX + dx, panel.pivotY + dy)
+            // The shadows fade with the panel but show through its translucent fill, as under Gboard's
+            // fading panel: drawn alone (a near-transparent fill casting them; a translucent shadow
+            // colour keeps its own alpha), then fill and cells in one translucent layer, so the fill
+            // and glyphs fade in together. Only for the few pop-in frames.
+            bg.alpha = 1
+            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), (OverlayStyle.SHADOW_AMBIENT_ALPHA * alpha).toInt().coerceAtLeast(1) shl 24)
+            canvas.drawRoundRect(panelRect, radius, radius, bg)
+            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), (OverlayStyle.SHADOW_KEY_ALPHA * alpha).toInt().coerceAtLeast(1) shl 24)
+            canvas.drawRoundRect(panelRect, radius, radius, bg)
+            bg.clearShadowLayer()
+            bg.alpha = 255
+            canvas.saveLayerAlpha(panelRect, (alpha * 255f).toInt().coerceIn(0, 255))
+            canvas.drawRoundRect(panelRect, radius, radius, bg)
+        } else {
+            // Two shadow layers, each drawn with the opaque panel on top of it.
+            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), OverlayStyle.SHADOW_AMBIENT_ALPHA shl 24)
+            canvas.drawRoundRect(panelRect, radius, radius, bg)
+            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), OverlayStyle.SHADOW_KEY_ALPHA shl 24)
+            canvas.drawRoundRect(panelRect, radius, radius, bg)
+            bg.clearShadowLayer()
         }
-        bg.color = theme.key
-        val radius = MoreKeysStyle.panelRadius(panelRect.height(), m)
-        // Two shadow layers, each drawn with the opaque panel on top of it.
-        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), OverlayStyle.SHADOW_AMBIENT_ALPHA shl 24)
-        canvas.drawRoundRect(panelRect, radius, radius, bg)
-        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), OverlayStyle.SHADOW_KEY_ALPHA shl 24)
-        canvas.drawRoundRect(panelRect, radius, radius, bg)
-        bg.clearShadowLayer()
         text.typeface = theme.keyLabelFace
         val unit = m.glyph(1f / 3f)
         val glyphDy = m.glyph(OverlayStyle.CHOICE_GLYPH_DY_DP)

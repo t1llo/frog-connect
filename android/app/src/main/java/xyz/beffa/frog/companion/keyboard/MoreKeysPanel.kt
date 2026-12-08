@@ -27,6 +27,8 @@ class MoreKeysMetrics(
     val slideAllowance: Float,
     /** The selected cell keeps the selection until the finger is this far outside it, so jitter never flickers. */
     val hysteresis: Float,
+    /** How much rounder than concentric with the corner cells the panel's corners are ([MoreKeysStyle.panelRadius]). */
+    val cornerExtra: Float = 0f,
 ) {
     companion object {
         fun forDensity(density: Float) = MoreKeysMetrics(
@@ -36,6 +38,7 @@ class MoreKeysMetrics(
             gapAboveKey = 35f / 6f * density,
             slideAllowance = 40f * density,
             hysteresis = 4f * density,
+            cornerExtra = MoreKeysStyle.CORNER_EXTRA_DP * density,
         )
     }
 }
@@ -70,6 +73,19 @@ class MoreKeysPanel(private val capacity: Int = MAX_ITEMS) {
     var bottom = 0f
         private set
 
+    /**
+     * The point the panel pops in from ([MoreKeysStyle.popInScale]): the pressed key's top centre,
+     * where Gboard's panel grows out of the key.
+     */
+    var pivotX = 0f
+        private set
+    var pivotY = 0f
+        private set
+
+    /** The panel's corner radius ([MoreKeysStyle.panelRadius]). */
+    var cornerRadius = 0f
+        private set
+
     /** The highlighted item, or -1 when the finger has slid too far away (lifting then types nothing). */
     var selected = 0
         private set
@@ -99,6 +115,8 @@ class MoreKeysPanel(private val capacity: Int = MAX_ITEMS) {
         val n = itemCount.coerceIn(0, capacity)
         count = n
         selected = if (n > 0) 0 else -1
+        pivotX = keyCenterX
+        pivotY = keyTop
         allowance = metrics.slideAllowance
         hysteresis = metrics.hysteresis
         if (n == 0) {
@@ -111,6 +129,7 @@ class MoreKeysPanel(private val capacity: Int = MAX_ITEMS) {
             cellsTop = keyTop
             cellsBottom = keyTop
             homeBottom = keyTop
+            cornerRadius = 0f
             return
         }
 
@@ -164,9 +183,11 @@ class MoreKeysPanel(private val capacity: Int = MAX_ITEMS) {
         val panelWidth = cols * cell + pad * 2f
         val panelHeight = rowCount * cell + pad * 2f
         var cellsLeft = keyCenterX - cell / 2f - leftKeys * cell
-        val panelLeft = (cellsLeft - pad).coerceIn(0f, max(0f, boardWidth - panelWidth))
+        // Whole-pixel left and bottom edges, as Gboard's (its "e" panel fills columns 61..480 and rows
+        // 1353..1652 exactly, where Frog's unsnapped edges fell 0.35 to 0.7 px further right and down).
+        val panelLeft = floor((cellsLeft - pad).coerceIn(0f, max(0f, boardWidth - panelWidth)))
         cellsLeft = panelLeft + pad
-        var panelBottom = keyTop - metrics.gapAboveKey
+        var panelBottom = floor(keyTop - metrics.gapAboveKey)
         var panelTop = panelBottom - panelHeight
         if (panelTop < minTop) {
             panelTop = minTop
@@ -176,6 +197,7 @@ class MoreKeysPanel(private val capacity: Int = MAX_ITEMS) {
         right = panelLeft + panelWidth
         top = panelTop
         bottom = panelBottom
+        cornerRadius = MoreKeysStyle.panelRadius(panelHeight, cell, pad, metrics.cornerExtra)
 
         for (i in 0 until n) {
             val row = i / cols

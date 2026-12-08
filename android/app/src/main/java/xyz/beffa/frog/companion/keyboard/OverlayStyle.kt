@@ -30,7 +30,7 @@ object OverlayStyle {
 
     /**
      * How far the shadow reaches beyond the panel on each side, in dp: the ambient layer's drop plus
-     * three blur sigmas (the area a pop-in layer must cover).
+     * three blur sigmas.
      */
     fun shadowExtentDp(): Float = SHADOW_AMBIENT_DY_DP + 3f * blurSigma(SHADOW_AMBIENT_RADIUS_DP)
 
