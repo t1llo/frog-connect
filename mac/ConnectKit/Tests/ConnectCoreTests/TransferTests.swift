@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import ConnectCore
 
@@ -198,4 +199,38 @@ struct OutgoingClipTests {
         #expect(throws: OutgoingClip.LoadError.changed) { try file.loadBody() }
         #expect(OutgoingClip.mimeType(forExtension: "zzz-unknown") == "application/octet-stream")
     }
+
+    @Test func aFilesSecurityScopeStaysOpenUntilItsClipIsGone() throws {
+        let folder = temporaryFolder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("slides.key")
+        try Data([1]).write(to: url)
+        let closed = ClosedCount()
+        let open = { (_: URL) in FileAccess { closed.add() } }
+
+        #expect(OutgoingClip.file(folder, access: open) == nil)
+        #expect(closed.value == 1, "A folder is not sent, so its scope closes at once")
+
+        let phone = UUID()
+        var outbox = Outbox()
+        var file = OutgoingClip.file(url, access: open)
+        let id = try #require(file?.id)
+        outbox.enqueue(try #require(file), for: [phone])
+        file = nil
+        #expect(closed.value == 1, "Open while the phone has not acknowledged it")
+        outbox.acknowledge(id, from: phone)
+        #expect(closed.value == 2, "Closed with the last copy")
+
+        // Queued for nobody (no phone connected): closed as soon as it is dropped.
+        outbox.enqueue(try #require(OutgoingClip.file(url, access: open)), for: [])
+        #expect(closed.value == 3)
+    }
+}
+
+/// Counts closed file scopes, from whatever thread a clip is released on.
+final class ClosedCount: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    func add() { count.withLock { $0 += 1 } }
+    var value: Int { count.withLock { $0 } }
 }

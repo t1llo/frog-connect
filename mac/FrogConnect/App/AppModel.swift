@@ -279,8 +279,7 @@ final class AppModel {
     func sendFiles(_ urls: [URL], fromMenu: Bool) {
         guard !urls.isEmpty else { return }
         guard !isDemo else { report(.sendingFiles(count: urls.count, to: "Pixel 9"), fromMenu: fromMenu); return }
-        // Dropped files can carry a security scope. Access stays open: a file waiting for Wi-Fi is read later.
-        for url in urls { _ = url.startAccessingSecurityScopedResource() }
+        // A dropped file's security scope is opened with its clip and closed when the clip is done.
         Task { report(await link.sendFiles(urls), fromMenu: fromMenu) }
     }
 

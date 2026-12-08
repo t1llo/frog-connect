@@ -678,7 +678,7 @@ public enum LinkWork {
 
     @concurrent
     public static func fileClips(_ urls: [URL]) async -> [OutgoingClip] {
-        urls.compactMap(OutgoingClip.file)
+        urls.compactMap { OutgoingClip.file($0) }
     }
 
     @concurrent
