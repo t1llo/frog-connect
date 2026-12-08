@@ -2919,11 +2919,12 @@ class FrogKeyboardService :
     /**
      * Space, punctuation or Enter right after a word in a field that does not compose words (a password
      * field, a field without suggestions) commits that word, as [finishWord] does a composed one: the clip
-     * on offer ends. One character is read only while a clip is on offer and the mirror does not know it;
-     * [before] is the text before the cursor when the caller already has it.
+     * on offer ends. One character is read only while a clip is on offer in this field and the mirror
+     * does not know it; [before] is the text before the cursor when the caller already has it.
      */
     private fun separatorAfterUncomposedWord(ic: InputConnection, before: CharSequence? = null) {
-        if (composing.isNotEmpty() || clipChip.recent == null) return
+        // Only a clip still offered in this field can end: once a word hid it, nothing is read.
+        if (composing.isNotEmpty() || clipChip.recent == null || clipChip.endedInField) return
         val uncomposed = suggestionsOff || field == FieldKind.PASSWORD
         if (!uncomposed || field == FieldKind.NUMBER || field == FieldKind.PHONE) return
         val last = before ?: beforeCursor.known() ?: ic.getTextBeforeCursor(1, 0)
