@@ -1242,9 +1242,11 @@ class FrogKeyboardService :
 
     /**
      * Gboard's strip after deleting ([DeleteSettle]): after a tap, the word right before the cursor taken
-     * up again for its completions; after a held run that stopped right after a word, the words after it
-     * with the word left as it is ("The quick brown|": bag, is, and); the next word predicted after a word
-     * and its space; or the idle strip. Reads only what the mirror does not know.
+     * up again for its completions, the next word predicted after a word and its space, or the idle strip.
+     * After a held run, one behind, for the text before its last delete: the words after a word it stopped
+     * right after ("The quick brown|": bag, is, and), or the completions of the fragment whose letter it
+     * took last ("The quick brown |" after the "f": f, for, fine), nothing composed. Reads only what the
+     * mirror does not know.
      */
     private fun settleAfterDelete() {
         val held = deleteSettleHeld
@@ -1265,6 +1267,11 @@ class FrogKeyboardService :
                 lastCommittedWord = settle.context
                 if (settle.afterWord) heldDeleteWord.settled(selStart, settle.context)
             }
+            is DeleteSettle.Behind -> {
+                // The fragment's completions ([rebuildStrip]); nothing goes back into the field.
+                lastCommittedWord = null
+                heldDeleteWord.settled(selStart, settle)
+            }
             DeleteSettle.Idle -> lastCommittedWord = null
         }
         refreshStrip()
@@ -1272,13 +1279,27 @@ class FrogKeyboardService :
 
     /**
      * A letter right where a held Delete stopped after a word takes that word up again, as Gboard does
-     * ("brown" + "s" composes "browns"); anywhere else, or after any other input, it starts a new word.
+     * ("brown" + "s" composes "browns"); after a space (a fragment's completions showing), anywhere else,
+     * or after any other input, it starts a new word.
      */
     private fun resumeWordAfterHeldDelete() {
         if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return
         tryRecomposeWordBeforeCursor(before)
+    }
+
+    /**
+     * A suggestion picked while the strip shows a held Delete's fragment completions ([DeleteSettle.Behind]):
+     * [onPick] puts it in at the cursor with its space, as a word after the words before the fragment;
+     * the fragment is gone from the field, so it replaces nothing. Unconfirmed against Gboard: no capture
+     * picks there (lead coverage L3).
+     */
+    private fun pickAfterHeldDelete() {
+        if (emojiSearchActive || composing.isNotEmpty()) return
+        val behind = heldDeleteWord.behindAt(selStart, selEnd, composing = false) ?: return
+        heldDeleteWord.clear()
+        lastCommittedWord = behind.context
     }
 
     /**
@@ -1885,6 +1906,7 @@ class FrogKeyboardService :
     }
 
     override fun onPick(index: Int, word: String) {
+        pickAfterHeldDelete()
         if (emojiSearchActive) {
             pickEmojiSearchWord(word)
             return
@@ -2009,13 +2031,19 @@ class FrogKeyboardService :
         val typed = composing.toString()
         if (typed.isEmpty()) composingContext = null
         val glided = glideStripSlots()
-        // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
-        val query = if (glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO)) suggestionQuery(typed) else null
+        // One behind after a held Delete: the completions of the fragment its last delete took a letter of.
+        val behind = if (typed.isEmpty() && glided == null) heldDeleteWord.behindAt(selStart, selEnd, composing = false) else null
+        val query = when {
+            behind != null -> behindQuery(behind)
+            // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
+            glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO) -> suggestionQuery(typed)
+            else -> null
+        }
         stripQuery = query
         // A first letter after a chip, Undo or the toolbar shows its words in this frame, not that state.
         val words = StripModeRules.planWords(
             query = query,
-            typed = typed.isNotEmpty(),
+            typed = query?.typed?.isNotEmpty() == true,
             showing = showing,
             settling = settling,
             ready = { q -> arrived?.takeIf { it.query == q } ?: suggestionEngine.latest(q) },
@@ -2036,6 +2064,13 @@ class FrogKeyboardService :
         }
         settleStrip(s)
     }
+
+    /**
+     * The question for the completions of a held Delete's fragment ([DeleteSettle.Behind]): the fragment
+     * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
+     */
+    private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
+        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
     /** Words for the strip came in: shown now, or after a cursor drag they finish the rebuild that waited. */
     private fun onStripAnswer(answer: SuggestionEngine.Answer) {
