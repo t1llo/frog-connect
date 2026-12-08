@@ -760,24 +760,27 @@ object MoreKeysStyle {
     /**
      * The panel pops in from [POP_IN_FROM_SCALE] and [POP_IN_FROM_ALPHA] to full over this long, about
      * the pressed key's top centre ([MoreKeysPanel.pivotX], [MoreKeysPanel.pivotY]), on the eased
-     * curve [popInProgress]. Gboard 15.1 (r06 rec_accent_cursor, both themes, measured on the
-     * selection circle's size and centre and the panel fill's blend with the strip): its frames show
-     * 0.43, 0.62, 0.95 and 1.0 of the size at alpha 0.40, 0.6, 0.94 and 1, about 0, 20, 54 and 73 ms
-     * after its first (the same sizes in both themes), and the circle's centre moves on the line from
-     * the full panel's to the "e" key's top centre (1563, 1604, 1624 px against the key top at 1671).
+     * curve [popInProgress]. Gboard 15.1, r07c rec_accent_cursor ("e" held), measured on the selection
+     * circle's diameter (119 px full): 52, 74, 115 and 119 px in light frames 0, 24, 46 and 64 ms
+     * after its first (0.44, 0.62, 0.97, full), 52, 78, 116 and 120 px in dark frames 0, 27, 52 and
+     * 84 ms (dark's last frame came late: it was full by then). The circle's centre (1624.5, 1603.5,
+     * 1567, 1563 px) stays on the line to the "e" key's top centre (271, 1671), not its centre. Alpha
+     * grows on the same curve (r06: 0.40, 0.6, 0.94, 1). At 60 Hz Frog's frames show 0.43, 0.54,
+     * 0.76, 0.98 and full: full in the fourth frame after the first, 67 ms, as Gboard's light panel.
      */
-    const val POP_IN_MS = 75L
+    const val POP_IN_MS = 64L
     const val POP_IN_FROM_SCALE = 0.43f
     const val POP_IN_FROM_ALPHA = 0.4f
 
     /**
      * The pop-in's easing, a CSS-style cubic Bézier through (0, 0), ([EASE_X1], [EASE_Y1]),
-     * ([EASE_X2], 1) and (1, 1): nearly linear at first and settling at the end, fitted to Gboard's
-     * frames (a decelerating quadratic reaches 0.7 of the size by 16 ms, Gboard 0.62 by 20).
+     * ([EASE_X2], 1) and (1, 1): slow for the first frame, fast through the middle and settling at the
+     * end, least-squares fitted to the r07c sizes above (0.62 at 24 ms, 0.65 at 27, 0.96 at 46, 0.98
+     * at 52; the old 75 ms curve was at 0.91 by 46 ms).
      */
-    const val EASE_X1 = 0.55f
-    const val EASE_Y1 = 0.6f
-    const val EASE_X2 = 0.5f
+    const val EASE_X1 = 0.75f
+    const val EASE_Y1 = 0.45f
+    const val EASE_X2 = 0.4f
 
     /** The panel's pop-in clock before its first frame is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
