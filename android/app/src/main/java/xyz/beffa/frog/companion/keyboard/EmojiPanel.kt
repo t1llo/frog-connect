@@ -927,8 +927,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         private val hoverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorUtils.blendARGB(theme.background, theme.ink, EmojiPanelLayout.PRESSED_INK)
         }
-        /** Gboard's popup glyphs are 93 px tall at 1080 px, a little smaller than the grid's. */
-        private val fullTextSize = emojiTextSize(dp(31f))
+        /** Gboard's popup glyphs are the grid's size: 🙇 is 94 x 99 px at 1080 px on skin_tone__gboard. */
+        private val fullTextSize = emojiTextSize(glyphPx)
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = fullTextSize
