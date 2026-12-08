@@ -62,6 +62,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         fun onClipboardHeader(action: ClipHeaderAction)
         /** A digit of a password field's number row was tapped: type [text] like a key would. */
         fun onStripText(text: String)
+        /**
+         * A suggestion is picked right after a word with no space after it yet ([spaceBeforePick]): put that
+         * space in, then run [pick], in one editor batch.
+         */
+        fun onSpaceBeforePick(pick: () -> Unit)
         /** The Mac page header's "Send copies automatically" switch was tapped. */
         fun onToggleSendCopies() {}
     }
@@ -93,6 +98,18 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     /** Which suggestion replaces the typed word on space; drawn bold like Gboard. -1 for none. */
     var autoIndex = -1
         set(value) { if (field != value) { field = value; invalidate() } }
+
+    /**
+     * The suggestions are the words after the word right before the cursor, with no space after it yet (a
+     * held Delete stopped there, [HeldDeleteWord]): a pick types that space first, so "brown" and "bag"
+     * become "brown bag ".
+     */
+    var spaceBeforePick = false
+
+    /** Runs a suggestion [pick], with the space [spaceBeforePick] asks for first. */
+    private inline fun pickAfterSpace(crossinline pick: () -> Unit) {
+        if (spaceBeforePick) listener.onSpaceBeforePick { pick() } else pick()
+    }
 
     /**
      * Gboard's one emoji for the word ("pizza" -> 🍕), drawn in the centre slot, whose word is then "";
@@ -517,9 +534,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                         Area.CLIP_DELETE -> if (clipSelectedCount > 0) listener.onClipboardHeader(ClipHeaderAction.DELETE)
                         Area.S0, Area.S1, Area.S2 -> {
                             val i = area.ordinal - Area.S0.ordinal
-                            suggestions.getOrNull(i)?.takeIf { it.isNotEmpty() }?.let { listener.onPick(i, it) }
+                            suggestions.getOrNull(i)?.takeIf { it.isNotEmpty() }?.let { w -> pickAfterSpace { listener.onPick(i, w) } }
                         }
-                        Area.E0 -> emojiSuggestions.firstOrNull()?.let(listener::onPickEmojiSuggestion)
+                        Area.E0 -> emojiSuggestions.firstOrNull()?.let { e -> pickAfterSpace { listener.onPickEmojiSuggestion(e) } }
                         Area.REMOVE -> offered?.let {
                             removing = null
                             listener.onRemoveSuggestion(it)

@@ -148,7 +148,51 @@ class StripModeRulesTest {
         assertFalse(settle.context.sentenceStart)
     }
 
+    @Test fun aHeldDeleteThatStopsRightAfterAWordPredictsTheWordsAfterIt() {
+        // r06 rec_delete_hold (light): Gboard held Delete back to "The quick brown|" and showed "bag | is | and"
+        // with no word composing.
+        val settle = DeleteSettle.after("The quick brown", null, held = true, lastDeleted = ' ')
+        assertTrue("$settle", settle is DeleteSettle.Predict)
+        settle as DeleteSettle.Predict
+        assertTrue(settle.afterWord)
+        assertEquals("brown", settle.context.previous)
+        assertEquals("quick", settle.context.beforePrevious)
+        assertEquals("The", settle.context.third)
+        assertFalse(settle.context.sentenceStart)
+        // The same at the field end with an empty "after", and before a space.
+        assertTrue(DeleteSettle.after("The quick brown", "", held = true, lastDeleted = ' ') is DeleteSettle.Predict)
+        assertTrue(DeleteSettle.after("The quick brown", " fox", held = true, lastDeleted = ' ') is DeleteSettle.Predict)
+        // A word alone in the field: the words after it.
+        assertEquals("Hi", (DeleteSettle.after("Hi", null, held = true, lastDeleted = ' ') as DeleteSettle.Predict).context.previous)
+        // After its space, as after a tap.
+        assertEquals(false, (DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = ' ') as DeleteSettle.Predict).afterWord)
+    }
+
+    @Test fun aHeldDeleteThatStopsInsideAWordTakesItUpAgain() {
+        // Held back to "The quick bro|": its last delete took the "w", so "bro" is a fragment, completed
+        // as after a tap (brown, brother), never predicted after.
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w'))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", "", held = true, lastDeleted = 'w'))
+        // Unknown where it stopped: as after a tap.
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick brown", null, held = true))
+        // A whole word ends at punctuation or an emoji just as at a space.
+        assertTrue(DeleteSettle.after("The quick brown", null, held = true, lastDeleted = ',') is DeleteSettle.Predict)
+        assertTrue(DeleteSettle.after("The quick brown", null, held = true, lastDeleted = '\uD83D') is DeleteSettle.Predict)
+    }
+
+    @Test fun aHeldDeleteKeepsTheIdleRulesAndTakesUpTokensThatAreNoWords() {
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null, held = true, lastDeleted = ' '))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Hi. ", null, held = true, lastDeleted = ' '))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Hi.", null, held = true, lastDeleted = ' '))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick bro", "wn", held = true, lastDeleted = ' '))
+        // "me@gm" or "abc123" stand for no word: taken up again, as after a tap.
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("me@gm", null, held = true, lastDeleted = ' '))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("abc123", null, held = true, lastDeleted = ' '))
+    }
+
     @Test fun aDeleteThatStopsRightAfterWordCharactersRecomposesTheWord() {
+        // A tap: the word is taken up again for its completions.
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick brown", null, held = false))
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", null))
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", ""))
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", " fox"))
@@ -165,6 +209,46 @@ class StripModeRulesTest {
         assertEquals(DeleteSettle.Idle, DeleteSettle.after("(", null))
         // Before a word: a predicted word would glue onto it.
         assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick ", "brown"))
+    }
+
+    @Test fun aLetterRightWhereAHeldDeleteStoppedTakesTheWordUpAgain() {
+        val before = "The quick brown"
+        val settle = DeleteSettle.after(before, null, held = true, lastDeleted = ' ') as DeleteSettle.Predict
+        val word = HeldDeleteWord()
+        word.settled(before.length, settle.context)
+        // The strip predicts after "brown" while nothing else happened; a pick puts its space first.
+        assertTrue(word.showing(15, 15, composing = false, shown = settle.context))
+        // "s" typed there: "brown" is taken up again, so "browns" is composed.
+        assertTrue(word.takeForLetter(15, 15))
+        assertEquals("brown", TextRules.wordBefore(before))
+        assertEquals("browns", TextRules.wordBefore(before) + "s")
+        // Once only.
+        assertFalse(word.takeForLetter(15, 15))
+        assertFalse(word.showing(15, 15, composing = false, shown = settle.context))
+    }
+
+    @Test fun anythingElseEndsTheHeldDeletesWord() {
+        val context = TextRules.typingContext("The quick brown")
+        val word = HeldDeleteWord()
+        // A cursor moved elsewhere (a tap, a Delete tap that took the "n"): a letter starts a new word.
+        word.settled(15, context)
+        assertFalse(word.takeForLetter(14, 14))
+        word.settled(15, context)
+        assertFalse(word.takeForLetter(15, 16))
+        // The strip moved on: a word composing, another cursor, or another context (Space typed, a pick).
+        word.settled(15, context)
+        assertFalse(word.showing(15, 15, composing = true, shown = context))
+        assertEquals(-1, word.cursor)
+        word.settled(15, context)
+        assertFalse(word.showing(16, 16, composing = false, shown = context))
+        word.settled(15, context)
+        assertFalse(word.showing(15, 15, composing = false, shown = context.copy()))
+        word.settled(15, context)
+        assertFalse(word.showing(15, 15, composing = false, shown = null))
+        // A new field.
+        word.settled(15, context)
+        word.clear()
+        assertFalse(word.takeForLetter(15, 15))
     }
 
     @Test fun theStripSettlesAtTheLiftOnlyOnceTheEditorReportedTheLastDelete() {

@@ -187,27 +187,43 @@ object StripModeRules {
 }
 
 /**
- * What the strip shows once Delete is up, from the text before the cursor ([before]) and the first
- * character after it ([after], null or empty at the field end). Gboard's rec_delete_hold (both themes)
- * held Delete from the end of "The quick brown fox … dinner" back to "The quick brown " and showed the
- * next words ("bag | is | and") from the first frames after the release; its clip chip stayed up
- * throughout the hold.
+ * What the strip shows once Delete is up, from the text before the cursor ([before]), the first
+ * character after it ([after], null or empty at the field end), whether the press was [held] and the
+ * first character its last delete took ([lastDeleted]). Gboard's r06 rec_delete_hold (light) held Delete
+ * from the end of "The quick brown fox … dinner" back to "The quick brown|" (its last delete took the
+ * space before "fox") and showed the words after "brown" ("bag | is | and"), with no word composing,
+ * from the first frames after the release; its clip chip stayed up throughout the hold.
  */
 sealed interface DeleteSettle {
-    /** Right after word characters with no word character after the cursor: the word is taken up again for its completions. */
+    /**
+     * A tap, or a held run that stopped inside a word ("The quick bro|"), that leaves the cursor right
+     * after word characters, with no word character after it: the word is taken up again for its
+     * completions.
+     */
     object Recompose : DeleteSettle
 
-    /** After a word and a separator ("The quick brown "): the next word is predicted after it. */
-    data class Predict(val context: TypingContext) : DeleteSettle
+    /**
+     * The next word is predicted in [context]: after a word and a separator ("The quick brown "), or, when
+     * a held run stopped right after a whole word ([afterWord], "The quick brown|"), after that word. The word is
+     * left as it is; the next letter takes it up again ([HeldDeleteWord]).
+     */
+    data class Predict(val context: TypingContext, val afterWord: Boolean = false) : DeleteSettle
 
     /** An empty field, a sentence start ("Hi. "), mid-token ("me@") or inside a word: the strip is idle (chip or toolbar). */
     object Idle : DeleteSettle
 
     companion object {
-        fun after(before: CharSequence, after: CharSequence?): DeleteSettle {
+        fun after(before: CharSequence, after: CharSequence?, held: Boolean = false, lastDeleted: Char? = null): DeleteSettle {
             val wordAfter = !after.isNullOrEmpty() && TextRules.isWordChar(after[0])
             if (before.isNotEmpty() && TextRules.isWordChar(before[before.length - 1])) {
-                return if (wordAfter) Idle else Recompose
+                if (wordAfter) return Idle
+                // A held run whose last delete took the separator after a word stops on that whole word: the
+                // words after it, not its completions. One that stopped inside a word ("The quick bro|",
+                // its last delete took the "w") and a token that is no word on its own ("me@gm",
+                // "abc123") are taken up again as after a tap.
+                val wholeWord = held && lastDeleted != null && !TextRules.isWordChar(lastDeleted)
+                if (wholeWord) TextRules.typingContext(before).takeIf { it.previous != null }?.let { return Predict(it, afterWord = true) }
+                return Recompose
             }
             if (wordAfter) return Idle
             val context = BeforeCursorMirror.nextWordContext(before) ?: return Idle
@@ -236,6 +252,53 @@ sealed interface DeleteSettle {
 
     /** What the strip waits for before it settles after Delete goes up ([waitAtRelease]). */
     enum class Wait { NONE, REPORT, REPORT_OR_QUIET }
+}
+
+/**
+ * The word a held Delete stopped right after ([DeleteSettle.Predict] with afterWord): the strip predicts
+ * the words after it while the word stays as it is. The next letter typed right there takes the word up
+ * again ("brown" + "s" composes "browns"), and a suggestion picked puts its space after the word first;
+ * anything else (another key, a cursor move, a new context, a new field) ends it. Pure, so it is tested
+ * on the JVM.
+ */
+class HeldDeleteWord {
+    /** Where the run left the cursor; -1 when there is no such word. */
+    var cursor = -1
+        private set
+
+    /** The context the strip predicts in, as handed to the strip ([showing] compares it by identity). */
+    private var context: TypingContext? = null
+
+    /** The run left the cursor at [cursor], right after the word that ends [context]. */
+    fun settled(cursor: Int, context: TypingContext) {
+        this.cursor = cursor
+        this.context = context
+    }
+
+    fun clear() {
+        cursor = -1
+        context = null
+    }
+
+    /**
+     * Whether the strip still predicts after the word: nothing [composing], the cursor still where the run
+     * left it, and the context it predicts in ([shown]) the one set for it. Ends it otherwise.
+     */
+    fun showing(selStart: Int, selEnd: Int, composing: Boolean, shown: TypingContext?): Boolean {
+        if (cursor < 0) return false
+        if (composing || selStart != cursor || selEnd != cursor || shown !== context) {
+            clear()
+            return false
+        }
+        return true
+    }
+
+    /** A letter typed at [selStart]..[selEnd]: true when it takes the word up again. Ends it either way. */
+    fun takeForLetter(selStart: Int, selEnd: Int): Boolean {
+        val resumes = cursor >= 0 && selStart == cursor && selEnd == cursor
+        clear()
+        return resumes
+    }
 }
 
 /**

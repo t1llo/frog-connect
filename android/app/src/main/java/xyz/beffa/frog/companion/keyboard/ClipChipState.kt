@@ -1,17 +1,23 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.content.SharedPreferences
+import java.security.MessageDigest
+
 /**
  * The bar's centred chip, Gboard's "suggested paste", and its Undo, built to what Gboard does in the
- * r04 and r05 captures:
- * - A copy is on offer for [CHIP_MS] from when it was copied: Gboard's dark r05 run showed its copy
- *   289-311 s after it (rest_* through shift and capslock) and its toolbar from about 314 s (symbols);
- *   r04's dark rest scenes showed it at 242-287 s.
- * - Every new field offers it again while it is that young, also after words were committed in
- *   earlier fields: light r05 committed words in glide_hello_world and rec_typing, then showed the copy
- *   in rec_accent_cursor (about 66 s), rec_glide, rec_delete_hold (about 80 s) and extras_mac (85 s).
+ * r04 to r06 captures:
+ * - A copy is on offer for [CHIP_MS] from the first copy of its text ([CopyAnchors]): Gboard's dark r06
+ *   run offered "Call Anna back" in fields opened up to 311 s after its first copy and showed its toolbar
+ *   from the field opened at 314 s, although the same text had been copied again 6 s, 187 s and 192 s
+ *   after the first. A copy made once that lifetime is over starts a new offer.
+ * - The lifetime is judged when a field opens ([onFieldStart]): a chip on screen stays for the rest of
+ *   its field (r06's capslock field opened 311 s after the copy and still showed it at 313.7 s).
+ * - Every new field offers it again while it is that young, also after words were committed in earlier
+ *   fields: r06 committed words in glide_hello_world, then showed the copy at the start of rec_typing,
+ *   rec_accent_cursor, rec_glide and rec_delete_hold.
  * - The first word committed with a separator hides it for the rest of that field only
- *   ([onWordCommitted]): r04's sentence scene showed the toolbar after "i think its fine. ", typed
- *   298-303 s after the copy. A restart of the same field keeps it hidden ([onNewField], [sameField]).
+ *   ([onWordCommitted]): the sentence scene shows the toolbar after "i think its fine. ". A restart of
+ *   the same field keeps it hidden; a field closed and opened again is a new one ([onFieldStart]).
  * - A character, a cursor move ("é" and a drag in rec_accent_cursor), a delete, a whole held delete
  *   (rec_delete_hold: 4 s, the chip throughout) and the clipboard panel keep it. The strip shows it only
  *   while idle: words (typed, glided or predicted) and an Undo chip come first ([StripModeRules]).
@@ -19,18 +25,19 @@ package xyz.beffa.frog.companion.keyboard
  *   deletion from history, a newer copy (from either side), its lifetime running out, clipboard history
  *   turned off and, for the debug build's demo Mac clip, the demo ending ([onDemoEnded]).
  * - A copy made while another keyboard was in use is offered when a field opens, from when it was
- *   copied ([onSystemClip]), unless it was copied before this keyboard's process started
- *   ([processStart]): after a force-stop Gboard's lang run showed its toolbar, not the older copy.
+ *   copied, or from the first copy of its text when Frog saw that one ([onSystemClip]).
  * - A clip from the Mac (a Frog extra) follows the same rules and lifetime.
  * After a paste the chip turns into an Undo chip for [UNDO_CHIP_MS]; a swipe across Delete offers Undo
- * too ([deleteUndo]). Pure (the caller passes the clock, SystemClock.elapsedRealtime()), so the rules
- * are tested on the JVM; the service only maps the result onto the strip.
+ * too ([deleteUndo]). Pure (the caller passes the clocks: SystemClock.elapsedRealtime() for `now`,
+ * System.currentTimeMillis() for `wallNow`), so the rules are tested on the JVM; the service only maps
+ * the result onto the strip.
  */
 class ClipChipState {
     /**
-     * What the chip offers. [at] is when it was copied or arrived, on the caller's clock. [key] says which
-     * system clip a phone copy is (null when unknown); a [sensitive] clip is masked everywhere. A [demo]
-     * clip is the debug build's pretend Mac clip ([onDemoEnded]).
+     * What the chip offers. [at] is when its offer started (the first copy of its text, [CopyAnchors]) and
+     * [copied] when this copy was made or arrived, both on the caller's clock. [key] says which system clip
+     * a phone copy is (null when unknown); a [sensitive] clip is masked everywhere. A [demo] clip is the
+     * debug build's pretend Mac clip ([onDemoEnded]).
      */
     data class Recent(
         val text: String,
@@ -40,6 +47,7 @@ class ClipChipState {
         val key: ClipKey? = null,
         val sensitive: Boolean = false,
         val demo: Boolean = false,
+        val copied: Long = at,
     )
 
     /**
@@ -52,10 +60,22 @@ class ClipChipState {
         fun sameCopy(other: ClipKey): Boolean =
             textHash == other.textHash && (copiedAt == other.copiedAt || copiedAt == UNKNOWN || other.copiedAt == UNKNOWN)
 
+        /** "copiedAt:textHash", as [decode] reads it. */
+        fun encode(): String = "$copiedAt:$textHash"
+
         companion object {
             const val UNKNOWN = -1L
 
             fun of(copiedAt: Long, text: String) = ClipKey(copiedAt, text.hashCode())
+
+            /** The key [encode] wrote, or null for anything else. */
+            fun decode(raw: String): ClipKey? {
+                val sep = raw.indexOf(':')
+                if (sep <= 0) return null
+                val at = raw.substring(0, sep).toLongOrNull() ?: return null
+                val hash = raw.substring(sep + 1).toIntOrNull() ?: return null
+                return ClipKey(at, hash)
+            }
         }
     }
 
@@ -74,24 +94,49 @@ class ClipChipState {
 
     /**
      * The last system clip whose offer ended (pasted, expired, deleted, pushed out): it may still be on
-     * the clipboard, but a field opening later does not offer it again ([onSystemClip]).
+     * the clipboard, but a field opening later does not offer it again ([onSystemClip]). Kept through
+     * [endedStore] when its stamp is known, so a restarted keyboard does not offer it again either.
      */
     var ended: ClipKey? = null
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            if (value != null && value.copiedAt != ClipKey.UNKNOWN) runCatching { endedStore?.write(value.encode()) }
+        }
+
+    /**
+     * Where [ended] is kept between runs of the keyboard ([PrefsCopyAnchorStore] with
+     * [PrefsCopyAnchorStore.ENDED_KEY]); setting it reads back the one kept when none ended in this run.
+     */
+    var endedStore: CopyAnchors.Store? = null
+        set(value) {
+            field = value
+            if (ended == null) {
+                runCatching { value?.read() }.getOrNull()?.let(ClipKey::decode)?.let { ended = it }
+            }
+        }
 
     /** The stamp of the last system clip [onSystemClip] looked at. */
     private var seen = ClipKey.UNKNOWN
 
     /**
      * A word was committed in this field: the clip on offer stays alive ([recent]) but is not shown or
-     * pasted here; the next new field offers it again ([onNewField]), and any new offer clears it.
+     * pasted here; the next new field offers it again ([onFieldStart]), and any new offer clears it.
      */
     var endedInField = false
         private set
 
+    /** When each recent text was first copied, so a copy of the same text does not start its offer again. */
+    val anchors = CopyAnchors()
+
+    /** The field opened last ([onFieldStart]), and whether it closed since ([onFieldClosed]). */
+    private var lastField: FieldKey? = null
+    private var fieldClosed = true
+
     /**
-     * When this keyboard's process started, on the caller's clock (Process.getStartElapsedRealtime()):
-     * a system clip copied before it is never offered ([mayOffer]). 0 (boot) until the caller sets it.
+     * When this keyboard's process started, on the caller's clock (Process.getStartElapsedRealtime()): a
+     * Mac clip that arrived before it is not offered from the stored history ([mayOffer]), which a
+     * restarted keyboard reads again. 0 (boot) until the caller sets it. Phone copies have no such rule.
      */
     var processStart = 0L
 
@@ -105,10 +150,13 @@ class ClipChipState {
     /** Undo for the text a bulk delete removed; it hides the clip on offer while it shows. */
     val deleteUndo = DeleteUndo()
 
-    /** The clip chip still alive at [now] (shown or hidden in this field); drops it once its lifetime is over. */
+    /**
+     * The clip chip still alive at [now] (shown or hidden in this field). A paste's Undo goes after
+     * [UNDO_CHIP_MS]; a clip's own lifetime is judged only when a field opens ([onFieldStart]).
+     */
     fun current(now: Long): Recent? {
         val r = recent ?: return null
-        if (now - r.at >= lifetime(r)) {
+        if (r.undo && now - r.at >= UNDO_CHIP_MS) {
             drop()
             return null
         }
@@ -118,20 +166,21 @@ class ClipChipState {
     /** The clip on offer in this field at [now]: [current], unless a word committed here hid it (an Undo always shows). */
     fun offered(now: Long): Recent? = current(now)?.takeUnless { endedInField && !it.undo }
 
+    /** Whether a copy made [age] ms ago is young enough to be offered when a field opens. */
+    fun young(age: Long?): Boolean = age != null && age in 0L until CHIP_MS
+
     /**
-     * Whether a clip copied [age] ms ago may still be offered at [now]: younger than [CHIP_MS] and copied
-     * after this process started, so a restarted keyboard never takes an older copy for a new one.
+     * Whether a Mac clip from the stored history, [age] ms old, may still be offered at [now]: [young], and
+     * it arrived after this process started, so a restarted keyboard reading the history again does not
+     * offer it a second time.
      */
-    fun mayOffer(age: Long?, now: Long): Boolean = age != null && age in 0L until CHIP_MS && age < now - processStart
+    fun mayOffer(age: Long?, now: Long): Boolean = young(age) && age!! < now - processStart
 
-    /** Milliseconds until the current clip chip expires (at least 50), or null when there is none. */
-    fun msUntilExpiry(now: Long): Long? = current(now)?.let { (lifetime(it) - (now - it.at)).coerceAtLeast(50L) }
-
-    /** Milliseconds until the chip changes by itself: a clip expires, or a delete's Undo shows up or goes. */
+    /** Milliseconds until the chip changes by itself: a paste's Undo goes, or a delete's Undo shows up or goes. */
     fun msUntilChange(now: Long): Long? {
-        val expiry = msUntilExpiry(now)
-        val undo = deleteUndo.msUntilChange(now)
-        return if (expiry == null) undo else if (undo == null) expiry else minOf(expiry, undo)
+        val undo = current(now)?.takeIf { it.undo }?.let { (UNDO_CHIP_MS - (now - it.at)).coerceAtLeast(50L) }
+        val deletes = deleteUndo.msUntilChange(now)
+        return if (undo == null) deletes else if (deletes == null) undo else minOf(undo, deletes)
     }
 
     /**
@@ -161,37 +210,51 @@ class ClipChipState {
     }
 
     /**
-     * A copy made on the phone, stamped [copiedAt] by the clipboard ([ClipKey.UNKNOWN] when not known).
-     * Any copy replaces the older phone clip on offer; Mac clips and the Undo chip are not about the
-     * phone's clipboard and stay. The new copy is offered only when it has text and clipboard history is
-     * on, also in a field where a word hid the older one.
+     * A copy made on the phone at [now] ([wallNow] on the wall clock), stamped [copiedAt] by the clipboard
+     * ([ClipKey.UNKNOWN] when not known). Any copy replaces the older phone clip on offer; Mac clips and
+     * the Undo chip are not about the phone's clipboard and stay. The new copy is offered only when it has
+     * text and clipboard history is on, also in a field where a word hid the older one; its offer runs
+     * from the first copy of the same text while that is young ([CopyAnchors.copied]).
      */
-    fun onLocalCopy(text: String?, historyOn: Boolean, now: Long, copiedAt: Long = ClipKey.UNKNOWN) {
+    fun onLocalCopy(text: String?, historyOn: Boolean, now: Long, copiedAt: Long = ClipKey.UNKNOWN, wallNow: Long = now) {
         if (recent?.let { !it.fromMac && !it.undo } == true) drop()
-        if (!text.isNullOrBlank() && historyOn) offer(Recent(text, now, key = ClipKey.of(copiedAt, text)))
+        if (text.isNullOrBlank() || !historyOn) return
+        val first = anchors.copied(text, wallNow)
+        offer(Recent(text, now - (wallNow - first), key = ClipKey.of(copiedAt, text), copied = now))
     }
 
     /**
-     * The clip on the system clipboard when a field opens: [text], copied [age] ms ago ([ageOf]) and
-     * stamped [copiedAt] by the clipboard. Gboard offers a copy made while another keyboard was in use
-     * too. It is offered from when it was copied, as if seen live, unless [mayOffer] says no (too old, or
-     * copied before this process started), its offer already [ended], Frog already offers it or something
-     * newer, or clipboard history is off. A [sensitive] clip is offered masked. True when it is now on
-     * offer.
+     * The clip on the system clipboard when a field opens at [now] ([wallNow] on the wall clock): [text],
+     * copied [age] ms ago ([ageOf]) and stamped [copiedAt] by the clipboard. Gboard offers a copy made while
+     * another keyboard was in use too. Its offer runs from when it was copied, or from the first copy of
+     * its text that Frog saw while that is young ([CopyAnchors.found]); it is not offered once that is
+     * [CHIP_MS] old, when its offer already [ended], when Frog already offers it or something newer, or
+     * with clipboard history off. A [sensitive] clip is offered masked. True when it is now on offer.
      */
-    fun onSystemClip(text: String?, copiedAt: Long, age: Long?, sensitive: Boolean, historyOn: Boolean, now: Long): Boolean {
+    fun onSystemClip(
+        text: String?,
+        copiedAt: Long,
+        age: Long?,
+        sensitive: Boolean,
+        historyOn: Boolean,
+        now: Long,
+        wallNow: Long = now,
+    ): Boolean {
         if (!historyOn) return false
         // Read once: a copy passed over now (too old, or older than the offer) stays passed over.
         seen = copiedAt
-        if (text.isNullOrBlank() || age == null || !mayOffer(age, now)) return false
+        if (text.isNullOrBlank() || age == null || !young(age)) return false
         val key = ClipKey.of(copiedAt, text)
         if (ended?.sameCopy(key) == true) return false
-        val at = now - age
+        val copied = now - age
+        val at = now - (wallNow - anchors.found(text, wallNow - age))
+        // An identical copy before this one started the offer, and it is over.
+        if (now - at >= CHIP_MS) return false
         current(now)?.let { r ->
             // Never a second offer of the same copy, and never over a paste's Undo or a newer clip.
-            if (r.undo || r.key?.sameCopy(key) == true || r.at >= at) return false
+            if (r.undo || r.key?.sameCopy(key) == true || r.copied >= copied) return false
         }
-        offer(Recent(text, at, key = key, sensitive = sensitive))
+        offer(Recent(text, at, key = key, sensitive = sensitive, copied = copied))
         return true
     }
 
@@ -206,7 +269,10 @@ class ClipChipState {
      * The system clipboard is empty when a field opens (an app cleared it): the phone's copy on offer is
      * gone from it, so its offer ends. A Mac clip and a paste's Undo stay.
      */
-    fun onClipboardEmpty() = onHistoryOff()
+    fun onClipboardEmpty() {
+        behindDemo = null
+        if (recent?.let { !it.fromMac && !it.undo } == true) drop()
+    }
 
     /**
      * A clip that arrived from the Mac at [at] (may be in the past, for a clip that waited); [demo] for
@@ -230,17 +296,21 @@ class ClipChipState {
     }
 
     /**
-     * The debug build's pretend Mac is off: its clip is no longer on offer, and the phone copy it stood
-     * in front of is offered again while young ([current]). A real Mac clip stays.
+     * The debug build's pretend Mac is off when a field opens at [now]: its clip is no longer on offer, and
+     * the phone copy it stood in front of is offered again while it is younger than [CHIP_MS]. A real Mac
+     * clip stays.
      */
-    fun onDemoEnded() {
+    fun onDemoEnded(now: Long) {
         if (recent?.demo != true) return
         val behind = behindDemo
         val hidden = endedInField
         drop()
-        if (behind != null) {
+        if (behind == null) return
+        if (now - behind.at < lifetime(behind)) {
             offer(behind)
             endedInField = hidden
+        } else {
+            behind.key?.let { ended = it }
         }
     }
 
@@ -278,11 +348,12 @@ class ClipChipState {
 
     /**
      * Clipboard history was turned off: the phone's clip on offer goes with it, as a copy made now would
-     * not be offered either ([onLocalCopy]). A Mac clip and a paste's Undo stay.
+     * not be offered either ([onLocalCopy]), and no first copy is remembered ([anchors]). A Mac clip and a
+     * paste's Undo stay.
      */
     fun onHistoryOff() {
-        behindDemo = null
-        if (recent?.let { !it.fromMac && !it.undo } == true) drop()
+        onClipboardEmpty()
+        anchors.clear()
     }
 
     /** A clip with [text] was deleted from history. */
@@ -314,12 +385,31 @@ class ClipChipState {
     }
 
     /**
-     * A field opened: an Undo (of a paste or of deletes) belongs to the old one and the clip stays on
-     * offer. A [newField] offers a clip a committed word hid again; a restart of the same field
-     * (onStartInputView's restarting) keeps it hidden.
+     * onStartInputView at [now] for the field [key]. It is the field opened last only when the editor
+     * [restarting] it says so, its [FieldKey] matches and it was not closed since ([onFieldClosed]); an
+     * activity opened again with the very same field (r06's playground before every scene) is a new
+     * field, as it closed in between. See [onNewField].
      */
-    fun onNewField(newField: Boolean = true) {
+    fun onFieldStart(restarting: Boolean, key: FieldKey, now: Long) {
+        val same = restarting && !fieldClosed && lastField == key
+        lastField = key
+        fieldClosed = false
+        onNewField(now, newField = !same)
+    }
+
+    /** The field closed (onFinishInputView, onFinishInput): whatever opens next is a new field. */
+    fun onFieldClosed() {
+        fieldClosed = true
+    }
+
+    /**
+     * A field opened at [now]: an Undo (of a paste or of deletes) belongs to the old one, and a clip on
+     * offer for [CHIP_MS] or longer is over. A [newField] offers a clip a committed word hid again; a
+     * restart of the same field keeps it hidden.
+     */
+    fun onNewField(now: Long, newField: Boolean = true) {
         onInput()
+        recent?.let { if (!it.undo && now - it.at >= lifetime(it)) drop() }
         if (newField) endedInField = false
     }
 
@@ -356,9 +446,9 @@ class ClipChipState {
 
     companion object {
         /**
-         * How long a copy is on offer, from when it was copied: 312 s, inside Gboard's measured bracket.
-         * Its dark r05 run still offered the copy at capslock, about 311 s after it, and showed its
-         * toolbar at symbols, about 314 s after it (r04's dark rest scenes offered it at 242-287 s).
+         * How long a copy is on offer, from the first copy of its text: 312 s, inside Gboard's measured
+         * bracket. Its dark r06 run still offered the copy in the capslock field, opened about 311 s after
+         * the first copy, and showed its toolbar in the symbols field, opened about 314 s after it.
          */
         const val CHIP_MS = 312_000L
         /** A clip from the Mac (a Frog extra) lives as long as a phone copy, under the same rules. */
@@ -371,15 +461,8 @@ class ClipChipState {
         /** 2000-01-01 in ms: a clip stamp below it is on the elapsedRealtime clock, not the wall clock. */
         private const val WALL_CLOCK_FLOOR = 946_684_800_000L
         /** A stamp this little ahead of the clock still means "just now" (the clocks are read apart). */
-        private const val CLOCK_SLACK_MS = 2_000L
+        internal const val CLOCK_SLACK_MS = 2_000L
         private val LINK = Regex("^\\s*(https?://|www\\.)", RegexOption.IGNORE_CASE)
-
-        /**
-         * Whether onStartInputView opens the same field again ([onNewField] with newField false): a
-         * [restarting] start whose field is the one before ([previous]) by every [FieldKey] attribute.
-         */
-        fun sameField(restarting: Boolean, previous: FieldKey?, current: FieldKey): Boolean =
-            restarting && previous == current
 
         fun lifetime(r: Recent): Long = when {
             r.undo -> UNDO_CHIP_MS
@@ -429,6 +512,159 @@ class ClipChipState {
 }
 
 /**
+ * When each recently copied text was first copied, on the wall clock, so the chip's offer runs from that
+ * first copy ([ClipChipState.CHIP_MS]): Gboard's r06 run kept offering "Call Anna back" from its first
+ * copy through three identical copies made 6 s to 192 s later, two of them while another keyboard was in
+ * use, and offered it anew for a copy made after that offer was over.
+ *
+ * Only copies the keyboard sees being made ([copied]) set an anchor. A copy first found on the clipboard
+ * when a field opens ([found]) runs from the anchor of its text when one is young, else from its own
+ * stamp, without anchoring it: Gboard's runs say nothing about that case, and anchoring it would tie the
+ * offer to copies made while another keyboard was in use rather than to the ones made under this one.
+ *
+ * Texts are kept as a hash of their text only (never the text), at most [MAX_ENTRIES] of them and none
+ * older than [KEEP_MS]; a [Store] keeps them across restarts of the keyboard's process, so a restart does
+ * not start an offer again. Pure: the caller passes the wall clock.
+ */
+class CopyAnchors {
+    /** Where the anchors are kept between runs of the keyboard ([PrefsCopyAnchorStore]); null keeps them in memory. */
+    interface Store {
+        fun read(): String?
+        fun write(value: String)
+    }
+
+    var store: Store? = null
+        set(value) {
+            field = value
+            loaded = false
+        }
+
+    /** Text hash to the wall-clock time of its first copy, oldest first. */
+    private val first = LinkedHashMap<String, Long>()
+    private var loaded = false
+
+    /** How many texts are anchored. */
+    val size: Int get() = first.size
+
+    /**
+     * A copy of [text] made now ([wallNow]): when its offer starts. That is the first copy of the same text
+     * while it is younger than [ClipChipState.CHIP_MS]; otherwise this copy, which becomes the anchor.
+     */
+    fun copied(text: String, wallNow: Long): Long {
+        load()
+        var changed = prune(wallNow)
+        val key = keyOf(text)
+        val anchor = first[key]
+        val result = if (anchor != null && youngAt(anchor, wallNow)) {
+            anchor
+        } else {
+            first.remove(key)
+            first[key] = wallNow
+            while (first.size > MAX_ENTRIES) first.remove(first.keys.first())
+            changed = true
+            wallNow
+        }
+        if (changed) save()
+        return result
+    }
+
+    /**
+     * A copy of [text] found on the clipboard, made at [copiedAt] (wall clock): when its offer starts. The
+     * anchor of its text when the copy came within [ClipChipState.CHIP_MS] of it, else [copiedAt]. Nothing
+     * is recorded.
+     */
+    fun found(text: String, copiedAt: Long): Long {
+        load()
+        val anchor = first[keyOf(text)] ?: return copiedAt
+        return if (youngAt(anchor, copiedAt)) anchor else copiedAt
+    }
+
+    /** Forgets every anchor (clipboard history cleared). */
+    fun clear() {
+        load()
+        if (first.isEmpty()) return
+        first.clear()
+        save()
+    }
+
+    /** Whether a copy made at [at] is an identical copy within the offer that started at [anchor]. */
+    private fun youngAt(anchor: Long, at: Long): Boolean =
+        at - anchor in -ClipChipState.CLOCK_SLACK_MS until ClipChipState.CHIP_MS
+
+    /** Drops anchors too old to matter, or ahead of the clock (it was changed since). True when any went. */
+    private fun prune(wallNow: Long): Boolean {
+        val it = first.values.iterator()
+        var changed = false
+        while (it.hasNext()) {
+            val at = it.next()
+            if (wallNow - at >= KEEP_MS || at - wallNow > ClipChipState.CLOCK_SLACK_MS) {
+                it.remove()
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun load() {
+        if (loaded) return
+        loaded = true
+        first.clear()
+        val raw = runCatching { store?.read() }.getOrNull() ?: return
+        for (entry in raw.split(',')) {
+            val sep = entry.indexOf(':')
+            if (sep <= 0) continue
+            val at = entry.substring(sep + 1).toLongOrNull() ?: continue
+            first[entry.substring(0, sep)] = at
+        }
+        // Oldest first, whatever order they were stored in.
+        val sorted = first.entries.sortedBy { it.value }.map { it.key to it.value }
+        first.clear()
+        for ((k, v) in sorted.takeLast(MAX_ENTRIES)) first[k] = v
+    }
+
+    private fun save() {
+        val s = store ?: return
+        runCatching { s.write(first.entries.joinToString(",") { "${it.key}:${it.value}" }) }
+    }
+
+    companion object {
+        const val MAX_ENTRIES = 16
+        /** Anchors older than two lifetimes can no longer decide anything. */
+        const val KEEP_MS = 2 * ClipChipState.CHIP_MS
+
+        /** The first 8 bytes of the text's SHA-256, in hex: enough to tell recent copies apart, never the text. */
+        fun keyOf(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            val out = StringBuilder(16)
+            for (i in 0 until 8) {
+                val b = digest[i].toInt() and 0xff
+                out.append(HEX[b ushr 4]).append(HEX[b and 0xf])
+            }
+            return out.toString()
+        }
+
+        private const val HEX = "0123456789abcdef"
+    }
+}
+
+/**
+ * [CopyAnchors] (or, under [ENDED_KEY], [ClipChipState.ended]) kept in the keyboard's preferences, so
+ * resetting them forgets them too.
+ */
+class PrefsCopyAnchorStore(private val prefs: SharedPreferences, private val key: String = KEY) : CopyAnchors.Store {
+    override fun read(): String? = prefs.getString(key, null)
+
+    override fun write(value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
+    companion object {
+        const val KEY = "clip_offer_anchors"
+        const val ENDED_KEY = "clip_offer_ended"
+    }
+}
+
+/**
  * Gboard's Undo after a swipe delete. Consecutive deletes (taps, held repeats, a swipe across the
  * delete key) make one run; any other input ends it ([end]). Only a swipe across Delete offers Undo
  * ([swiped]). Taps never do, however much they took (Gboard's rec_typing: four taps removed "helo", then
@@ -458,6 +694,21 @@ class DeleteUndo {
     var cursor = -1
         private set
 
+    /**
+     * The latest press of Delete repeated: it was held, not tapped. Read once the key is up, it tells how
+     * the strip settles ([DeleteSettle.after]).
+     */
+    var heldPress = false
+        private set
+
+    /**
+     * The first character the latest delete took, so the one right after where it left the cursor: a
+     * separator there means a held run stopped right after a whole word ([DeleteSettle.after]). Null
+     * while no run is tracked.
+     */
+    var lastDeleted: Char? = null
+        private set
+
     /** True while a run of deletes is being tracked. */
     val active: Boolean get() = running
 
@@ -473,6 +724,10 @@ class DeleteUndo {
     @Suppress("UNUSED_PARAMETER")
     fun record(deleted: CharSequence, now: Long, held: Boolean = false, wordGone: Boolean = false, cursorBefore: Int = -1) {
         if (deleted.isEmpty()) return
+        // A new press starts as a tap; one of its repeats makes it a held one.
+        if (!running || !pressed) heldPress = false
+        if (held) heldPress = true
+        lastDeleted = deleted[0]
         if (!running) {
             removed.setLength(0)
             bulk = false
@@ -524,6 +779,8 @@ class DeleteUndo {
     fun end() {
         running = false
         pressed = false
+        heldPress = false
+        lastDeleted = null
         removed.setLength(0)
         bulk = false
         cursor = -1
