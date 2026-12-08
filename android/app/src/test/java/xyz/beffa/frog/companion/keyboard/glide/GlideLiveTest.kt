@@ -108,6 +108,20 @@ class GlideLiveTest {
         }
     }
 
+    /**
+     * Where the live words [shown] (one per update, or with repeats dropped) take turns instead of
+     * growing like Gboard's ("hell help hello", "with work with"): a word back after another replaced
+     * it, or "help" right after "hell". Empty when the sequence is steady.
+     */
+    private fun flicker(shown: List<String>): List<String> {
+        val seq = ArrayList<String>()
+        for (w in shown) if (seq.lastOrNull() != w) seq.add(w)
+        val out = ArrayList<String>()
+        for (i in seq.indices) if (seq.subList(0, i).contains(seq[i])) out.add("${seq[i]} back in $seq")
+        for (i in 1 until seq.size) if (seq[i - 1] == "hell" && seq[i] == "help") out.add("help after hell in $seq")
+        return out
+    }
+
     /** Words half of h-e-l-l-o or w-o-r-l-d fits that rounds 4 and 5 showed, where Gboard shows common ones. */
     private val junk = setOf("hajj", "weepy", "whorl", "wort", "wiki", "wept", "he'll", "Wei", "WWII", "Wii", "Weldon", "HF", "Hedi")
 
@@ -118,6 +132,9 @@ class GlideLiveTest {
             println("live ${path.set} ${path.word}: $shown")
             assertTrue("${path.set}: $shown", shown.none { it in junk })
             assertEquals(path.word, shown.last())
+            // A steady sequence, no word taking turns with another (r6 review: "hell help hello" on the
+            // eval's clean hello, "with work with" on its hard world).
+            assertEquals(emptyList<String>(), flicker(shown))
             // Every prefix of the path, not only those the updates happen to hit.
             for (n in 3..path.size) {
                 val guess = liveWord(path.xs, path.ys, n)
@@ -241,6 +258,7 @@ class GlideLiveTest {
             if ("would" !in early) wrong.add("world @$eventMs: no would in $early")
             if (world.lastOrNull() != typedWorld) wrong.add("world @$eventMs ends ${world.lastOrNull()}")
             for (w in hello + world) if (w in never) wrong.add("@$eventMs shows $w")
+            wrong.addAll(flicker(hello) + flicker(world))
         }
         // Whatever prefix an update happens to land on.
         for (word in listOf("hello", "world")) {
@@ -305,7 +323,40 @@ class GlideLiveTest {
             if (shown.lastOrNull() == word) endsOnIt++
         }
         println("rare words: the live word ends on the typed one in $endsOnIt of $typedRight")
-        assertTrue("$endsOnIt of $typedRight", endsOnIt >= typedRight * 0.75)
+        // 225 of 246 before word beginnings came to the live word (r6): they must not cost any.
+        assertTrue("$endsOnIt of $typedRight", endsOnIt >= typedRight * 0.914f)
+    }
+
+    private fun c(word: String, score: Float, fit: Float) = GestureDecoder.Candidate(word, score, prior = score - fit, fit = fit)
+
+    /**
+     * The decodes of the eval's clean hello from l on (GlideLiveTest's replay): "hell" on l, then on the
+     * way to o the beginnings "help" (heading for p, more common) and "hello" score about the same. The
+     * strip goes on to "hello", which extends the word shown, not to "help" and back.
+     */
+    @Test fun theLiveWordGrowsIntoAWordItBeginsRatherThanASiblingOne() {
+        val g = GlideLiveGuess()
+        g.reset()
+        assertEquals("hell", g.next(GlideLiveGuess.Decode(listOf(c("he'll", -4.8f, -0.6f), c("hell", -5.2f, -0.6f), c("heel", -5.9f, -0.6f)), emptyList(), emptyList())))
+        val between = listOf(c("help", -3.6f, -1.1f), c("hello", -3.9f, -0.5f), c("helicopter", -5.5f, -0.8f))
+        val words = listOf(c("hello", -5.8f, -2.4f), c("help", -6.1f, -3.6f), c("he'll", -6.7f, -2.5f), c("hell", -7.2f, -2.5f))
+        assertEquals("hello", g.next(GlideLiveGuess.Decode(words, between, emptyList())))
+        assertEquals("hello", g.next(GlideLiveGuess.Decode(listOf(c("hello", -3.9f, -0.5f), c("help", -6.0f, -3.6f)), emptyList(), emptyList())))
+    }
+
+    /**
+     * The eval's hard world: "with" up from w to i, "work" once the path heads on past o, then a decode
+     * that reads w-i-t-h again, no better fitted. The strip keeps "work" instead of going back to "with".
+     */
+    @Test fun aReplacedLiveWordDoesNotComeBack() {
+        val g = GlideLiveGuess()
+        g.reset()
+        assertEquals("with", g.next(GlideLiveGuess.Decode(listOf(c("we", -6.4f, -4.9f), c("were", -9.3f, -7.5f)), listOf(c("with", -2.7f, -1.4f), c("would", -3.5f, -1.4f)), emptyList())))
+        assertEquals("work", g.next(GlideLiveGuess.Decode(listOf(c("wit", -7.0f, -1.6f), c("wig", -9.9f, -4.3f)), listOf(c("work", -4.9f, -2.4f), c("wish", -5.3f, -1.8f)), emptyList())))
+        val back = GlideLiveGuess.Decode(listOf(c("with", -4.2f, -2.9f), c("weigh", -8.8f, -3.6f), c("worry", -9.7f, -5.5f)), listOf(c("with", -3.1f, -1.8f), c("writing", -5.9f, -2.2f)), emptyList())
+        assertEquals("work", g.next(back))
+        // Fitted as a finished glide fits its word, it is what the lift types, and shows.
+        assertEquals("with", g.next(GlideLiveGuess.Decode(listOf(c("with", -2.0f, -0.7f)), emptyList(), emptyList())))
     }
 
     /** The person's own words and a second language's common ones are common: the strip shows them live. */
@@ -347,6 +398,6 @@ class GlideLiveTest {
             if (shown.lastOrNull() == word) endsOnIt++
         }
         println("german: the live word ends on the typed one in $endsOnIt of $typedRight")
-        assertTrue("$endsOnIt of $typedRight", typedRight >= 10 && endsOnIt >= typedRight * 0.8)
+        assertTrue("$endsOnIt of $typedRight", typedRight >= 10 && endsOnIt == typedRight)
     }
 }

@@ -11,7 +11,10 @@ package xyz.beffa.frog.companion.keyboard.glide
  * does on the way into its last key, and the strip ends on the word the lift types, as Gboard's does;
  * a rare word half the path happens to fit for a moment ("wiki" through w-o-r-l-d) does not show.
  * Until a glide has a live word, any common word near its start will do
- * ([GlideRules.LIVE_FIRST_MIN_FIT]), so one is up at once, as on Gboard.
+ * ([GlideRules.LIVE_FIRST_MIN_FIT]), so one is up at once, as on Gboard. Once one is up, the strip
+ * changes only to a clearly likelier word, prefers one that extends the word shown, and never brings
+ * back a word it replaced, so the sequence grows as Gboard's does ([settle]); the word lifting now
+ * would type always shows once the path fits it as a finished glide does.
  *
  * One per keyboard, main thread: [reset] when a glide starts, [next] for each live decode, in order.
  */
@@ -22,28 +25,91 @@ class GlideLiveGuess {
     /** Whether the last update's best word was the one before's too, fitting as well ([GlideRules.steadyShows]). */
     private var steady = false
 
+    /** The word on the strip, null before this glide's first. */
+    private var current: String? = null
+    /** Words this glide showed and then replaced: they do not come back ([settle]). */
+    private val replaced = ArrayList<String>()
+
     /** A new glide: nothing is known about its path yet. */
     fun reset() {
         lastBest = null
         shown = false
         steady = false
+        current = null
+        replaced.clear()
     }
 
     /** The word to show for live decode [d] ([decode]), or null to keep what is shown. */
     fun next(d: Decode): String? {
         val whole = wholeWord(d.words)
-        // A word the path keeps meaning update after update is what the lift would type: it stands.
-        // A rare word the path keeps meaning update after update, fitting it as a finished glide does,
-        // is what the lift would type ("buffers", "mealtime" glided to their end): it stands. Not a name
-        // or a short word, which the first keys of a longer word often fit ("Etty", "et" on the way to
-        // "eindeutige"); a common word needs no help.
-        val stands = steady && d.words.first().let {
-            !it.common && it.fit >= -GlideRules.LIVE_GOOD_FIT && it.word.length >= STANDS_LENGTH && it.word[0].isLowerCase()
-        }
-        val guess = if (stands) whole else GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole) ?: whole
-        if (guess != null) shown = true
+        // A rare word the path fits as a finished glide fits its word, clearly best (GlideRules.liveGuess
+        // shows it), is what the lift would type ("multiply", "tandoori" glided to their end): it stands,
+        // not a common word it begins or a beginning near it ("multiple", "transporting"). So does a rare
+        // word the path keeps meaning update after update, fitting it as well ("buffers", "mealtime"),
+        // but not a name or a short word, which the first keys of a longer word often fit ("Etty", "et"
+        // on the way to "eindeutige"); a common word needs no help.
+        val best = d.words.firstOrNull()
+        val stands = best != null && !best.common && whole == best.word && (
+            GlideRules.liveGuess(d.words) == best.word ||
+                steady && best.fit >= -GlideRules.LIVE_RARE_FIT && best.word.length >= STANDS_LENGTH && best.word[0].isLowerCase()
+        )
+        val fresh = if (stands) whole else GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole) ?: whole
+        val guess = settle(fresh, d, whole, stands) ?: return null
+        shown = true
+        val was = current
+        if (was != null && was != guess && was !in replaced) replaced.add(was)
+        current = guess
         return guess
     }
+
+    /**
+     * What the strip shows when this update's own word is [fresh] (from [whole], the whole-word live
+     * word, or a beginning), so that the live word grows like Gboard's ("he hey hell hello", "we would
+     * work world") instead of flickering between words the path is about as likely to mean:
+     * - the word lifting now would type, fitting as a finished glide does (or [stands]), always shows:
+     *   the last update before the lift shows what the lift types;
+     * - else a word that extends the one shown, about as likely as [fresh], is preferred ("hell" goes
+     *   on to "hello", not to "help");
+     * - else the word shown stays unless [fresh] is clearly likelier now ([GlideRules.LIVE_SWITCH]);
+     * - and a word this glide showed and replaced does not come back ("with work with").
+     */
+    private fun settle(fresh: String?, d: Decode, whole: String?, stands: Boolean): String? {
+        val cur = current ?: return fresh
+        if (fresh == null || fresh == cur) return fresh
+        val best = d.words.firstOrNull()
+        val lift = best != null && fresh == whole && (fresh == best.word || fresh == GlideRules.plainTwin(best.word, d.words))
+        if (lift && (stands || steady || best != null && best.fit >= -GlideRules.LIVE_GOOD_FIT)) return fresh
+        val freshScore = evidence(fresh, d)
+        val ext = extension(cur, d, freshScore - GlideRules.LIVE_EXTEND)
+        if (ext != null) return ext
+        if (fresh in replaced) return cur
+        return if (evidence(cur, d) > freshScore - if (lift) 0f else GlideRules.LIVE_SWITCH) cur else fresh
+    }
+
+    /** The likeliest word of [d] longer than [shown] that begins with it, scoring at least [atLeast] ([evidence]). */
+    private fun extension(shown: String, d: Decode, atLeast: Float): String? {
+        var pick: String? = null
+        var pickScore = atLeast
+        fun consider(c: GestureDecoder.Candidate, score: Float) {
+            if (score < pickScore || c.word.length <= shown.length || !c.word.startsWith(shown, ignoreCase = true) || c.word in replaced) return
+            pick = c.word
+            pickScore = score
+        }
+        for (c in d.words) if (c.common) consider(c, c.score)
+        for (c in d.between) consider(c, c.score - GlideRules.LIVE_BEGIN_PENALTY)
+        for (c in d.onKeys) consider(c, c.score - GlideRules.LIVE_BEGIN_PENALTY)
+        return pick
+    }
+
+    /**
+     * How likely this update makes [word]: its whole-word score, or its score as a beginning less
+     * [GlideRules.LIVE_BEGIN_PENALTY] (the path has yet to make it), whichever is higher.
+     */
+    private fun evidence(word: String, d: Decode): Float = maxOf(
+        GlideRules.scoreOf(word, d.words),
+        GlideRules.scoreOf(word, d.between) - GlideRules.LIVE_BEGIN_PENALTY,
+        GlideRules.scoreOf(word, d.onKeys) - GlideRules.LIVE_BEGIN_PENALTY,
+    )
 
     /** [next] for a whole-word decode alone (best first), without word beginnings. */
     fun next(candidates: List<GestureDecoder.Candidate>): String? = next(Decode(candidates, emptyList(), emptyList()))

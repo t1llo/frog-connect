@@ -166,9 +166,10 @@ object GlideRules {
      *
      * [between] is [GestureDecoder.decodeOpen]'s list for paths between keys, [onKeys] its list with
      * paths ending on a key too, decoded only when [openAtKeys] allows (else empty). A beginning must
-     * fit within [LIVE_MIN_FIT] and score more than [LIVE_BEGIN_PENALTY] above [wholeGuess]; the best
-     * of [onKeys] must also fit [LIVE_GOOD_FIT] better than every word of [candidates] (rare acronyms
-     * aside). Null when the whole-word live word stands.
+     * fit within [LIVE_MIN_FIT] and score more than [LIVE_BEGIN_PENALTY] above [wholeGuess] (and above
+     * its own entry in [onKeys] when the path fits it within [LIVE_RARE_FIT]); the best of [onKeys] must
+     * also fit [LIVE_GOOD_FIT] better than every word of [candidates] (rare acronyms aside). Null when
+     * the whole-word live word stands.
      */
     fun beginningGuess(
         between: List<GestureDecoder.Candidate>,
@@ -177,8 +178,17 @@ object GlideRules {
         wholeGuess: String?,
     ): String? {
         val whole = if (wholeGuess == null) null else candidates.firstOrNull { it.word == wholeGuess } ?: candidates.firstOrNull()
+        // A whole-word live word the path fits as a finished glide does, with the path on its last key,
+        // is measured as the beginnings are too, read as going on from that key ([onKeys] holds each word
+        // as its own longest beginning): "wolltet" ending on t keeps the strip over "wollen", which the
+        // path fits no better and only its prior puts ahead.
+        val wholeScore = when {
+            whole == null -> 0f
+            whole.fit >= -LIVE_RARE_FIT -> maxOf(whole.score, scoreOf(whole.word, onKeys))
+            else -> whole.score
+        }
         fun beats(b: GestureDecoder.Candidate?): Boolean =
-            b != null && b.fit >= -LIVE_MIN_FIT && (whole == null || b.score - LIVE_BEGIN_PENALTY > whole.score)
+            b != null && b.fit >= -LIVE_MIN_FIT && (whole == null || b.score - LIVE_BEGIN_PENALTY > wholeScore)
         val b1 = between.firstOrNull()?.takeIf { beats(it) }
         val wholeFit = candidates.filter { it.common || !isAcronym(it.word) }.maxOfOrNull { it.fit } ?: -Float.MAX_VALUE
         val b2 = onKeys.firstOrNull()?.takeIf { beats(it) && it.fit >= wholeFit + LIVE_GOOD_FIT }
@@ -189,7 +199,13 @@ object GlideRules {
         }
     }
 
-    /** How far the best of [candidates] scores above the next one. */    /** How far the best of [candidates] scores above the next one. */
+    /** The score of [word] among [candidates], or -[Float.MAX_VALUE] when it is not one of them. */
+    fun scoreOf(word: String, candidates: List<GestureDecoder.Candidate>): Float {
+        for (c in candidates) if (c.word == word) return c.score
+        return -Float.MAX_VALUE
+    }
+
+    /** How far the best of [candidates] scores above the next one. */
     private fun lead(candidates: List<GestureDecoder.Candidate>): Float =
         if (candidates.size < 2) Float.MAX_VALUE else candidates[0].score - candidates[1].score
 
@@ -313,6 +329,15 @@ object GlideRules {
      * pass "worry" (ending on y) on the way from r to l.
      */
     const val LIVE_BEGIN_PENALTY = 1.5f
+
+    /**
+     * How much likelier ([GlideLiveGuess]'s evidence, nats) a new live word must be than the one shown
+     * for the strip to change to it, so two words the path is about as likely to mean do not take turns.
+     */
+    const val LIVE_SWITCH = 1f
+
+    /** How much less likely than the new live word a word extending the one shown may be and show instead. */
+    const val LIVE_EXTEND = 1f
 
     /** How far the steady best word's fit may fall from one update to the next ([steadyShows]). */
     const val LIVE_STEADY_DROP = 0.5f
