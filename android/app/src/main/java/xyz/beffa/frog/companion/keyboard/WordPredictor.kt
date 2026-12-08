@@ -417,6 +417,29 @@ class WordPredictor(
             }
         }
         if (bestScore < floor - SHORT_LITERAL_SLACK || bestScore - second < SHORT_MARGIN) return null
+        return contextCompletion(key, ranked, bestScore) ?: best
+    }
+
+    /**
+     * A word the word before predicts ([Candidate.followsContext]) that the typed short non-word starts,
+     * when Space would otherwise commit a slip for it that is far less likely there: "how ar" -> "are",
+     * never "at" ("how are" P 0.06, "how at" not in the corpus). It is scored as Space scores any completion
+     * ([AUTO_COMPLETION_BASE] plus [AUTO_COMPLETION_PER_CHAR] a letter) and must beat the slip's [slipScore] by
+     * [SHORT_MARGIN], like the slip had to beat the next one. Without a word before, or when no slip would
+     * be committed, the letters keep their meaning.
+     */
+    private fun contextCompletion(key: String, ranked: List<Candidate>, slipScore: Float): Candidate? {
+        var best: Candidate? = null
+        var bestScore = slipScore + SHORT_MARGIN
+        for (c in ranked) {
+            if (!c.followsContext || c.blocked || c.key.length <= key.length || !startsWithFolded(c.key, key)) continue
+            if (!mayAddApostrophe(c, key)) continue
+            val s = c.lm - AUTO_COMPLETION_BASE - AUTO_COMPLETION_PER_CHAR * (letterCount(c.key) - key.length)
+            if (s > bestScore) {
+                bestScore = s
+                best = c
+            }
+        }
         return best
     }
 
@@ -460,6 +483,12 @@ class WordPredictor(
         val followers = contextBigrams[lx] ?: return false
         if (contextPrev[lx] < 0) return false
         return costOf(followers, lexicons[lx].find(key)) != null
+    }
+
+    /** Word [w] of lexicon [lx] is one the corpus lists after the word before (alone or with the one before it). */
+    private fun followsContext(lx: Int, w: Int): Boolean {
+        if (contextPrev[lx] < 0) return false
+        return contextBigrams[lx]?.let { costOf(it, w) } != null || contextTrigrams[lx]?.let { costOf(it, w) } != null
     }
 
     /** The most a slip may cost for Space to correct a non-word of [length] letters; [shortCorrection] decides at 2 and 3. */
@@ -686,6 +715,7 @@ class WordPredictor(
         val score = lm - channel
         val hidden = lex.isOffensive(w) || history.isBlocked(key)
         val existing = candidates[key]
+        val follows = followsContext(lx, w)
         // "us" and "US" share a key: the likelier one is shown. A word one language flags as offensive
         // ("after" in German) never hides the same word of another language.
         if (existing == null || (if (hidden != existing.hidden) !hidden else score > existing.score)) {
@@ -702,6 +732,7 @@ class WordPredictor(
             existing.autoChannel = autoChannel
         }
         val c = candidates.getValue(key)
+        if (follows) c.followsContext = true
         if (!c.common && (lex.cost(w) <= COMMON_COST || history.count(display) >= UserHistory.EXPLICIT)) c.common = true
     }
 
@@ -999,6 +1030,8 @@ class WordPredictor(
         var common = false
         /** A word of the person's own that no dictionary knows ("helo" kept as typed). */
         var own = false
+        /** A dictionary lists it among the continuations of the word before ([contextCompletion]). */
+        var followsContext = false
     }
 
     /** Keeps the [capacity] best (word, channel) pairs of one lexicon walk without allocating. */

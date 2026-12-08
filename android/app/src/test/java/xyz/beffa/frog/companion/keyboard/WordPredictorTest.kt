@@ -940,6 +940,23 @@ class WordPredictorTest {
     }
 
     /**
+     * rec_typing, "how ar": the context's "are" (P 0.06 after "how" in the corpus; "how at" not listed) is the
+     * bold centre and what Space commits, never the slip "at" for "ar". Likewise after "what", "you", "they".
+     */
+    @Test fun aShortNonWordCompletesTheWordTheContextPredictsRatherThanASlip() {
+        for (before in listOf("hello how ", "how ", "what ", "you ", "they ")) {
+            val context = TextRules.typingContext(before)
+            val r = en.suggest("ar", context)
+            assertEquals(before, "are", r.autoCorrection)
+            assertEquals(before, TextRules.StripSlots(listOf("ar", "are", r.suggestions[1]), 1), typingStrip("ar", context))
+            // Space commits the bold word.
+            assertEquals("${before}are ", before + (r.autoCorrection ?: "ar") + " ")
+        }
+        // With no word before to predict it, "ar" is not completed by Space.
+        for (context in listOf(TypingContext.NONE, TypingContext.START)) assertTrue(auto("ar", context) != "are")
+    }
+
+    /**
      * Sentence-start completions follow how sentences start, each kind of text in the dictionary's corpora
      * weighing the same (tools/build_dictionaries.py start_mixture), not the unigram. typing_partial, "th" at
      * a field start: Gboard shows th / the / that's; "that's" starts 0.5% of Tatoeba's sentences, 1.5% of the
