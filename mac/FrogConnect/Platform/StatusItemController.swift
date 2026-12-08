@@ -57,6 +57,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        model.refreshPasteboardPermission()
         menu.removeAllItems()
         let link = model.link
         let status = link.status

@@ -14,7 +14,6 @@ final class Preferences {
         static let notifyOnFile = "NotifyOnFile"
         static let saveFolderBookmark = "SaveFolderBookmark"
         static let legacyImport = "LegacyImport"
-        static let askedForPasteboard = "AskedForPasteboard"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -27,8 +26,6 @@ final class Preferences {
     /// A security-scoped bookmark to the chosen folder; nil means Downloads.
     var saveFolderBookmark: Data? { didSet { defaults.set(saveFolderBookmark, forKey: Key.saveFolderBookmark) } }
     var legacyImport: LegacyImport { didSet { defaults.set(legacyImport.rawValue, forKey: Key.legacyImport) } }
-    /// macOS asked once whether Frog Connect may read the clipboard; it is not asked again on its own.
-    var askedForPasteboard: Bool { didSet { defaults.set(askedForPasteboard, forKey: Key.askedForPasteboard) } }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -38,7 +35,6 @@ final class Preferences {
         notifyOnFile = defaults.bool(forKey: Key.notifyOnFile)
         saveFolderBookmark = defaults.data(forKey: Key.saveFolderBookmark)
         legacyImport = LegacyImport(rawValue: defaults.string(forKey: Key.legacyImport) ?? "") ?? .notOffered
-        askedForPasteboard = defaults.bool(forKey: Key.askedForPasteboard)
     }
 }
 

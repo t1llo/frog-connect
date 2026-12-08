@@ -32,8 +32,10 @@ or Bluetooth LE. No accounts, no servers.
 
 ![The pairing code](docs/screenshots/pairing-light.png)
 
-To send copies automatically on recent macOS, allow Frog Connect to paste from other apps when macOS
-asks (System Settings → Privacy & Security). Frog Connect asks once and never repeats the question.
+To send copies automatically on recent macOS, choose **Always Allow** for Frog Connect under System
+Settings → Privacy & Security → Paste from Other Apps. If macOS asks when you first copy something,
+Frog Connect stops reading the clipboard on its own after that question, so it never repeats, and starts
+again as soon as the setting allows it.
 
 ## Moving from Frog's Phone feature
 

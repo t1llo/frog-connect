@@ -87,9 +87,7 @@ final class AppModel {
         }
         #endif
         let pasteboard = PasteboardWatcher()
-        pasteboard.askedOnce = preferences.askedForPasteboard
         pasteboard.onCopy = { [weak self] copy in self?.link.clipboardDidCopy(copy) }
-        pasteboard.onAsked = { [weak self] in self?.preferences.askedForPasteboard = true }
         pasteboard.onPermissionChange = { [weak self] needed in self?.pasteboardNeedsPermission = needed }
         pasteboard.setEnabled(preferences.autoSend)
         self.pasteboard = pasteboard
@@ -126,6 +124,12 @@ final class AppModel {
         pasteboard?.refreshPermission()
         permissionsUndetermined = CBManager.authorization == .notDetermined
         Task { login = await LoginItem.status() }
+    }
+
+    /// The clipboard setting, looked at again when the menu opens: a menu bar app is rarely made active,
+    /// so a change in System Settings would otherwise wait for the window.
+    func refreshPasteboardPermission() {
+        pasteboard?.refreshPermission()
     }
 
     // MARK: Windows
@@ -218,6 +222,15 @@ final class AppModel {
     func newPairingCode() {
         if !isDemo { link.beginPairing() }
     }
+
+    #if DEBUG
+    /// For the Android emulator's "Paste a pairing link instead". The link holds the pairing secret, so it is
+    /// written like a password: marked concealed, kept off Universal Clipboard, and never sent to a phone.
+    func copyPairingLink(_ url: String) {
+        guard let pasteboard else { return }
+        Task { _ = await pasteboard.writeReceived(text: url, concealed: true) }
+    }
+    #endif
 
     func pairingSheetClosed() {
         if !isDemo { link.endPairing() }

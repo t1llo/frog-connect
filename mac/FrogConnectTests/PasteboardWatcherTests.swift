@@ -156,15 +156,52 @@ final class PasteboardWatcherTests {
         #expect(needs.last == false)
     }
 
-    @Test func anUndecidedPermissionIsAskedOnlyOnce() async {
-        var asked = 0
+    /// macOS 15.4 to 15.x without the paste privacy preview, or any macOS that does not ask: the setting
+    /// stays `.default` after a read, and every copy goes out.
+    @Test func anUndecidedPermissionThatStaysUndecidedKeepsTheWatch() async {
         let watcher = PasteboardWatcher(pasteboard: pasteboard, readPermission: { .undecided }, pause: { try await Task.sleep(for: .seconds(60)) })
-        watcher.onAsked = { asked += 1 }
+        var sent: [ClipboardCopy] = []
+        watcher.onCopy = { sent.append($0) }
+        watcher.startWithoutPolling()
+        copy("First copy")
+        await watcher.poll()
+        copy("Second copy")
+        await watcher.poll()
+        #expect(sent == [.text("First copy"), .text("Second copy")])
+        #expect(watcher.isWatching)
+        #expect(!watcher.needsPermission)
+    }
+
+    /// The read that showed macOS's question turns the setting to `.ask`: reading stops, so the question
+    /// does not come back on every copy, and Always Allow later starts it again.
+    @Test func aReadThatMadeMacOSAskStopsTheWatchUntilAllowed() async {
+        var permission = PasteboardWatcher.Permission.undecided
+        let watcher = PasteboardWatcher(pasteboard: pasteboard, readPermission: { permission }, pause: { try await Task.sleep(for: .seconds(60)) })
+        var needs: [Bool] = []
+        watcher.onPermissionChange = { needs.append($0) }
         watcher.startWithoutPolling()
         #expect(watcher.isWatching)
+        copy("Allowed this once")
+        permission = .blocked // what the person's answer leaves behind
         await watcher.poll()
-        #expect(asked == 1)
-        #expect(!watcher.isWatching, "macOS asked once; Frog Connect does not ask again on its own")
+        #expect(!watcher.isWatching)
+        #expect(watcher.needsPermission)
+        #expect(needs.last == true)
+
+        permission = .allowed
+        watcher.refreshPermission()
+        #expect(watcher.isWatching)
+        #expect(needs.last == false)
+    }
+
+    @Test func aPhoneConnectingLooksAtTheSettingAgain() {
+        var permission = PasteboardWatcher.Permission.blocked
+        let watcher = PasteboardWatcher(pasteboard: pasteboard, readPermission: { permission }, pause: { try await Task.sleep(for: .seconds(60)) })
+        watcher.setEnabled(true)
+        #expect(watcher.needsPermission)
+        permission = .allowed // changed in System Settings while no phone was connected
+        watcher.phoneConnectivityChanged(anyConnected: true)
+        #expect(watcher.isWatching)
     }
 }
 

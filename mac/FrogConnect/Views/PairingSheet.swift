@@ -71,10 +71,7 @@ private struct ShowingCode: View {
             HStack {
                 #if DEBUG
                 if let url = model.link.pairingURL {
-                    Button("Copy Pairing Link") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(url, forType: .string)
-                    }
+                    Button("Copy Pairing Link") { model.copyPairingLink(url) }
                 }
                 #endif
                 Spacer()

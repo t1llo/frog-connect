@@ -120,11 +120,18 @@ actor PasteboardReader {
 /// Watches the clipboard for new copies to send, and writes what phones send. Twice a second it compares
 /// the change count, and only while automatic sending is on and a phone is connected. The contents are
 /// read only after a change, and never while macOS would ask the person each time.
+///
+/// macOS 15.4 and later keep a per-app setting for reading the general pasteboard. An app that never made
+/// macOS ask reports `.default`; the first read that does show the question turns it into `.ask` (header
+/// of `NSPasteboard.AccessBehavior`). So reads go on while it stays `.default`, which is also how macOS
+/// versions that never ask behave, and the setting is looked at again after each of those reads: once it
+/// is `.ask` or `.alwaysDeny`, reading stops, so the question never repeats, until the person picks
+/// Always Allow in System Settings.
 final class PasteboardWatcher: ClipboardSink {
     /// Whether macOS lets Frog Connect read the general pasteboard without asking.
     enum Permission: Equatable {
         case allowed
-        /// Never decided: reading asks once, then the choice shows in System Settings.
+        /// Never asked yet: a read may ask once, after which the setting says what the person chose.
         case undecided
         /// Set to ask every time, or to deny.
         case blocked
@@ -132,9 +139,8 @@ final class PasteboardWatcher: ClipboardSink {
 
     var onCopy: ((ClipboardCopy) -> Void)?
     var onPermissionChange: ((Bool) -> Void)?
-    var onAsked: (() -> Void)?
-    /// macOS already asked once; an undecided permission is then treated as blocked, so prompts never repeat.
-    var askedOnce = false
+    /// While reading is blocked, how many polls pass between looks at the setting (about every 5 s).
+    nonisolated static let permissionRecheckPolls = 10
 
     private(set) var isEnabled = false
     private(set) var phoneConnected = false
@@ -163,13 +169,7 @@ final class PasteboardWatcher: ClipboardSink {
     /// Reads copies only while this holds.
     var isWatching: Bool { isEnabled && phoneConnected && mayRead }
 
-    private var mayRead: Bool {
-        switch permission {
-        case .allowed: true
-        case .undecided: !askedOnce
-        case .blocked: false
-        }
-    }
+    private var mayRead: Bool { permission != .blocked }
 
     /// Whether to show the note asking for clipboard access.
     var needsPermission: Bool { isEnabled && !mayRead }
@@ -183,9 +183,12 @@ final class PasteboardWatcher: ClipboardSink {
     func phoneConnectivityChanged(anyConnected: Bool) {
         guard anyConnected != phoneConnected else { return }
         phoneConnected = anyConnected
+        // The setting may have changed in System Settings while nothing was watched.
+        permission = readPermission()
         restart()
     }
 
+    /// Looks at the system setting again; the watch follows it.
     func refreshPermission() {
         let now = readPermission()
         let before = (permission, needsPermission)
@@ -201,7 +204,7 @@ final class PasteboardWatcher: ClipboardSink {
         polling?.cancel()
         polling = nil
         onPermissionChange?(needsPermission)
-        guard isWatching else { return }
+        guard isEnabled, phoneConnected else { return }
         // A copy made before the watch started is not sent.
         changeCount = pasteboard.changeCount
         guard automaticallyPoll else { return }
@@ -209,13 +212,22 @@ final class PasteboardWatcher: ClipboardSink {
         polling = Task.detached(priority: .utility) { [weak self] in
             // The change count already dealt with; nil while a copy's text is awaited.
             var settled: Int?
+            var blockedPolls = 0
             while !Task.isCancelled {
                 do { try await pause() } catch { return }
+                guard let watching = await self?.isWatching else { return }
+                guard watching else {
+                    // Blocked: nothing is read, but the setting is looked at now and then, so Always Allow in
+                    // System Settings takes effect without the app coming to the front.
+                    blockedPolls += 1
+                    if blockedPolls.isMultiple(of: PasteboardWatcher.permissionRecheckPolls) { await self?.refreshPermission() }
+                    continue
+                }
                 if let settled, await reader.changeCount() == settled { continue }
                 guard let request = await self?.readRequest else { return }
                 let observation = await reader.observe(after: request.count)
                 guard !Task.isCancelled, let self else { return }
-                settled = await self.receive(observation, epoch: request.epoch)
+                settled = await self.receive(observation, epoch: request.epoch, permission: request.permission)
             }
         }
     }
@@ -225,7 +237,7 @@ final class PasteboardWatcher: ClipboardSink {
         guard isWatching else { return }
         let request = readRequest
         let observation = await reader.observe(after: request.count)
-        receive(observation, epoch: request.epoch)
+        receive(observation, epoch: request.epoch, permission: request.permission)
     }
 
     /// For tests: starts watching without the polling task.
@@ -235,20 +247,14 @@ final class PasteboardWatcher: ClipboardSink {
         restart(automaticallyPoll: false)
     }
 
-    private var readRequest: (count: Int, epoch: Int) {
-        if permission == .undecided, !askedOnce {
-            // This read may show macOS's question; it is not asked again on its own.
-            askedOnce = true
-            onAsked?()
-        }
-        return (changeCount, epoch)
-    }
+    private var readRequest: (count: Int, epoch: Int, permission: Permission) { (changeCount, epoch, permission) }
 
     @discardableResult
-    private func receive(_ observation: PasteboardReader.Observation, epoch current: Int) -> Int? {
+    private func receive(_ observation: PasteboardReader.Observation, epoch current: Int, permission readUnder: Permission) -> Int? {
+        // A read made before the person decided may have shown macOS's question. What they chose (or that
+        // macOS did not ask at all) shows in the setting afterwards; the watch follows it.
+        defer { if readUnder == .undecided { refreshPermission() } }
         guard isEnabled, phoneConnected, current == epoch else { return pendingCount == nil ? changeCount : nil }
-        // The read that let macOS ask is the last one until the person allows Frog Connect for good.
-        defer { if !mayRead { stopAfterAsking() } }
         if observation.retry {
             if pendingCount != observation.changeCount {
                 pendingCount = observation.changeCount
@@ -262,12 +268,6 @@ final class PasteboardWatcher: ClipboardSink {
         changeCount = observation.changeCount
         if let copy = observation.copy { onCopy?(copy) }
         return changeCount
-    }
-
-    private func stopAfterAsking() {
-        polling?.cancel()
-        polling = nil
-        onPermissionChange?(needsPermission)
     }
 
     // MARK: Writing what phones send
