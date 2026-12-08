@@ -49,13 +49,15 @@ import kotlin.math.roundToInt
  */
 /**
  * The clipboard's tile text face: the phone's Google Sans Text when it has one ([KeyboardTheme.keyFace]),
- * otherwise Frog Tile Sans: Frog Sans Book (lighter than the bundled regular, as Gboard's tile text is)
- * with its capitals, figures, ascenders, descenders, 'm' and spacing fitted to Gboard's clip tiles
- * (tools/tile_font).
+ * otherwise Frog Sans Book (lighter than the bundled regular, as Gboard's tile text is). [fitted] picks
+ * Frog Tile Sans instead, the book face with its capitals, figures, ascenders, descenders, 'm' and
+ * spacing fitted to Gboard's clip tiles (tools/tile_font): the clipboard panel's clips. Tips and the
+ * My Mac page keep the book face, which is not measured against those fits.
  */
-fun clipTileFace(context: Context, theme: KeyboardTheme): Typeface {
+fun clipTileFace(context: Context, theme: KeyboardTheme, fitted: Boolean = false): Typeface {
     if (Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT) return theme.keyFace
-    return runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, xyz.beffa.frog.companion.R.font.frog_sans_tile) }.getOrNull()
+    val font = if (fitted) xyz.beffa.frog.companion.R.font.frog_sans_tile else xyz.beffa.frog.companion.R.font.frog_sans_book
+    return runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, font) }.getOrNull()
         ?: theme.keyFace
 }
 
@@ -109,8 +111,8 @@ object ClipPanelModel {
     const val LABEL_LETTER_SPACING = 0.02f
 
     /**
-     * A card's text: 14.8 sp in Frog Tile Sans ([clipTileFace]; every word of the demo clips within
-     * about 1 px and 3 % ink of Gboard's, where Frog Sans Book left 3 px and 5 %), 64 px between lines, the first
+     * A card's text: 14.8 sp, a clip's in Frog Tile Sans ([clipTileFace]; every word of the demo clips within
+     * 1 px and 3 % ink of Gboard's on the device, where Frog Sans Book left 3 px and 5 %), 64 px between lines, the first
      * baseline 83.5 px under a clip card's top (185.5 px under a tip card's, below its icon) and the
      * card ending 52.5 px under the last one: a one-line clip is 136 px tall, two lines 200, a tip 238 and 302.
      */
@@ -124,6 +126,17 @@ object ClipPanelModel {
     const val CLIP_TEXT_RAISE_DP = 1f / 3f
     const val TIP_FIRST_BASELINE_DP = 185.5f / 3f
     const val CARD_BOTTOM_DP = 52.5f / 3f
+
+    /**
+     * Where a card's first line is drawn, in dp under its top: a tip's under its icon, a clip's near the
+     * top, and [CLIP_TEXT_RAISE_DP] higher for a clip in the face fitted to Gboard's clips ([fitted]).
+     * The Mac page's tiles and the tips draw in the book face and keep their baselines.
+     */
+    fun drawnFirstBaselineDp(tip: Boolean, fitted: Boolean): Float = when {
+        tip -> TIP_FIRST_BASELINE_DP
+        fitted -> CLIP_FIRST_BASELINE_DP - CLIP_TEXT_RAISE_DP
+        else -> CLIP_FIRST_BASELINE_DP
+    }
 
     /** A card's height for [lines] of text whose first baseline is [firstBaselineDp] down. */
     fun cardHeightDp(lines: Int, firstBaselineDp: Float): Float =
@@ -283,17 +296,19 @@ class ClipPanel(
 
     // Shared drawing state: every view below draws on the main thread, one at a time.
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    /** Tile text: regular ink in Gboard's lighter weight, as its clips and tips ([clipTileFace]). */
-    private val tilePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    /** Tips' and the Mac page's tile text: regular ink in Gboard's lighter weight ([clipTileFace]). */
+    private val bookTilePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = clipTileFace(context, theme)
         textSize = theme.sp(ClipPanelModel.TEXT_SP)
         color = theme.ink
     }
+    /** The clipboard panel's clip text: the same size and ink in the face fitted to Gboard's clips. */
+    private val tilePaint = TextPaint(bookTilePaint).apply { typeface = clipTileFace(context, theme, fitted = true) }
     /** Where a tip's text starts under its card's top: the first baseline less the face's ascent. */
-    private val tipTextTop = (theme.dp(ClipPanelModel.TIP_FIRST_BASELINE_DP) + tilePaint.fontMetrics.ascent).roundToInt()
+    private val tipTextTop = (theme.dp(ClipPanelModel.TIP_FIRST_BASELINE_DP) + bookTilePaint.fontMetrics.ascent).roundToInt()
     /** A disabled tile's text (the Mac page's send tile with nothing to send): Material's 38 % ink. */
     private val disabledInk = ColorUtils.setAlphaComponent(theme.ink, 0x61)
-    private val disabledTilePaint = TextPaint(tilePaint).apply { color = disabledInk }
+    private val disabledTilePaint = TextPaint(bookTilePaint).apply { color = disabledInk }
     /** "RECENT", "TIPS": medium caps, lightly tracked, in Material's outline tone (#757780 / #8F9099). */
     private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = theme.keyMediumFace
@@ -495,7 +510,7 @@ class ClipPanel(
             null,
             null,
             maxLines = MacPageModel.SEND_MAX_LINES,
-            paint = if (tap != null) tilePaint else disabledTilePaint,
+            paint = if (tap != null) bookTilePaint else disabledTilePaint,
             sendBadge = true,
         ).apply {
             background = tileBackground(selected = false, ripple = tap != null)
@@ -550,7 +565,7 @@ class ClipPanel(
         }
     }
 
-    private fun tipTile(tip: ClipPanelModel.Tip): TileView = TileView(tip.text, tip.icon, null).apply {
+    private fun tipTile(tip: ClipPanelModel.Tip): TileView = TileView(tip.text, tip.icon, null, paint = bookTilePaint).apply {
         background = tileBackground(selected = false, ripple = false)
     }
 
@@ -558,7 +573,8 @@ class ClipPanel(
         // On the Mac page every clip is the Mac's: no Mac badge (its label says so), no edit mode and
         // no touch-and-hold menu; a tap pastes, exactly like a clipboard tile's.
         val macPage = mac != null
-        return TileView(entry.text.orEmpty().trim().take(PREVIEW_CHARS), null, entry, macBadge = !macPage).apply {
+        val paint = if (macPage) bookTilePaint else tilePaint
+        return TileView(entry.text.orEmpty().trim().take(PREVIEW_CHARS), null, entry, paint = paint, macBadge = !macPage).apply {
             isSelectedClip = entry.id in selected
             background = tileBackground(isSelectedClip, ripple = true)
             isClickable = true
@@ -899,7 +915,7 @@ class ClipPanel(
             // Gboard: a tip's first line sits under its 22 dp circle (12 dp in), a clip's near the card
             // top; the card ends 17.5 dp under the last baseline ([ClipPanelModel.cardHeightDp]).
             val firstDp = if (tipIcon != null) ClipPanelModel.TIP_FIRST_BASELINE_DP else ClipPanelModel.CLIP_FIRST_BASELINE_DP
-            firstBaseline = theme.dp(if (tipIcon != null) firstDp else firstDp - ClipPanelModel.CLIP_TEXT_RAISE_DP)
+            firstBaseline = theme.dp(ClipPanelModel.drawnFirstBaselineDp(tip = tipIcon != null, fitted = paint === tilePaint))
             val lines = layout?.lineCount ?: 1
             setMeasuredDimension(w, theme.dp(ClipPanelModel.cardHeightDp(lines, firstDp)).roundToInt())
         }
