@@ -10,11 +10,12 @@ import java.util.concurrent.atomic.AtomicReference
  * Runs the [WordPredictor] on one background thread so a keystroke never waits for it: the keyboard
  * asks with [request], the newest question wins, and the answer comes back on [deliver] (the main
  * thread). Each key that changes the word asks for the word at once ([prefetch]), and that answer, which the
- * strip then shows, carries the autocorrection for exactly that word and context, so Space ([awaitForSpace])
+ * strip then shows, carries the autocorrection for exactly that word and context, so Space ([spaceAnswer])
  * finds its decision made. When it is not (Space right after the last letter, the worker still on it), Space
- * waits at most one frame ([SPACE_WAIT_MS]) and commits the word as typed; the keyboard then applies the
- * correction when it comes ([answerLate]), as long as nothing was typed since: never a visible pause, and
- * never a correction skipped. History saves wait while questions are queued ([saveWhenIdle]).
+ * does not wait: it commits the word as typed, and the keyboard applies the correction when it comes
+ * ([answerLate]), also while the next word is already being typed ([LateCorrection]): never a pause between
+ * the key and its text, and never a correction skipped. History saves wait while questions are queued
+ * ([saveWhenIdle]).
  *
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
  * person's [UserHistory]; learning calls are queued to it as well.
@@ -70,10 +71,10 @@ class SuggestionEngine(
     private var unsaved = 0
 
     @Volatile private var last: Answer? = null
-    /** How long Space waited for its answers, recorded while [timeSpace] is on (debug builds). Main thread. */
+    /** How Space found its corrections ([spaceAnswer]) and how the late ones went. Main thread. */
     val spaceWaits = WaitStats()
 
-    /** Records [spaceWaits]; the keyboard turns it on in debug builds only. */
+    /** Logs [spaceWaits]; the keyboard turns it on in debug builds only. */
     @Volatile var timeSpace = false
 
     /** Notified whenever [last] changes, for [await]. */
@@ -140,9 +141,10 @@ class SuggestionEngine(
     }
 
     /**
-     * Space committed [query]'s word as typed ([awaitForSpace] ran out): [onAnswer] gets its answer on
-     * [deliver] as soon as it is computed, before any history change asked for after it, and unlike a strip
-     * question no newer question replaces it. Its correction can then still be applied.
+     * Space committed [query]'s word as typed ([spaceAnswer] had no answer in hand): [onAnswer] gets its
+     * answer on [deliver] as soon as it is computed (at once when the worker already has it), before any
+     * history change asked for after it, and unlike a strip question no newer question replaces it. Its
+     * correction can then still be applied ([LateCorrection]).
      */
     fun answerLate(query: Query, onAnswer: (Answer) -> Unit) = execute {
         val answer = last?.takeIf { it.query == query && it.generation == applied } ?: compute(query)
@@ -152,8 +154,10 @@ class SuggestionEngine(
     /**
      * The answer to [query]: the one the strip already has, the one the worker is computing for it, or one
      * computed now, waiting at most [timeoutMs] (also for dictionaries still loading). It takes the place
-     * of a strip question still waiting (Space makes it moot), so it runs right after the word the worker
-     * is busy with. Null when the time runs out: the word is then committed as typed.
+     * of a strip question still waiting, so it runs right after the word the worker is busy with. Null when
+     * the time runs out. Blocks the calling thread: the strip's short wait for words it must show in the
+     * same frame ([StripModeRules.waitsForWords]), and Enter's at most one frame ([SpaceCorrector.decide]);
+     * Space never calls it ([spaceAnswer]).
      */
     fun await(query: Query, timeoutMs: Long = AWAIT_MS): Answer? {
         latest(query)?.let { return it }
@@ -176,15 +180,15 @@ class SuggestionEngine(
     }
 
     /**
-     * What Space commits [query]'s word as: the answer the strip already has, or one that comes within one
-     * frame ([SPACE_WAIT_MS]); null commits the word as typed. Main thread.
+     * What Space commits [query]'s word as, never waited for: the answer in hand for exactly this word and
+     * context, which [prefetch] asked for at the word's last key. Null when it is not in yet: the word is
+     * then committed as typed and corrected when its answer comes ([answerLate]). Asks nothing of the
+     * worker, so it cannot block. Main thread.
      */
-    fun awaitForSpace(query: Query): Answer? {
-        if (!timeSpace) return await(query, SPACE_WAIT_MS)
+    fun spaceAnswer(query: Query): Answer? {
         val started = System.nanoTime()
-        val ready = latest(query)
-        val answer = ready ?: await(query, SPACE_WAIT_MS)
-        spaceWaits.record(System.nanoTime() - started, ready = ready != null, answered = answer != null)
+        val answer = latest(query)
+        spaceWaits.record(System.nanoTime() - started, ready = answer != null)
         return answer
     }
 
@@ -350,14 +354,6 @@ class SuggestionEngine(
          * or still loading.
          */
         const val AWAIT_MS = 200L
-
-        /**
-         * Longest Space waits for a correction the strip's answer does not already carry: one frame at 60 Hz,
-         * so committing never pauses visibly. Past it the word is committed as typed. The strip asks for each
-         * word as its key is committed, so this is only reached when Space comes in the same frame as the last
-         * letter or the worker is busy (dictionaries loading, the history being saved).
-         */
-        const val SPACE_WAIT_MS = 16L
         private const val NANOS_PER_MS = 1_000_000L
         private const val SAVE_EVERY = 20
         private const val PREDICTIONS = 3
@@ -365,34 +361,52 @@ class SuggestionEngine(
 }
 
 /**
- * Wait times for one kind of question (Space's correction, [SuggestionEngine.awaitForSpace]): how many, how
- * many were answered at once by the strip's answer, how many got none in time, and their distribution in
- * powers of two of a microsecond, for p50 / p95. Recording allocates nothing. Not thread-safe: one thread.
+ * How Space found its corrections ([SuggestionEngine.spaceAnswer]): how many Spaces asked, how many found
+ * the answer in hand ([ready], hits), how many did not ([missed]: committed as typed, never waited for), how
+ * many of those the late answer then corrected in place ([late]) and how many corrections came when the
+ * person had moved on ([lost]), with how long Space's lookup took, in powers of two of a microsecond, for
+ * p50 / p95. Recording allocates nothing. Not thread-safe: one thread.
  */
 class WaitStats {
     var count = 0
         private set
-    /** Answered by the answer the strip already had, without waiting. */
+    /** Answered by the answer already in hand (computed at the word's last key), without waiting. */
     var ready = 0
         private set
-    /** No answer in time: the word was committed as typed. */
+    /** No answer in hand: the word was committed as typed, its correction left to the late answer. */
     var missed = 0
+        private set
+    /** Late corrections applied in place ([LateCorrection]). */
+    var late = 0
+        private set
+    /** Late corrections that could not be applied: the cursor moved, or more than the next word was typed. */
+    var lost = 0
         private set
     var maxMicros = 0L
         private set
-    /** Bucket b counts waits of [2^(b-1), 2^b) µs; bucket 0 those under 1 µs. */
+    /** Bucket b counts lookups of [2^(b-1), 2^b) µs; bucket 0 those under 1 µs. */
     private val buckets = IntArray(BUCKETS)
 
-    fun record(nanos: Long, ready: Boolean, answered: Boolean) {
+    /** One Space's lookup, [nanos] long, that found its answer in hand when [ready]. */
+    fun record(nanos: Long, ready: Boolean) {
         val micros = nanos / 1_000
         count++
-        if (ready) this.ready++
-        if (!answered) missed++
+        if (ready) this.ready++ else missed++
         if (micros > maxMicros) maxMicros = micros
         buckets[minOf(BUCKETS - 1, 64 - java.lang.Long.numberOfLeadingZeros(micros))]++
     }
 
-    /** The wait [fraction] of the waits stay under, as its bucket's upper bound in µs; 0 with none. */
+    /** A missed correction came and was applied in place. */
+    fun lateApplied() {
+        late++
+    }
+
+    /** A missed correction came after the person had moved on: the word stays as typed. */
+    fun lateLost() {
+        lost++
+    }
+
+    /** The lookup [fraction] of the lookups stay under, as its bucket's upper bound in µs; 0 with none. */
     fun percentileMicros(fraction: Double): Long {
         if (count == 0) return 0
         val rank = kotlin.math.ceil(fraction * count).toInt().coerceIn(1, count)
@@ -405,12 +419,12 @@ class WaitStats {
     }
 
     fun summary(): String =
-        "n=$count ready=$ready missed=$missed p50<${percentileMicros(0.5)}us p95<${percentileMicros(0.95)}us max=${maxMicros}us"
+        "n=$count hits=$ready misses=$missed late=$late lost=$lost p50<${percentileMicros(0.5)}us p95<${percentileMicros(0.95)}us max=${maxMicros}us"
 
     companion object {
         private const val BUCKETS = 24
 
-        /** How often (in recorded waits) the keyboard logs [summary] in debug builds. */
+        /** How often (in Spaces) the keyboard logs [summary] in debug builds. */
         const val LOG_EVERY = 25
     }
 }

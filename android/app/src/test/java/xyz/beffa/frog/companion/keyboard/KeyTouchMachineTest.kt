@@ -760,8 +760,9 @@ class KeyTouchMachineTest {
     }
 
     @Test fun aHeldDeleteFollowsGboardsTimeline() {
-        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 50 ms, the key
-        // at its rest colour from the first repeat on, never a whole word, nothing more on release.
+        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 51 ms (LatinIME's 50 plus
+        // the lag Gboard's chain showed, TouchConfig.nextRepeatAt), the key at its rest colour from the first
+        // repeat on, never a whole word, nothing more on release.
         down(0, "DELETE", 0)
         runTimersUntil(399)
         assertEquals(emptyList<String>(), deletes())
@@ -771,19 +772,19 @@ class KeyTouchMachineTest {
         assertEquals(listOf("delete:1"), deletes())
         assertFalse("DELETE" in pressed)
         var t = 400L
-        for (repeat in 2..73) {
-            t += TouchConfig.REPEAT_INTERVAL_MS
+        for (repeat in 2..71) {
+            t += TouchConfig.REPEAT_INTERVAL_MS + TouchConfig.REPEAT_LAG_MS
             assertEquals(t, machine.nextDeadline())
             machine.onTimer(t)
             assertEquals("delete:$repeat", deletes().last())
             assertFalse(TouchRules.deletesWord(repeat))
         }
-        // t = 4 s: still single characters, one per 50 ms.
-        assertEquals(4_000L, t)
-        assertEquals(73, deletes().size)
+        // Still single characters at 4 s: 71 of them, as Gboard's 4.0 s hold.
+        assertEquals(3_970L, t)
+        assertEquals(71, deletes().size)
         assertFalse("DELETE" in pressed)
         up(0, "DELETE", 4_020)
-        assertEquals(73, deletes().size)
+        assertEquals(71, deletes().size)
         assertFalse(events.contains("delete:0"))
         assertEquals(1, events.count { it == "deleteRelease" })
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -791,7 +792,7 @@ class KeyTouchMachineTest {
 
     @Test fun releasingDeleteMidRepeatStopsIt() {
         down(0, "DELETE", 0)
-        runTimersUntil(500)
+        runTimersUntil(502)
         assertEquals(listOf("delete:1", "delete:2", "delete:3"), deletes())
         up(0, "DELETE", 520)
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -809,21 +810,23 @@ class KeyTouchMachineTest {
     }
 
     @Test fun deleteRepeatTimingIsLatinImes() {
-        // Gboard's held Delete repeats at LatinIME's 400/50 ms.
+        // Gboard's held Delete repeats at LatinIME's 400/50 ms, each repeat 1 ms behind as Gboard's ran.
         assertEquals(400L, TouchConfig.REPEAT_START_MS)
         assertEquals(50L, TouchConfig.REPEAT_INTERVAL_MS)
+        assertEquals(1L, TouchConfig.REPEAT_LAG_MS)
         down(0, "DELETE", 1_000)
         assertEquals(1_400L, machine.nextDeadline())
         machine.onTimer(1_400)
-        assertEquals(1_450L, machine.nextDeadline())
+        assertEquals(1_451L, machine.nextDeadline())
     }
 
     @Test fun deleteRepeatFeedbackIsThinned() {
         down(0, "DELETE", 0)
         machine.onTimer(400)
-        machine.onTimer(450)
-        machine.onTimer(500)
-        machine.onTimer(550)
+        machine.onTimer(451)
+        machine.onTimer(502)
+        machine.onTimer(553)
+        assertEquals(4, deletes().size)
         assertEquals(2, events.count { it == "deleteFeedback" })
         // The touch-down's own feedback is the only one before the first repeat.
         assertEquals(1, events.count { it == "feedback:DELETE" })
@@ -990,7 +993,7 @@ class KeyTouchMachineTest {
 
     @Test fun aLetterLandingStopsTheDeleteRepeat() {
         down(0, "DELETE", 0)
-        runTimersUntil(450)
+        runTimersUntil(451)
         down(1, "a", 460)
         machine.onTimer(500)
         // Already repeating: it just stops, with no extra delete for the press.

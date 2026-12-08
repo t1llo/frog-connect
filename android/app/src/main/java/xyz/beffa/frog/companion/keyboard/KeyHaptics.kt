@@ -57,6 +57,32 @@ object KeyHaptics {
         HapticFeedbackConstants.CLOCK_TICK, HapticFeedbackConstants.KEYBOARD_RELEASE -> VibrationEffect.EFFECT_TICK
         else -> VibrationEffect.EFFECT_CLICK
     }
+
+    /** Where [play] sends a haptic: the device's vibrator ([KeyVibrator]) or the view's haptic feedback. */
+    interface Output {
+        /** Whether the device has a vibrator; the first call may look it up. */
+        fun hasVibrator(): Boolean
+        fun isPowerSave(): Boolean
+        fun vibrate(effect: Int)
+        fun viewHaptic(constant: Int)
+    }
+
+    /**
+     * Plays one haptic for the view haptic [constant] with Frog's vibrate setting [vibrate] on Android
+     * [sdk], through [output] along [path]. With the setting off (the default) nothing at all is asked of
+     * [output]: no vibrator is looked up or called, no view haptic played.
+     */
+    fun play(vibrate: Boolean, sdk: Int, constant: Int, output: Output) {
+        if (!vibrate) return
+        val hasVibrator = sdk >= VIBRATOR_MIN_SDK && output.hasVibrator()
+        // Battery Saver is asked only where the vibrator could be used (the system caches it).
+        val powerSave = hasVibrator && output.isPowerSave()
+        when (path(vibrate = true, sdk, hasVibrator, powerSave)) {
+            Path.VIBRATOR -> output.vibrate(effectFor(constant))
+            Path.VIEW -> output.viewHaptic(constant)
+            Path.NONE -> Unit
+        }
+    }
 }
 
 /**
@@ -92,8 +118,8 @@ class KeyVibrator private constructor(private val vibrator: Vibrator) {
 
 /**
  * Plays the keyboard's haptics, on any Android version: through [KeyVibrator] where [KeyHaptics.path]
- * says so, else through the given view. The caller checks Frog's vibrate setting. The vibrator is
- * looked up on the first haptic.
+ * says so, else through the given view, and nothing while Frog's vibrate setting is off
+ * ([KeyHaptics.play]). The vibrator is looked up on the first haptic played. Allocates nothing per haptic.
  */
 class KeyHapticPlayer(context: Context) {
     private val app = context.applicationContext
@@ -102,16 +128,28 @@ class KeyHapticPlayer(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KeyVibrator.create(app) else null
     }
 
-    /** One haptic for the view haptic [constant], played on [view] when the vibrator is not used. */
-    fun perform(view: View?, constant: Int) {
-        val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) vibrator else null
-        // isPowerSaveMode is cached by the system, and only asked where the vibrator could be used.
-        val powerSave = v != null && power?.isPowerSaveMode == true
-        when (KeyHaptics.path(vibrate = true, Build.VERSION.SDK_INT, hasVibrator = v != null, powerSave = powerSave)) {
-            KeyHaptics.Path.VIBRATOR ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) v?.play(KeyHaptics.effectFor(constant))
-            KeyHaptics.Path.VIEW -> view?.performHapticFeedback(constant)
-            KeyHaptics.Path.NONE -> Unit
+    /** The view the haptic being played falls back to; set only during [perform]. */
+    private var view: View? = null
+
+    private val output = object : KeyHaptics.Output {
+        override fun hasVibrator(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && vibrator != null
+        override fun isPowerSave(): Boolean = power?.isPowerSaveMode == true
+        override fun vibrate(effect: Int) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) vibrator?.play(effect)
         }
+        override fun viewHaptic(constant: Int) {
+            view?.performHapticFeedback(constant)
+        }
+    }
+
+    /**
+     * One haptic for the view haptic [constant] with Frog's vibrate setting [vibrate], played on [view] when
+     * the vibrator is not used.
+     */
+    fun perform(view: View?, constant: Int, vibrate: Boolean) {
+        this.view = view
+        KeyHaptics.play(vibrate, Build.VERSION.SDK_INT, constant, output)
+        this.view = null
     }
 }

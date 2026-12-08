@@ -110,7 +110,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private val haptics by lazy(LazyThreadSafetyMode.NONE) { KeyHapticPlayer(context) }
 
     private fun tickHaptic(constant: Int) {
-        if (vibrateEnabled) haptics.perform(this, constant)
+        haptics.perform(this, constant, vibrateEnabled)
     }
 
     /**
@@ -808,7 +808,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     var spaceLongPressAvailable: () -> Boolean = { false }
 
-    private val touchConfig = TouchConfig(theme.density)
+    private val touchConfig = TouchConfig(theme.density, clock = TouchConfig.Clock { SystemClock.uptimeMillis() })
 
     /** Hit-testing and geometry for the touch machine, over the drawn [slots]. */
     private val board = object : KeyBoard<Slot> {
@@ -979,10 +979,12 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     }
 
     private fun pointerUp(id: Int, x: Float, y: Float, time: Long) {
+        KeyLatencyTrace.keyUp()
         // Glide: older fingers type before the glided word; a glide that typed its word lifts without
         // typing its key, one that typed nothing was handed back (onGlideReverted) and lifts as a key.
         if (glide.isGlidingPointer(id)) machine.flushOlderThanGlide(id, time)
         if (glide.up(id, x, y, time)) machine.glideTyped(id) else machine.up(id, x, y, time)
+        KeyLatencyTrace.keyUpDone()
     }
 
     private fun afterDispatch() {

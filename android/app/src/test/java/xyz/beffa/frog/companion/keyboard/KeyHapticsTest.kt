@@ -41,4 +41,31 @@ class KeyHapticsTest {
         assertEquals(VibrationEffect.EFFECT_TICK, KeyHaptics.effectFor(HapticFeedbackConstants.CLOCK_TICK))
         assertEquals(VibrationEffect.EFFECT_TICK, KeyHaptics.effectFor(HapticFeedbackConstants.KEYBOARD_RELEASE))
     }
+
+    @Test fun playGoesOneWayPerHaptic() {
+        val press = HapticFeedbackConstants.KEYBOARD_PRESS
+        assertEquals(listOf("vibrate:${VibrationEffect.EFFECT_CLICK}"), Calls().also { KeyHaptics.play(true, 35, press, it) }.played)
+        assertEquals(listOf("view:$press"), Calls().also { KeyHaptics.play(true, 31, press, it) }.played)
+        assertEquals(listOf("view:$press"), Calls(vibrator = false).also { KeyHaptics.play(true, 35, press, it) }.played)
+        assertEquals(listOf("view:$press"), Calls(powerSave = true).also { KeyHaptics.play(true, 35, press, it) }.played)
+        val longPress = HapticFeedbackConstants.LONG_PRESS
+        assertEquals(listOf("vibrate:${VibrationEffect.EFFECT_HEAVY_CLICK}"), Calls().also { KeyHaptics.play(true, 33, longPress, it) }.played)
+    }
+
+    @Test fun playAsksNothingOfTheDeviceItDoesNotNeed() {
+        // Off: not even whether there is a vibrator. Before Android 13: no vibrator or Battery Saver lookup.
+        assertEquals(emptyList<String>(), Calls().also { KeyHaptics.play(false, 35, HapticFeedbackConstants.KEYBOARD_PRESS, it) }.asked)
+        assertEquals(emptyList<String>(), Calls().also { KeyHaptics.play(true, 31, HapticFeedbackConstants.KEYBOARD_PRESS, it) }.asked)
+        // Without a vibrator, Battery Saver does not matter.
+        assertEquals(listOf("hasVibrator"), Calls(vibrator = false).also { KeyHaptics.play(true, 35, HapticFeedbackConstants.KEYBOARD_PRESS, it) }.asked)
+    }
+
+    private class Calls(val vibrator: Boolean = true, val powerSave: Boolean = false) : KeyHaptics.Output {
+        val asked = ArrayList<String>()
+        val played = ArrayList<String>()
+        override fun hasVibrator(): Boolean { asked += "hasVibrator"; return vibrator }
+        override fun isPowerSave(): Boolean { asked += "isPowerSave"; return powerSave }
+        override fun vibrate(effect: Int) { played += "vibrate:$effect" }
+        override fun viewHaptic(constant: Int) { played += "view:$constant" }
+    }
 }
