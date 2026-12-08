@@ -760,10 +760,22 @@ class FrogKeyboardService :
 
     // region keys
 
+    /** Key-press vibrations (Android 13+), made on the first press with vibration on. */
+    private val keyVibrator by lazy(LazyThreadSafetyMode.NONE) {
+        if (Build.VERSION.SDK_INT >= KeyHaptics.VIBRATOR_MIN_SDK) KeyVibrator(this) else null
+    }
+
     override fun onKeyFeedback(kind: KeyFeedback) {
+        // One haptic per press, also with the system's touch feedback off ([KeyHaptics]).
         if (prefs.vibrate) {
-            val haptic = if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP
-            keys?.performHapticFeedback(haptic)
+            val vibrator = keyVibrator
+            when (KeyHaptics.path(vibrate = true, Build.VERSION.SDK_INT, hasVibrator = vibrator?.hasVibrator == true)) {
+                KeyHaptics.Path.VIBRATOR -> if (Build.VERSION.SDK_INT >= KeyHaptics.VIBRATOR_MIN_SDK) vibrator?.click()
+                KeyHaptics.Path.VIEW -> keys?.performHapticFeedback(
+                    if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP,
+                )
+                KeyHaptics.Path.NONE -> Unit
+            }
         }
         if (prefs.sound) {
             val fx = when (kind) {
