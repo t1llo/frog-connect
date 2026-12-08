@@ -267,27 +267,65 @@ class KeyTouchMachine<S : Any>(
         return p.ignored || p.released || p.longPressed || p === moreKeysOwner
     }
 
+    /** The gliding pointer whose glide shows (its trail is up, its key let go), or -1. */
+    private var glideShownId = -1
+
     /**
-     * Pointer [id] became a glide: it lets go of its key silently (no press, preview or long-press),
-     * and until [glideReverted] or [glideTyped] no rollover, chord release or Delete types its key.
+     * Pointer [id] was recognised as a glide: no long-press, and until [glideReverted] or [glideTyped]
+     * no rollover, chord release or Delete types its key. Its press and preview stay, following the
+     * finger ([glideFollow]), until the glide shows ([glideShown]).
      */
     fun glideStarted(id: Int) {
         val p = find(id) ?: return
         if (p.ignored || p.released) return
         p.gliding = true
         p.longPressAt = NO_DEADLINE
+        glideShownId = -1
+    }
+
+    /**
+     * The glide on [id] doesn't show yet: its press and preview follow the finger at ([x], [y]) across
+     * the letters, as a slide's do (same hysteresis), without arming a long-press.
+     */
+    fun glideFollow(id: Int, x: Float, y: Float) {
+        val p = find(id) ?: return
+        if (!p.gliding || glideShownId == id) return
+        val h = config.keyHysteresis
+        if (board.faceDistanceSq(p.slot, x, y) < h * h) return
+        val next = board.slotAt(x, y) ?: return
+        if (next == p.slot || board.keyOf(next).type != KeyType.CHAR) return
+        out.press(p.slot, false)
+        p.slot = next
+        out.press(next, true)
+        out.showPreview(p.id, next)
+    }
+
+    /** The glide on [id] shows (its trail appears): its key lets go silently, press and preview gone. */
+    fun glideShown(id: Int) {
+        val p = find(id) ?: return
+        if (!p.gliding) return
+        glideShownId = id
         out.press(p.slot, false)
         out.hidePreview(p.id, linger = false)
     }
 
     /**
      * The glide on [id] typed nothing: the pointer is a key press again, on [retarget] when given (the
-     * letter under the finger), so the [up] that follows types that key.
+     * letter under the finger), so the [up] that follows types that key. A glide that never showed
+     * keeps its press and preview, now on [retarget].
      */
     fun glideReverted(id: Int, retarget: S?) {
         val p = find(id) ?: return
+        val shown = glideShownId == id
         p.gliding = false
-        if (retarget != null && board.keyOf(retarget).type == KeyType.CHAR) p.slot = retarget
+        glideShownId = -1
+        if (retarget == null || retarget == p.slot || board.keyOf(retarget).type != KeyType.CHAR) return
+        if (!shown) out.press(p.slot, false)
+        p.slot = retarget
+        if (!shown) {
+            out.press(retarget, true)
+            out.showPreview(p.id, retarget)
+        }
     }
 
     /**
@@ -299,9 +337,17 @@ class KeyTouchMachine<S : Any>(
         if (p.gliding) releaseOlderThan(p, time)
     }
 
-    /** The gliding pointer [id] lifted and typed its word: it is forgotten without typing its key. */
+    /**
+     * The gliding pointer [id] lifted and typed its word: it is forgotten without typing its key (a
+     * glide lifted before it showed lets go of its press and preview now).
+     */
     fun glideTyped(id: Int) {
         val p = find(id) ?: return
+        if (glideShownId != id) {
+            out.press(p.slot, false)
+            out.hidePreview(p.id, linger = false)
+        }
+        glideShownId = -1
         p.released = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE

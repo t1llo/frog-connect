@@ -88,6 +88,8 @@ class KeyTouchMachineTest {
     private val symbolHeldWhenTyped = ArrayList<Boolean>()
     /** Keys drawn pressed right now. */
     private val pressed = HashSet<String>()
+    /** Each preview hidden: "now" or "linger". */
+    private val previewHides = ArrayList<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
 
     private val output = object : TouchOutput<Slot> {
@@ -95,7 +97,7 @@ class KeyTouchMachineTest {
             if (down) pressed += slot.toString() else pressed -= slot.toString()
         }
         override fun showPreview(pointer: Int, slot: Slot) { events += "preview:$slot" }
-        override fun hidePreview(pointer: Int, linger: Boolean) = Unit
+        override fun hidePreview(pointer: Int, linger: Boolean) { previewHides += if (linger) "linger" else "now" }
         override fun keyDownFeedback(kind: KeyFeedback) { events += "feedback:$kind" }
         override fun haptic(kind: TouchHaptic) { events += "haptic:$kind" }
         override fun commitKey(slot: Slot) = type(slot.key.text)
@@ -1366,6 +1368,65 @@ class KeyTouchMachineTest {
         machine.glideReverted(0, board.find("j"))
         up(0, "j", 200)
         assertEquals("j", typed.toString())
+    }
+
+    /**
+     * Gboard's rec_glide: the touch-down's key preview, the next key's as the finger crosses it, then
+     * the trail. A glide shows only at its onset; until then its press and preview follow the finger
+     * as a slide's do, and no long-press comes.
+     */
+    @Test fun aGlidesPreviewFollowsTheFingerUntilItShows() {
+        down(0, "h", 0)
+        machine.glideStarted(0)
+        assertEquals(setOf("h"), pressed)
+        assertTrue(previewHides.isEmpty())
+        // Inside h (hysteresis): no change. On g: g's press and preview.
+        val (hx, hy) = center("h")
+        machine.glideFollow(0, hx - 12f, hy)
+        assertEquals(setOf("h"), pressed)
+        val (gx, gy) = center("g")
+        machine.glideFollow(0, gx, gy)
+        assertEquals(setOf("g"), pressed)
+        assertEquals("preview:g", events.last())
+        // No long-press for the glide, however long it is held.
+        machine.onTimer(2_000)
+        assertFalse(events.any { it.startsWith("moreKeys") || it.startsWith("haptic") })
+        // The onset: press and preview go at once, and following stops.
+        machine.glideShown(0)
+        assertTrue(pressed.isEmpty())
+        assertEquals(listOf("now"), previewHides)
+        val (fx, fy) = center("f")
+        machine.glideFollow(0, fx, fy)
+        assertTrue(pressed.isEmpty())
+        assertEquals("preview:g", events.last())
+        machine.glideTyped(0)
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", typed.toString())
+    }
+
+    /** A glide lifted before its onset types its word: its key lets go without lingering. */
+    @Test fun aGlideTypedBeforeItShowsLetsGoOfItsKey() {
+        down(0, "q", 0)
+        machine.glideStarted(0)
+        val (tx, ty) = center("t")
+        machine.glideFollow(0, tx, ty)
+        machine.glideTyped(0)
+        assertTrue(pressed.isEmpty())
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", typed.toString())
+        assertEquals(0, machine.pointerCount)
+    }
+
+    /** A short slide that found no word before it showed: a slide to the key under the finger. */
+    @Test fun aGlideRevertedBeforeItShowsIsASlide() {
+        down(0, "q", 0)
+        machine.glideStarted(0)
+        machine.glideReverted(0, board.find("w"))
+        assertEquals(setOf("w"), pressed)
+        assertEquals("preview:w", events.last())
+        up(0, "w", 90)
+        assertEquals("w", typed.toString())
+        assertTrue(pressed.isEmpty())
     }
 
     @Test fun aLongPressedKeyBlocksGlide() {

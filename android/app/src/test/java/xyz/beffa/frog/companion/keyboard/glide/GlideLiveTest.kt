@@ -34,19 +34,25 @@ class GlideLiveTest {
     /** The live word for the path's first [n] points on their own (a fresh [GlideLiveGuess]). */
     private fun liveWord(xs: FloatArray, ys: FloatArray, n: Int): String? = GlideLiveGuess().next(liveDecode(decoder, xs, ys, n))
 
-    private class Replay(val startedAt: Long, val guesses: List<Pair<Long, String>>, val updates: List<Long>)
+    private class Replay(val startedAt: Long, val shownAt: Long, val guesses: List<Pair<Long, String>>, val updates: List<Long>)
 
     /** Replays [path] at 60 Hz over [strokeMs], the finger moving at an even pace along it. */
     private fun replay(path: GlideTestKit.EvalPath, strokeMs: Long = 700): Replay {
         var now = 0L
         var startedAt = -1L
+        var shownAt = -1L
         val guesses = ArrayList<Pair<Long, String>>()
         val updates = ArrayList<Long>()
         val liveGuess = GlideLiveGuess()
+        val timer = GlideTestKit.GlideTimer()
         val host = object : GlideInput.Host {
             override val shift = ShiftState.OFF
             override fun glideKeyboard(): GlideKeyboard = kb
             override fun onGlideStarted(pointerId: Int) = Unit
+            override fun onGlideShown(pointerId: Int) {
+                shownAt = now
+            }
+            override fun scheduleGlideTimer(time: Long) = timer.schedule(time)
             override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) = Unit
             override fun glideTrail(offset: FloatArray): GlideTrail? = null
             override fun invalidateTrail() = Unit
@@ -75,7 +81,12 @@ class GlideLiveTest {
         var seg = 1
         var frame = 1
         while (true) {
-            now = frame * 1000L / 60
+            val next = frame * 1000L / 60
+            while (timer.at != GlideInput.NO_TIMER && timer.at <= next) {
+                now = timer.at
+                timer.runUntil(input, now)
+            }
+            now = next
             val d = (now.toFloat() / strokeMs).coerceAtMost(1f) * total
             while (seg < path.size - 1 && cum[seg] < d) seg++
             val span = (cum[seg] - cum[seg - 1]).coerceAtLeast(1e-3f)
@@ -89,20 +100,26 @@ class GlideLiveTest {
             if (now >= strokeMs) break
             frame++
         }
+        while (timer.at != GlideInput.NO_TIMER && timer.at <= now + 16) {
+            now = timer.at
+            timer.runUntil(input, now)
+        }
         input.up(1, path.xs.last(), path.ys.last(), now + 16)
-        return Replay(startedAt, guesses, updates)
+        return Replay(startedAt, shownAt, guesses, updates)
     }
 
     @Test fun theFirstLiveWordComesAsSoonAsGboardsFirstRealOne() {
         for (path in GlideTestKit.evalPaths().filter { it.word in setOf("world", "hello") && it.set != "holdout" }) {
             val r = replay(path)
             assertTrue("${path.set} ${path.word} never glided", r.startedAt >= 0)
-            // The first update is the moment the touch is recognised as a glide.
-            assertEquals(r.startedAt, r.updates.first())
+            // Recognised early, shown (trail, live word) at the onset, never before it.
+            assertTrue("${path.set} ${path.word} shown at ${r.shownAt}", r.shownAt >= GlideInput.ONSET_MS && r.shownAt >= r.startedAt)
+            // The first update is the moment the glide shows: no live word before its trail.
+            assertEquals(r.shownAt, r.updates.first())
             val first = r.guesses.firstOrNull()
             assertNotNull("${path.set} ${path.word}: no live word", first)
-            println("first live word ${path.set} ${path.word}: ${first!!.second} at +${first.first - r.startedAt} ms")
-            assertTrue("${path.set} ${path.word}: first live word at +${first.first - r.startedAt} ms", first.first - r.startedAt <= 100)
+            println("first live word ${path.set} ${path.word}: ${first!!.second} at +${first.first - r.shownAt} ms after the trail")
+            assertTrue("${path.set} ${path.word}: first live word at +${first.first - r.shownAt} ms", first.first - r.shownAt <= 100)
             // Then at most every 50 ms.
             for (i in 1 until r.updates.size) assertTrue(r.updates[i] - r.updates[i - 1] >= 50)
         }
@@ -168,10 +185,12 @@ class GlideLiveTest {
         val shown = ArrayList<String>()
         var typed: String? = null
         val liveGuess = GlideLiveGuess()
+        val timer = GlideTestKit.GlideTimer()
         val host = object : GlideInput.Host {
             override val shift = ShiftState.OFF
             override fun glideKeyboard(): GlideKeyboard = kb
             override fun onGlideStarted(pointerId: Int) = Unit
+            override fun scheduleGlideTimer(time: Long) = timer.schedule(time)
             override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) = Unit
             override fun glideTrail(offset: FloatArray): GlideTrail? = null
             override fun invalidateTrail() = Unit
@@ -192,11 +211,13 @@ class GlideLiveTest {
         input.enabled = true
         input.down(0, xs[0], ys[0], ts[0], letterKey = true)
         for (i in 1 until xs.size) {
+            timer.runUntil(input, ts[i])
             if (input.startMove(0, blocked = false)) {
                 input.sample(xs[i], ys[i], ts[i])
                 input.finishMove(ts[i])
             }
         }
+        timer.runUntil(input, ts.last() + 16)
         input.up(0, xs.last(), ys.last(), ts.last() + 16)
         return shown to typed
     }
@@ -255,7 +276,8 @@ class GlideLiveTest {
             // Short common words on w-o (would among them), then wor- words, ending on world.
             val early = world.takeWhile { !it.startsWith("wor") }
             if (early.any { it !in setOf("we", "were", "with", "will", "would", "who") }) wrong.add("world @$eventMs early: $early")
-            if ("would" !in early) wrong.add("world @$eventMs: no would in $early")
+            // At twice the capture's pace the path is past w-o by the onset (110 ms in).
+            if (eventMs >= 27 && "would" !in early) wrong.add("world @$eventMs: no would in $early")
             if (world.lastOrNull() != typedWorld) wrong.add("world @$eventMs ends ${world.lastOrNull()}")
             for (w in hello + world) if (w in never) wrong.add("@$eventMs shows $w")
             wrong.addAll(flicker(hello) + flicker(world))

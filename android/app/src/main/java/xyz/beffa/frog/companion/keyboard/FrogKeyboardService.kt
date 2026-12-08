@@ -3145,12 +3145,17 @@ class FrogKeyboardService :
         }
     }
 
+    /** A touch is a glide; it shows a moment later ([onGlideShown]): the strip stays as it is till then. */
     override fun onGlideStart() {
-        strip?.toolbarForced = false
-        clipChip.onInput()
         glideLive = emptyList()
         glideLiveGuess.reset()
         requestGlideContext()
+    }
+
+    /** The glide's trail is up: it is input now (the toolbar and an Undo chip give way to the live word). */
+    override fun onGlideShown() {
+        strip?.toolbarForced = false
+        clipChip.onInput()
     }
 
     override fun onGlideUpdate(stroke: GlideStroke) {
@@ -3200,6 +3205,8 @@ class FrogKeyboardService :
             return true
         }
         val ic = currentInputConnection ?: return false
+        // A glide lifted before it showed is input all the same.
+        onGlideShown()
         // What precedes the glided word once the word before it is finished (a composing word ends in a
         // letter), and the words before it for the suggestion history.
         val raw = ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: ""

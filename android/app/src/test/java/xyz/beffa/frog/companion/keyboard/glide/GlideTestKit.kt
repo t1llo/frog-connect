@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
 import xyz.beffa.frog.companion.keyboard.FieldKind
+import xyz.beffa.frog.companion.keyboard.GlideInput
 import xyz.beffa.frog.companion.keyboard.KeyBox
 import xyz.beffa.frog.companion.keyboard.KeyLayout
 import xyz.beffa.frog.companion.keyboard.KeyType
@@ -281,6 +282,28 @@ object GlideTestKit {
     }
 
     /** One path of `glide/eval_paths.tsv` (see tools/gen_glide_fixture.py), in [captureKeyboard] pixels. */
+    /**
+     * The handler timer KeyboardView runs for [GlideInput.Host.scheduleGlideTimer], on a test's clock:
+     * [schedule] from the host, [runUntil] before each event the test feeds (the timer fires first
+     * when it is due by then, as the handler would have between the two events).
+     */
+    class GlideTimer {
+        var at = GlideInput.NO_TIMER
+            private set
+
+        fun schedule(time: Long) {
+            at = time
+        }
+
+        fun runUntil(input: GlideInput, now: Long) {
+            while (at != GlideInput.NO_TIMER && at <= now) {
+                val t = at
+                at = GlideInput.NO_TIMER
+                input.onTimer(t)
+            }
+        }
+    }
+
     class EvalPath(val set: String, val word: String, val seed: Int, val xs: FloatArray, val ys: FloatArray) {
         val size get() = xs.size
     }
