@@ -92,6 +92,26 @@ class WordPredictorTest {
         for (word in listOf("hashtag", "memes", "livestream", "unfollow", "chatbot")) assertNull(word, auto(word))
     }
 
+    /**
+     * A 2- or 3-letter non-word is corrected by margin: to the word one slip onto a touching key away, on the
+     * first letter too, that its context makes clearly likelier than every other such word (the probes from
+     * Hex's noisy-tap benchmark), never to one of two words about as likely, and never when it is a word.
+     */
+    @Test fun correctsShortNonWordsByMargin() {
+        assertEquals("you", auto("uou", TextRules.typingContext("did ")))
+        assertEquals("of", auto("kf", TextRules.typingContext("the sound ")))
+        assertEquals("or", auto("lr", TextRules.typingContext("any gender ")))
+        assertEquals("to", auto("tk", TextRules.typingContext("I want ")))
+        assertEquals("is", auto("ks", TextRules.typingContext("it ")))
+        assertEquals("The", auto("Rhe", TypingContext.START))
+        // "yes" or "eggs" at a field start: neither is clearly likelier, so the letters stay.
+        assertNull(auto("ges", TypingContext.START))
+        // Words, however likely a word next to them would be.
+        for ((word, before) in listOf("if" to "the sound ", "us" to "did ", "be" to "I want ", "or" to "it ", "ok" to "")) {
+            assertNull(word, auto(word, TextRules.typingContext(before)))
+        }
+    }
+
     @Test fun itsBecomesItIsAfterAVerbOfThinkingOrSaying() {
         // The sentence scene: "I think its fine." -> "I think it's fine.", as on Gboard.
         assertEquals("it's", auto("its", TextRules.typingContext("I think ")))
