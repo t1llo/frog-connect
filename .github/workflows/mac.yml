@@ -20,8 +20,16 @@ permissions:
 
 jobs:
   test-and-build:
-    runs-on: macos-15
+    name: test-and-build (Xcode ${{ matrix.xcode }})
+    # macos-26 carries the Xcode 26 line and newer; the oldest supported Xcode is checked next to the newest.
+    runs-on: macos-26
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # newest: the newest non-beta Xcode on the image. 26: the newest Xcode 26.x, the minimum the
+        # READMEs state (Package.swift needs Swift tools 6.2).
+        xcode: ['newest', '26']
     defaults:
       run:
         working-directory: mac
@@ -30,11 +38,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # Package.swift needs Swift tools 6.2 (Xcode 26 or later); the runner's default Xcode may be older.
-      - name: Select the newest Xcode
+      - name: Select Xcode (${{ matrix.xcode }})
+        env:
+          WANT: ${{ matrix.xcode }}
         run: |
-          xcode="$(for app in /Applications/Xcode_*.app; do realpath "$app"; done \
+          if [ "$WANT" = newest ]; then pattern='/Applications/Xcode_*.app'; else pattern="/Applications/Xcode_$WANT.app /Applications/Xcode_$WANT.*.app"; fi
+          xcode="$(for app in $pattern; do [ -d "$app" ] && realpath "$app"; done \
             | grep -viE 'beta|release_candidate|_rc' | sort -uV | tail -1)"
+          if [ -z "$xcode" ]; then echo "::error::No non-beta Xcode matching $pattern on this runner"; exit 1; fi
           echo "Using $xcode"
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
