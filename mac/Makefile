@@ -7,8 +7,9 @@
 #   make demo SCENARIO=x   build and open with made-up data: connected, bluetooth, waiting, empty,
 #                          pairing, paired, attention
 #   make screenshots       render every demo scenario, light and dark, into ../docs/screenshots
-#   make release           Release build (Developer ID signing needs Config/Local.xcconfig)
-#   make check             project sanity and the public-repository gate
+#   make release           Release build (Developer ID signing needs Config/Local.xcconfig), then release-check
+#   make release-check     fails if the Release app carries the get-task-allow debugging entitlement
+#   make check           project sanity and the public-repository gate
 
 PROJECT  := FrogConnect.xcodeproj
 SCHEME   := Frog Connect
@@ -17,7 +18,7 @@ APP       = $(DERIVED)/Build/Products/$(1)/Frog Connect.app
 SCENARIO ?= connected
 XCODEBUILD = xcodebuild -project $(PROJECT) -scheme "$(SCHEME)" -derivedDataPath "$(DERIVED)"
 
-.PHONY: test app-test build run demo screenshots release check
+.PHONY: test app-test build run demo screenshots release release-check check
 
 test:
 	swift test
@@ -39,6 +40,15 @@ screenshots:
 
 release:
 	$(XCODEBUILD) -configuration Release build
+	$(MAKE) release-check
+
+# The Release app must not carry the debugging entitlement: notarization refuses it.
+release-check:
+	@entitlements="$$(codesign -d --entitlements - --xml "$(call APP,Release)" 2>/dev/null)"; \
+	if [ -z "$$entitlements" ]; then echo "error: no signed Release app; run make release" >&2; exit 1; fi; \
+	if printf '%s' "$$entitlements" | grep -q get-task-allow; then \
+		echo "error: the Release app carries com.apple.security.get-task-allow" >&2; exit 1; fi; \
+	echo "Release entitlements: ok"
 
 check:
 	plutil -lint $(PROJECT)/project.pbxproj Config/Info.plist Config/FrogConnect.entitlements
