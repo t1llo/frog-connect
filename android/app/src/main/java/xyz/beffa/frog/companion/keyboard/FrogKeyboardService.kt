@@ -1196,19 +1196,22 @@ class FrogKeyboardService :
             if (!switchToNextInputMethod(false)) FrogKeyboard.showPicker(this)
             return
         }
-        applyLanguages(suggestionLanguages.drop(1) + suggestionLanguages.first())
+        applyLanguages(SuggestionLanguage.afterGlobe(suggestionLanguages))
     }
 
-    /** Makes [ordered] the active languages (first = primary) and refreshes keys and speller. */
+    /**
+     * Makes [ordered] the active languages (first = primary) and refreshes keys and speller: the keys
+     * take the primary language's own layout (Spanish brings its ñ key, as on Gboard).
+     */
     private fun applyLanguages(ordered: List<SuggestionLanguage>) {
         if (composing.isNotEmpty()) {
             currentInputConnection?.finishComposingText()
             beforeCursor.committed(composing)
             composing.clear()
         }
-        val rotated = ordered
-        suggestionLanguages = rotated
-        prefs.suggestionLanguages = rotated
+        suggestionLanguages = ordered
+        prefs.suggestionLanguages = ordered
+        keyLayout = prefs.layoutFor(primaryLanguage)
         syncLexicons()
         updateGlide()
         keys?.apply {
@@ -2365,9 +2368,11 @@ class FrogKeyboardService :
         openApp(settings = false)
     }
 
+    /** The quick panel's layout chips: the primary language's own layout. */
     override fun onPickKeyLayout(layout: KeyLayout) {
+        prefs.setLayoutFor(primaryLanguage, layout)
         keyLayout = layout
-        prefs.keyLayout = layout
+        syncLexicons()
         updateGlide()
         keys?.apply {
             if (this.layout.name == "letters") {
@@ -2385,6 +2390,8 @@ class FrogKeyboardService :
         }
         suggestionLanguages = next
         prefs.suggestionLanguages = next
+        // Turning the primary language off hands over to the next one, with its own layout.
+        keyLayout = prefs.layoutFor(primaryLanguage)
         syncLexicons()
         updateGlide()
         keys?.apply {

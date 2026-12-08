@@ -113,7 +113,11 @@ fun KeyboardCard(
     }
 }
 
-/** The Keyboard section of Settings: layout, suggestion languages, theme, and switches. */
+/** "English · QWERTY, Español · QWERTY (Ñ)": each language with its own key layout, the primary one first. */
+private fun languagesCaption(languages: List<SuggestionLanguage>, layoutFor: (SuggestionLanguage) -> KeyLayout): String =
+    languages.joinToString(", ") { "${it.label} · ${layoutFor(it).label}" }
+
+/** The Keyboard section of Settings: languages (each with its key layout), theme, and switches. */
 @Composable
 fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: () -> Unit) {
     val context = LocalContext.current
@@ -127,11 +131,12 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
     var glideTyping by remember { mutableStateOf(prefs.glideTyping) }
     var glideTrail by remember { mutableStateOf(prefs.glideTrail) }
     var skinTone by remember { mutableStateOf(prefs.emojiSkinTone) }
-    var keyLayout by remember { mutableStateOf(prefs.keyLayout) }
     var suggestionLanguages by remember { mutableStateOf(prefs.suggestionLanguages) }
+    // Each language's key layout, read again whenever one is picked.
+    var layouts by remember { mutableStateOf(SuggestionLanguage.entries.associateWith(prefs::layoutFor)) }
     val themeStyle = remember { prefs.themeStyle }
-    var editingLayout by remember { mutableStateOf(false) }
     var editingLanguages by remember { mutableStateOf(false) }
+    var editingLayoutOf by remember { mutableStateOf<SuggestionLanguage?>(null) }
     val frog = frogColors
 
     FrogSection("Frog Keyboard", footer = "You can also switch layout, languages and theme right from the keyboard toolbar.") {
@@ -152,39 +157,25 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
             }
         }
         row {
-            FrogRow("Key layout", caption = keyLayout.label) {
-                FrogButton(if (editingLayout) "Done" else "Change", { editingLayout = !editingLayout }, size = FrogButtonSize.Compact)
-            }
-        }
-        if (editingLayout) {
-            for (layout in KeyLayout.entries) {
-                val active = layout == keyLayout
-                row {
-                    FrogRow(layout.label, caption = layout.caption) {
-                        if (active) {
-                            FrogBadge("Active", tone = frog.good)
-                        } else {
-                            FrogButton("Use", { keyLayout = layout; prefs.keyLayout = layout }, size = FrogButtonSize.Compact)
-                        }
-                    }
-                }
-            }
-        }
-        row {
             FrogRow(
-                "Word suggestions",
-                caption = suggestionLanguages.joinToString(", ") { it.label },
+                "Languages",
+                caption = languagesCaption(suggestionLanguages) { layouts.getValue(it) },
             ) {
-                FrogButton(if (editingLanguages) "Done" else "Edit", { editingLanguages = !editingLanguages }, size = FrogButtonSize.Compact)
+                FrogButton(if (editingLanguages) "Done" else "Edit", {
+                    editingLanguages = !editingLanguages
+                    editingLayoutOf = null
+                }, size = FrogButtonSize.Compact)
             }
         }
         if (editingLanguages) {
             for (lang in SuggestionLanguage.entries) {
                 val enabled = lang in suggestionLanguages
+                val layout = layouts.getValue(lang)
                 row {
                     FrogSwitchRow(
                         lang.label,
                         checked = enabled,
+                        caption = if (enabled) layout.label else null,
                         onToggle = {
                             val next = if (enabled) {
                                 if (suggestionLanguages.size <= 1) suggestionLanguages else suggestionLanguages - lang
@@ -193,8 +184,36 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
                             }
                             suggestionLanguages = next
                             prefs.suggestionLanguages = next
+                            if (lang !in next && editingLayoutOf == lang) editingLayoutOf = null
                         },
                     )
+                }
+                if (enabled) {
+                    row {
+                        FrogRow("${lang.label} key layout", caption = layout.caption) {
+                            FrogButton(
+                                if (editingLayoutOf == lang) "Done" else "Change",
+                                { editingLayoutOf = if (editingLayoutOf == lang) null else lang },
+                                size = FrogButtonSize.Compact,
+                            )
+                        }
+                    }
+                }
+                if (enabled && editingLayoutOf == lang) {
+                    for (choice in KeyLayout.entries) {
+                        row {
+                            FrogRow(choice.label, caption = choice.caption) {
+                                if (choice == layout) {
+                                    FrogBadge("Active", tone = frog.good)
+                                } else {
+                                    FrogButton("Use", {
+                                        prefs.setLayoutFor(lang, choice)
+                                        layouts = SuggestionLanguage.entries.associateWith(prefs::layoutFor)
+                                    }, size = FrogButtonSize.Compact)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

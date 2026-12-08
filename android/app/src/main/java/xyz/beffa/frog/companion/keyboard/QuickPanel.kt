@@ -200,8 +200,8 @@ object MacPageModel {
 
 /**
  * Inline quick-settings panel that takes the keys' place for fast in-keyboard adjustments:
- * - [Mode.LANGUAGE]: independently pick physical key layout (e.g. QWERTZ + ÄÖÜ) and active word
- *   suggestion languages (e.g. English, or English + Deutsch), plus Switch keyboard.
+ * - [Mode.LANGUAGE]: pick the primary language's key layout (e.g. QWERTZ (ÄÖÜ); each language keeps
+ *   its own) and the active languages (e.g. English, or English + Deutsch), plus Switch keyboard.
  * - [Mode.MAC]: Frog's Mac page behind the bar's Mac button ([MacPageModel]), drawn by a [ClipPanel] so
  *   its labels, tiles, grid and tips are the clipboard's own. The automatic-send switch and settings
  *   sit in the strip's header ([Strip]), where the clipboard has its switch and pencil.
@@ -282,7 +282,7 @@ class QuickPanel(
         val ph = theme.dp(12f).toInt()
         content.setPadding(ph, theme.dp(4f).toInt(), ph, theme.dp(8f).toInt())
 
-        content.addView(sectionTitle("Key layout", "Independent of suggestion languages", topDp = 0f))
+        content.addView(sectionTitle("Key layout", "For ${activeLanguages.firstOrNull()?.label ?: SuggestionLanguage.EN.label}; each language keeps its own", topDp = 0f))
         content.addView(
             chipFlow(
                 KeyLayout.entries.map { l ->

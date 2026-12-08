@@ -92,23 +92,49 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("blocked_words", null)
         set(v) = prefs.edit().putString("blocked_words", v).apply()
 
-    /** Physical key layout, independent of [suggestionLanguages]. */
-    var keyLayout: KeyLayout
-        get() {
-            val saved = prefs.getString("key_layout", null)?.let(KeyLayout::byId)
-            if (saved != null) return saved
-            // Migrate from older single-enum active_language pref if present.
-            val legacy = prefs.getString("active_language", null)
-            return when (legacy) {
-                "de_umlaut" -> KeyLayout.QWERTZ_UMLAUT
-                "de", "de_ch" -> KeyLayout.QWERTZ
-                "fr" -> KeyLayout.AZERTY
-                "es" -> KeyLayout.QWERTY_ES
-                "en", "it", "pt", "nl" -> KeyLayout.QWERTY
-                else -> KeyLayout.defaultFor()
-            }
+    /** The key layout in use: the primary language's ([layoutFor]), as Gboard switches both together. */
+    val keyLayout: KeyLayout get() = layoutFor(suggestionLanguages.first())
+
+    /** [language]'s key layout: the one picked for it, else its locale's default ([KeyLayout.defaultFor]). */
+    fun layoutFor(language: SuggestionLanguage): KeyLayout {
+        migrateGlobalLayout()
+        return prefs.getString(layoutKey(language), null)?.let(KeyLayout::byId) ?: KeyLayout.defaultFor(language.locale)
+    }
+
+    /** Picks [language]'s key layout; its locale's default is stored as no choice, so it keeps following it. */
+    fun setLayoutFor(language: SuggestionLanguage, layout: KeyLayout) {
+        migrateGlobalLayout()
+        val edit = prefs.edit()
+        if (layout == KeyLayout.defaultFor(language.locale)) edit.remove(layoutKey(language)) else edit.putString(layoutKey(language), layout.id)
+        edit.apply()
+    }
+
+    /**
+     * Older versions kept one key layout for every language ("key_layout", before it "active_language"):
+     * a layout picked there that differs from the then-primary language's default becomes that
+     * language's own choice, once; the global keys are then dropped.
+     */
+    private fun migrateGlobalLayout() {
+        val saved = prefs.getString(KEY_GLOBAL_LAYOUT, null)
+        val legacy = prefs.getString(KEY_LEGACY_LANGUAGE, null)
+        if (saved == null && legacy == null) return
+        val old = saved?.let(KeyLayout::byId) ?: when (legacy) {
+            "de_umlaut" -> KeyLayout.QWERTZ_UMLAUT
+            "de", "de_ch" -> KeyLayout.QWERTZ
+            "fr" -> KeyLayout.AZERTY
+            "es" -> KeyLayout.QWERTY_ES
+            "en", "it", "pt", "nl" -> KeyLayout.QWERTY
+            else -> null
         }
-        set(v) = prefs.edit().putString("key_layout", v.id).apply()
+        val primary = suggestionLanguages.first()
+        val edit = prefs.edit().remove(KEY_GLOBAL_LAYOUT).remove(KEY_LEGACY_LANGUAGE)
+        if (old != null && old != KeyLayout.defaultFor(primary.locale) && !prefs.contains(layoutKey(primary))) {
+            edit.putString(layoutKey(primary), old.id)
+        }
+        edit.apply()
+    }
+
+    private fun layoutKey(language: SuggestionLanguage) = "key_layout_${language.id}"
 
     /** Active word-suggestion languages in priority order (first wins ties); never empty. */
     var suggestionLanguages: List<SuggestionLanguage>
@@ -155,6 +181,9 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
         const val KEY_THEME_STYLE = "theme_style"
         const val KEY_HEIGHT_PRESET = "height_preset"
         const val KEY_BOTTOM_LIFT = "bottom_lift"
+        /** The one key layout older versions kept for every language, and the pref before it. */
+        private const val KEY_GLOBAL_LAYOUT = "key_layout"
+        private const val KEY_LEGACY_LANGUAGE = "active_language"
     }
 }
 

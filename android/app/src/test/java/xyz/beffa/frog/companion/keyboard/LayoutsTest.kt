@@ -5,9 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.beffa.frog.companion.keyboard.glide.GlideIndex
+import xyz.beffa.frog.companion.keyboard.glide.RankedWordList
 import java.util.Locale
 
-/** The US English long-press letters and Gboard's bottom row (emoji key, globe, comma shortcuts). */
+/**
+ * The US English long-press letters, Gboard's bottom row (emoji key, globe, comma shortcuts) and its
+ * languages: a key layout per language, switched with it.
+ */
 class LayoutsTest {
 
     private val english = Layouts.letters(FieldKind.TEXT, numberRow = false)
@@ -219,5 +224,98 @@ class LayoutsTest {
         run(ShortcutKind.ONE_HANDED)
         run(ShortcutKind.SETTINGS)
         assertEquals(listOf("emoji", "tool:${ToolbarTool.ONE_HANDED}", "settings"), ran)
+    }
+
+    private val en = SuggestionLanguage.EN
+    private val es = SuggestionLanguage.ES
+
+    @Test fun spanishLayoutHasADedicatedEnyeKey() {
+        val layout = Layouts.letters(FieldKind.TEXT, numberRow = false, keyLayout = KeyLayout.QWERTY_ES, languages = listOf(es))
+        assertEquals("asdfghjklñ", layout.rows[1].joinToString("") { it.text })
+        assertEquals("QWERTY (Ñ)", KeyLayout.QWERTY_ES.label)
+        assertEquals(listOf("n", "ń"), letterKey(layout, "ñ").popup)
+        assertEquals(KeyLayout.QWERTY_ES, KeyLayout.defaultFor(es.locale))
+    }
+
+    /** Gboard's Spanish row 2: ten keys on row 1's pixel columns (1080 px, 360 dp), ñ in the last. */
+    @Test fun spanishRowTwoSitsOnRowOnesColumns() {
+        val ref = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = 804f)
+        val layout = Layouts.letters(FieldKind.TEXT, numberRow = false, keyLayout = KeyLayout.QWERTY_ES, languages = listOf(es))
+        val rows = KeyboardGeometry.layout(layout, 1080, ref).rows
+        val columns = listOf(13 to 105, 119 to 211, 225 to 318, 332 to 425, 439 to 532, 546 to 639, 653 to 746, 760 to 853, 867 to 960, 974 to 1067)
+        assertEquals(columns, rows[0].map { it.face.left.toInt() to it.face.right.toInt() })
+        assertEquals(columns, rows[1].map { it.face.left.toInt() to it.face.right.toInt() })
+        rows[1].forEach {
+            assertEquals(151f, it.face.top, 1f)
+            assertEquals(272f, it.face.bottom, 1f)
+        }
+        assertEquals(597, KeyboardGeometry.layout(layout, 1080, ref).height)
+    }
+
+    @Test fun theGlobeSwitchesTheLayoutWithTheLanguage() {
+        val prefs = KeyboardPrefs(MemoryPrefs())
+        prefs.suggestionLanguages = listOf(en, es)
+        assertEquals(KeyLayout.QWERTY, prefs.keyLayout)
+        prefs.suggestionLanguages = SuggestionLanguage.afterGlobe(prefs.suggestionLanguages)
+        assertEquals(listOf(es, en), prefs.suggestionLanguages)
+        assertEquals(KeyLayout.QWERTY_ES, prefs.keyLayout)
+        prefs.suggestionLanguages = SuggestionLanguage.afterGlobe(prefs.suggestionLanguages)
+        assertEquals(KeyLayout.QWERTY, prefs.keyLayout)
+        assertEquals(listOf(en), SuggestionLanguage.afterGlobe(listOf(en)))
+    }
+
+    @Test fun eachLanguageKeepsItsOwnLayout() {
+        val store = MemoryPrefs()
+        val prefs = KeyboardPrefs(store)
+        prefs.suggestionLanguages = listOf(en, es)
+        prefs.setLayoutFor(en, KeyLayout.QWERTZ)
+        assertEquals(KeyLayout.QWERTZ, prefs.layoutFor(en))
+        assertEquals(KeyLayout.QWERTY_ES, prefs.layoutFor(es))
+        assertEquals(KeyLayout.QWERTZ, prefs.keyLayout)
+        // Picking a language's own default again stores no choice, so it keeps following the default.
+        prefs.setLayoutFor(en, KeyLayout.QWERTY)
+        assertFalse(store.values.keys.any { it.startsWith("key_layout") })
+        prefs.setLayoutFor(es, KeyLayout.QWERTY)
+        assertEquals("qwerty", store.values["key_layout_es"])
+    }
+
+    @Test fun theOldGlobalLayoutBecomesThePrimaryLanguagesChoice() {
+        // A layout picked for every language that differs from the primary's default moves to it, once.
+        val store = MemoryPrefs("key_layout" to "qwerty_es", "suggestion_languages" to "en,es")
+        val prefs = KeyboardPrefs(store)
+        assertEquals(KeyLayout.QWERTY_ES, prefs.layoutFor(en))
+        assertEquals(KeyLayout.QWERTY_ES, prefs.layoutFor(es))
+        assertNull(store.values["key_layout"])
+        assertEquals("qwerty_es", store.values["key_layout_en"])
+        prefs.setLayoutFor(en, KeyLayout.QWERTY)
+        assertEquals(KeyLayout.QWERTY, KeyboardPrefs(store).layoutFor(en))
+
+        // A global layout that is the primary's default leaves every language on its own default.
+        val plain = MemoryPrefs("key_layout" to "qwerty", "suggestion_languages" to "en,es")
+        assertEquals(KeyLayout.QWERTY_ES, KeyboardPrefs(plain).layoutFor(es))
+        assertEquals(mapOf<String, Any?>("suggestion_languages" to "en,es"), plain.values)
+
+        // The pref before it, by language.
+        val legacy = MemoryPrefs("active_language" to "fr", "suggestion_languages" to "en")
+        assertEquals(KeyLayout.AZERTY, KeyboardPrefs(legacy).keyLayout)
+        assertNull(legacy.values["active_language"])
+
+        // A language's own choice wins over the old global one.
+        val chosen = MemoryPrefs("key_layout" to "azerty", "key_layout_de" to "qwertz_umlaut", "suggestion_languages" to "de,en")
+        assertEquals(KeyLayout.QWERTZ_UMLAUT, KeyboardPrefs(chosen).keyLayout)
+        assertNull(chosen.values["key_layout"])
+
+        val unknown = MemoryPrefs("active_language" to "xx")
+        assertEquals(KeyLayout.QWERTY, KeyboardPrefs(unknown).layoutFor(en))
+        assertTrue(unknown.values.isEmpty())
+    }
+
+    @Test fun enyeGlidesOnItsOwnKeyAndFoldsOntoNElsewhere() {
+        fun keys(layout: KeyLayout) = layout.row1 + layout.row2 + layout.row3
+        val words = RankedWordList(listOf("año", "casa"))
+        val spanish = GlideIndex.build(keys(KeyLayout.QWERTY_ES), listOf(words))
+        assertEquals("año", spanish.keysOf(spanish.idOf("año")))
+        val qwerty = GlideIndex.build(keys(KeyLayout.QWERTY), listOf(words))
+        assertEquals("ano", qwerty.keysOf(qwerty.idOf("año")))
     }
 }

@@ -271,7 +271,8 @@ object KeyLabels {
         "k" -> 1.5f
         "c", "e" -> 1f
         "q", "u", "d", "h" -> 0.75f
-        "b", "n", "p" -> 0.5f
+        // ñ and Ñ have n's and N's outline under the tilde: Gboard's sit as theirs do (lang_globe).
+        "b", "n", "ñ", "p" -> 0.5f
         "a" -> 0.5f
         "y" -> -0.5f
         "f" -> -0.75f
@@ -280,7 +281,7 @@ object KeyLabels {
         "C" -> 1.75f
         "V" -> 1.5f
         "R" -> 1f
-        "H", "N" -> 0.75f
+        "H", "N", "Ñ" -> 0.75f
         "P", "U" -> -0.75f
         "T" -> -0.5f
         else -> 0f

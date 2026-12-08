@@ -96,8 +96,9 @@ object Choice {
 enum class FieldKind { TEXT, EMAIL, URL, NUMBER, PHONE, PASSWORD }
 
 /**
- * Physical key arrangement, decoupled from [SuggestionLanguage] so you can pair any layout with any
- * language (for example, English suggestions on a QWERTZ + ÄÖÜ keyboard).
+ * Physical key arrangement. Each language has its own, as on Gboard (Spanish brings the ñ key): the
+ * default for its locale ([defaultFor]) unless the person picked another ([KeyboardPrefs.layoutFor]),
+ * so any layout can still pair with any language (English on a QWERTZ (ÄÖÜ) keyboard).
  */
 enum class KeyLayout(
     val id: String,
@@ -125,7 +126,7 @@ enum class KeyLayout(
     ),
     QWERTZ_UMLAUT(
         id = "qwertz_umlaut",
-        label = "QWERTZ + ÄÖÜ",
+        label = "QWERTZ (ÄÖÜ)",
         caption = "Dedicated ä, ö, ü keys",
         row1 = "qwertzuiopü",
         row2 = "asdfghjklöä",
@@ -141,7 +142,7 @@ enum class KeyLayout(
     ),
     QWERTY_ES(
         id = "qwerty_es",
-        label = "QWERTY + Ñ",
+        label = "QWERTY (Ñ)",
         caption = "Dedicated ñ key",
         row1 = "qwertyuiop",
         row2 = "asdfghjklñ",
@@ -265,6 +266,10 @@ enum class SuggestionLanguage(
             val primary = byId(locale.language.lowercase(Locale.ROOT)) ?: EN
             return if (primary == EN) listOf(EN) else listOf(primary, EN)
         }
+
+        /** The order after a globe tap: the primary language goes last and the next one leads (one stays as it is). */
+        fun afterGlobe(languages: List<SuggestionLanguage>): List<SuggestionLanguage> =
+            if (languages.size <= 1) languages else languages.drop(1) + languages.first()
 
         fun spaceLabel(languages: List<SuggestionLanguage>): String = when {
             languages.size <= 1 -> ""
