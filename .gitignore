@@ -1,28 +1,41 @@
 # Local signing settings (copy mac/Config/Local.xcconfig.example)
 mac/Config/Local.xcconfig
 
-# Build products
+# Build products and caches (Xcode, SwiftPM, Gradle)
 build/
 DerivedData/
 .build/
 .swiftpm/
 dist/
 *.xcarchive
+.gradle/
+.kotlin/
+captures/
 
-# Xcode user state
+# Editor and IDE state
 xcuserdata/
 *.xcuserstate
+.idea/
+*.iml
+.vscode/
 
 # macOS
 .DS_Store
 
-# Never commit signing material or local environment files
+# Never commit signing material, local SDK paths or environment files
 *.p12
+*.p8
 *.cer
 *.mobileprovision
 *.provisionprofile
+*.jks
+*.keystore
+keystore.properties
+key.properties
+local.properties
 .env
 .env.*
+!.env.example
 
 # Local denylist for scripts/check-public.sh
 scripts/.denylist
