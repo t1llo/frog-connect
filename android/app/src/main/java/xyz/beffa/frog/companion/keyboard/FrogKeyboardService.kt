@@ -2962,7 +2962,7 @@ class FrogKeyboardService :
     // Password managers ----------------------------------------------------------------------------
 
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
-        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme) }.getOrNull() else null
+        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme, strip?.width ?: 0) }.getOrNull() else null
 
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false

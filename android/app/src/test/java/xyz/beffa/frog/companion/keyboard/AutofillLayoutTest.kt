@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutofillLayoutTest {
@@ -15,5 +16,23 @@ class AutofillLayoutTest {
     @Test fun chipStaysCentredAtOtherDensities() {
         // 2.625 (a 411 dp phone): row centre 57.3 px, chip 84 px.
         assertEquals(15, AutofillLayout.chipTop(KeyboardGeometry.STRIP_ROW_CENTER_DP * 2.625f, 84))
+    }
+
+    @Test fun dockedRowKeepsItsSizeAndInset() {
+        // extras_autofill docked at 1080 px: a 96 px chip, 138 px in from each side, up to 804 px wide.
+        assertEquals(96, AutofillLayout.chipHeight(3f, 1f))
+        assertEquals(138, AutofillLayout.side(3f, 1f))
+        assertEquals(804, AutofillLayout.maxChipWidth(1080, 3f, 1f))
+    }
+
+    @Test fun floatingRowFitsTheCardAndScalesWithItsControls() {
+        // The floating card is 743 px wide with its controls at 80 / 102 (Gboard's 75 px chip): the row
+        // sits between the scaled side buttons, so "demo@frog.example" is no longer cut by the card.
+        val k = FloatingGeometry.BAR_CONTROL_SCALE
+        assertEquals(75, AutofillLayout.chipHeight(3f, k))
+        assertEquals(108, AutofillLayout.side(3f, k))
+        assertEquals(743 - 2 * 108, AutofillLayout.maxChipWidth(743, 3f, k))
+        // Never wider than the strip it sits in.
+        assertTrue(AutofillLayout.maxChipWidth(743, 3f, k) + 2 * AutofillLayout.side(3f, k) <= 743)
     }
 }
