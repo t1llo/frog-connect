@@ -1101,6 +1101,29 @@ class ClipChipStateTest {
         assertEquals(1, s.anchors.size)
     }
 
+    @Test fun aPastedCopyIsNotOfferedAgainAfterARestart() {
+        // The copy is found on the clipboard, pasted through the chip, and the keyboard's process restarts
+        // (an update, a kill, the capture's force-stop) while the copy is still young and on the clipboard.
+        val endedStore = MemoryStore()
+        val s = ClipChipState().apply { this.endedStore = endedStore }
+        assertTrue(s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 1_000))
+        assertTrue(s.tap(t0 + 2_000) is ClipChipState.Tap.Paste)
+        assertTrue(endedStore.value.orEmpty().isNotEmpty())
+        assertTrue(endedStore.value.orEmpty(), !endedStore.value.orEmpty().contains("Call"))
+        val restarted = ClipChipState().apply { this.endedStore = endedStore }
+        restarted.onNewField(t0 + 30_000)
+        assertTrue(!restarted.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 30_000))
+        assertNull(restarted.chip(t0 + 30_000, password = false))
+        // A new copy of the same text is a new copy: offered.
+        assertTrue(restarted.openFieldWith("Call Anna back", copiedAt = t0 + 40_000, now = t0 + 50_000))
+        // Without the store (a prefs reset) the old copy is offered again.
+        val reset = ClipChipState().apply { this.endedStore = MemoryStore() }
+        assertTrue(reset.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 30_000))
+        // An unreadable stored key is ignored.
+        assertNull(ClipChipState().apply { this.endedStore = MemoryStore("x:1") }.ended)
+        assertEquals(ClipChipState.ClipKey(5, -7), ClipChipState.ClipKey.decode(ClipChipState.ClipKey(5, -7).encode()))
+    }
+
     private class MemoryStore(var value: String? = null) : CopyAnchors.Store {
         override fun read(): String? = value
         override fun write(value: String) {

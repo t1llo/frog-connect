@@ -60,10 +60,22 @@ class ClipChipState {
         fun sameCopy(other: ClipKey): Boolean =
             textHash == other.textHash && (copiedAt == other.copiedAt || copiedAt == UNKNOWN || other.copiedAt == UNKNOWN)
 
+        /** "copiedAt:textHash", as [decode] reads it. */
+        fun encode(): String = "$copiedAt:$textHash"
+
         companion object {
             const val UNKNOWN = -1L
 
             fun of(copiedAt: Long, text: String) = ClipKey(copiedAt, text.hashCode())
+
+            /** The key [encode] wrote, or null for anything else. */
+            fun decode(raw: String): ClipKey? {
+                val sep = raw.indexOf(':')
+                if (sep <= 0) return null
+                val at = raw.substring(0, sep).toLongOrNull() ?: return null
+                val hash = raw.substring(sep + 1).toIntOrNull() ?: return null
+                return ClipKey(at, hash)
+            }
         }
     }
 
@@ -82,10 +94,27 @@ class ClipChipState {
 
     /**
      * The last system clip whose offer ended (pasted, expired, deleted, pushed out): it may still be on
-     * the clipboard, but a field opening later does not offer it again ([onSystemClip]).
+     * the clipboard, but a field opening later does not offer it again ([onSystemClip]). Kept through
+     * [endedStore] when its stamp is known, so a restarted keyboard does not offer it again either.
      */
     var ended: ClipKey? = null
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            if (value != null && value.copiedAt != ClipKey.UNKNOWN) runCatching { endedStore?.write(value.encode()) }
+        }
+
+    /**
+     * Where [ended] is kept between runs of the keyboard ([PrefsCopyAnchorStore] with
+     * [PrefsCopyAnchorStore.ENDED_KEY]); setting it reads back the one kept when none ended in this run.
+     */
+    var endedStore: CopyAnchors.Store? = null
+        set(value) {
+            field = value
+            if (ended == null) {
+                runCatching { value?.read() }.getOrNull()?.let(ClipKey::decode)?.let { ended = it }
+            }
+        }
 
     /** The stamp of the last system clip [onSystemClip] looked at. */
     private var seen = ClipKey.UNKNOWN
@@ -618,16 +647,20 @@ class CopyAnchors {
     }
 }
 
-/** [CopyAnchors] kept in the keyboard's preferences, so resetting them forgets the anchors too. */
-class PrefsCopyAnchorStore(private val prefs: SharedPreferences) : CopyAnchors.Store {
-    override fun read(): String? = prefs.getString(KEY, null)
+/**
+ * [CopyAnchors] (or, under [ENDED_KEY], [ClipChipState.ended]) kept in the keyboard's preferences, so
+ * resetting them forgets them too.
+ */
+class PrefsCopyAnchorStore(private val prefs: SharedPreferences, private val key: String = KEY) : CopyAnchors.Store {
+    override fun read(): String? = prefs.getString(key, null)
 
     override fun write(value: String) {
-        prefs.edit().putString(KEY, value).apply()
+        prefs.edit().putString(key, value).apply()
     }
 
     companion object {
         const val KEY = "clip_offer_anchors"
+        const val ENDED_KEY = "clip_offer_ended"
     }
 }
 

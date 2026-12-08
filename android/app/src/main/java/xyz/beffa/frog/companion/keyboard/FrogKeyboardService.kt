@@ -252,6 +252,8 @@ class FrogKeyboardService :
         // the first copy of each recent text is kept with the keyboard's prefs ([CopyAnchors]).
         clipChip.processStart = android.os.Process.getStartElapsedRealtime()
         clipChip.anchors.store = PrefsCopyAnchorStore(getSharedPreferences("keyboard", MODE_PRIVATE))
+        // So is the last copy whose offer ended (pasted, deleted): a restart does not offer it again.
+        clipChip.endedStore = PrefsCopyAnchorStore(getSharedPreferences("keyboard", MODE_PRIVATE), PrefsCopyAnchorStore.ENDED_KEY)
         val controller = CompanionApp.controller(this)
         controller.start()
         scope.launch {
