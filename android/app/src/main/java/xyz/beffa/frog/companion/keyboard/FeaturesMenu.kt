@@ -92,8 +92,10 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val controlScale get() = theme.stripControlScale
     private val leftAnchorX get() = theme.dp(FeaturesMenuLayout.LEFT_ANCHOR_DP) * controlScale
     private val rightAnchorX get() = width - theme.dp(FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP) * controlScale
-    // The grid and the row's tiles: docked and one-handed as measured, floating scaled with the card's bar.
-    private val gridScale get() = FeaturesMenuLayout.gridScale(theme.floating, controlScale)
+    // The row's tiles: docked and one-handed as measured, floating scaled with the card's bar.
+    private val rowScale get() = FeaturesMenuLayout.rowScale(theme.floating, controlScale)
+    // The grid: docked and one-handed as measured, floating Gboard's docked grid shrunk into the card.
+    private val gridScale get() = FeaturesMenuLayout.gridScale(theme.floating)
     private var contentHeight = 0f
     private var gridTop = 0f
     private var hintBaseline = 0f
@@ -206,10 +208,10 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         if (w <= 0) return
         // Top row: the bar's 7-slot pitch, each tool on a 46 x 32 dp tile (Gboard's 139 x 96 px),
         // centred on the bar's own content row so nothing moves when the menu opens.
-        // Floating, the row's tiles shrink with the card's bar ([gridScale]).
+        // Floating, the row's tiles shrink with the card's bar ([rowScale]).
         val pitch = (rightAnchorX - leftAnchorX) / (ToolbarConfig.SLOTS + 1)
-        val tileW = min(theme.dp(FeaturesMenuLayout.TOP_TILE_WIDTH_DP) * gridScale, pitch - theme.dp(6f) * gridScale)
-        val tileH = theme.dp(FeaturesMenuLayout.TOP_TILE_HEIGHT_DP) * gridScale
+        val tileW = min(theme.dp(FeaturesMenuLayout.TOP_TILE_WIDTH_DP) * rowScale, pitch - theme.dp(6f) * rowScale)
+        val tileH = theme.dp(FeaturesMenuLayout.TOP_TILE_HEIGHT_DP) * rowScale
         val cy = rowCenterY
         for (i in 0 until ToolbarConfig.SLOTS) {
             val cx = FeaturesMenuLayout.slotCenterX(i, leftAnchorX, rightAnchorX)
@@ -218,7 +220,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         // Grid: Gboard's 4 columns of 75 x 47 dp cards, 10 dp apart, 73 dp row pitch ([FeaturesMenuLayout.grid]).
         tiles = FeaturesMenuLayout.gridTools(config)
         val s = gridScale
-        val grid = FeaturesMenuLayout.grid(w.toFloat(), theme.density, s)
+        val grid = FeaturesMenuLayout.grid(w.toFloat(), theme.density, s, centred = theme.floating)
         val cardW = grid.cardWidth
         // Gboard's hint and labels are smaller than the bar's text: 12 and 11 sp (caps 25.7 and
         // 23.5 px at 480 dpi). The hint is medium weight, placed by its cap height, as measured.
@@ -276,7 +278,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 (pressed as? Target.Top)?.slot == i -> theme.pressedKey
                 else -> theme.key
             }
-            val rad = theme.dp(8f) * gridScale
+            val rad = theme.dp(8f) * rowScale
             canvas.drawRoundRect(r, rad, rad, paint)
             if (hovered) {
                 paint.style = Paint.Style.STROKE
@@ -286,7 +288,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 paint.style = Paint.Style.FILL
             }
             val faded = dragging == tool || !tool.availableIn(field)
-            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(22.4f) * gridScale, tint(faded), iconPaint)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(22.4f) * rowScale, tint(faded), iconPaint)
         }
 
         // Gboard's glow around the slot the tip points at: half-strength tip colour, from 2 dp
@@ -690,12 +692,22 @@ object FeaturesMenuLayout {
     const val GRID_ROW_PITCH_DP = 72.7f
     const val GRID_TOP_DP = 30f
 
+    /** The docked grid's cards are 75 dp wide (225 px across Gboard's 1080 px menu). */
+    const val GRID_CARD_WIDTH_DP = 75f
+
     /**
-     * What the grid, its labels and the row's tiles are scaled by: 1 docked and one-handed (as
-     * measured), and floating the card's bar scale ([FloatingGeometry.BAR_CONTROL_SCALE]), so the
-     * menu reads as the docked one shrunk into the card rather than docked tiles squeezed into it.
+     * Floating, Gboard's menu is its docked grid shrunk to 0.6 and centred in the card, fitted to its
+     * Floating tile (4th) at about (945, 1683) px under a card whose top is at 1446 (grid disc at
+     * (405, 1520)): its first row's centre 96.6 px under the card's 141 px bar (1683.6) and column 4's
+     * centre at 939 on the default 743 px card. The card's bar scale (80 / 102) put the row 30 px low.
      */
-    fun gridScale(floating: Boolean, controlScale: Float): Float = if (floating) controlScale else 1f
+    const val FLOATING_GRID_SCALE = 0.6f
+
+    /** What the bar row's tiles are scaled by: 1 docked and one-handed, floating the card's bar scale. */
+    fun rowScale(floating: Boolean, controlScale: Float): Float = if (floating) controlScale else 1f
+
+    /** What the grid, its hint and labels are scaled by: 1 docked and one-handed, [FLOATING_GRID_SCALE] floating. */
+    fun gridScale(floating: Boolean): Float = if (floating) FLOATING_GRID_SCALE else 1f
 
     /** The grid's geometry in px for a menu [width] px wide at [density] px per dp, scaled by [scale]. */
     class Grid(val padLeft: Float, val gap: Float, val cardWidth: Float, val cardHeight: Float, val rowPitch: Float, val top: Float) {
@@ -708,13 +720,21 @@ object FeaturesMenuLayout {
         fun centerX(index: Int): Float = left(index) + cardWidth / 2f
     }
 
-    fun grid(width: Float, density: Float, scale: Float): Grid {
+    /**
+     * Docked, the cards stretch across [width] between the side pads. [centred] (floating), they keep
+     * the docked 75 dp width at [scale] (narrower only if the card is too narrow) and the four columns
+     * are centred in [width].
+     */
+    fun grid(width: Float, density: Float, scale: Float, centred: Boolean = false): Grid {
         val d = density * scale
         val padL = GRID_PAD_LEFT_DP * d
         val padR = GRID_PAD_RIGHT_DP * d
         val gap = GRID_GAP_DP * d
-        val cardW = ((width - padL - padR - gap * (COLUMNS - 1)) / COLUMNS).coerceAtLeast(0f)
-        return Grid(padL, gap, cardW, GRID_CARD_HEIGHT_DP * d, GRID_ROW_PITCH_DP * d, GRID_TOP_DP * d)
+        val stretched = ((width - padL - padR - gap * (COLUMNS - 1)) / COLUMNS).coerceAtLeast(0f)
+        if (!centred) return Grid(padL, gap, stretched, GRID_CARD_HEIGHT_DP * d, GRID_ROW_PITCH_DP * d, GRID_TOP_DP * d)
+        val cardW = min(GRID_CARD_WIDTH_DP * d, stretched)
+        val left = ((width - COLUMNS * cardW - (COLUMNS - 1) * gap) / 2f).coerceAtLeast(0f)
+        return Grid(left, gap, cardW, GRID_CARD_HEIGHT_DP * d, GRID_ROW_PITCH_DP * d, GRID_TOP_DP * d)
     }
 
     /** The grid: every menu tool not in the bar. The Mac has its own button, never a tile. */
