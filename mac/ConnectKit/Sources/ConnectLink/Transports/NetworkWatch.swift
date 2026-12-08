@@ -1,6 +1,7 @@
-import ConnectCore
+public import ConnectCore
 import Foundation
 import Network
+import os
 import SystemConfiguration
 
 /// Calls back when the set of usable network interfaces changes: new addresses for a pairing code on
@@ -46,5 +47,18 @@ final class ServiceBrowser: Sendable {
 public enum ComputerName {
     public static func current() -> String {
         (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
+    }
+}
+
+/// Looks at the Frog Companion servers on the network for a moment: before Move from Frog, to see whether
+/// Frog still answers for the Mac ID about to be taken over.
+public enum BonjourProbe {
+    public static func servers(for duration: Duration = .seconds(2)) async -> [DiscoveredServer] {
+        let found = OSAllocatedUnfairLock(initialState: [DiscoveredServer]())
+        let browser = ServiceBrowser { servers in found.withLock { $0 = servers } }
+        browser.start()
+        try? await Task.sleep(for: duration)
+        browser.stop()
+        return found.withLock { $0 }
     }
 }
