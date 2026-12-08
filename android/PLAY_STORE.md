@@ -1,6 +1,6 @@
 # Google Play listing: Frog Companion
 
-Package: `com.tillo.frogcompanion` · version 1.2.0 (versionCode 4) · minimum Android 10 (API 29).
+Package: `com.tillo.frogcompanion` · version: see `app/build.gradle.kts` (`versionName`, `versionCode`) · minimum Android 10 (API 29).
 
 ## Store listing
 
@@ -12,7 +12,7 @@ Package: `com.tillo.frogcompanion` · version 1.2.0 (versionCode 4) · minimum A
 
 **Full description** (4,000 max):
 
-> Frog Companion connects your Android phone to Frog on your Mac, so your clipboard follows you between them.
+> Frog Companion connects your Android phone to Frog Connect on your Mac, so your clipboard follows you between them.
 >
 > Copy text or an image on your Mac and it's on your phone's clipboard a moment later. Copy something on your phone and send it to your Mac with one tap: from the app, the notification, a Quick Settings tile, the launcher shortcut, or the share sheet. Files from your Mac are saved to Downloads, and you can share any photo or file from your phone to your Mac.
 >
@@ -32,10 +32,10 @@ Package: `com.tillo.frogcompanion` · version 1.2.0 (versionCode 4) · minimum A
 > • Learned words and recent emoji stay on your phone only.
 >
 > Getting started
-> 1. In Frog on your Mac, turn on Phone under Features, open Phone and choose Pair a phone.
+> 1. On your Mac, open Frog Connect, click its icon in the menu bar and choose Pair a Phone…
 > 2. Open Frog Companion and scan the code.
 >
-> Frog Companion needs Frog for macOS.
+> Frog Companion needs Frog Connect for Mac, free and open source: https://github.com/t1llo/frog-connect/releases
 
 **Category:** Productivity · **Contains ads:** No · **In-app purchases:** No
 

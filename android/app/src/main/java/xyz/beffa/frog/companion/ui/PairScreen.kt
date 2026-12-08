@@ -51,7 +51,7 @@ fun PairScreen(
     fun accept(text: String?) {
         val code = text?.let(PairingCode::parse)
         if (code == null) {
-            error = if (text == null) null else "That isn't a Frog pairing code. On your Mac: Frog → Settings → Phone → Pair a phone."
+            error = if (text == null) null else "That isn't a Frog Connect pairing code. On your Mac: Frog Connect in the menu bar → Pair a Phone…"
             return
         }
         error = null
@@ -97,7 +97,7 @@ fun PairContent(
         subtitle = if (addingAnother) {
             "Scan the code on another Mac. Frog Companion switches automatically to whichever paired Mac is nearby."
         } else {
-            "Scan the code Frog shows on your Mac. Your phone and Mac connect over Wi-Fi or Bluetooth."
+            "Scan the code Frog Connect shows on your Mac. Your phone and Mac connect over Wi-Fi or Bluetooth."
         },
         topNavigation = onCancel?.let { cancel -> { FrogBackButton(cancel) } },
         actions = {
@@ -106,8 +106,8 @@ fun PairContent(
         },
     ) {
         FrogSection("On your Mac") {
-            row { FrogRow("Open Frog", caption = "Then Settings, then Phone.", leading = { StepNumber(1) }) }
-            row { FrogRow("Choose Pair a phone", caption = "Your Mac shows a QR code.", leading = { StepNumber(2) }) }
+            row { FrogRow("Open Frog Connect", caption = "Get it at github.com/t1llo/frog-connect.", leading = { StepNumber(1) }) }
+            row { FrogRow("Choose Pair a Phone…", caption = "From its icon in the menu bar. Your Mac shows a QR code.", leading = { StepNumber(2) }) }
             row { FrogRow("Scan it with this phone", caption = "The code works for 10 minutes.", leading = { StepNumber(3) }) }
         }
         AnimatedVisibility(
@@ -197,5 +197,5 @@ fun PairPreviewLight() = FrogTheme(dark = false) { PairContent(error = null, onS
 @Preview(name = "Pair, dark, error", widthDp = 393, heightDp = 852, showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun PairPreviewDark() = FrogTheme(dark = true) {
-    PairContent(error = "That isn't a Frog pairing code.", onScan = {}, onPaste = {})
+    PairContent(error = "That isn't a Frog Connect pairing code.", onScan = {}, onPaste = {})
 }

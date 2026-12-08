@@ -1,6 +1,6 @@
 # Frog Companion for Android
 
-Frog Companion is the Android side of Frog's **Phone** feature. It keeps one Android phone and Frog on your Mac in sync:
+Frog Companion is the Android side of [Frog Connect](../README.md). It keeps your Android phone and Frog Connect for Mac in sync:
 
 - What you copy on the Mac lands on the phone's clipboard. Files are saved to Downloads.
 - What you copy on the phone lands on the Mac's clipboard on its own while **Frog Keyboard** is your keyboard, including codes you tap in an authenticator app.
@@ -29,12 +29,12 @@ Once paired, the app reconnects on its own: it tries the Mac's last addresses, t
 
 It connects over Wi-Fi when the phone and Mac share a network, and over Bluetooth LE when they don't. Everything is end-to-end encrypted with a key made during pairing. There is no server and no account.
 
-The wire format is specified in [docs/companion-protocol.md](../../docs/companion-protocol.md). The Mac and Android implementations check the same test vector.
+The wire format is specified in [protocol/README.md](../protocol/README.md). The Mac and Android test suites check the same [test vectors](../protocol/test-vectors.json).
 
 ## Pairing
 
-1. Open Frog on your Mac, then **Settings → Phone → Pair a phone**.
-2. Open Frog Companion on the phone and scan the QR code.
+1. On your Mac, open [Frog Connect for Mac](https://github.com/t1llo/frog-connect/releases), click its icon in the menu bar and choose **Pair a Phone…**.
+2. Open Frog Companion on the phone, tap **Scan pairing code** and point it at the QR code.
 
 ## Building
 
@@ -94,7 +94,7 @@ app/src/main/java/xyz/beffa/frog/companion/
   keyboard/   Frog Keyboard: input method service, key view, strip, clip panel, text rules, clip sync
   data/       pairing store (secret wrapped by an Android Keystore key), history
   ui/         Compose screens and Frog's design tokens (Theme.kt)
-app/src/test/ protocol tests, including the cross-platform vector
+app/src/test/ protocol tests, including the shared vectors in ../protocol/test-vectors.json
 ```
 
 The application ID is `com.tillo.frogcompanion`; the Kotlin package is `xyz.beffa.frog.companion`.
