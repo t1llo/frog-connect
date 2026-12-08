@@ -214,6 +214,8 @@ class FrogKeyboardService :
     )
     /** The focused field as far as the strip cares (password fields get the number row). */
     private var stripField = StripModeRules.FieldInfo(0)
+    /** The last field opened, so a restart of it is told from a restart into another one. */
+    private var lastFieldKey: ClipChipState.FieldKey? = null
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
 
@@ -237,13 +239,18 @@ class FrogKeyboardService :
         // The system lists Frog's languages from the start, as its prefs have them (also prefs written while it was stopped).
         syncSubtypes(makeCurrent = false)
 
+        // Clips copied before this process started are never offered as new ([ClipChipState.processStart]).
+        clipChip.processStart = android.os.Process.getStartElapsedRealtime()
         val controller = CompanionApp.controller(this)
         controller.start()
         scope.launch {
             combine(controller.status, controller.history.items) { s, h -> s to h }.collect { (s, h) ->
                 val age = h.firstOrNull()?.let { System.currentTimeMillis() - it.timeMillis } ?: Long.MAX_VALUE
+                // A Mac clip is offered like a phone copy: while young, and only if it came after this
+                // process started (a restarted keyboard reads the stored history again).
                 val newestReceived = h.firstOrNull()?.takeIf {
-                    it.direction == Direction.RECEIVED && it.id != history.firstOrNull()?.id && age in 0 until ClipChipState.MAC_CHIP_MS
+                    it.direction == Direction.RECEIVED && it.id != history.firstOrNull()?.id &&
+                        clipChip.mayOffer(age, SystemClock.elapsedRealtime())
                 }
                 status = s
                 history = h
@@ -552,12 +559,17 @@ class FrogKeyboardService :
             setInputView(onCreateInputView())
         }
         stripField = StripModeRules.FieldInfo(info.inputType)
-        // The clip on offer follows into the new field (Gboard); an Undo stays with the old one.
-        clipChip.onNewField()
+        // The clip on offer follows into a new field (Gboard), also one a committed word hid in the last
+        // field; a restart of the same field keeps it hidden. An Undo stays with the old field.
+        val fieldKey = ClipChipState.FieldKey(info.packageName, info.fieldId, info.fieldName, info.inputType, info.hintText?.toString())
+        clipChip.onNewField(newField = !ClipChipState.sameField(restarting, lastFieldKey, fieldKey))
+        lastFieldKey = fieldKey
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
         demoLink = KeyboardDemo.status(this)
-        KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime()) }
+        // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
+        if (demoLink == null) clipChip.onDemoEnded()
+        KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime(), demo = true) }
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         val flags = info.inputType and InputType.TYPE_MASK_FLAGS
@@ -595,6 +607,7 @@ class FrogKeyboardService :
         swipeDeleteBeforeText = ""
         swipeDeleteSpan = 0
         pendingRecomposeAfterDelete = false
+        strip?.removeCallbacks(deleteQuiet)
         autoSpace = false
         glideSession.clear()
         glideLive = emptyList()
@@ -715,8 +728,10 @@ class FrogKeyboardService :
         // A glided word is finished text: only the session can tell the cursor has left it.
         if (composing.isEmpty() && glideSession.selectionChanged(newSelStart, newSelEnd)) refreshStrip()
         if (pendingRecomposeAfterDelete) {
+            // The report of the last delete: the strip settles where it left the cursor.
             pendingRecomposeAfterDelete = false
-            tryRecomposeWordBeforeCursor()
+            strip?.removeCallbacks(deleteQuiet)
+            settleAfterDelete()
         }
         if (composing.isEmpty()) updateAutoShift()
         if (textEditPanel?.visibility == View.VISIBLE) syncTextEdit()
@@ -1090,17 +1105,59 @@ class FrogKeyboardService :
     override fun onDeleteRelease() {
         // A held Delete's Undo shows once the finger is up and the deleting has settled: wake the strip for it.
         if (clipChip.deleteUndo.released(SystemClock.elapsedRealtime())) refreshStrip()
-        // Defer recomposing until onUpdateSelection confirms the post-delete cursor position, preventing +1 offset bugs.
         if (suggestionsOff || composing.isNotEmpty()) return
-        pendingRecomposeAfterDelete = true
+        // The strip settles on what the deletes left ([DeleteSettle]) where the editor says the cursor is:
+        // at once when it already reported the last delete (a held run's reports arrive during the hold),
+        // else when that report comes (onUpdateSelection), so the word is never recomposed a char off.
+        strip?.removeCallbacks(deleteQuiet)
+        when (DeleteSettle.waitAtRelease(beforeCursor.tracking, beforeCursor.expectedStart, beforeCursor.expectedEnd, selStart, selEnd)) {
+            DeleteSettle.Wait.NONE -> {
+                pendingRecomposeAfterDelete = false
+                settleAfterDelete()
+            }
+            DeleteSettle.Wait.REPORT -> pendingRecomposeAfterDelete = true
+            DeleteSettle.Wait.REPORT_OR_QUIET -> {
+                pendingRecomposeAfterDelete = true
+                strip?.postDelayed(deleteQuiet, DeleteSettle.QUIET_MS)
+            }
+        }
     }
 
-    private fun tryRecomposeWordBeforeCursor() {
+    /** No report followed an untracked delete's release: the last one, from the hold, is where it left the cursor. */
+    private val deleteQuiet = Runnable {
+        if (pendingRecomposeAfterDelete) {
+            pendingRecomposeAfterDelete = false
+            settleAfterDelete()
+        }
+    }
+
+    /**
+     * Gboard's strip after deleting ([DeleteSettle]): the word right before the cursor taken up again
+     * for its completions, the next word predicted after a word and its space ("The quick brown " after
+     * a held Delete: bag, is, and), or the idle strip. Reads only what the mirror does not know.
+     */
+    private fun settleAfterDelete() {
+        if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd) return
+        val ic = currentInputConnection ?: return
+        val before = beforeCursor.at(selStart, selEnd)
+            ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)?.also { beforeCursor.remember(it, CONTEXT_CHARS, selStart) }
+            ?: return
+        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0))) {
+            DeleteSettle.Recompose -> {
+                lastCommittedWord = null
+                tryRecomposeWordBeforeCursor(before)
+            }
+            is DeleteSettle.Predict -> lastCommittedWord = settle.context
+            DeleteSettle.Idle -> lastCommittedWord = null
+        }
+        refreshStrip()
+    }
+
+    /** Takes up the word at the end of [before] (the text before the cursor) as the word being typed. */
+    private fun tryRecomposeWordBeforeCursor(before: CharSequence) {
         if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd || selStart <= 0) return
         val ic = currentInputConnection ?: return
-        val after = ic.getTextAfterCursor(1, 0)
-        if (!after.isNullOrEmpty() && TextRules.isWordChar(after[0])) return
-        val word = TextRules.wordBefore(beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(48, 0) ?: return)
+        val word = TextRules.wordBefore(before)
         if (word.isEmpty() || word.length > 40) return
         if (ic.setComposingRegion(selStart - word.length, selStart)) {
             beforeCursor.recomposed(word.length)
@@ -1823,14 +1880,21 @@ class FrogKeyboardService :
     private fun offerSystemClip() {
         if (!toolbarPrefs.clipboardHistory) return
         val cm = clipboardManager() ?: return
-        val desc = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
+        val read = runCatching { cm.primaryClipDescription }
+        val desc = read.getOrNull()
+        if (desc == null) {
+            // Read, and empty: an app cleared the clipboard, so the phone's copy on offer is gone from it.
+            if (read.isSuccess) clipChip.onClipboardEmpty()
+            return
+        }
         // Frog put a clip from the Mac there itself: it is offered as the Mac's.
         val label = desc.label?.toString()
         if (label == ClipSync.FROM_MAC_LABEL || label == ClipSync.FROM_MAC_IMAGE_LABEL || !desc.hasMimeType("text/*")) return
         val stamp = desc.timestamp
         val now = SystemClock.elapsedRealtime()
         val age = ClipChipState.ageOf(stamp, System.currentTimeMillis(), now)
-        if (age == null || age >= ClipChipState.CHIP_MS || clipChip.knows(stamp)) return
+        // Too old, copied before this process started, or already read: the clip itself is not read.
+        if (!clipChip.mayOffer(age, now) || clipChip.knows(stamp)) return
         // A text clip without text (a URI or an intent) is still passed to onSystemClip: it marks the copy
         // as read, so the next field opening does not read the whole clip again for nothing.
         val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }.getOrNull()
@@ -2984,11 +3048,12 @@ class FrogKeyboardService :
     /**
      * Space, punctuation or Enter right after a word in a field that does not compose words (a password
      * field, a field without suggestions) commits that word, as [finishWord] does a composed one: the clip
-     * on offer ends. One character is read only while a clip is on offer and the mirror does not know it;
-     * [before] is the text before the cursor when the caller already has it.
+     * on offer ends. One character is read only while a clip is on offer in this field and the mirror
+     * does not know it; [before] is the text before the cursor when the caller already has it.
      */
     private fun separatorAfterUncomposedWord(ic: InputConnection, before: CharSequence? = null) {
-        if (composing.isNotEmpty() || clipChip.recent == null) return
+        // Only a clip still offered in this field can end: once a word hid it, nothing is read.
+        if (composing.isNotEmpty() || clipChip.recent == null || clipChip.endedInField) return
         val uncomposed = suggestionsOff || field == FieldKind.PASSWORD
         if (!uncomposed || field == FieldKind.NUMBER || field == FieldKind.PHONE) return
         val last = before ?: beforeCursor.known() ?: ic.getTextBeforeCursor(1, 0)
@@ -3043,7 +3108,7 @@ class FrogKeyboardService :
     // Password managers ----------------------------------------------------------------------------
 
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
-        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme) }.getOrNull() else null
+        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme, strip?.width ?: 0) }.getOrNull() else null
 
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false

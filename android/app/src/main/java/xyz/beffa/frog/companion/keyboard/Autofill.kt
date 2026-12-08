@@ -57,14 +57,15 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
             // InlineContentView measured as WRAP_CONTENT fills the whole row and draws its chip in the
             // top left corner instead of the middle.
             val rendered = v.layoutParams
+            val k = theme.stripControlScale
             row.addView(
                 v,
                 LinearLayout.LayoutParams(
                     rendered?.width?.takeIf { it > 0 } ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-                    rendered?.height?.takeIf { it > 0 } ?: theme.dp(StripGeometry.CHIP_HEIGHT_DP).roundToInt(),
+                    rendered?.height?.takeIf { it > 0 } ?: AutofillLayout.chipHeight(theme.density, k),
                 ).apply {
-                    marginStart = theme.dp(CHIP_GAP_DP / 2f).toInt()
-                    marginEnd = theme.dp(CHIP_GAP_DP / 2f).toInt()
+                    marginStart = (theme.dp(CHIP_GAP_DP / 2f) * k).toInt()
+                    marginEnd = (theme.dp(CHIP_GAP_DP / 2f) * k).toInt()
                 },
             )
         }
@@ -78,26 +79,32 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
         /**
          * Where the row sits in the strip box: one chip tall, centred on the strip's content row like
          * the clip chip (Gboard's slot: y 1533 to 1628 at 1080 px), between the side buttons. One-handed
-         * the row drops like the bar's round buttons ([OneHandedGeometry.barRowCenter]).
+         * the row drops like the bar's round buttons ([OneHandedGeometry.barRowCenter]). One-handed and
+         * floating, the chip and the side buttons shrink by [KeyboardTheme.stripControlScale], so the row
+         * does too.
          */
         fun layoutParams(theme: KeyboardTheme): FrameLayout.LayoutParams {
-            val chipH = theme.dp(StripGeometry.CHIP_HEIGHT_DP).roundToInt()
+            val k = theme.stripControlScale
+            val chipH = AutofillLayout.chipHeight(theme.density, k)
             val rowCenter = OneHandedGeometry.barRowCenter(theme.stripRowCenter, theme.widthDpOverride != null)
+            val side = AutofillLayout.side(theme.density, k)
             return FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, chipH).apply {
                 topMargin = AutofillLayout.chipTop(rowCenter, chipH)
-                marginStart = theme.dp(SIDE_DP).toInt()
-                marginEnd = theme.dp(SIDE_DP).toInt()
+                marginStart = side
+                marginEnd = side
             }
         }
 
         /**
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
-         * (32 dp, 8 dp corners, key fill, regular text in ink) and at most as wide as the row between
-         * the side buttons.
+         * (32 dp, 8 dp corners, key fill, regular text in ink, all scaled like it one-handed and
+         * floating) and at most as wide as the row between the side buttons. [stripWidth] is the
+         * strip's laid-out width (the floating card's, not the screen's); 0 when it is not laid out yet.
          */
         @RequiresApi(Build.VERSION_CODES.R)
-        fun request(context: Context, theme: KeyboardTheme): InlineSuggestionsRequest {
-            val pad = theme.dp(12f).toInt()
+        fun request(context: Context, theme: KeyboardTheme, stripWidth: Int = 0): InlineSuggestionsRequest {
+            val k = theme.stripControlScale
+            val pad = (theme.dp(12f) * k).toInt()
             // The shape is white; the tint makes it the key colour of whatever theme is on.
             fun background() = Icon.createWithResource(context, R.drawable.keyboard_chip).setTint(theme.key)
             val chip = ViewStyle.Builder()
@@ -112,21 +119,27 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
                         .build(),
                 )
                 .setChipStyle(chip)
-                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, theme.dp(6f).toInt(), 0).build())
+                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, (theme.dp(6f) * k).toInt(), 0).build())
                 .setTitleStyle(
-                    TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(TITLE_SP)
+                    TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(TITLE_SP * k)
                         .setTypeface(chipFamily, Typeface.NORMAL).build(),
                 )
                 .setSubtitleStyle(
-                    TextViewStyle.Builder().setLayoutMargin(theme.dp(6f).toInt(), 0, 0, 0)
-                        .setTextColor(theme.muted).setTextSize(12f).setTypeface(chipFamily, Typeface.NORMAL).build(),
+                    TextViewStyle.Builder().setLayoutMargin((theme.dp(6f) * k).toInt(), 0, 0, 0)
+                        .setTextColor(theme.muted).setTextSize(12f * k).setTypeface(chipFamily, Typeface.NORMAL).build(),
                 )
                 .build()
             val styles = UiVersions.newStylesBuilder().addStyle(style).build()
-            val height = theme.dp(StripGeometry.CHIP_HEIGHT_DP).toInt()
-            val rowWidth = context.resources.displayMetrics.widthPixels - 2 * theme.dp(SIDE_DP).toInt()
-            val maxWidth = rowWidth.coerceIn(theme.dp(48f).toInt(), theme.dp(320f).toInt())
-            val spec = InlinePresentationSpec.Builder(Size(theme.dp(48f).toInt(), height), Size(maxWidth, height))
+            val height = AutofillLayout.chipHeight(theme.density, k)
+            val width = if (stripWidth > 0) {
+                stripWidth
+            } else {
+                // Not laid out yet: the screen, or the floating card's default share of it.
+                val screen = context.resources.displayMetrics.widthPixels
+                if (theme.floating) (screen * FloatingGeometry.WIDTH_FRACTION).roundToInt() else screen
+            }
+            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k)
+            val spec = InlinePresentationSpec.Builder(Size((theme.dp(48f) * k).toInt(), height), Size(maxWidth, height))
                 .setStyle(styles)
                 .build()
             return InlineSuggestionsRequest.Builder(listOf(spec)).setMaxSuggestionCount(MAX).build()
@@ -156,8 +169,6 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
         }
 
         private const val MAX = 6
-        /** The row's inset from each side: clear of the strip's side buttons. */
-        private const val SIDE_DP = 46f
         /** The clip chip's text size (Gboard's 14.9 sp chip text). */
         private const val TITLE_SP = 14.9f
 
@@ -176,6 +187,24 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
 
 /** The password-manager row's placement, pure so it is tested on the JVM. */
 object AutofillLayout {
+    /** The row's inset from each side of the strip, clear of its side buttons, before [scale]. */
+    const val SIDE_DP = 46f
+
     /** Top of a [chipHeight] chip centred on a row centre [rowCenter] px below the strip top. */
     fun chipTop(rowCenter: Float, chipHeight: Int): Int = Math.round(rowCenter - chipHeight / 2f)
+
+    /** A chip's height in px: the clip chip's 32 dp, times the strip controls' [scale]. */
+    fun chipHeight(density: Float, scale: Float): Int = (StripGeometry.CHIP_HEIGHT_DP * density * scale).roundToInt()
+
+    /** The row's inset in px from each side of a strip whose controls are drawn at [scale]. */
+    fun side(density: Float, scale: Float): Int = (SIDE_DP * density * scale).toInt()
+
+    /**
+     * Widest chip a service may draw in a strip [stripWidth] px wide: the row between the side buttons,
+     * at least 48 dp and at most 320 dp (both scaled). Floating, Gboard's card is 743 of 1080 px.
+     */
+    fun maxChipWidth(stripWidth: Int, density: Float, scale: Float): Int {
+        val row = stripWidth - 2 * side(density, scale)
+        return row.coerceIn((48f * density * scale).toInt(), (320f * density * scale).toInt())
+    }
 }

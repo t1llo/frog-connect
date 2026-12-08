@@ -10,21 +10,24 @@ class ClipChipStateTest {
 
     private val min = 60_000L
 
-    @Test fun phoneCopyIsOfferedFor130Seconds() {
+    @Test fun phoneCopyIsOfferedFor312Seconds() {
         val s = ClipChipState()
         s.onLocalCopy("hello", historyOn = true, now = t0)
-        // Gboard's dark run still offered its copy about 2:00 after it and no longer about 2:20 after it.
-        assertEquals(Strip.Chip("hello", Strip.ChipKind.CLIP), s.chip(t0 + 110_000, password = false))
-        assertEquals(Strip.Chip("hello", Strip.ChipKind.CLIP), s.chip(t0 + 129_000, password = false))
-        assertNull(s.chip(t0 + 131_000, password = false))
+        // Gboard's dark r05 run still offered its copy at capslock (about 311 s after it) and showed its
+        // toolbar at symbols (about 314 s).
+        assertEquals(312_000L, ClipChipState.CHIP_MS)
+        assertEquals(Strip.Chip("hello", Strip.ChipKind.CLIP), s.chip(t0 + 289_000, password = false))
+        assertEquals(Strip.Chip("hello", Strip.ChipKind.CLIP), s.chip(t0 + 311_000, password = false))
+        assertNull(s.chip(t0 + 313_000, password = false))
         assertNull(s.recent)
     }
 
-    @Test fun macClipWaitsFiveMinutes() {
+    @Test fun macClipLivesAsLongAsAPhoneCopy() {
         val s = ClipChipState()
         s.onMacClip("from mac", at = t0)
-        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 4 * min + 59_000, password = false)?.kind)
-        assertNull(s.chip(t0 + 5 * min + 1_000, password = false))
+        assertEquals(ClipChipState.CHIP_MS, ClipChipState.MAC_CHIP_MS)
+        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 311_000, password = false)?.kind)
+        assertNull(s.chip(t0 + 313_000, password = false))
     }
 
     @Test fun expiryCountdownIsTheRemainingLifetime() {
@@ -48,26 +51,52 @@ class ClipChipStateTest {
         assertEquals(true, s.chip(t0 + 110_000, password = true)?.masked)
     }
 
-    @Test fun aWordCommittedWithItsSpaceEndsTheOffer() {
-        // Gboard's "sentence" scene: after "I think it's fine. " the toolbar shows, not the copy.
+    @Test fun aRestartIntoAnotherFieldOffersTheClipAgain() {
+        val chat = ClipChipState.FieldKey("com.example.chat", 7, null, 0x4001, "Message")
+        val webEmail = ClipChipState.FieldKey("com.android.chrome", 0, null, 0x21, null)
+        val webPassword = ClipChipState.FieldKey("com.android.chrome", 0, null, 0xe1, null)
+        // The same field restarted (an app's setText, a messenger field cleared after Send): kept hidden.
+        assertTrue(ClipChipState.sameField(restarting = true, previous = chat, current = chat.copy()))
+        // A WebView moves to its next form input through a restart: that is a new field.
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = webEmail, current = webPassword))
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = chat, current = chat.copy(fieldId = 8)))
+        // Not a restart, or nothing opened before: always a new field.
+        assertTrue(!ClipChipState.sameField(restarting = false, previous = chat, current = chat))
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = null, current = chat))
+
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField()
+        s.onWordCommitted()
+        assertNull(s.chip(t0 + 10_000, password = false))
+        s.onNewField(newField = !ClipChipState.sameField(restarting = true, previous = webEmail, current = webPassword))
+        assertEquals(true, s.chip(t0 + 11_000, password = true)?.masked)
+    }
+
+    @Test fun aWordCommittedWithItsSpaceHidesTheOfferInItsFieldOnly() {
+        // r04's sentence scene: after "i think its fine. " the toolbar shows, not the copy.
         val s = ClipChipState()
         assertTrue(s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 10_000))
         repeat(4) { s.onInput() } // "fine", the clip waiting behind the suggestions
         assertEquals("Call Anna back", s.chip(t0 + 11_000, password = false)?.text)
         s.onWordCommitted() // Space
         assertNull(s.chip(t0 + 11_001, password = false))
-        assertNull(s.recent)
-        // Over for good: a new field does not bring it back, nor reading the same clip again.
+        assertTrue(s.endedInField)
+        // Still alive, so nothing pastes it here and reading the same clip again does not re-offer it.
+        assertEquals("Call Anna back", s.recent?.text)
+        assertNull(s.tap(t0 + 11_002))
+        assertTrue(!s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 11_500))
+        assertNull(s.chip(t0 + 11_500, password = false))
+        // The next field offers it again.
         s.onNewField()
-        assertNull(s.chip(t0 + 12_000, password = false))
-        assertTrue(!s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 12_000))
-        assertNull(s.chip(t0 + 12_000, password = false))
-        // A newer copy is a new offer.
+        assertEquals("Call Anna back", s.chip(t0 + 12_000, password = false)?.text)
+        // A newer copy is a new offer, also in a field where a word hid the older one.
+        s.onWordCommitted()
         s.onLocalCopy("later", historyOn = true, now = t0 + 13_000)
         assertEquals("later", s.chip(t0 + 13_000, password = false)?.text)
     }
 
-    @Test fun aWordCommittedEndsAMacClipAndAPastesUndo() {
+    @Test fun aWordCommittedHidesAMacClipAndEndsAPastesUndo() {
         val s = ClipChipState()
         s.onMacClip("Dinner at 8?", at = t0)
         s.onWordCommitted()
@@ -109,10 +138,10 @@ class ClipChipStateTest {
         assertEquals(true, s.chip(t0 + 11_000, password = true)?.masked)
         if (ClipChipState.separatorCommitsWord(before)) s.onWordCommitted()
         assertNull(s.chip(t0 + 11_001, password = true))
-        // A second Space (after a space) has no word to commit; the offer stays over in a new field.
+        // A second Space (after a space) has no word to commit; a new field offers the copy again.
         assertTrue(!ClipChipState.separatorCommitsWord("$before "))
         s.onNewField()
-        assertTrue(!s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 12_000))
+        assertEquals(true, s.chip(t0 + 12_000, password = true)?.masked)
     }
 
     @Test fun aPasteEndsTheOfferAfterItsUndo() {
@@ -595,10 +624,10 @@ class ClipChipStateTest {
         val s = ClipChipState()
         assertTrue(s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 80_000))
         assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 80_000, password = false))
-        // Offered from when it was copied: it goes 130 s after the copy, not after the opening.
+        // Offered from when it was copied: it goes 312 s after the copy, not after the opening.
         assertEquals(ClipChipState.CHIP_MS - 80_000, s.msUntilExpiry(t0 + 80_000))
-        assertEquals("Call Anna back", s.chip(t0 + 129_000, password = false)?.text)
-        assertNull(s.chip(t0 + 131_000, password = false))
+        assertEquals("Call Anna back", s.chip(t0 + 311_000, password = false)?.text)
+        assertNull(s.chip(t0 + 313_000, password = false))
     }
 
     @Test fun aCopyMadeSixMinutesBeforeIsNotOffered() {
@@ -710,5 +739,169 @@ class ClipChipStateTest {
         assertEquals(0L, ClipChipState.ageOf(wallNow + 5, wallNow, elapsedNow = 3_600_000))
         assertNull(ClipChipState.ageOf(wallNow + 60_000, wallNow, elapsedNow = 3_600_000))
         assertNull(ClipChipState.ageOf(0L, wallNow, elapsedNow = 3_600_000))
+    }
+
+    // Gboard's clip-offer lifetime, scene by scene (r05 captures; the copy at t0) ---------------------------
+
+    @Test fun wordsCommittedInOneFieldDoNotEndTheOfferInTheNext() {
+        // Light r05: glide_hello_world and rec_typing commit words; rec_accent_cursor (about 66 s after the
+        // copy) and rec_delete_hold (about 80 s) open new fields and show the copy again.
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField() // field A
+        repeat(5) { s.onInput() } // "hello"
+        s.onWordCommitted() // its Space
+        assertNull(s.chip(t0 + 30_000, password = false))
+        // The app restarts the same field: still hidden there.
+        s.onNewField(newField = false)
+        assertNull(s.chip(t0 + 31_000, password = false))
+        s.onNewField() // field B
+        assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 66_000, password = false))
+        s.onNewField() // field C
+        assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 80_000, password = false))
+    }
+
+    @Test fun aNewFieldOffersTheCopyAt311SecondsAndNotAt313() {
+        val live = ClipChipState()
+        live.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        live.onNewField()
+        assertEquals("Call Anna back", live.chip(t0 + 311_000, password = false)?.text)
+        live.onNewField()
+        assertNull(live.chip(t0 + 313_000, password = false))
+        // The same for a copy made under another keyboard, read when the field opens.
+        assertTrue(ClipChipState().openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 311_000))
+        assertTrue(!ClipChipState().openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 313_000))
+    }
+
+    @Test fun aPastedReplacedOrDeletedClipIsNotOfferedInANewField() {
+        val pasted = ClipChipState()
+        assertTrue(pasted.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 1_000))
+        assertTrue(pasted.tap(t0 + 2_000) is ClipChipState.Tap.Paste)
+        pasted.onNewField()
+        assertTrue(!pasted.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 20_000))
+        assertNull(pasted.chip(t0 + 20_000, password = false))
+
+        val replaced = ClipChipState()
+        replaced.onLocalCopy("Meeting at 5pm", historyOn = true, now = t0, copiedAt = wall(t0))
+        replaced.onLocalCopy("Call Anna back", historyOn = true, now = t0 + 1_000, copiedAt = wall(t0 + 1_000))
+        replaced.onNewField()
+        assertTrue(!replaced.openFieldWith("Meeting at 5pm", copiedAt = t0, now = t0 + 20_000))
+        assertEquals("Call Anna back", replaced.chip(t0 + 20_000, password = false)?.text)
+
+        val deleted = ClipChipState()
+        deleted.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        deleted.onDeleted("Call Anna back")
+        deleted.onNewField()
+        assertNull(deleted.chip(t0 + 20_000, password = false))
+        assertTrue(!deleted.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 20_000))
+    }
+
+    @Test fun aCopyMadeBeforeTheProcessStartedIsNotOffered() {
+        // r05's lang run came after a force-stop: the copy was 106 s old, the keyboard process 6 s.
+        val s = ClipChipState()
+        s.processStart = t0 + 100_000
+        assertTrue(!s.mayOffer(106_000, now = t0 + 106_000))
+        assertTrue(!s.openFieldWith("Call Anna back", copiedAt = t0, now = t0 + 106_000))
+        assertNull(s.chip(t0 + 106_000, password = false))
+        // Read once: the next field does not read it again.
+        assertTrue(s.knows(wall(t0)))
+        // A copy made after the start is offered.
+        assertTrue(s.mayOffer(5_000, now = t0 + 106_000))
+        assertTrue(s.openFieldWith("Dinner at 8?", copiedAt = t0 + 101_000, now = t0 + 106_000))
+        assertEquals("Dinner at 8?", s.chip(t0 + 106_000, password = false)?.text)
+        // Live copies are always after the start.
+        s.onLocalCopy("later", historyOn = true, now = t0 + 107_000)
+        assertEquals("later", s.chip(t0 + 107_000, password = false)?.text)
+    }
+
+    @Test fun aDemoMacClipEndsWithTheDemoAndFollowsTheFieldRules() {
+        val s = ClipChipState()
+        s.onMacClip("Dinner at 8?", at = t0, demo = true)
+        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 1_000, password = false)?.kind)
+        // A word committed hides it in this field only.
+        s.onWordCommitted()
+        assertNull(s.chip(t0 + 2_000, password = false))
+        s.onNewField()
+        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 3_000, password = false)?.kind)
+        // 312 s, like a phone copy.
+        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 311_000, password = false)?.kind)
+        // The next field opens with the demo off: the clip goes with it.
+        s.onNewField()
+        s.onDemoEnded()
+        assertNull(s.chip(t0 + 311_500, password = false))
+        // A real Mac clip is not the demo's.
+        val real = ClipChipState()
+        real.onMacClip("from mac", at = t0)
+        real.onDemoEnded()
+        assertEquals(Strip.ChipKind.MAC, real.chip(t0 + 1_000, password = false)?.kind)
+    }
+
+    @Test fun theDemoMacClipStandsInFrontOfThePhoneCopy() {
+        // Light extras_mac hands Frog a demo Mac clip; the dark rest scenes after it (demo off) show the
+        // phone copy, as Gboard, which has no Mac, still offers it there.
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0, copiedAt = wall(t0))
+        s.onNewField()
+        s.onMacClip("Dinner at 8?", at = t0 + 85_000, demo = true)
+        assertEquals(Strip.ChipKind.MAC, s.chip(t0 + 85_000, password = false)?.kind)
+        s.onNewField()
+        s.onDemoEnded()
+        assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 190_000, password = false))
+        assertTrue(s.knows(wall(t0)))
+        assertNull(s.chip(t0 + 313_000, password = false))
+        // A real Mac clip is newer: the phone copy it replaces is over.
+        val t = ClipChipState()
+        t.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        t.onMacClip("from mac", at = t0 + 1_000)
+        t.onDemoEnded()
+        assertEquals("from mac", t.chip(t0 + 2_000, password = false)?.text)
+    }
+
+    @Test fun aPasswordFieldGetsTheMaskedChipWhileTheClipLives() {
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField()
+        assertEquals(Strip.Chip("•".repeat(14), Strip.ChipKind.CLIP, masked = true), s.chip(t0 + 300_000, password = true))
+        s.onNewField()
+        assertNull(s.chip(t0 + 313_000, password = true))
+    }
+
+    @Test fun anAccentAndACursorMoveKeepTheOffer() {
+        // rec_accent_cursor: "é" from the e key's panel, then a space-bar cursor drag.
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField()
+        s.onInput()
+        s.endDeleteRun()
+        assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 70_000, password = false))
+    }
+
+    @Test fun aHeldDeleteKeepsTheChipThroughoutAndAfter() {
+        // rec_delete_hold: a 4 s hold from the end of a prefilled field; the chip stays up all along, as
+        // held runs never offer Undo.
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField()
+        val start = t0 + 80_000
+        var cursor = 74
+        for (i in 0 until 71) {
+            val at = start + 400 + 50L * i
+            s.deleteUndo.record("x", at, held = i > 0, wordGone = false, cursorBefore = cursor)
+            cursor--
+            assertEquals("delete $i", "Call Anna back", s.chip(at, password = false, selStart = cursor, selEnd = cursor)?.text)
+        }
+        s.deleteUndo.released(start + 4_000)
+        assertEquals("Call Anna back", s.chip(start + 4_000 + DeleteUndo.SETTLE_MS + 10, password = false, selStart = cursor, selEnd = cursor)?.text)
+    }
+
+    @Test fun anEmptiedClipboardEndsThePhonesOfferButNotAMacClip() {
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onClipboardEmpty()
+        assertNull(s.chip(t0 + 1_000, password = false))
+        val mac = ClipChipState()
+        mac.onMacClip("from mac", at = t0)
+        mac.onClipboardEmpty()
+        assertEquals(Strip.ChipKind.MAC, mac.chip(t0 + 1_000, password = false)?.kind)
     }
 }

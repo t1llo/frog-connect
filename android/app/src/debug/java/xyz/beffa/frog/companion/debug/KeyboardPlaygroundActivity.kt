@@ -31,6 +31,12 @@ import xyz.beffa.frog.companion.keyboard.KeyboardDemo
  *     adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity \
  *         --es field text --es copy 'Meeting at 5pm|Call Anna back'
  *
+ * An empty clipboard as the activity opens (`--es clearclip 1`), so both keyboards start from the same
+ * clip ages; with `copy` too, the clips are copied after it:
+ *
+ *     adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity \
+ *         --es field text --es clearclip 1 --es copy 'Call Anna back'
+ *
  * A prefilled field (`--es text '...'`, cursor at the end), e.g. to record a long held delete.
  *
  * Password-manager chips without a password manager ([DemoAutofillService]):
@@ -85,6 +91,10 @@ class KeyboardPlaygroundActivity : Activity() {
         setContentView(root)
         edit.requestFocus()
         edit.post { getSystemService(InputMethodManager::class.java).showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT) }
+        // `--es clearclip 1`: empties the clipboard now, before the field opens the keyboard.
+        if (intent.getStringExtra("clearclip") != null) {
+            runCatching { getSystemService(android.content.ClipboardManager::class.java).clearPrimaryClip() }
+        }
         // `--es copy 'first|second|third'`: copies each clip in turn while the keyboard is up, the way a
         // person copies text, without the key events that would put a keyboard into hardware-keyboard mode.
         intent.getStringExtra("copy")?.split('|')?.filter { it.isNotEmpty() }?.forEachIndexed { i, clip ->

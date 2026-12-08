@@ -137,6 +137,52 @@ class StripModeRulesTest {
         assertEquals(StripMode.TOOLBAR, mode(text, StripModeRules.State(chip = s.chip(3_000L, password = false)?.kind)))
     }
 
+    // After a delete ------------------------------------------------------------------------------------------
+
+    @Test fun aHeldDeleteThatStopsAfterAWordAndItsSpacePredictsTheNextWord() {
+        // rec_delete_hold: Gboard shows "bag | is | and" at "The quick brown |" from the first frames after the lift.
+        val settle = DeleteSettle.after("The quick brown ", null)
+        assertTrue("$settle", settle is DeleteSettle.Predict)
+        assertEquals("brown", (settle as DeleteSettle.Predict).context.previous)
+        assertEquals("quick", settle.context.beforePrevious)
+        assertFalse(settle.context.sentenceStart)
+    }
+
+    @Test fun aDeleteThatStopsRightAfterWordCharactersRecomposesTheWord() {
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", null))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", ""))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", " fox"))
+        // Inside a word (a word character after the cursor): nothing to take up.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick bro", "wn"))
+    }
+
+    @Test fun anEmptyFieldOrASentenceStartLeavesTheStripIdle() {
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Hi. ", null))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Line one\n", null))
+        // Mid-token there is no next word to predict.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("me@", null))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("(", null))
+        // Before a word: a predicted word would glue onto it.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick ", "brown"))
+    }
+
+    @Test fun theStripSettlesAtTheLiftOnlyOnceTheEditorReportedTheLastDelete() {
+        // A held run's last report arrived during the hold: the strip settles as the key goes up.
+        assertEquals(DeleteSettle.Wait.NONE, DeleteSettle.waitAtRelease(tracking = true, expectedStart = 16, expectedEnd = 16, selStart = 16, selEnd = 16))
+        // A tap deletes at the lift: its report is still on its way, so the strip settles when it comes.
+        assertEquals(DeleteSettle.Wait.REPORT, DeleteSettle.waitAtRelease(tracking = true, expectedStart = 15, expectedEnd = 15, selStart = 16, selEnd = 16))
+    }
+
+    @Test fun anUntrackedDeleteSettlesOnItsReportOrOnceTheEditorIsQuiet() {
+        // After key events the keyboard did not follow (no text from the editor, or a cleared mirror),
+        // nothing says whether a report is still coming: the next one settles the strip, and when none
+        // comes in time the last report (from the hold) is where the deletes left the cursor. A later
+        // report, a tap elsewhere, never settles it.
+        assertEquals(DeleteSettle.Wait.REPORT_OR_QUIET, DeleteSettle.waitAtRelease(tracking = false, expectedStart = -1, expectedEnd = -1, selStart = 16, selEnd = 16))
+        assertTrue(DeleteSettle.QUIET_MS in 50L..200L)
+    }
+
     // Words for a rebuild -----------------------------------------------------------------------------------
 
     @Test fun onlyAWordTypedOverAnotherStateWaitsForItsWords() {

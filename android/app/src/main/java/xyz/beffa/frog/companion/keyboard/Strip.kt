@@ -246,13 +246,17 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     // Text sizes from Gboard's measured cap heights, through this font's own cap ratio (measured once).
     private val capRatio: Float = run {
         val p = Paint()
-        p.typeface = theme.keyFace
+        p.typeface = digitFace
         p.textSize = 1000f
         val b = Rect()
         p.getTextBounds("H", 0, 1, b)
         (b.height() / 1000f).takeIf { it in 0.3f..0.95f } ?: 0.711f
     }
-    /** Number-row digits: the key labels' 50 px caps at 3x. */
+    /**
+     * Number-row digits: the key labels' face and 50 px caps at 3x, as the symbols page's digit keys
+     * (the key-label face's 0 is Gboard's 38 px wide one; the strip face's was 35).
+     */
+    private val digitFace: Typeface get() = theme.keyLabelFace
     private val digitCap = theme.metrics.glyph(50f / 3f)
     private val digitSize = digitCap / capRatio
     private val digitWidths = FloatArray(10)
@@ -290,7 +294,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     private var pointerFor = -1f
 
     init {
-        textPaint.typeface = theme.keyFace
+        textPaint.typeface = digitFace
         textPaint.textSize = digitSize
         for (i in 0 until 10) digitWidths[i] = textPaint.measureText(DIGIT_LABELS[i])
     }
@@ -303,6 +307,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         rowCenter = rowCenter,
         keySidePad = theme.metrics.sidePad,
         controlScale = theme.stripControlScale,
+        textScale = if (theme.floating) theme.stripControlScale else 1f,
+        wholePixelCells = theme.widthDpOverride == null && !theme.floating,
     )
 
     /** Left edge of suggestion slot [i] (0..2); [i] = 3 gives the right edge of the last slot. */
@@ -353,8 +359,10 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         val c = chip ?: return null
         if (c.masked) return geometry.maskLabelWidth(chipLabel.length)
         val size = geometry.chipTextSize(theme.sp(StripGeometry.CHIP_TEXT_SP))
-        if (chipPaint.textSize != size) {
+        val spacing = geometry.chipLetterSpacing
+        if (chipPaint.textSize != size || chipPaint.letterSpacing != spacing) {
             chipPaint.textSize = size
+            chipPaint.letterSpacing = spacing
             chipLabelWidth = -1f
         }
         if (chipLabelWidth < 0f) chipLabelWidth = chipPaint.measureText(chipLabel)
@@ -682,14 +690,17 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             else -> theme.key
         }
         canvas.drawCircle(cx, cy, buttonR, paint)
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, cx, cy, theme.dp(21f), if (connected) theme.good else theme.ink, iconPaint)
+        // The glyph shrinks with the button, as Gboard's mic does: 42 x 57 px docked, 33 x 44 floating
+        // (the controls' 80 / 102), 39 x 52 one-handed.
+        val k = theme.stripControlScale
+        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, cx, cy, theme.dp(21f) * k, if (connected) theme.good else theme.ink, iconPaint)
         if (linkTone == Tone.WAITING) {
-            val dx = cx + theme.dp(11.5f)
-            val dy = cy - theme.dp(11.5f)
+            val dx = cx + theme.dp(11.5f) * k
+            val dy = cy - theme.dp(11.5f) * k
             paint.color = theme.stripBackground
-            canvas.drawCircle(dx, dy, theme.dp(4.4f), paint)
+            canvas.drawCircle(dx, dy, theme.dp(4.4f) * k, paint)
             paint.color = theme.warning
-            canvas.drawCircle(dx, dy, theme.dp(3f), paint)
+            canvas.drawCircle(dx, dy, theme.dp(3f) * k, paint)
         }
     }
 
@@ -706,7 +717,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** Gboard's password strip: the digits 1-0 at key-label size over the top-row keys, nothing else. */
     private fun drawNumberRow(canvas: Canvas, cy: Float) {
-        textPaint.typeface = theme.keyFace
+        textPaint.typeface = digitFace
         textPaint.textSize = digitSize
         textPaint.color = theme.ink
         val baseline = cy + digitCap / 2f
@@ -751,7 +762,29 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             return
         }
         chipPaint.color = theme.ink
-        drawText(canvas, chipPaint, chipLabel, textX, rect.centerY(), limit - textX)
+        val shown = chipCut(limit - textX)
+        chipPaint.getFontMetrics(fontMetrics)
+        canvas.drawText(shown, textX, rect.centerY() - (fontMetrics.ascent + fontMetrics.descent) / 2f, chipPaint)
+    }
+
+    // The chip label as drawn, cut once per label, room and size ([StripGeometry.cutLabel]).
+    private var cutSource: String? = null
+    private var cutAvail = 0f
+    private var cutSize = 0f
+    private var cutSpacing = 0f
+    private var cutText = ""
+    private val measureChip: (String) -> Float = { chipPaint.measureText(it) }
+
+    private fun chipCut(avail: Float): String {
+        if (avail <= 0f) return ""
+        if (chipLabel != cutSource || avail != cutAvail || chipPaint.textSize != cutSize || chipPaint.letterSpacing != cutSpacing) {
+            cutText = StripGeometry.cutLabel(chipLabel, avail, measureChip)
+            cutSource = chipLabel
+            cutAvail = avail
+            cutSize = chipPaint.textSize
+            cutSpacing = chipPaint.letterSpacing
+        }
+        return cutText
     }
 
     private fun drawSuggestions(canvas: Canvas, cy: Float) {
@@ -761,7 +794,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         }
         val sepHalfH = theme.dp(13.7f * s)
         val showEmoji = emojiSuggestions.isNotEmpty()
-        textPaint.textSize = StripGeometry.suggestionTextSize(theme.density, s)
+        textPaint.textSize = StripGeometry.suggestionTextSize(theme.density, s, geometry.textScale)
         textPaint.color = theme.ink
         var previousFilled = false
         for (i in 0 until 3) {
@@ -802,7 +835,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         textPaint.typeface = theme.keyFace
         // Gboard's emoji suggestions are 48 px glyphs at 3x, sized on their own, not with the words.
         val wordSize = textPaint.textSize
-        textPaint.textSize = StripGeometry.emojiTextSize(theme.density, s)
+        textPaint.textSize = StripGeometry.emojiTextSize(theme.density, s, geometry.textScale)
         textPaint.getFontMetrics(fontMetrics)
         val baseline = cy - (fontMetrics.ascent + fontMetrics.descent) / 2f
         canvas.drawText(emoji, (left + right - textPaint.measureText(emoji)) / 2f, baseline, textPaint)
@@ -858,7 +891,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         return shown
     }
 
-    // One-entry cache so a steady header title or chip is not re-ellipsized (and re-allocated) per frame.
+    // One-entry cache so a steady header title is not re-ellipsized (and re-allocated) per frame.
     private var fitSource: String? = null
     private var fitWidth = 0f
     private var fitPaint: Paint? = null
@@ -875,14 +908,6 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             fitSize = paint.textSize
         }
         return fitText
-    }
-
-    /** One line of [text] from [x], vertically centred on [cy], cut with an ellipsis at [maxWidth]. */
-    private fun drawText(canvas: Canvas, paint: TextPaint, text: String, x: Float, cy: Float, maxWidth: Float) {
-        if (maxWidth <= 0) return
-        val shown = fitText(paint, text, maxWidth)
-        paint.getFontMetrics(fontMetrics)
-        canvas.drawText(shown, x, cy - (fontMetrics.ascent + fontMetrics.descent) / 2f, paint)
     }
 
     private fun drawTextAtBaseline(canvas: Canvas, paint: TextPaint, text: String, x: Float, baseline: Float, maxWidth: Float) {
