@@ -131,6 +131,25 @@ class SuggestionEngine(
         changed()
     }
 
+    /**
+     * The person kept [word] as typed in [context]: it is learned once, as a word committed with Space, and
+     * marked kept ([UserHistory.keep]) so autocorrect leaves it alone from now on. With [ifCorrected] it is
+     * marked only when Space would have made it another spelling (a word left in a field as it closed:
+     * "helo", but not "dont", whose apostrophe the keyboard adds, nor a word typed right); otherwise it is
+     * marked in any case (an autocorrection undone with Delete).
+     */
+    fun keep(word: String, context: TypingContext, ifCorrected: Boolean = false) = change {
+        val mark = !ifCorrected || predictor?.suggest(word, context, allowAutoCorrect = true)?.autoCorrection
+            ?.let { spelling(it) != spelling(word) } == true
+        history().learn(word, context.previous, 1, context.sentenceStart, context.secondWord)
+        if (mark) history().keep(word)
+        predictor?.noteCommitted(word)
+        changed()
+    }
+
+    /** [word] without its case or apostrophes: "don't" and "dont", "Monday" and "monday" are one spelling. */
+    private fun spelling(word: String): String = UserHistory.keyOf(word).replace("'", "")
+
     /** Takes back a [learn], for an autocorrection the person undid. */
     fun unlearn(word: String, context: TypingContext) = change {
         history().unlearn(word, context.previous, context.secondWord)

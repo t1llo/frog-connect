@@ -311,6 +311,8 @@ class WordPredictor(
 
     private fun autoCorrection(typed: String, key: String, valid: Validity, ranked: List<Candidate>, context: TypingContext): String? {
         if (typed.any { it.isDigit() } || typed.count { it.isUpperCase() } >= 2) return null
+        // A word the person kept as typed ("helo" left in a field, a correction undone) stays, as on Gboard.
+        if (history.isKept(key)) return null
         // Forced corrections ("im" -> "I'm"), unless the person keeps the word, the context expects it
         // ("feel ill") or it is a word of a language they are typing in more ("i" in Italian).
         for (lx in lexicons.indices) {
@@ -511,14 +513,21 @@ class WordPredictor(
             if (!inLexicon && word.count >= 1) {
                 val c = Candidate(word.display, wordKey)
                 c.channel = channel
-                c.autoChannel = auto
-                c.lm = ln(personalProbability(wordKey))
+                // Used once, a word no dictionary knows is the person's at most by chance (a typo left in place,
+                // "helo"): never what Space commits instead of another word, and ranked as a rare word, so it
+                // does not complete "hel" before "hello" ([oneUse]).
+                val once = oneUse(word)
+                c.autoChannel = if (once) NO_AUTO else auto
+                c.lm = if (once) ONE_USE_LM else ln(personalProbability(wordKey))
                 c.score = c.lm - channel
                 c.common = word.count >= UserHistory.EXPLICIT
                 candidates[wordKey] = c
             }
         }
     }
+
+    /** A word of the person's no dictionary knows that they used fewer than [UserHistory.EXPLICIT] times. */
+    private fun oneUse(word: UserHistory.Word): Boolean = word.count < UserHistory.EXPLICIT
 
     /** Channel cost of typing the current word for [key], as a whole word and as a completion. */
     private fun channelTo(key: String): Pair<Float, Float> {
@@ -764,6 +773,9 @@ class WordPredictor(
         for (e in scores.entries) e.setValue(e.value * keep)
         fun mine(key: String, p: Float) {
             if (history.isBlocked(key) || isOffensive(key)) return
+            // A word no dictionary knows, used once ("helo" left in a field), is no prediction yet.
+            val word = history.word(key)
+            if (word != null && oneUse(word) && lexicons.none { it.find(key) >= 0 }) return
             if (key !in scores) scores[key] = keep * dictionaryProbability(key)
             scores[key] = scores.getValue(key) + p
             shown.putIfAbsent(key, history.word(key)?.display ?: key)
@@ -927,6 +939,12 @@ class WordPredictor(
         /** ln P that a typed string nobody knows was meant as is: falls with its length. */
         private const val OOV_BASE = -6.5f
         private const val OOV_PER_CHAR = 1.6f
+
+        /**
+         * ln P of a word only the person's history has, used once ([oneUse]): as likely as a rare dictionary
+         * word ([RARE_CAPITAL_COST]), so it never completes a shorter word before the dictionary's words.
+         */
+        private const val ONE_USE_LM = -13f
 
         /** How far a valid word's capitalised variant ranks below it ("pizza" -> "Pizza" in the centre). */
         private const val CAPITAL_VARIANT = 0.7f

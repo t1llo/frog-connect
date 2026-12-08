@@ -81,7 +81,7 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("recent_emoticons", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
         set(v) = prefs.edit().putString("recent_emoticons", v.joinToString("\n")).apply()
 
-    /** The person's words, word pairs and removed suggestions ([UserHistory]'s storage format). */
+    /** The person's words, word pairs, removed suggestions and kept words ([UserHistory]'s storage format). */
     var learnedWords: String?
         get() = prefs.getString("learned_words", null)
         set(v) = prefs.edit().putString("learned_words", v).apply()
@@ -91,6 +91,9 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
     var blockedWords: String?
         get() = prefs.getString("blocked_words", null)
         set(v) = prefs.edit().putString("blocked_words", v).apply()
+    var keptWords: String?
+        get() = prefs.getString("kept_words", null)
+        set(v) = prefs.edit().putString("kept_words", v).apply()
 
     /** Physical key layout, independent of [suggestionLanguages]. */
     var keyLayout: KeyLayout
@@ -160,12 +163,14 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
 
 /** Keeps the keyboard's [UserHistory] in [KeyboardPrefs]; called on the suggestion thread. */
 class PrefsHistoryStore(private val prefs: KeyboardPrefs) : SuggestionEngine.HistoryStore {
-    override fun load(): UserHistory = UserHistory.decode(prefs.learnedWords, prefs.learnedPairs, prefs.blockedWords)
+    override fun load(): UserHistory =
+        UserHistory.decode(prefs.learnedWords, prefs.learnedPairs, prefs.blockedWords, kept = prefs.keptWords)
 
     override fun save(history: UserHistory) {
         prefs.learnedWords = history.encodeWords()
         prefs.learnedPairs = history.encodePairs()
         prefs.blockedWords = history.encodeBlocked()
+        prefs.keptWords = history.encodeKept()
     }
 }
 

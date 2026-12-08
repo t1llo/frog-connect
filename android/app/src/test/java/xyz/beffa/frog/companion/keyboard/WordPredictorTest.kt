@@ -161,6 +161,98 @@ class WordPredictorTest {
         assertNull(auto("frogger", p = p))
     }
 
+    /**
+     * Gboard's typo_helo scene: "helo" was left in the field as it closed, and from that one keep Gboard leaves
+     * "helo" alone ("helo | hello | help", nothing bold). Kept once, the word stays as typed while the strip
+     * still offers "hello" in the centre, and it stays modest: no completion of "he" or "hel" before the
+     * dictionary's words, no correction for another typo, no next word.
+     */
+    @Test fun aKeptWordStaysAsTypedAndModest() {
+        val history = UserHistory()
+        val p = english(history)
+        val context = TextRules.typingContext("hello how are you ")
+        val heBefore = p.suggest("he", context).suggestions.take(2)
+        val helBefore = p.suggest("hel", context).suggestions.take(2)
+        val predicted = p.predict(context)
+        assertEquals("hello", auto("helo", context, p))
+        // What the keyboard does as the field closes: the word is learned once, in its context, and kept.
+        history.learn("helo", context.previous, 1, context.sentenceStart, context.secondWord)
+        history.keep("helo")
+        for (typed in listOf("helo", "Helo")) {
+            for (where in listOf(context, TypingContext.START, TypingContext.NONE)) {
+                val r = p.suggest(typed, where)
+                assertNull("$typed in $where", r.autoCorrection)
+                val strip = TextRules.arrangeStrip(r.typed, r.suggestions, r.autoCorrection)
+                assertEquals(typed, strip.words[0])
+                assertEquals(TextRules.matchCase("hello", typed), strip.words[1])
+                assertEquals("nothing bold", -1, strip.autoIndex)
+            }
+        }
+        assertEquals(heBefore, p.suggest("he", context).suggestions.take(2))
+        assertEquals(helBefore, p.suggest("hel", context).suggestions.take(2))
+        assertTrue(p.suggest("hel", context).suggestions.first() != "helo")
+        assertTrue(auto("hwlo", context, p) != "helo")
+        assertTrue(auto("hrlo", TypingContext.NONE, p) != "helo")
+        assertEquals(predicted, p.predict(context))
+        // Typed again (Space keeps it now), it becomes one of the person's words like any other.
+        history.learn("helo", null)
+        assertTrue(p.suggest("hel", context).suggestions.contains("helo"))
+        // Deleting the learned words (the eval's reset) forgets it.
+        history.clear()
+        assertEquals("hello", auto("helo", context, p))
+    }
+
+    /** A word no dictionary knows, typed once and left as typed, is no correction, completion or next word yet. */
+    @Test fun aWordTypedOnceStaysModest() {
+        val history = UserHistory()
+        val p = english(history)
+        val fresh = english()
+        history.learn("worrld", "the", 1, beforePrevious = "and")
+        assertEquals(fresh.suggest("wor", TypingContext.NONE).suggestions.take(2), p.suggest("wor", TypingContext.NONE).suggestions.take(2))
+        assertTrue(auto("worrlf", p = p) != "worrld")
+        assertEquals(fresh.predict(TypingContext("the", "and")), p.predict(TypingContext("the", "and")))
+        // With nothing else to offer, it is still offered: "zorb" -> zorbix.
+        history.learn("zorbix", null)
+        assertEquals("zorbix", p.suggest("zorb", TypingContext.NONE).suggestions.first())
+        // Used twice it is theirs: completed, a correction target, and valid as typed.
+        history.learn("worrld", "the", 1, beforePrevious = "and")
+        assertTrue(p.suggest("worr", TypingContext.NONE).suggestions.take(2).contains("worrld"))
+        assertTrue(p.suggest("worrld", TypingContext.NONE).typedIsValid)
+    }
+
+    /** The keyboard's path: what the field left is kept through [SuggestionEngine.keep], stored, and reset with the rest. */
+    @Test fun theEngineKeepsWhatAFieldLeftAsTyped() {
+        var stored: UserHistory? = null
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                stored = UserHistory.decode(history.encodeWords(), history.encodePairs(), history.encodeBlocked(), kept = history.encodeKept())
+            }
+        }
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val e = SuggestionEngine({ Dictionaries.lexicon(it) }, store, { it.run() }, worker)
+        val context = TextRules.typingContext("hello how are you ")
+        fun query(typed: String) = SuggestionEngine.Query(typed, context, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
+        assertEquals("hello", e.await(query("helo"), 10_000)?.result?.autoCorrection)
+        e.keep("helo", context, ifCorrected = true)
+        // Learned, but not kept: a word typed right, and a contraction whose apostrophe the keyboard adds.
+        e.keep("hello", context, ifCorrected = true)
+        e.keep("dont", context, ifCorrected = true)
+        val helo = e.await(query("helo"), 10_000)!!.result
+        assertNull(helo.autoCorrection)
+        assertTrue(helo.suggestions.contains("hello"))
+        assertEquals("don't", e.await(query("dont"), 10_000)?.result?.autoCorrection)
+        e.close()
+        assertTrue(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        val saved = stored!!
+        assertTrue(saved.isKept("helo"))
+        assertFalse(saved.isKept("hello"))
+        assertFalse(saved.isKept("dont"))
+        assertEquals(1, saved.count("helo"))
+        assertNull(english(saved).suggest("helo", context).autoCorrection)
+        assertEquals("hello", english(UserHistory.decode(null)).suggest("helo", context).autoCorrection)
+    }
+
     /** Learns "[words] [next]" as the keyboard does: each word typed and committed with Space, [next] picked. */
     private fun learnPhrase(history: UserHistory, words: String, next: String) {
         var context = TypingContext.START

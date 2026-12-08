@@ -661,6 +661,18 @@ class FrogKeyboardService :
         autofillGeneration++
         showAutofill(emptyList())
         clipChip.endDeleteRun()
+        // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
+        // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
+        // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
+        if (composing.isNotEmpty() && learning()) {
+            val kept = composing.toString()
+            val context = composingContext ?: TypingContext.NONE
+            if (prefs.autocorrect && !autocorrectOff && !composingGlued && !composingResumed) {
+                suggestionEngine.keep(kept, context, ifCorrected = true)
+            } else {
+                learn(kept, context)
+            }
+        }
         composing.clear()
         lastCommittedWord = null
         shiftHeld = false
@@ -937,7 +949,7 @@ class FrogKeyboardService :
         doubleSpaceUndo = false
 
         // Delete right after an autocorrection brings back what you typed (with its space, like Gboard),
-        // counts it once and leaves that word alone for the rest of the session.
+        // counts it once and keeps it: autocorrect leaves that word alone from now on.
         val undo = correction
         correction = null
         if (first && undo != null) {
@@ -951,9 +963,10 @@ class FrogKeyboardService :
                 // Same length, so the cursor ends where it was: the mirror must learn the text changed.
                 beforeCursor.replaced(expected, undo.typed + undo.separator)
                 rejectedCorrections.add(UserHistory.keyOf(undo.typed))
+                // Kept from now on, not only for this session: Space leaves it as typed, as on Gboard.
                 if (learning()) {
                     suggestionEngine.unlearn(undo.corrected, undo.context)
-                    learn(undo.typed, undo.context)
+                    suggestionEngine.keep(undo.typed, undo.context)
                 }
                 requestStripRefresh()
                 return

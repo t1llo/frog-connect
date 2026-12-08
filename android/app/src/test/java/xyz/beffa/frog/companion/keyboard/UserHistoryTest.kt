@@ -98,6 +98,40 @@ class UserHistoryTest {
         assertEquals(h.followers(UserHistory.SENTENCE_START, "can"), back.followers(UserHistory.SENTENCE_START, "can"))
     }
 
+    @Test fun keepsWordsLeftAsTypedUntilRemovedOrReset() {
+        val h = UserHistory()
+        assertFalse(h.isKept("helo"))
+        h.keep("Helo")
+        assertTrue(h.isKept("helo"))
+        // Keeping is not learning: the count comes from the learn that goes with it.
+        assertEquals(0, h.count("helo"))
+        h.keep("")
+        h.keep("two words")
+        assertEquals("helo", h.encodeKept())
+        // Stored with the rest; an older store without kept words reads as none.
+        val back = UserHistory.decode(h.encodeWords(), h.encodePairs(), h.encodeBlocked(), kept = h.encodeKept())
+        assertTrue(back.isKept("HELO"))
+        assertFalse(UserHistory.decode(h.encodeWords(), h.encodePairs(), h.encodeBlocked()).isKept("helo"))
+        // "Remove suggestion" forgets it, and so does a reset.
+        back.block("helo")
+        assertFalse(back.isKept("helo"))
+        h.clear()
+        assertFalse(h.isKept("helo"))
+        assertEquals("", h.encodeKept())
+    }
+
+    @Test fun keptWordsStayBounded() {
+        val h = UserHistory(maxKept = 3)
+        for (w in listOf("aa", "bb", "cc", "dd")) h.keep(w)
+        assertFalse(h.isKept("aa"))
+        assertTrue(listOf("bb", "cc", "dd").all(h::isKept))
+        // Keeping a word again makes it the newest.
+        h.keep("bb")
+        h.keep("ee")
+        assertTrue(h.isKept("bb"))
+        assertFalse(h.isKept("cc"))
+    }
+
     @Test fun staysBounded() {
         val h = UserHistory(maxWords = 100, maxPairs = 100)
         repeat(300) { h.learn("word${'a' + it % 26}${'a' + it / 26}", "w${'a' + it % 7}") }
