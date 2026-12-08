@@ -257,6 +257,13 @@ object ThemeCardSpec {
     const val FLEX_LABEL_SP = 11f
     const val FLEX_LABEL_TRACKING_EM = 0.018f
 
+    /**
+     * Section titles in the bundled Frog Sans Book: Gboard's "My themes", "Default" and "Colors" ink
+     * 11-13 % less than Frog Sans Regular set them, and are 1-2 px wider; the lighter face at -0.01 em
+     * (the regular's -0.02 em, opened by the book's narrower letters) brings both within 2 px and 3 %.
+     */
+    const val FLEX_SECTION_TRACKING_EM = -0.01f
+
     /** Card width in dp on a screen [screenWidthDp] wide. */
     fun cardWidthDp(screenWidthDp: Float): Float =
         (screenWidthDp - 2 * PAGE_PADDING_DP - (COLUMNS - 1) * GUTTER_DP) / COLUMNS

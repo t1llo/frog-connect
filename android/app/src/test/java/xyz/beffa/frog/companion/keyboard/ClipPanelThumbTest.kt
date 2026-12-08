@@ -1,0 +1,84 @@
+package xyz.beffa.frog.companion.keyboard
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The clipboard panel's and Mac page's scroll thumb and section labels ([ClipPanelModel]). */
+class ClipPanelThumbTest {
+    private val slop = 24f
+
+    @Test fun noThumbAtRestOnOpeningOrRefresh() {
+        // Gboard's clipboard (and so the Mac page) shows no thumb at rest: View's wake-ups on attach,
+        // scrollTo(0, 0) and a rebuilt list are all refused.
+        val gate = ClipPanelModel.ThumbGate(slop)
+        assertFalse(gate.allows)
+        gate.opened()
+        assertFalse(gate.allows)
+    }
+
+    @Test fun aDragWakesItAndItsFlingKeepsIt() {
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(500f)
+        gate.touchMove(510f)
+        assertFalse("inside the touch slop", gate.allows)
+        gate.touchMove(500f - slop - 1f)
+        assertTrue(gate.allows)
+        gate.touchUp()
+        assertTrue("the fling after the drag", gate.allows)
+        // The next touch (stopping the fling) or opening puts it back to rest.
+        gate.touchDown(400f)
+        assertFalse(gate.allows)
+        gate.touchMove(300f)
+        assertTrue(gate.allows)
+        gate.opened()
+        assertFalse(gate.allows)
+    }
+
+    @Test fun aFlingThatEndedLeavesNoThumbForALaterRefresh() {
+        // Drag, lift, the fling runs out: a Mac clip arriving then (a re-render, ScrollView clamping)
+        // or the keyboard's window shown again must not show the thumb at rest.
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(600f)
+        gate.touchMove(400f)
+        gate.touchUp()
+        assertTrue("during the fling", gate.allows)
+        gate.settled()
+        assertFalse(gate.allows)
+    }
+
+    @Test fun settlingWhileAFingerIsDownKeepsTheThumb() {
+        // A drag that pauses longer than the settle delay is still a drag.
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(600f)
+        gate.touchMove(400f)
+        gate.settled()
+        assertTrue(gate.allows)
+        gate.touchUp()
+        gate.settled()
+        assertFalse(gate.allows)
+    }
+
+    @Test fun aTapNeverWakesIt() {
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(700f)
+        gate.touchMove(705f)
+        gate.touchUp()
+        assertFalse(gate.allows)
+        // A move without a touch down (a stray event) changes nothing.
+        gate.touchMove(100f)
+        assertFalse(gate.allows)
+    }
+
+    @Test fun labelsAreGboardsMediumTightlyTrackedCaps() {
+        // Gboard's RECENT: medium caps 27 px tall, 139 px of ink from x 33. The bundled medium face at
+        // 12.1 sp (36.3 px) and 0.02 em matches it; the old 12 sp regular at 0.1 em had 25 % less ink.
+        assertEquals(36.3f, ClipPanelModel.LABEL_SP * 3f, 0.01f)
+        assertTrue(ClipPanelModel.LABEL_LETTER_SPACING < 0.05f)
+        // Tracking 0.08 em less closes RECENT's 5 gaps by about 14 px, what the wider medium letters take.
+        assertEquals(-14.5f, FeaturesMenuLayout.trackingDelta(6, 36.3f, ClipPanelModel.LABEL_LETTER_SPACING - 0.1f), 0.5f)
+        // Labels still start 30 px in, so 'R' inks from x 33 as on Gboard.
+        assertEquals(30f, ClipPanelModel.LABEL_X_DP * 3f, 0.01f)
+    }
+}

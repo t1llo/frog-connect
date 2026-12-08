@@ -19,13 +19,16 @@ import android.widget.TextView
 /**
  * Frog's Mac page, behind the bar's Mac button, kept free of Android so it is unit-tested. It speaks
  * the clipboard panel's language ([ClipPanel] draws it): the header has the back circle, the Mac's
- * name, the "send copies" switch and settings; below, a status label ("MY MAC · CONNECTED"), "SEND TO
- * MAC" with one tile holding what is on the clipboard now (a tap sends it), "FROM YOUR MAC" with the
- * clips the Mac sent as clipboard tiles (a tap pastes, as on the clipboard) and the tips last. Without
- * a paired Mac it shows a tonal "Pair a Mac" pill and one tip.
+ * name, the "send copies" switch and settings; below, one label per section as on the clipboard:
+ * "SEND TO MAC" in the place of its "RECENT" with one tile holding what is on the clipboard now (a tap
+ * sends it), "FROM YOUR MAC" (its "PINNED") with the clips the Mac sent as clipboard tiles (a tap
+ * pastes, as on the clipboard) and the tips last. The connection shows only when it asks for
+ * something: a connected Mac is already said by the bar's green Mac button, a paired Mac that is not
+ * connected gets the first tip card, and without a paired Mac the page is a tonal "Pair a Mac" pill
+ * and one tip.
  */
 object MacPageModel {
-    enum class Section { PAIR, STATUS, SEND, FROM_MAC, TIPS }
+    enum class Section { PAIR, SEND, FROM_MAC, TIPS }
 
     data class Page(
         val paired: Boolean,
@@ -68,25 +71,30 @@ object MacPageModel {
             listOf(Section.PAIR, Section.TIPS)
         } else {
             buildList {
-                add(Section.STATUS)
                 add(Section.SEND)
                 if (page.macClips.isNotEmpty()) add(Section.FROM_MAC)
                 add(Section.TIPS)
             }
         }
 
-    /** The small label over [section] ("RECENT" style), or null for the pair pill. */
+    /** The one small label over [section] ("RECENT" style), or null for the pair pill. */
+    @Suppress("UNUSED_PARAMETER")
     fun label(section: Section, page: Page): String? = when (section) {
         Section.PAIR -> null
-        Section.STATUS -> status(page.name, page.connected)
         Section.SEND -> SEND_LABEL
         Section.FROM_MAC -> FROM_MAC_LABEL
         Section.TIPS -> TIPS_LABEL
     }
 
-    /** "MY MAC · CONNECTED" or "· NOT CONNECTED", in the labels' capitals. */
-    fun status(name: String?, connected: Boolean): String =
-        "${displayName(name)} · ${if (connected) "connected" else "not connected"}".uppercase()
+    /**
+     * Whether the page says anything about the connection: only when it needs the person to act (no
+     * paired Mac, or a paired one that is not connected). Connected, the green Mac button says it.
+     */
+    fun showsConnection(page: Page): Boolean = !page.paired || !page.connected
+
+    /** The first tip while a paired Mac is not connected, naming it. */
+    fun notConnectedTip(name: String?): String =
+        "${displayName(name)} is not connected right now. Open Frog on your Mac to send and receive copies."
 
     /** The header's title: the paired Mac's name, or "Mac". */
     fun title(page: Page): String = if (page.paired) name(page.name) ?: "Mac" else "Mac"
@@ -99,12 +107,16 @@ object MacPageModel {
     fun macClips(entries: List<ClipEntry>, max: Int = ClipPanelModel.MAX_CLIPS): List<ClipEntry> =
         entries.filter { it.fromMac }.sortedByDescending { it.timeMillis }.take(max)
 
-    /** Frog's own tips, with the clipboard tips' icons: the switch's state, then where Mac clips come from. */
+    /**
+     * Frog's own tips, with the clipboard tips' icons: while a paired Mac is not connected that comes
+     * first, then the switch's state and where Mac clips come from.
+     */
     fun tips(page: Page): List<ClipPanelModel.Tip> =
         if (!page.paired) {
             listOf(ClipPanelModel.Tip(ClipPanelModel.TipIcon.PAIR, "Pair your Mac in the Frog app to share what you copy between your phone and your Mac."))
         } else {
-            listOf(
+            listOfNotNull(
+                if (showsConnection(page)) ClipPanelModel.Tip(ClipPanelModel.TipIcon.MAC, notConnectedTip(page.name)) else null,
                 ClipPanelModel.Tip(
                     ClipPanelModel.TipIcon.TOGGLE,
                     if (page.sendCopies) {
@@ -139,9 +151,8 @@ object MacPageModel {
     }
 
     /**
-     * The page, top to bottom: each section's label (the first baseline 29 px under the top, a later
-     * one 65 px under what is above, as on the clipboard), then the pill or its grid. The status label
-     * stands alone over the send tile's label.
+     * The page, top to bottom: each section's one label (the first baseline 29 px under the top, where
+     * the clipboard's "RECENT" sits, a later one 65 px under what is above), then the pill or its grid.
      */
     fun layout(page: Page): List<Block> = buildList {
         for ((i, section) in sections(page).withIndex()) {
@@ -149,7 +160,6 @@ object MacPageModel {
             label(section, page)?.let { add(Block.Label(it, gap)) }
             when (section) {
                 Section.PAIR -> add(Block.PairPill)
-                Section.STATUS -> Unit
                 Section.SEND -> add(Block.Grid(listOf(Tile.Send(page.clip ?: NO_CLIP_TEXT, sendTap(page)))))
                 Section.FROM_MAC -> add(Block.Grid(page.macClips.take(ClipPanelModel.MAX_CLIPS).map { Tile.Clip(it) }))
                 Section.TIPS -> add(Block.Grid(tips(page).map { Tile.TipCard(it) }))
@@ -321,8 +331,9 @@ class QuickPanel(
             macPage = it
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
-        panel.visibility = VISIBLE
+        // The page first (it puts the thumb to rest), then shown, so the shown wake-up sees it at rest.
         panel.showMac(page, resetScroll)
+        panel.visibility = VISIBLE
     }
 
     private fun sectionTitle(title: String, caption: String?, topDp: Float = 2f): View = LinearLayout(context).apply {

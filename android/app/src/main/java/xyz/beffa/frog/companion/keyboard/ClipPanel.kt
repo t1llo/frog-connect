@@ -47,6 +47,17 @@ import kotlin.math.roundToInt
  * The clipboard panel's section labels ("RECENT", "TIPS"), also the Mac page's: Material's outline tone
  * (#757780 / #8F9099) on Dynamic Color, else the theme's muted ink a little toward its background.
  */
+/**
+ * The clipboard's tile text face: the phone's Google Sans Text when it has one ([KeyboardTheme.keyFace]),
+ * otherwise Frog Sans Book, lighter than the bundled regular as Gboard's tile text is (its clips inked
+ * 7-10 % less than Frog Sans Regular at the same size).
+ */
+fun clipTileFace(context: Context, theme: KeyboardTheme): Typeface {
+    if (Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT) return theme.keyFace
+    return runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, xyz.beffa.frog.companion.R.font.frog_sans_book) }.getOrNull()
+        ?: theme.keyFace
+}
+
 fun clipSectionLabelColor(context: Context, theme: KeyboardTheme): Int {
     if (theme.style == KeyboardThemeStyle.DYNAMIC && android.os.Build.VERSION.SDK_INT >= 31) {
         return context.getColor(if (theme.dark) android.R.color.system_neutral2_400 else android.R.color.system_neutral2_500)
@@ -89,11 +100,20 @@ object ClipPanelModel {
     const val LABEL_X_DP = 30f / 3f
 
     /**
-     * A card's text: 14.75 sp (a 280 px wide "Call Anna back"), 64 px between lines, the first
+     * The labels' type: Gboard's caps are medium weight, 27 px tall and tightly tracked ("RECENT" inks
+     * x 33-171 with 5 px between R and E). The bundled medium face at 12.1 sp and 0.02 em matches its
+     * box within 1 px and its ink within 3 %; the regular face at 0.1 em had the width but 25 % less ink.
+     */
+    const val LABEL_SP = 12.1f
+    const val LABEL_LETTER_SPACING = 0.02f
+
+    /**
+     * A card's text: 14.8 sp in Frog Sans Book ([clipTileFace]; a 280 px wide "Call Anna back", ink
+     * within 3 % of Gboard's where the regular face had 7-10 % more), 64 px between lines, the first
      * baseline 83.5 px under a clip card's top (185.5 px under a tip card's, below its icon) and the
      * card ending 52.5 px under the last one: a one-line clip is 136 px tall, two lines 200, a tip 238 and 302.
      */
-    const val TEXT_SP = 14.75f
+    const val TEXT_SP = 14.8f
     const val LINE_PITCH_DP = 64f / 3f
     const val CLIP_FIRST_BASELINE_DP = 83.5f / 3f
     const val TIP_FIRST_BASELINE_DP = 185.5f / 3f
@@ -105,6 +125,47 @@ object ClipPanelModel {
 
     /** The most clips the panel lists (the Mac page's "FROM YOUR MAC" too). */
     const val MAX_CLIPS = 40
+
+    /**
+     * The panel's scroll thumb, as Gboard's clipboard: none at rest (opening or a refresh of the tiles
+     * never shows it), only once a finger drags the list past [slop] px, and through the fling after.
+     * The next touch, opening, or the list coming to rest ([settled]) puts it back to rest; a tap never
+     * wakes it.
+     */
+    class ThumbGate(private val slop: Float) {
+        private var downY = 0f
+        private var down = false
+        /** Whether the list may show its thumb now (a drag, or the fling after one). */
+        var allows = false
+            private set
+
+        fun opened() {
+            down = false
+            allows = false
+        }
+
+        fun touchDown(y: Float) {
+            downY = y
+            down = true
+            allows = false
+        }
+
+        fun touchMove(y: Float) {
+            if (down && kotlin.math.abs(y - downY) > slop) allows = true
+        }
+
+        fun touchUp() {
+            down = false
+        }
+
+        /**
+         * The list has stopped (the fling is over), or its window or the panel was shown again: later
+         * wake-ups (a refresh, a visibility change) are refused again. A finger still down keeps it.
+         */
+        fun settled() {
+            if (!down) allows = false
+        }
+    }
 
     /** [PAIR] is the Mac page's, for pairing a Mac. */
     enum class TipIcon { TOGGLE, CLIP, PIN, EDIT, MAC, PAIR }
@@ -193,7 +254,8 @@ class ClipPanel(
         orientation = LinearLayout.VERTICAL
         setPadding(0, 0, 0, theme.dp(8f).toInt())
     }
-    private val scroll = ScrollView(context).apply {
+    private val thumbGate = ClipPanelModel.ThumbGate(android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+    private val scroll = GatedScroll().apply {
         isVerticalScrollBarEnabled = true
         overScrollMode = OVER_SCROLL_NEVER
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -212,20 +274,20 @@ class ClipPanel(
 
     // Shared drawing state: every view below draws on the main thread, one at a time.
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    /** Tile text: regular ink, as Gboard's clips and tips. */
+    /** Tile text: regular ink in Gboard's lighter weight, as its clips and tips ([clipTileFace]). */
     private val tilePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = theme.keyFace
+        typeface = clipTileFace(context, theme)
         textSize = theme.sp(ClipPanelModel.TEXT_SP)
         color = theme.ink
     }
     /** A disabled tile's text (the Mac page's send tile with nothing to send): Material's 38 % ink. */
     private val disabledInk = ColorUtils.setAlphaComponent(theme.ink, 0x61)
     private val disabledTilePaint = TextPaint(tilePaint).apply { color = disabledInk }
-    /** "RECENT", "TIPS": 12 sp caps, spaced out, in Material's outline tone (#757780 / #8F9099). */
+    /** "RECENT", "TIPS": medium caps, lightly tracked, in Material's outline tone (#757780 / #8F9099). */
     private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = theme.keyFace
-        textSize = theme.sp(12f)
-        letterSpacing = 0.1f
+        typeface = theme.keyMediumFace
+        textSize = theme.sp(ClipPanelModel.LABEL_SP)
+        letterSpacing = ClipPanelModel.LABEL_LETTER_SPACING
         color = clipSectionLabelColor(context, theme)
     }
 
@@ -282,6 +344,7 @@ class ClipPanel(
         this.paired = paired
         if (resetManage) {
             setEditing(false)
+            thumbGate.opened()
             scroll.scrollTo(0, 0)
         }
         // Drop selections of clips that are gone.
@@ -315,7 +378,10 @@ class ClipPanel(
         paired = page.paired
         editing = false
         selected.clear()
-        if (resetScroll) scroll.scrollTo(0, 0)
+        if (resetScroll) {
+            thumbGate.opened()
+            scroll.scrollTo(0, 0)
+        }
         hideMenu()
         render()
     }
@@ -573,6 +639,62 @@ class ClipPanel(
         val b = Rect()
         p.getTextBounds("H", 0, 1, b)
         return (b.height() / 1000f).takeIf { it in 0.3f..0.95f } ?: 0.711f
+    }
+
+    /**
+     * The list's scroller, its thumb gated by [thumbGate]: View wakes the thumb on attach, on every
+     * scrollTo and through a fling; only a finger's drag (and its fling) lets it show.
+     */
+    private inner class GatedScroll : ScrollView(context) {
+        // The list is at rest once it has not moved for a scroll delay after the last finger.
+        private val settle = Runnable { thumbGate.settled() }
+        private val settleDelay = android.view.ViewConfiguration.getScrollDefaultDelay().toLong()
+
+        private fun settleLater() {
+            removeCallbacks(settle)
+            postDelayed(settle, settleDelay)
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> thumbGate.touchDown(ev.y)
+                MotionEvent.ACTION_MOVE -> thumbGate.touchMove(ev.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    thumbGate.touchUp()
+                    settleLater()
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            if (thumbGate.allows) settleLater()
+        }
+
+        // Shown again (the panel, the keyboard's window, or attached): View wakes the thumb; refuse it.
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            if (visibility == VISIBLE) thumbGate.settled()
+            super.onVisibilityChanged(changedView, visibility)
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            if (visibility == VISIBLE) thumbGate.settled()
+            super.onWindowVisibilityChanged(visibility)
+        }
+
+        override fun onAttachedToWindow() {
+            thumbGate.settled()
+            super.onAttachedToWindow()
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(settle)
+            super.onDetachedFromWindow()
+        }
+
+        override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =
+            thumbGate.allows && super.awakenScrollBars(startDelay, invalidate)
     }
 
     /** A section's small label ("TIPS"), its baseline [baselineFromTop] px under the view's top. */
