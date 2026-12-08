@@ -222,7 +222,7 @@ class KeyTouchMachine<S : Any>(
                 scheduleLongPress(p, time)
             }
             // Nothing is deleted yet: a tap deletes on release, a hold from its first repeat.
-            KeyType.DELETE -> p.repeatAt = time + TouchConfig.REPEAT_START_MS
+            KeyType.DELETE -> p.repeatAt = config.handledAt(time) + TouchConfig.REPEAT_START_MS
             KeyType.SHIFT -> pressShift(p, time)
             KeyType.TO_SYMBOLS -> {
                 p.chord = CHORD_SYMBOL
@@ -534,9 +534,11 @@ class KeyTouchMachine<S : Any>(
         p.repeats++
         // Gboard's held Delete shows its rest colour from the first repeat on, in one frame (no fade).
         if (p.repeats == 1) out.press(p.slot, false)
+        // Thinned like LatinIME's PERIOD_FOR_AUDIO_AND_HAPTIC_FEEDBACK_IN_KEY_REPEAT (2): repeats 1, 3, 5, …
         if (p.repeats % 2 == 1) out.deleteRepeatFeedback()
         out.delete(p.repeats)
-        p.repeatAt = now + TouchConfig.REPEAT_INTERVAL_MS
+        // The next one counts from when this one's delete was done, not from when the timer fired.
+        p.repeatAt = config.handledAt(now) + TouchConfig.REPEAT_INTERVAL_MS
     }
 
     private fun pressShift(p: Pointer<S>, time: Long) {

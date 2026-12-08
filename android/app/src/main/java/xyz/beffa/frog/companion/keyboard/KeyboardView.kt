@@ -808,7 +808,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     var spaceLongPressAvailable: () -> Boolean = { false }
 
-    private val touchConfig = TouchConfig(theme.density)
+    private val touchConfig = TouchConfig(theme.density, clock = TouchConfig.Clock { SystemClock.uptimeMillis() })
 
     /** Hit-testing and geometry for the touch machine, over the drawn [slots]. */
     private val board = object : KeyBoard<Slot> {

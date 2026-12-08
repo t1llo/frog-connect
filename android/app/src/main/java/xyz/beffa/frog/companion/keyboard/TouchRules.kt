@@ -10,7 +10,31 @@ import kotlin.math.abs
 class TouchConfig(
     density: Float,
     var longPressMs: Long = LONG_PRESS_MS,
+    /**
+     * The clock touches are handled by, on the base of every event time (SystemClock.uptimeMillis on a
+     * device); null in tests that run on event times alone. Delete's repeat runs on it ([handledAt]).
+     */
+    val clock: Clock? = null,
 ) {
+    /** A millisecond clock that allocates nothing per reading. */
+    fun interface Clock {
+        fun now(): Long
+    }
+
+    /**
+     * When the event at [eventTime] is being handled: the [clock]'s time, never before the event. The
+     * input pipeline hands a touch over some ms after its event time, and Gboard times its held Delete
+     * from when it handles things: the first repeat [REPEAT_START_MS] after the touch-down was handled
+     * (AOSP LatinIME arms it with Handler.sendMessageDelayed as it handles the down), each next one
+     * [REPEAT_INTERVAL_MS] after the previous one's delete was done (Gboard's 51.0 ms cadence). Timed
+     * from the event and from before the delete's work, Frog's held Delete ran one character ahead of
+     * Gboard's by the end of a 4 s hold (r07c rec_delete_hold, both themes).
+     */
+    fun handledAt(eventTime: Long): Long {
+        val c = clock ?: return eventTime
+        return maxOf(c.now(), eventTime)
+    }
+
     /** A sliding finger moves to the neighbouring letter only once it is this far outside the key face. */
     val keyHysteresis = 8f * density
     /** Sliding off Shift or ?123 onto a letter needs only a small step outside the modifier's face. */
@@ -65,7 +89,9 @@ class TouchConfig(
          * A held Delete deletes its first character after this hold, then one every [REPEAT_INTERVAL_MS]
          * for as long as it is held (LatinIME 400/50). Gboard 15.1, rec_delete_hold (r04b): pressed at
          * 1.297 s, first character gone at 1.734 s, then 71 characters by 5.279 s (49.9 ms each), never
-         * a whole word.
+         * a whole word. Both are counted from when the keyboard handled things ([handledAt]): in r07c
+         * Gboard's repeats came 51.0 ms apart (65 intervals in 3.316 s), Frog's 50.56 ms when timed from
+         * the timer's start, so Frog's 4 s hold took one character more.
          */
         const val REPEAT_START_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
