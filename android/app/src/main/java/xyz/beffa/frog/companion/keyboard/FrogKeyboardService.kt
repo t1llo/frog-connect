@@ -141,6 +141,10 @@ class FrogKeyboardService :
     private var swipeDeleteBeforeText = ""
     private var swipeDeleteSpan = 0
     private var pendingRecomposeAfterDelete = false
+    /** The press whose release the strip settles after was held, not tapped ([DeleteSettle.after]). */
+    private var deleteSettleHeld = false
+    /** The word a held Delete stopped right after: predicted after, taken up again by the next letter. */
+    private val heldDeleteWord = HeldDeleteWord()
     /** Where the cursor lands after the last delete outside a composing word, until onUpdateSelection reports it; -1 = known. */
     private var tapDeleteCursor = -1
     /** The text before the cursor from the keyboard's own reads, so Delete can remove a whole emoji without a read. */
@@ -613,6 +617,8 @@ class FrogKeyboardService :
         swipeDeleteSpan = 0
         pendingRecomposeAfterDelete = false
         strip?.removeCallbacks(deleteQuiet)
+        deleteSettleHeld = false
+        heldDeleteWord.clear()
         autoSpace = false
         glideSession.clear()
         glideLive = emptyList()
@@ -799,6 +805,7 @@ class FrogKeyboardService :
         doubleSpaceUndo = false
         val isWord = text.length == 1 && TextRules.isWordChar(text[0]) && field != FieldKind.NUMBER && field != FieldKind.PHONE
         if (isWord && !suggestionsOff && field != FieldKind.PASSWORD) {
+            resumeWordAfterHeldDelete()
             if (composing.isEmpty()) startWord()
             lastCommittedWord = null
             composing.append(text)
@@ -1129,6 +1136,9 @@ class FrogKeyboardService :
     override fun onDeleteRelease() {
         // A held Delete's Undo shows once the finger is up and the deleting has settled: wake the strip for it.
         if (clipChip.deleteUndo.released(SystemClock.elapsedRealtime())) refreshStrip()
+        // A held run settles on the words after the word it stopped at, a tap takes that word up again.
+        deleteSettleHeld = clipChip.deleteUndo.heldPress
+        heldDeleteWord.clear()
         if (suggestionsOff || composing.isNotEmpty()) return
         // The strip settles on what the deletes left ([DeleteSettle]) where the editor says the cursor is:
         // at once when it already reported the last delete (a held run's reports arrive during the hold),
@@ -1156,25 +1166,42 @@ class FrogKeyboardService :
     }
 
     /**
-     * Gboard's strip after deleting ([DeleteSettle]): the word right before the cursor taken up again
-     * for its completions, the next word predicted after a word and its space ("The quick brown " after
-     * a held Delete: bag, is, and), or the idle strip. Reads only what the mirror does not know.
+     * Gboard's strip after deleting ([DeleteSettle]): after a tap, the word right before the cursor taken
+     * up again for its completions; after a held run that stopped right after a word, the words after it
+     * with the word left as it is ("The quick brown|": bag, is, and); the next word predicted after a word
+     * and its space; or the idle strip. Reads only what the mirror does not know.
      */
     private fun settleAfterDelete() {
+        val held = deleteSettleHeld
+        deleteSettleHeld = false
         if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd)
             ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)?.also { beforeCursor.remember(it, CONTEXT_CHARS, selStart) }
             ?: return
-        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0))) {
+        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0), held)) {
             DeleteSettle.Recompose -> {
                 lastCommittedWord = null
                 tryRecomposeWordBeforeCursor(before)
             }
-            is DeleteSettle.Predict -> lastCommittedWord = settle.context
+            is DeleteSettle.Predict -> {
+                lastCommittedWord = settle.context
+                if (settle.afterWord) heldDeleteWord.settled(selStart, settle.context)
+            }
             DeleteSettle.Idle -> lastCommittedWord = null
         }
         refreshStrip()
+    }
+
+    /**
+     * A letter right where a held Delete stopped after a word takes that word up again, as Gboard does
+     * ("brown" + "s" composes "browns"); anywhere else, or after any other input, it starts a new word.
+     */
+    private fun resumeWordAfterHeldDelete() {
+        if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
+        val ic = currentInputConnection ?: return
+        val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return
+        tryRecomposeWordBeforeCursor(before)
     }
 
     /** Takes up the word at the end of [before] (the text before the cursor) as the word being typed. */
@@ -1804,6 +1831,8 @@ class FrogKeyboardService :
         val s = strip ?: return
         // While the space bar is a trackpad the strip keeps what it showed: nothing is rebuilt.
         if (s.hold == StripHold.FROZEN) return
+        // Words after a word a held Delete stopped at: a pick puts the space after that word first.
+        s.spaceBeforePick = heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING
         val showing = s.mode
         val chip = stripChip()

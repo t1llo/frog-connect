@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -341,6 +342,30 @@ class ClipChipStateTest {
         w.deleteUndo.record("hello ", t0 + 100, held = true, wordGone = true)
         assertTrue(!w.deleteUndo.released(t0 + 120))
         assertNull(w.chip(t0 + 120 + settle, password = false))
+    }
+
+    @Test fun theLastPressOfARunTellsAHoldFromATap() {
+        val u = DeleteUndo()
+        // A tap.
+        u.record("n", t0)
+        u.released(t0 + 60)
+        assertFalse(u.heldPress)
+        // Held: its repeats make it a held press, also read after the lift.
+        u.record("w", t0 + 400)
+        u.record("o", t0 + 900, held = true)
+        assertTrue(u.heldPress)
+        u.released(t0 + 1000)
+        assertTrue(u.heldPress)
+        // A tap after it, in the same run, is a tap again.
+        u.record("r", t0 + 1400)
+        assertFalse(u.heldPress)
+        u.released(t0 + 1460)
+        // So is a press after the run ended.
+        u.record("b", t0 + 1800, held = true)
+        u.end()
+        assertFalse(u.heldPress)
+        u.record("q", t0 + 2200)
+        assertFalse(u.heldPress)
     }
 
     @Test fun aHeldRunAcrossWordsOffersNoUndo() {

@@ -458,6 +458,13 @@ class DeleteUndo {
     var cursor = -1
         private set
 
+    /**
+     * The latest press of Delete repeated: it was held, not tapped. Read once the key is up, it tells how
+     * the strip settles ([DeleteSettle.after]).
+     */
+    var heldPress = false
+        private set
+
     /** True while a run of deletes is being tracked. */
     val active: Boolean get() = running
 
@@ -473,6 +480,9 @@ class DeleteUndo {
     @Suppress("UNUSED_PARAMETER")
     fun record(deleted: CharSequence, now: Long, held: Boolean = false, wordGone: Boolean = false, cursorBefore: Int = -1) {
         if (deleted.isEmpty()) return
+        // A new press starts as a tap; one of its repeats makes it a held one.
+        if (!running || !pressed) heldPress = false
+        if (held) heldPress = true
         if (!running) {
             removed.setLength(0)
             bulk = false
@@ -524,6 +534,7 @@ class DeleteUndo {
     fun end() {
         running = false
         pressed = false
+        heldPress = false
         removed.setLength(0)
         bulk = false
         cursor = -1
