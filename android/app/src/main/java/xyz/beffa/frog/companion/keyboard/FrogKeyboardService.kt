@@ -256,6 +256,10 @@ class FrogKeyboardService :
         // The system lists Frog's languages from the start, as its prefs have them (also prefs written while it was stopped).
         syncSubtypes(makeCurrent = false)
 
+        // Debug builds log the chip's offer decisions (stamps and hashes, never text) under FrogClip.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            clipChip.log = { android.util.Log.d("FrogClip", it) }
+        }
         // Mac clips that arrived before this process started are not offered again ([ClipChipState.processStart]);
         // the first copy of each recent text is kept with the keyboard's prefs ([CopyAnchors]).
         clipChip.processStart = android.os.Process.getStartElapsedRealtime()
@@ -350,6 +354,8 @@ class FrogKeyboardService :
         keyboard.overlay = overlay
         keyboard.glide.listener = this
         keys = keyboard
+        // A hold for words belonged to the old strip.
+        endWordsHold()
         strip = stripView
         emojiSearchBar = searchBar
         clipPanel = clips
@@ -586,6 +592,7 @@ class FrogKeyboardService :
         clipChip.onFieldStart(restarting, fieldKey, SystemClock.elapsedRealtime())
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
+        endWordsHold()
         demoLink = KeyboardDemo.status(this)
         // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
         if (demoLink == null) clipChip.onDemoEnded(SystemClock.elapsedRealtime())
@@ -697,6 +704,7 @@ class FrogKeyboardService :
         showAutofill(emptyList())
         clipChip.endDeleteRun()
         clipChip.onFieldClosed()
+        endWordsHold()
         // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
         // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
@@ -1238,9 +1246,11 @@ class FrogKeyboardService :
 
     /**
      * Gboard's strip after deleting ([DeleteSettle]): after a tap, the word right before the cursor taken
-     * up again for its completions; after a held run that stopped right after a word, the words after it
-     * with the word left as it is ("The quick brown|": bag, is, and); the next word predicted after a word
-     * and its space; or the idle strip. Reads only what the mirror does not know.
+     * up again for its completions, the next word predicted after a word and its space, or the idle strip.
+     * After a held run, one behind, for the text before its last delete: the words after a word it stopped
+     * right after ("The quick brown|": bag, is, and), or the completions of the fragment whose letter it
+     * took last ("The quick brown |" after the "f": f, for, fine), nothing composed. Reads only what the
+     * mirror does not know.
      */
     private fun settleAfterDelete() {
         val held = deleteSettleHeld
@@ -1261,6 +1271,11 @@ class FrogKeyboardService :
                 lastCommittedWord = settle.context
                 if (settle.afterWord) heldDeleteWord.settled(selStart, settle.context)
             }
+            is DeleteSettle.Behind -> {
+                // The fragment's completions ([rebuildStrip]); nothing goes back into the field.
+                lastCommittedWord = null
+                heldDeleteWord.settled(selStart, settle)
+            }
             DeleteSettle.Idle -> lastCommittedWord = null
         }
         refreshStrip()
@@ -1268,13 +1283,39 @@ class FrogKeyboardService :
 
     /**
      * A letter right where a held Delete stopped after a word takes that word up again, as Gboard does
-     * ("brown" + "s" composes "browns"); anywhere else, or after any other input, it starts a new word.
+     * ("brown" + "s" composes "browns"); after a space (a fragment's completions showing), anywhere else,
+     * or after any other input, it starts a new word.
      */
     private fun resumeWordAfterHeldDelete() {
         if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return
         tryRecomposeWordBeforeCursor(before)
+    }
+
+    /**
+     * A suggestion picked while the strip shows a held Delete's fragment completions ([DeleteSettle.Behind]):
+     * [onPick] puts it in with its space, as a word after the words before the fragment. What is left of
+     * the word in the field ([DeleteSettle.Behind.left], "bro" when the run stopped at "The quick bro|") is
+     * taken up as the word being typed first, so the pick replaces it ("The quick brown ", never
+     * "The quick brobrown "); when the run took the whole fragment ("f") it replaces nothing. Unconfirmed
+     * against Gboard: no capture picks there (lead coverage L3).
+     */
+    private fun pickAfterHeldDelete() {
+        if (emojiSearchActive || composing.isNotEmpty()) return
+        val behind = heldDeleteWord.behindAt(selStart, selEnd, composing = false) ?: return
+        heldDeleteWord.clear()
+        lastCommittedWord = behind.context
+        val left = behind.left
+        if (left.isEmpty() || selStart < left.length) return
+        val ic = currentInputConnection ?: return
+        val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(left.length, 0) ?: return
+        if (!before.endsWith(left) || !ic.setComposingRegion(selStart - left.length, selStart)) return
+        beforeCursor.recomposed(left.length)
+        composing.append(left)
+        composingContext = behind.context
+        composingAfterSpace = false
+        composingResumed = true
     }
 
     /**
@@ -1881,6 +1922,7 @@ class FrogKeyboardService :
     }
 
     override fun onPick(index: Int, word: String) {
+        pickAfterHeldDelete()
         if (emojiSearchActive) {
             pickEmojiSearchWord(word)
             return
@@ -1980,10 +2022,10 @@ class FrogKeyboardService :
 
     /**
      * Rebuilds the strip in one go, so it goes from one kind of content to the next in a single frame
-     * (Gboard's recordings show nothing in between): chip, tools and words are applied together. Words
-     * not computed yet are waited for briefly when the strip would otherwise show a frame of another
-     * state ([StripModeRules.waitsForWords]); after a cursor drag the held content stays until they are
-     * in ([arrived]) or [stripSettle] gives up on them.
+     * (Gboard's recordings show nothing in between): chip, tools and words are applied together. It never
+     * waits for words: when the strip would otherwise show a frame of another state
+     * ([StripModeRules.waitsForWords]), or after a cursor drag, it keeps what it shows until they are in
+     * ([arrived], [onStripAnswer]) or [wordsCap] / [stripSettle] gives up on them.
      */
     private fun rebuildStrip(arrived: SuggestionEngine.Answer? = null) {
         val s = strip ?: return
@@ -2005,23 +2047,35 @@ class FrogKeyboardService :
         val typed = composing.toString()
         if (typed.isEmpty()) composingContext = null
         val glided = glideStripSlots()
-        // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
-        val query = if (glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO)) suggestionQuery(typed) else null
+        // One behind after a held Delete: the completions of the fragment its last delete took a letter of.
+        val behind = if (typed.isEmpty() && glided == null) heldDeleteWord.behindAt(selStart, selEnd, composing = false) else null
+        val query = when {
+            behind != null -> behindQuery(behind)
+            // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
+            glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO) -> suggestionQuery(typed)
+            else -> null
+        }
         stripQuery = query
-        // A first letter after a chip, Undo or the toolbar shows its words in this frame, not that state.
-        val words = StripModeRules.planWords(
+        // Never a wait here: words already in show in this frame; a first letter after a chip, Undo or the
+        // toolbar keeps that state until its words come, so the strip goes from it to them in one frame.
+        val words = StripModeRules.wordsFor(
             query = query,
-            typed = typed.isNotEmpty(),
+            typed = query?.typed?.isNotEmpty() == true,
             showing = showing,
             settling = settling,
-            ready = { q -> arrived?.takeIf { it.query == q } ?: suggestionEngine.latest(q) },
-            await = { q -> suggestionEngine.await(q, StripModeRules.WORDS_WAIT_MS) },
-        )
-        if (query != null && (words == StripModeRules.Words.Pending || words == StripModeRules.Words.Hold)) {
-            suggestionEngine.request(query) { if (it.query == stripQuery) onStripAnswer(it) }
+            gaveUp = wordsGaveUp,
+            arrived = arrived,
+            source = stripWords,
+        ) { if (it.query == stripQuery) onStripAnswer(it) }
+        if (words == StripModeRules.Words.Hold) {
+            // Kept until these words are in; a cursor drag's hold has its own cap ([stripSettle]).
+            if (!settling && !wordsHeld) {
+                wordsHeld = true
+                mainHandler.postDelayed(wordsCap, StripModeRules.SETTLE_MS)
+            }
+            return
         }
-        // After a cursor drag the strip keeps the drag's content until these words are in.
-        if (words == StripModeRules.Words.Hold) return
+        if (wordsHeld) endWordsHold()
         refreshToolbar(s, chip)
         updatePadStrip()
         when {
@@ -2033,9 +2087,55 @@ class FrogKeyboardService :
         settleStrip(s)
     }
 
-    /** Words for the strip came in: shown now, or after a cursor drag they finish the rebuild that waited. */
+    /**
+     * The question for the completions of a held Delete's fragment ([DeleteSettle.Behind]): the fragment
+     * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
+     */
+    private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
+        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
+
+    /** The strip's words, without a way to wait for them ([StripModeRules.WordSource]). */
+    private val stripWords = object : StripModeRules.WordSource<SuggestionEngine.Query, SuggestionEngine.Answer> {
+        override fun latest(query: SuggestionEngine.Query) = suggestionEngine.latest(query)
+        override fun answers(answer: SuggestionEngine.Answer, query: SuggestionEngine.Query) = answer.query == query
+        override fun request(query: SuggestionEngine.Query, onAnswer: (SuggestionEngine.Answer) -> Unit) {
+            suggestionEngine.request(query, onAnswer)
+        }
+    }
+
+    /** The strip keeps what it shows for words not computed yet ([rebuildStrip]); [wordsCap] ends that. */
+    private var wordsHeld = false
+    /** Set while [wordsCap]'s rebuild applies the new state without the words. */
+    private var wordsGaveUp = false
+
+    /**
+     * Ends a hold for words ([wordsHeld]) and its cap. The cap runs on [mainHandler], not on the strip view,
+     * so a strip replaced or detached mid-hold ([onCreateInputView]) never strands it.
+     */
+    private fun endWordsHold() {
+        wordsHeld = false
+        mainHandler.removeCallbacks(wordsCap)
+    }
+
+    /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */
+    private val wordsCap = Runnable {
+        if (!wordsHeld) return@Runnable
+        wordsGaveUp = true
+        try {
+            refreshStripNow()
+        } finally {
+            wordsGaveUp = false
+            // Also when that rebuild found the strip frozen by a drag: the drag's own rebuild follows.
+            wordsHeld = false
+        }
+    }
+
+    /**
+     * Words for the strip came in: shown now, or, when the strip kept another state for them (a first
+     * letter over a chip or the toolbar, a cursor drag), they finish the rebuild that kept it.
+     */
     private fun onStripAnswer(answer: SuggestionEngine.Answer) {
-        if (strip?.hold == StripHold.SETTLING) rebuildStrip(answer) else showAnswer(answer)
+        if (strip?.hold == StripHold.SETTLING || wordsHeld) rebuildStrip(answer) else showAnswer(answer)
     }
 
     /** The strip's new content is applied: a cursor drag's hold ends in this same frame. */
@@ -2085,10 +2185,10 @@ class FrogKeyboardService :
         val text = copy.text
         val historyOn = toolbarPrefs.clipboardHistory
         if (!text.isNullOrBlank() && historyOn) localClips.record(text)
-        // The clipboard's stamp for this copy, so a field opening later knows it ([offerSystemClip]).
-        val stamp = runCatching { clipboardManager()?.primaryClipDescription?.timestamp }.getOrNull()
-        // A Mac clip or the Undo chip keeps waiting in the bar, also with clipboard history off.
-        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), stamp ?: ClipChipState.ClipKey.UNKNOWN, System.currentTimeMillis())
+        // The clipboard's stamp for this copy, read with its text ([ClipSync]), so a field opening later
+        // knows it ([offerSystemClip]). A Mac clip or the Undo chip keeps waiting in the bar, also with
+        // clipboard history off.
+        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), copy.stamp, System.currentTimeMillis())
         // A clip the app marked sensitive comes without its text: offered masked, as when a field opens.
         if (text == null && !copy.image) offerSystemClip()
         refreshStrip()
@@ -2109,6 +2209,7 @@ class FrogKeyboardService :
         val read = runCatching { cm.primaryClipDescription }
         val desc = read.getOrNull()
         if (desc == null) {
+            clipChip.log?.invoke("clipboard empty read=${read.isSuccess}")
             // Read, and empty: an app cleared the clipboard, so the phone's copy on offer is gone from it.
             if (read.isSuccess) clipChip.onClipboardEmpty()
             return
@@ -2121,7 +2222,10 @@ class FrogKeyboardService :
         val wallNow = System.currentTimeMillis()
         val age = ClipChipState.ageOf(stamp, wallNow, now)
         // Too old, or already read: the clip itself is not read.
-        if (!clipChip.young(age) || clipChip.knows(stamp)) return
+        if (!clipChip.young(age) || clipChip.knows(stamp)) {
+            clipChip.log?.invoke("system clip $stamp age=$age: not read (young=${clipChip.young(age)})")
+            return
+        }
         // A text clip without text (a URI or an intent) is still passed to onSystemClip: it marks the copy
         // as read, so the next field opening does not read the whole clip again for nothing.
         val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }.getOrNull()

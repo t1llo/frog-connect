@@ -3,7 +3,6 @@ package xyz.beffa.frog.companion.keyboard
 import android.text.InputType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,11 +167,58 @@ class StripModeRulesTest {
         assertEquals(false, (DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = ' ') as DeleteSettle.Predict).afterWord)
     }
 
-    @Test fun aHeldDeleteThatStopsInsideAWordTakesItUpAgain() {
-        // Held back to "The quick bro|": its last delete took the "w", so "bro" is a fragment, completed
-        // as after a tap (brown, brother), never predicted after.
-        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w'))
-        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", "", held = true, lastDeleted = 'w'))
+    @Test fun aHeldDeleteThatTookALetterLastCompletesTheFragmentAsItStood() {
+        // r06/r07 dark and r07c light and dark: held back to "The quick brown |", the last delete took the
+        // "f" of "fox"; Gboard shows the completions of "f" (f | for | fine) after "The quick brown", with
+        // nothing composing and the "f" not put back.
+        val settle = DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = 'f')
+        assertTrue("$settle", settle is DeleteSettle.Behind)
+        settle as DeleteSettle.Behind
+        assertEquals("f", settle.typed)
+        assertEquals("brown", settle.context.previous)
+        assertEquals("quick", settle.context.beforePrevious)
+        assertEquals("The", settle.context.third)
+        assertFalse(settle.context.sentenceStart)
+        assertEquals(settle, DeleteSettle.after("The quick brown ", "", held = true, lastDeleted = 'f'))
+        // Held back into a word ("The quick bro|", the "w" last): the word as it stood, "brow", one behind,
+        // not taken up again (r7 recomposed "bro").
+        assertEquals(
+            DeleteSettle.Behind("brow", TextRules.typingContext("The quick ")),
+            DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w'),
+        )
+        // At a sentence start the context says so.
+        assertTrue((DeleteSettle.after("Hi. ", null, held = true, lastDeleted = 'H') as DeleteSettle.Behind).context.sentenceStart)
+        // Before a word, or once the field is empty, the strip is idle as after a tap.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick ", "brown", held = true, lastDeleted = 'f'))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null, held = true, lastDeleted = 'T'))
+        // A token that is no word on its own: as after a tap.
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("me@gm", null, held = true, lastDeleted = 'a'))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("me@", null, held = true, lastDeleted = 'g'))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("abc12", null, held = true, lastDeleted = '3'))
+    }
+
+    @Test fun aPickFromAFragmentsCompletionsReplacesWhatIsLeftOfTheWord() {
+        // "The quick bro|" held back from "brow": "bro" is still in the field, so a pick ("brown") must
+        // replace it ("The quick brown "), never go in after it ("The quick brobrown ").
+        val inWord = DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w') as DeleteSettle.Behind
+        assertEquals("bro", inWord.left)
+        assertEquals("The quick brown ", pickBehind("The quick bro", inWord, "brown"))
+        // The whole fragment went ("f" of "fox"): nothing is left, the pick goes in at the cursor.
+        val gone = DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = 'f') as DeleteSettle.Behind
+        assertEquals("", gone.left)
+        assertEquals("The quick brown for ", pickBehind("The quick brown ", gone, "for"))
+        // A word after an apostrophe: what is left still ends the text before the cursor.
+        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Behind
+        assertTrue("say 'he".endsWith(quoted.left))
+    }
+
+    /** What FrogKeyboardService.pickAfterHeldDelete and onPick leave before the cursor: [DeleteSettle.Behind.left] taken up and replaced. */
+    private fun pickBehind(before: String, behind: DeleteSettle.Behind, word: String): String {
+        assertTrue(before.endsWith(behind.left))
+        return before.substring(0, before.length - behind.left.length) + word + " "
+    }
+
+    @Test fun aHeldDeleteThatStopsOnAWholeWordOrAfterASpaceKeepsTheR7Rules() {
         // Unknown where it stopped: as after a tap.
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick brown", null, held = true))
         // A whole word ends at punctuation or an emoji just as at a space.
@@ -227,6 +273,82 @@ class StripModeRulesTest {
         assertFalse(word.showing(15, 15, composing = false, shown = settle.context))
     }
 
+    @Test fun aTapOnlyRunFollowsTheTextAsItIsNow() {
+        // Taps never show the strip one behind, whatever their last delete took (r7's tap rule).
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick brown", null, held = false, lastDeleted = ' '))
+        assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick bro", null, held = false, lastDeleted = 'w'))
+        val afterSpace = DeleteSettle.after("The quick brown ", null, held = false, lastDeleted = 'f')
+        assertTrue("$afterSpace", afterSpace is DeleteSettle.Predict)
+        assertEquals("brown", (afterSpace as DeleteSettle.Predict).context.previous)
+        assertFalse(afterSpace.afterWord)
+        // A press with one repeat is held; DeleteUndo tells a tap from a hold by its last press.
+        val run = DeleteUndo()
+        run.record("x", 0L, held = false, cursorBefore = 5)
+        run.released(10L)
+        run.record("f", 500L, held = false, cursorBefore = 4)
+        assertFalse(run.heldPress)
+        assertEquals('f', run.lastDeleted)
+    }
+
+    @Test fun theChipStaysThroughTheHoldThenTheStripShowsTheFragmentsCompletions() {
+        // r07c rec_delete_hold: the clip chip during the whole 4 s hold, then f | for | fine at the lift.
+        val clip = ClipChipState()
+        clip.onLocalCopy("Call Anna back", historyOn = true, now = 0L)
+        clip.onNewField(80_000L)
+        val prefilled = "The quick brown fox jumps over the lazy dog and then runs back home again before dinner"
+        var cursor = prefilled.length
+        var t = 80_000L
+        while (cursor > "The quick brown ".length) {
+            clip.deleteUndo.record(prefilled.substring(cursor - 1, cursor), t, held = cursor < prefilled.length, cursorBefore = cursor)
+            cursor--
+            t += 50L
+            // Words never show during the hold: the strip keeps the chip.
+            val chip = clip.chip(t, password = false, selStart = cursor, selEnd = cursor)?.kind
+            assertEquals(StripMode.CHIP, mode(text, StripModeRules.State(chip = chip)))
+        }
+        clip.deleteUndo.released(t)
+        val settle = DeleteSettle.after(prefilled.substring(0, cursor), null, held = clip.deleteUndo.heldPress, lastDeleted = clip.deleteUndo.lastDeleted)
+        assertEquals(DeleteSettle.Behind("f", TextRules.typingContext("The quick brown ")), settle)
+        // The fragment's completions take the strip; the chip waits behind them, nothing composes.
+        val word = HeldDeleteWord()
+        word.settled(cursor, settle as DeleteSettle.Behind)
+        assertEquals(settle, word.behindAt(cursor, cursor, composing = false))
+        val chip = clip.chip(t + 600, password = false, selStart = cursor, selEnd = cursor)?.kind
+        assertEquals(Strip.ChipKind.CLIP, chip)
+        assertEquals(StripMode.SUGGESTIONS, mode(text, StripModeRules.State(words = true, chip = chip)))
+        // While the words are computed the strip keeps the chip (Hold), never an empty frame.
+        assertEquals(
+            StripModeRules.Words.Hold,
+            StripModeRules.planWords("f", typed = true, showing = StripMode.CHIP, settling = false, ready = { null as String? }),
+        )
+    }
+
+    @Test fun aFragmentsCompletionsEndWithAnyMoveAndNeverPutASpaceFirst() {
+        val behind = DeleteSettle.Behind("f", TextRules.typingContext("The quick brown "))
+        val word = HeldDeleteWord()
+        word.settled(16, behind)
+        // A pick from these completions goes in at the cursor: no space before it.
+        assertFalse(word.showing(16, 16, composing = false, shown = null))
+        assertEquals(behind, word.behindAt(16, 16, composing = false))
+        // A letter typed there starts a new word: there is no word before the cursor to take up.
+        assertTrue(word.takeForLetter(16, 16))
+        assertEquals("", TextRules.wordBefore("The quick brown "))
+        assertNull(word.behindAt(16, 16, composing = false))
+        // A Delete tap (the cursor moved), a word composing or a selection ends it.
+        word.settled(16, behind)
+        assertNull(word.behindAt(15, 15, composing = false))
+        assertNull(word.behindAt(16, 16, composing = false))
+        word.settled(16, behind)
+        assertNull(word.behindAt(16, 16, composing = true))
+        word.settled(16, behind)
+        assertNull(word.behindAt(14, 16, composing = false))
+        // After a whole word the r7 state is unchanged, and the two never mix.
+        val context = TextRules.typingContext("The quick brown")
+        word.settled(15, context)
+        assertNull(word.behindAt(15, 15, composing = false))
+        assertTrue(word.showing(15, 15, composing = false, shown = context))
+    }
+
     @Test fun anythingElseEndsTheHeldDeletesWord() {
         val context = TextRules.typingContext("The quick brown")
         val word = HeldDeleteWord()
@@ -274,21 +396,9 @@ class StripModeRulesTest {
         for (m in StripMode.entries) {
             // Suggestions stay until the new ones come; a panel header or logins are never covered by words.
             assertEquals("$m", m in replacedByWords, StripModeRules.waitsForWords(typed = true, showing = m))
-            // Next-word predictions never wait: the strip keeps what it shows until they come.
+            // Next-word predictions never hold: the strip keeps its words until they come.
             assertFalse("$m", StripModeRules.waitsForWords(typed = false, showing = m))
         }
-        // Short enough for one frame of a 60 Hz screen.
-        assertTrue(StripModeRules.WORDS_WAIT_MS in 1L..16L)
-    }
-
-    /** Answers any word within about 5 ms, as the predictor on a phone. */
-    private class FiveMsPredictor : SuggestionEngine.Predictor {
-        override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): WordPredictor.Result {
-            Thread.sleep(5)
-            return WordPredictor.Result(typed, listOf("${typed}ay", "${typed}hat"), null, false, emptyList())
-        }
-        override fun predict(context: TypingContext, limit: Int): List<String> = emptyList()
-        override fun noteCommitted(word: String) {}
     }
 
     private class NoHistory : SuggestionEngine.HistoryStore {
@@ -296,83 +406,173 @@ class StripModeRulesTest {
         override fun save(history: UserHistory) {}
     }
 
-    @Test fun aFirstLetterAfterTheUndoShowsItsWordsInTheSameRebuild() {
-        // rec_typing frame 73: 'w' typed while the strip showed Undo; Frog showed one frame of toolbar.
+    /**
+     * A suggestion engine as the strip uses it, that answers only when told to ([answer]) and fails the
+     * test if anything awaits it: the strip's rebuild runs on the main thread and must never block.
+     */
+    /** Words that come only when [answer] is called; the strip's rebuild sees it only as a [StripModeRules.WordSource]. */
+    private class SlowEngine : StripModeRules.WordSource<String, String> {
+        private val answers = HashMap<String, String>()
+        private val asked = ArrayList<Pair<String, (String) -> Unit>>()
+        val requests = ArrayList<String>()
+        override fun latest(query: String): String? = answers[query]
+        override fun answers(answer: String, query: String) = answer == "$query-words"
+        override fun request(query: String, onAnswer: (String) -> Unit) {
+            requests += query
+            asked += query to onAnswer
+        }
+        fun answer() {
+            val pending = ArrayList(asked)
+            asked.clear()
+            for ((q, cb) in pending) {
+                answers[q] = "$q-words"
+                cb(answers.getValue(q))
+            }
+        }
+    }
+
+    @Test fun aFirstLetterOverUndoKeepsUndoUntilItsWordsComeThenShowsThemInOneFrame() {
+        // rec_typing frame 73: 'w' typed while the strip showed Undo. r7 awaited the words for 12 ms on the
+        // main thread; now the rebuild never waits: the strip keeps Undo (Hold), the words are asked for,
+        // and their answer finishes the rebuild (Ready), so Undo goes straight to the words.
+        val engine = SlowEngine()
+        val frames = ArrayList<StripMode>()
+        var showing = mode(text, StripModeRules.State(chip = Strip.ChipKind.UNDO))
+        fun rebuild(arrived: String? = null) {
+            val words = StripModeRules.wordsFor("w", typed = true, showing = showing, settling = false, gaveUp = false, arrived = arrived, source = engine) { rebuild(it) }
+            // Held: nothing applied, the strip shows what it showed.
+            if (words != StripModeRules.Words.Hold) {
+                // 'w' ended the Undo; the clip on offer waits behind the words.
+                showing = mode(text, StripModeRules.State(words = words is StripModeRules.Words.Ready, chip = Strip.ChipKind.CLIP))
+            }
+            frames += showing
+        }
+        rebuild()
+        assertEquals(listOf(StripMode.UNDO), frames)
+        assertEquals(listOf("w"), engine.requests)
+        engine.answer()
+        assertEquals(listOf(StripMode.UNDO, StripMode.SUGGESTIONS), frames)
+        // Ready: nothing more is asked.
+        assertEquals(listOf("w"), engine.requests)
+    }
+
+    @Test fun wordsForAsksOnlyWhenTheWordsAreNotIn() {
+        val engine = SlowEngine()
+        fun run(query: String?, arrived: String? = null) =
+            StripModeRules.wordsFor(query, typed = true, showing = StripMode.SUGGESTIONS, settling = false, gaveUp = false, arrived = arrived, source = engine) {}
+        assertEquals(StripModeRules.Words.None, run(null))
+        assertEquals(StripModeRules.Words.Pending, run("a"))
+        assertEquals(listOf("a"), engine.requests)
+        // An answer that arrived for another question is not used.
+        assertEquals(StripModeRules.Words.Pending, run("b", arrived = "a-words"))
+        assertEquals(StripModeRules.Words.Ready("b-words"), run("b", arrived = "b-words"))
+        assertEquals(listOf("a", "b"), engine.requests)
+    }
+
+    @Test fun theStripsRebuildHasNoPathThatWaitsForWords() {
+        // The rebuild gets its words only through StripModeRules.wordsFor and its WordSource, which has no
+        // way to wait; this guards against a wait coming back into rebuildStrip or the code around it.
+        val src = java.io.File("src/main/java/xyz/beffa/frog/companion/keyboard/FrogKeyboardService.kt").readText()
+        fun body(start: String): String {
+            val i = src.indexOf(start)
+            assertTrue("$start not found", i >= 0)
+            var depth = 0
+            val from = src.indexOf('{', i)
+            var j = from
+            while (true) {
+                when (src[j]) {
+                    '{' -> depth++
+                    '}' -> if (--depth == 0) return src.substring(from, j + 1)
+                }
+                j++
+            }
+        }
+        val wait = Regex("\\bawait\\w*\\(")
+        for (part in listOf("private fun rebuildStrip(", "private val stripWords = object", "private fun onStripAnswer(", "private val wordsCap = Runnable")) {
+            assertFalse("$part waits for words", wait.containsMatchIn(body(part)))
+        }
+        assertTrue(body("private fun rebuildStrip(").contains("StripModeRules.wordsFor("))
+        assertFalse(src.contains("WORDS_WAIT_MS"))
+    }
+
+    @Test fun nextWordsArePendingWhileTheStripKeepsItsWords() {
+        // After Space the next words are asked for; the strip keeps the words it shows (never empty).
+        val engine = SlowEngine()
+        val first = StripModeRules.planWords("", typed = false, showing = StripMode.SUGGESTIONS, settling = false) { engine.latest(it) }
+        assertEquals(StripModeRules.Words.Pending, first)
+        engine.request("") {}
+        engine.answer()
+        assertEquals(StripModeRules.Words.Ready("-words"), StripModeRules.planWords("", typed = false, showing = StripMode.SUGGESTIONS, settling = false) { engine.latest(it) })
+    }
+
+    @Test fun theRebuildNeverAwaitsWords() {
+        // A real engine whose predictor takes 200 ms: the plan comes back at once, whatever the strip shows.
         val worker = Executors.newSingleThreadExecutor()
+        val slow = object : SuggestionEngine.Predictor {
+            override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): WordPredictor.Result {
+                Thread.sleep(200)
+                return WordPredictor.Result(typed, listOf("${typed}ay"), null, false, emptyList())
+            }
+            override fun predict(context: TypingContext, limit: Int): List<String> = emptyList()
+            override fun noteCommitted(word: String) {}
+        }
         val engine = SuggestionEngine(
             openLexicon = { Dictionaries.lexicon(it) },
             store = NoHistory(),
             deliver = Executor { it.run() },
             worker = worker,
-            newPredictor = { _, _, _ -> FiveMsPredictor() },
+            newPredictor = { _, _, _ -> slow },
         )
         engine.prepare(listOf("en"), KeyLayout.QWERTY)
         worker.submit {}.get(10, TimeUnit.SECONDS)
-        fun query(typed: String) = SuggestionEngine.Query(typed, TypingContext.NONE, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
-        // A few answers first, as after the keyboard opened, so the measurement below is the predictor's own.
-        for (warm in listOf("x", "y", "z")) assertNotNull(engine.await(query(warm), 5_000))
-
-        // The rebuild on the frame after the key, for the one query 'w': nothing ready, the strip shows
-        // Undo, so this rebuild waits for the words and applies them, never requesting them for later.
-        val showing = mode(text, StripModeRules.State(chip = Strip.ChipKind.UNDO))
-        val q = query("w")
-        assertNull(engine.latest(q))
-        var awaited = 0
-        val words = StripModeRules.planWords(
-            query = q,
-            typed = true,
-            showing = showing,
-            settling = false,
-            ready = { engine.latest(it) },
-            await = { awaited++; engine.await(it, StripModeRules.WORDS_WAIT_MS) },
-        )
-        assertEquals(1, awaited)
-        assertTrue("answered within ${StripModeRules.WORDS_WAIT_MS} ms: $words", words is StripModeRules.Words.Ready)
-        val answer = (words as StripModeRules.Words.Ready).answer
-        assertEquals(q, answer.query)
-        // Applied in that same rebuild, with the clip on offer behind it: suggestions, never the toolbar.
-        val has = StripModeRules.hasWords(answer.result.suggestions, emptyList())
-        assertEquals(StripMode.SUGGESTIONS, mode(text, StripModeRules.State(words = has, chip = Strip.ChipKind.CLIP)))
+        val q = SuggestionEngine.Query("w", TypingContext.NONE, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
+        for (m in StripMode.entries) {
+            val started = System.nanoTime()
+            val words = StripModeRules.planWords(q, typed = true, showing = m, settling = false) { engine.latest(it) }
+            assertTrue("$m: ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 50_000_000L)
+            assertTrue("$m $words", words == StripModeRules.Words.Hold || words == StripModeRules.Words.Pending)
+        }
+        var got: SuggestionEngine.Answer? = null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        engine.request(q) {
+            got = it
+            latch.countDown()
+        }
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        assertEquals(StripModeRules.Words.Ready(got!!), StripModeRules.planWords(q, typed = true, showing = StripMode.UNDO, settling = false) { engine.latest(it) })
         engine.close()
         assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
     }
 
-    /** [StripModeRules.planWords] with a fixed [ready] and [awaited] answer, counting the waits. */
-    private class Plan(val ready: String? = null, val awaited: String? = null) {
-        var waits = 0
-        fun run(query: String? = "q", typed: Boolean = true, showing: StripMode = StripMode.TOOLBAR, settling: Boolean = false) =
-            StripModeRules.planWords(query, typed, showing, settling, ready = { ready }, await = { waits++; awaited })
+    /** [StripModeRules.planWords] with a fixed [ready] answer. */
+    private class Plan(val ready: String? = null) {
+        fun run(query: String? = "q", typed: Boolean = true, showing: StripMode = StripMode.TOOLBAR, settling: Boolean = false, gaveUp: Boolean = false) =
+            StripModeRules.planWords(query, typed, showing, settling, gaveUp) { ready }
     }
 
     @Test fun planWordsWithNoQueryAppliesTheStateWithoutAsking() {
-        val p = Plan(ready = "words", awaited = "words")
+        val p = Plan(ready = "words")
         assertEquals(StripModeRules.Words.None, p.run(query = null))
         assertEquals(StripModeRules.Words.None, p.run(query = null, settling = true))
-        assertEquals(0, p.waits)
     }
 
-    @Test fun planWordsUsesAReadyAnswerWithoutWaiting() {
-        val p = Plan(ready = "words", awaited = "other")
+    @Test fun planWordsUsesAReadyAnswerAtOnce() {
+        val p = Plan(ready = "words")
         for (settling in listOf(false, true)) for (m in StripMode.entries) {
             assertEquals("$m $settling", StripModeRules.Words.Ready("words"), p.run(showing = m, settling = settling))
         }
-        assertEquals(0, p.waits)
     }
 
-    @Test fun planWordsWaitsOnlyForAWordTypedOverAnotherState() {
+    @Test fun planWordsHoldsOnlyForAWordTypedOverAnotherStateUntilItGivesUp() {
         for (m in StripMode.entries) {
-            val p = Plan(awaited = "words")
-            val waits = StripModeRules.waitsForWords(typed = true, showing = m)
-            val expected = if (waits) StripModeRules.Words.Ready("words") else StripModeRules.Words.Pending
-            assertEquals("$m", expected, p.run(showing = m))
-            assertEquals("$m", if (waits) 1 else 0, p.waits)
-            // Next-word predictions never wait.
+            val p = Plan()
+            val holds = StripModeRules.waitsForWords(typed = true, showing = m)
+            assertEquals("$m", if (holds) StripModeRules.Words.Hold else StripModeRules.Words.Pending, p.run(showing = m))
+            // Next-word predictions never hold.
             assertEquals("$m", StripModeRules.Words.Pending, p.run(typed = false, showing = m))
+            // After SETTLE_MS the state shows without them; they follow (requested).
+            assertEquals("$m", StripModeRules.Words.Pending, p.run(showing = m, gaveUp = true))
         }
-        // The wait times out: the state is applied now and the words follow (requested).
-        val late = Plan(awaited = null)
-        assertEquals(StripModeRules.Words.Pending, late.run(showing = StripMode.UNDO))
-        assertEquals(1, late.waits)
     }
 
     @Test fun planWordsHoldsADragUntilItsWordsArriveOrTheCap() {
