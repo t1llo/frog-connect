@@ -39,7 +39,7 @@ class NsdFinder(private val context: Context) {
         val infoCallbacks = mutableListOf<NsdManager.ServiceInfoCallback>()
 
         fun accept(info: NsdServiceInfo) {
-            val id = info.attributes["id"]?.toString(Charsets.UTF_8)?.trim()?.lowercase() ?: return
+            val id = info.attributes[TXT_ID_KEY]?.toString(Charsets.UTF_8)?.trim()?.lowercase() ?: return
             val matchedId = wanted[id] ?: return
             val addresses: List<InetAddress> = if (Build.VERSION.SDK_INT >= 34) {
                 info.hostAddresses
@@ -124,6 +124,8 @@ class NsdFinder(private val context: Context) {
 
     companion object {
         const val SERVICE_TYPE = "_frogcompanion._tcp"
+        /** The TXT record key that holds the Mac's ID. */
+        const val TXT_ID_KEY = "id"
         const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
         fun hasLocalNetworkPermission(context: Context): Boolean =

@@ -87,3 +87,15 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// The protocol's shared test vectors live once, at the repository root, and the Mac test suite reads the same
+// file. Unit tests get its path as a system property and run again when it changes.
+class ProtocolVectorsArgument(
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val file: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-Dfrog.protocol.vectors=${file.absolutePath}")
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgumentProviders += ProtocolVectorsArgument(rootProject.file("../protocol/test-vectors.json"))
+}
