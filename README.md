@@ -93,7 +93,7 @@ open "../build/DerivedData/Build/Products/Debug/Frog Connect.app" --args -FrogCo
 **Signing.** Builds are ad-hoc signed ("-") by default, so anyone can build and run them on their own Mac.
 To sign with your own identity, copy `mac/Config/Local.xcconfig.example` to `mac/Config/Local.xcconfig`
 (git ignores it) and set your identity and team there, and your own bundle ID (`FROG_CONNECT_BUNDLE_ID`,
-`io.github.frog-connect.mac` by default) if you publish builds. With ad-hoc signing every rebuild is a new app to
+`xyz.beffa.frog.connect` by default) if you publish builds. With ad-hoc signing every rebuild is a new app to
 macOS, which may ask again for Bluetooth, Local Network and Keychain access; a Developer ID build keeps
 its permissions.
 
