@@ -341,7 +341,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
 
         private val rowHeight = look.dp(ROW_HEIGHT_DP).roundToInt()
         private val listTop = look.dp(LIST_TOP_DP).roundToInt()
-        private val bottom = look.dp(BUTTON_BASELINE_DP + BOTTOM_DP).roundToInt()
+        private val footer = look.dp(BUTTON_BASELINE_DP + BOTTOM_DP).roundToInt()
         private val rowInset = look.dp(ROW_INSET_DP).roundToInt()
 
         init {
@@ -363,12 +363,12 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val rowsHeight = list.childCount * rowHeight
             // Too many rows for the screen: the list scrolls, at least one row stays in view.
-            val listHeight = min(rowsHeight, max(rowHeight, maxHeight - listTop - bottom))
+            val listHeight = min(rowsHeight, max(rowHeight, maxHeight - listTop - footer))
             fun exactly(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
             title.measure(exactly(w), exactly(listTop))
             scroll.measure(exactly(w - 2 * rowInset), exactly(listHeight))
             button.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), exactly(look.dp(BUTTON_TOUCH_DP).roundToInt()))
-            setMeasuredDimension(w, listTop + listHeight + bottom)
+            setMeasuredDimension(w, listTop + listHeight + footer)
         }
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -384,7 +384,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
             // The ripple centres on the text, whose middle sits above its baseline.
             val top = (baseline + button.centreOffset - button.measuredHeight / 2f).roundToInt()
             button.layout(right - button.measuredWidth, top, right, top + button.measuredHeight)
-            button.baseline = baseline - top
+            button.textBaseline = baseline - top
             button.textLeft = textEnd - button.textWidth - (right - button.measuredWidth)
         }
 
@@ -397,7 +397,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
     private class TitleView(context: Context, private val look: Look) : View(context) {
         private val paint = look.text(look.titleFace, look.titleSize, look.ink)
         private var line: CharSequence = TITLE
-        private var x = 0f
+        private var textX = 0f
 
         init {
             contentDescription = TITLE
@@ -407,11 +407,11 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             line = TextUtils.ellipsize(TITLE, paint, w - 2 * look.dp(ROW_INSET_DP), TextUtils.TruncateAt.END)
-            x = (w - paint.measureText(line, 0, line.length)) / 2f
+            textX = (w - paint.measureText(line, 0, line.length)) / 2f
         }
 
         override fun onDraw(canvas: Canvas) {
-            canvas.drawText(line, 0, line.length, x, look.dp(TITLE_BASELINE_DP), paint)
+            canvas.drawText(line, 0, line.length, textX, look.dp(TITLE_BASELINE_DP), paint)
         }
     }
 
@@ -421,15 +421,15 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
      */
     @SuppressLint("ViewConstructor")
     private class RowView(context: Context, private val look: Look, private val row: ChangeKeyboardModel.Row) : View(context) {
-        private val color = if (row.current) look.onPill else look.ink
-        private val titlePaint = look.text(look.rowFace, look.rowTitleSize, color)
-        private val subtitlePaint = look.text(look.rowFace, look.subtitleSize, color)
+        private val inkColor = if (row.current) look.onPill else look.ink
+        private val titlePaint = look.text(look.rowFace, look.rowTitleSize, inkColor)
+        private val subtitlePaint = look.text(look.rowFace, look.subtitleSize, inkColor)
         private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = look.dp(CHECK_STROKE_DP)
             strokeCap = Paint.Cap.BUTT
             strokeJoin = Paint.Join.MITER
-            this.color = color
+            color = inkColor
         }
         private val check = Path()
         private var title: CharSequence = row.title
@@ -443,7 +443,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
                 cornerRadius = radius
                 setColor(fill)
             }
-            background = RippleDrawable(look.ripple(color), if (row.current) pill(look.pill) else null, pill(Color.WHITE))
+            background = RippleDrawable(look.ripple(inkColor), if (row.current) pill(look.pill) else null, pill(Color.WHITE))
             isClickable = true
             isFocusable = true
             isSelected = row.current
@@ -492,7 +492,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
 
         /** Where the text's middle is from its baseline (negative: above it). */
         val centreOffset = paint.fontMetrics.let { (it.ascent + it.descent) / 2f }
-        var baseline = 0f
+        var textBaseline = 0f
         var textLeft = padding
 
         init {
@@ -512,7 +512,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
         }
 
         override fun onDraw(canvas: Canvas) {
-            canvas.drawText(label, textLeft, baseline, paint)
+            canvas.drawText(label, textLeft, textBaseline, paint)
         }
     }
 
