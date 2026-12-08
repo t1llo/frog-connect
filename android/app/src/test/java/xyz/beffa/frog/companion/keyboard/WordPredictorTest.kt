@@ -78,6 +78,20 @@ class WordPredictorTest {
         }
     }
 
+    /** Brand and tech words the AOSP lists lack, written as their makers write them (build_dictionaries CURATED_NAMES). */
+    @Test fun knowsBrandAndTechWordsWithTheirCasing() {
+        val names = listOf("ChatGPT", "GitHub", "Covid", "TikTok", "OpenAI", "Nvidia", "Kyiv", "Spotify", "Venmo", "AirPods", "MacBook")
+        for (name in names) {
+            assertEquals(name, auto(name.lowercase()))
+            assertNull(name, auto(name))
+        }
+        for (lang in listOf("fr", "es", "it", "pt")) {
+            val p = predictor(lang, if (lang == "fr") KeyLayout.AZERTY else KeyLayout.QWERTY)
+            for (name in listOf("ChatGPT", "TikTok", "Covid")) assertEquals("$lang $name", name, auto(name.lowercase(), p = p))
+        }
+        for (word in listOf("hashtag", "memes", "livestream", "unfollow", "chatbot")) assertNull(word, auto(word))
+    }
+
     @Test fun itsBecomesItIsAfterAVerbOfThinkingOrSaying() {
         // The sentence scene: "I think its fine." -> "I think it's fine.", as on Gboard.
         assertEquals("it's", auto("its", TextRules.typingContext("I think ")))
@@ -389,6 +403,27 @@ class WordPredictorTest {
             }
         }
         assertTrue(leaks.joinToString(), leaks.isEmpty())
+        // The slurs build_dictionaries.py adds by hand (OFFENSIVE_EXTRA): never offered from any of their prefixes,
+        // and typed in full never corrected into another word (German's capital noun is the same word).
+        val slurs = mapOf(
+            "en" to listOf("coon", "coons", "honky", "spastic", "mongoloid", "mongoloids", "mong", "bimbo"),
+            "de" to listOf("zigeuner", "zigeunerin", "zigeunern"),
+            "fr" to listOf("pd", "négresse"),
+            "it" to listOf("negra", "negre", "zingaro", "zingara", "zingari", "zingare"),
+        )
+        val slurLeaks = slurs.flatMap { (lang, words) ->
+            val p = predictor(lang)
+            words.flatMap { bad ->
+                (2 until bad.length).mapNotNull { n ->
+                    val typed = bad.take(n)
+                    val r = p.suggest(typed, TypingContext.NONE)
+                    val leak = (r.suggestions + listOfNotNull(r.autoCorrection)).firstOrNull { UserHistory.keyOf(it) == bad }
+                    leak?.let { "$lang: $typed -> $it" }
+                } + listOfNotNull(p.suggest(bad, TypingContext.NONE).autoCorrection?.takeUnless { it.equals(bad, ignoreCase = true) }
+                    ?.let { "$lang: $bad corrected to $it" })
+            }
+        }
+        assertTrue(slurLeaks.joinToString(), slurLeaks.isEmpty())
         // Typed in full they are still words: left alone, and not offered again capitalised.
         val es = predictor("es")
         val puta = es.suggest("puta", TypingContext.NONE)

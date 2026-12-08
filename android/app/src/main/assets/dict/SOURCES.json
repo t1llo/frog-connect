@@ -17,8 +17,8 @@
    "words": 100000
   },
   "en": {
-   "bigram_contexts": 20825,
-   "bytes": 3591856,
+   "bigram_contexts": 20840,
+   "bytes": 3593048,
    "chat_corpora": {
     "multiwoz": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b",
     "taskmaster": "d92cb6af3005f1dc09c39e75e7daf4a04905e00b"
@@ -82,13 +82,13 @@
     "taskmaster TM-3-2020/data/data_18.json": "28dfe3f65c1cd7bab8ed9da0e667ee1aec1561cf41237531f30c889cafb0997d",
     "taskmaster TM-3-2020/data/data_19.json": "7ae99d1237c25519269c3e6969ab0ecd88509828c436cbecb8a86831007c3868"
    },
-   "quadgram_contexts": 49741,
-   "trigram_contexts": 92697,
+   "quadgram_contexts": 49742,
+   "trigram_contexts": 92723,
    "words": 100003
   },
   "es": {
-   "bigram_contexts": 12598,
-   "bytes": 922593,
+   "bigram_contexts": 12601,
+   "bytes": 922776,
    "emoji_keywords": 2425,
    "inputs_sha256": {
     "cldr annotations es": "1e6fa1a8b9eb4a8b60132609ae2482cf4ad088b9d2590648933b595660f30648",
@@ -101,8 +101,8 @@
   },
   "fr": {
    "bigram_contexts": 15769,
-   "bytes": 1170252,
-   "emoji_keywords": 3052,
+   "bytes": 1170263,
+   "emoji_keywords": 3053,
    "inputs_sha256": {
     "cldr annotations fr": "78b50ed824fd2b68e7cbc3ab92f364407aa285d9f7920785bdb8d3b138d97fef",
     "fr_emoji.combined.gz": "c09425cdbc0739826d063cce5e4e1810fcaaf21a99b17f6c475530d24390225f",
@@ -114,9 +114,9 @@
    "words": 100000
   },
   "it": {
-   "bigram_contexts": 14587,
-   "bytes": 1132224,
-   "emoji_keywords": 3565,
+   "bigram_contexts": 14591,
+   "bytes": 1132379,
+   "emoji_keywords": 3567,
    "inputs_sha256": {
     "cldr annotations it": "a83b02d080127d76ea41042a5dfa18b38366842b8cb70a4a6ed905e53547b0a7",
     "held-out it.tsv.gz": "5e4383cb8d076e07c89f62740da706b5aec403eff1da22da204c36267593019c",
@@ -139,8 +139,8 @@
    "words": 100000
   },
   "pt": {
-   "bigram_contexts": 12187,
-   "bytes": 966537,
+   "bigram_contexts": 12189,
+   "bytes": 966672,
    "emoji_keywords": 3147,
    "inputs_sha256": {
     "cldr annotations pt": "08103beaa9826074dfff8943f126855fc8a71555a8527e98e2c7b1b5b6407a18",
@@ -149,7 +149,7 @@
     "pt_BR_wordlist.combined.gz": "f9b7c2f610eacebc782c7d24e64d8ad2620b449defbac326507dfb5702c6c48b",
     "pt_PT_wordlist.combined.gz": "5f95bd4c2b1ada44069e9551e9eff9f1dd572f42a9edac1b23a9d7bf0445971b"
    },
-   "trigram_contexts": 12950,
+   "trigram_contexts": 12952,
    "words": 100000
   }
  }

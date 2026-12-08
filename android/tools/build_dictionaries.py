@@ -198,6 +198,38 @@ CURATED_WORDS = {
     'nl': ['hoi', 'doei', 'xx', 'ff', 'idd', 'emoji', 'selfie', 'app', 'appje'],
 }
 
+# Brand, product and tech words people type that the AOSP lists lack or rank as rare, written as they are written,
+# for Frog (MIT). One missing from a list is added at CURATED_NAME_FREQUENCY; one listed in that exact form is raised
+# to it. A lower-case word in the list is plain new vocabulary. Common words that are also brands ("zoom", "slack",
+# "signal") are left as the lists have them, and so are the names of people.
+CURATED_NAMES = {
+    'en': """ChatGPT OpenAI Nvidia GitHub GitLab TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Hulu Pinterest Snapchat Reddit Tumblr Vimeo Quora Substack Bluesky Airbnb Uber Lyft DoorDash
+             Grubhub Instacart Venmo Zelle Etsy Shopify PayPal Klarna Revolut Coinbase Binance Robinhood Bitcoin
+             Ethereum Dropbox OneDrive iCloud iMessage FaceTime AirPods MacBook MacBooks iPadOS macOS Chromebook
+             Figma Canva Trello Jira Salesforce HubSpot Mailchimp WordPress Squarespace GoDaddy Cloudflare Kubernetes
+             Kotlin PyTorch TensorFlow NumPy Jupyter Xcode Firefox Siri Cortana DuckDuckGo Wikipedia Fitbit GoPro
+             Sonos Roomba Strava Peloton Garmin Duolingo Goodreads Crunchyroll Minecraft Fortnite Roblox Wordle
+             Shazam SoundCloud Waze SpaceX Starlink Huawei Xiaomi OnePlus Lenovo Covid Kyiv Kharkiv
+             coronavirus chatbot chatbots deepfake deepfakes livestream livestreams livestreaming unfollow unfollowed
+             unfriend unfriended retweet retweeted retweets memes vlog vlogs vlogger vloggers hashtag hashtags
+             podcaster podcasters smartwatch smartwatches cryptocurrency cryptocurrencies crypto blockchain unboxing
+             doomscrolling emailed emailing googled googling""",
+    'fr': """ChatGPT OpenAI Nvidia GitHub TikTok TikTokeur TikTokeuse YouTubeur YouTubeuse WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud Covid Kyiv hashtag hashtags
+             visio""",
+    'es': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud YouTube Google Android Covid Kyiv hashtag
+             hashtags influencer influencers wasap""",
+    'it': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker YouTuber WhatsApp Instagram Spotify Netflix Snapchat
+             Airbnb Uber Bitcoin MacBook AirPods iCloud Google Android Covid Kyiv hashtag influencer
+             influencers""",
+    'pt': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud Google Covid Kyiv hashtag hashtags
+             influencer influenciador influenciadora zap""",
+}
+CURATED_NAME_FREQUENCY = 90
+
 # Greetings and chat words people type far more often than books and the Tatoeba sentences use them.
 # Their probability is raised by CHAT_BOOST so "helo" becomes "hello", not "help", as on a phone keyboard.
 CHAT_WORDS = {
@@ -363,17 +395,19 @@ OFFENSIVE_ALLOW = {
              infantilismo depilada""",
 }
 OFFENSIVE_EXTRA = {
-    'en': 'retard retarded chinky',
+    'en': 'retard retarded chinky coon coons honky spastic mongoloid mongoloids mong bimbo',
     'de': """ficken fick fickt gefickt ficker arschloch hure huren hurensohn wichser schlampe nutte nutten schwuchtel mongo
-             kanake kanaken neger negern missgeburt missgeburten arsch scheiß scheiss bastarde""",
+             kanake kanaken neger negern missgeburt missgeburten arsch scheiß scheiss bastarde zigeuner zigeunerin
+             zigeunern""",
     'fr': """enculer enculés salaud salauds salope salopard saloperie conne connes connards conneries nique niquer
              couilles couillon putes putains merdes merdeux merdier merdique chier connasse pédé enfoirés bâtarde
-             bâtardes chiennes chattes gouines nègres racailles tapettes emmerdes emmerdeur pisser baise-moi""",
+             bâtardes chiennes chattes gouines nègres racailles tapettes emmerdes emmerdeur pisser baise-moi pd
+             négresse""",
     'es': """puto putos putas cabrones pendejo pendeja pendejos chingar chingada culero hijoputa mierdas maricones
              gilipolleces jodida jodidas jodidos joderte jodería follado follados follando zorras perras pollas
              culonas culones mamadas""",
     'it': """cazzi cazzate minchia vaffanculo fanculo figa stronza stronzata stronzate puttane fottuta fottuti
-             negretti checche""",
+             negretti checche negra negre zingaro zingara zingari zingare""",
     'nl': """kut klootzak klootzakken lul hoer hoeren neuken mongool flikker flikkers kutwijf godver verdomde""",
     'pt': """caralho buceta piroca cacete cacetes otário otários arrombado arrombados arrombadas corno fdp porras
              merdas vadias vagabundas""",
@@ -857,6 +891,9 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
         # Lower-case chat spellings are words of their own ("ok" next to "OK"), never corrected away.
         entry = words.setdefault(extra, [CURATED_FREQUENCY, False])
         entry[0] = max(entry[0], CURATED_FREQUENCY)
+    for name in CURATED_NAMES.get(lang, '').split():
+        entry = words.setdefault(name, [CURATED_NAME_FREQUENCY, False])
+        entry[0] = max(entry[0], CURATED_NAME_FREQUENCY)
 
     # Corpus counts ---------------------------------------------------------------------------------
     file = '%s_sentences.tsv.bz2' % conf['tatoeba']
@@ -1008,7 +1045,7 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
     for _, target, _ in whitelist.values():
         if target in words:
             keep.add(target)
-    for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []):
+    for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []) + CURATED_NAMES.get(lang, '').split():
         if extra in words:
             keep.add(extra)
     entries = sorted(keep, key=lambda w: (w.lower(), w))
