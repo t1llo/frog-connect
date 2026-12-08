@@ -13,12 +13,12 @@ SIL Open Font License 1.1, no Reserved Font Name, pinned to the same release as 
                   Space commits)
 
 Both are plain instances (no per-glyph changes) at the locations in INSTANCES. They replace the key
-face (google_sans_flex_regular.ttf, wght 380 / wdth 86) only where Gboard's strip text is heavier
+face (frog_sans_regular.ttf, wght 380 / wdth 86) only where Gboard's strip text is heavier
 (the chip) or lighter (the words) than that face draws it; a device with Google Sans Text uses that.
 
 fit: measures the chip label and the five suggestion words on CAPTURES
 (<scene>__<gboard|frog>__<light|dark>.png at 1080 px, the Frog ones drawn with
-google_sans_flex_regular.ttf) and predicts each candidate location the way
+frog_sans_regular.ttf) and predicts each candidate location the way
 ../key_font/fit_key_font.py does: render at 8x with FreeType (Pillow), box-filter to 1080 px, average
 16 sub-pixel phases, and scale the captured Frog ink and width by candidate / former render. It prints
 the grid nearest Gboard (chip: ink and ink width; words: ink of th, the, helo, hello (bold), help).
@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'key_font'))
 import instance_key_font as ikf  # noqa: E402
 
 FONT_DIR = os.path.normpath(os.path.join(HERE, '..', '..', 'app', 'src', 'main', 'res', 'font'))
-FORMER = os.path.join(FONT_DIR, 'google_sans_flex_regular.ttf')
+FORMER = os.path.join(FONT_DIR, 'frog_sans_regular.ttf')
 FORMER_LOC = dict(wght=380, wdth=86, opsz=15, ROND=0, slnt=0)
 
 INSTANCES = [

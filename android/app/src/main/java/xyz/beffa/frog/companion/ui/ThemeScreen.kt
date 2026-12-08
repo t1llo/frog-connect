@@ -364,7 +364,7 @@ internal class ThemeFonts(val barTitle: TextStyle, val title: TextStyle, val sec
 
 /**
  * The phone's Google Sans when it has one (Pixel), at the sizes Gboard's page uses. Otherwise the
- * bundled Google Sans Flex (SIL OFL 1.1), set to Gboard's letter heights and line lengths in the
+ * bundled Frog Sans (Google Sans Flex, SIL OFL 1.1), set to Gboard's letter heights and line lengths in the
  * capture: the title wider than Flex sets it ("Theme" 256 px), section titles tighter ("Default"
  * 134 px), and the cards' labels a size smaller and tracked out ([ThemeCardSpec.FLEX_LABEL_SP]).
  */
@@ -385,7 +385,7 @@ private fun rememberThemeFonts(preview: Boolean): ThemeFonts = remember {
             label = TextStyle(fontFamily = text, fontSize = Spec.LABEL_SP.sp),
         )
     } else {
-        val flex = FontFamily(Font(R.font.google_sans_flex_regular))
+        val flex = FontFamily(Font(R.font.frog_sans_regular))
         ThemeFonts(
             barTitle = TextStyle(fontFamily = flex, fontSize = 21.sp, letterSpacing = (-0.03).em),
             title = TextStyle(fontFamily = flex, fontSize = Spec.TITLE_SP.sp, letterSpacing = 0.035.em),

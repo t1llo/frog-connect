@@ -15,17 +15,19 @@ files.
 
 | File | Family | Base location (wght / wdth / opsz) | Size | Draws |
 | --- | --- | --- | --- | --- |
-| `key_label_regular.ttf` | Frog Key Sans | 380 / 86 / 15, per-glyph adjustments | 111,352 bytes | key letters, digits and symbols, key previews and long-press panels |
-| `key_label_medium.ttf` | Frog Key Sans Medium | 485 / 100 / 15, per-glyph adjustments | 110,780 bytes | ?123, ABC, =\\<, 12/34, corner hint digits |
-| `google_sans_flex_regular.ttf` | Google Sans Flex | 380 / 86 / 15 | 110,640 bytes | suggestion strip, panels, space bar |
-| `google_sans_flex_medium.ttf` | Google Sans Flex Medium | 485 / 100 / 15 | 110,568 bytes | the same, medium |
+| `key_label_regular.ttf` | Frog Key Sans | 380 / 86 / 15, per-glyph adjustments | 112,316 bytes | key letters, digits and symbols, key previews and long-press panels |
+| `key_label_medium.ttf` | Frog Key Sans Medium | 485 / 100 / 15, per-glyph adjustments | 111,568 bytes | ?123, ABC, =\\<, 12/34, corner hint digits |
+| `frog_sans_regular.ttf` | Frog Sans | 380 / 86 / 15 | 111,044 bytes | suggestion strip, panels, space bar |
+| `frog_sans_medium.ttf` | Frog Sans Medium | 485 / 100 / 15 | 110,968 bytes | the same, medium |
 
 ROND and slnt are 0 everywhere. All four keep 490 characters: Basic Latin, Latin-1, the Latin
 Extended-A/B and Vietnamese letters the accent panels use, punctuation, currency,
 super/subscripts, fractions and the symbol pages' math signs. The variable font has no π, ✓, ∆ or
 ★: ★ comes from the system font, π, ✓ and ∆ are drawn as vectors (`KeyGlyphs.Glyph.PI`,
-`KeyGlyphs.Glyph.CHECK`, `KeyGlyphs.Glyph.DELTA`). Frog Key Sans is a Modified Version of Google
-Sans Flex under the OFL, renamed so it is never mistaken for the original.
+`KeyGlyphs.Glyph.CHECK`, `KeyGlyphs.Glyph.DELTA`). All four are Modified Versions of Google Sans
+Flex under the OFL, renamed so they are never mistaken for the original: their name tables keep the
+copyright, designer and licence entries, drop the Google Sans trademark notice and the Google
+manufacturer and vendor entries, and describe what each font was made from.
 
 ## Frog Key Sans: fitted glyph by glyph
 

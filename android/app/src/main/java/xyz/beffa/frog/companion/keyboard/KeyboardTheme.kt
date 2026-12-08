@@ -135,11 +135,12 @@ class KeyboardTheme(
 
     /**
      * Key labels: the device's Google Sans Text when it has one (Pixel firmware, what Gboard draws
-     * with), otherwise the bundled Google Sans Flex (SIL OFL 1.1), so keys look alike on every OEM.
+     * with), otherwise the bundled Frog Sans (a Google Sans Flex instance, SIL OFL 1.1), so keys look
+     * alike on every OEM.
      */
-    val keyFace: Typeface = systemFace("google-sans-text") ?: bundledFace(context, R.font.google_sans_flex_regular) ?: Typeface.DEFAULT
+    val keyFace: Typeface = systemFace("google-sans-text") ?: bundledFace(context, R.font.frog_sans_regular) ?: Typeface.DEFAULT
     val keyMediumFace: Typeface = systemFace("google-sans-text-medium")
-        ?: bundledFace(context, R.font.google_sans_flex_medium)
+        ?: bundledFace(context, R.font.frog_sans_medium)
         ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
     /** The 12/34 key's heavier digits. */
     val keyBoldFace: Typeface = Typeface.create(keyMediumFace, Typeface.BOLD)

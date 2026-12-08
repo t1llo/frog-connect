@@ -250,7 +250,7 @@ object ThemeCardSpec {
     const val LABEL_SP = 12f
 
     /**
-     * A card's label in the bundled Google Sans Flex (phones without Google Sans): 11 sp tracked out
+     * A card's label in the bundled Frog Sans (phones without Google Sans): 11 sp tracked out
      * 0.018 em gives Gboard's cap height (23.6 px) and line lengths ("Dynamic Color" 217 px, "System
      * Auto" 184, "Default Dark" 183, "Default" 104), where 12 sp at -0.03 em was 2 px taller and tighter.
      */

@@ -14,8 +14,12 @@ Extended-A accents, punctuation, currency and the symbol pages):
                                 (REGULAR_GLYPHS); key letters, digits and symbols
   key_label_medium.ttf          Frog Key Sans Medium: wght 485, wdth 100, opsz 15 with MEDIUM_GLYPHS;
                                 ?123, ABC, =\\<, 12/34 and the corner hint digits
-  google_sans_flex_regular.ttf  static wght 380, wdth 86, opsz 15; strip and panels
-  google_sans_flex_medium.ttf   static wght 485, wdth 100, opsz 15
+  frog_sans_regular.ttf         Frog Sans: static wght 380, wdth 86, opsz 15; strip and panels
+  frog_sans_medium.ttf          Frog Sans Medium: static wght 485, wdth 100, opsz 15
+
+All four are Modified Versions of Google Sans Flex under the OFL with names of their own (set_names):
+no Google Sans name, trademark notice or Google manufacturer entry, and a description that says what
+they were made from. The copyright, designer and licence entries are kept.
 
 The base locations were fitted to Gboard's key labels measured on 1080 px captures (see README.md
 next to this script): at the same cap height the outline area of q m a e ? 1 2 3 is 0.86x
@@ -43,9 +47,9 @@ from fontTools.varLib import instancer
 PINNED_SHA256 = 'a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba'
 
 INSTANCES = [
-    # file name, style name, OS/2 weight class, axis location
-    ('google_sans_flex_regular.ttf', 'Regular', 400, dict(wght=380, wdth=86, opsz=15, ROND=0, slnt=0)),
-    ('google_sans_flex_medium.ttf', 'Medium', 500, dict(wght=485, wdth=100, opsz=15, ROND=0, slnt=0)),
+    # file name, family, style name, OS/2 weight class, axis location
+    ('frog_sans_regular.ttf', 'Frog Sans', 'Regular', 400, dict(wght=380, wdth=86, opsz=15, ROND=0, slnt=0)),
+    ('frog_sans_medium.ttf', 'Frog Sans', 'Medium', 500, dict(wght=485, wdth=100, opsz=15, ROND=0, slnt=0)),
 ]
 
 # Points above this height (font units; the x-height is 1036) belong to ascenders and i/j dots.
@@ -193,14 +197,23 @@ def unicodes():
     return sorted(out)
 
 
-def set_names(font, style, weight_class, family='Google Sans Flex'):
+# The name table's description (nameID 10) of every font these scripts write.
+DESCRIPTION = ('{full}: made for Frog Keyboard by the Frog Connect project (https://github.com/t1llo/frog-connect) '
+               'from the Google Sans Flex variable font, as {what}. A Modified Version under the SIL Open Font '
+               'License 1.1, not the original font.')
+
+
+def set_names(font, style, weight_class, family, what='a static instance subset to the keyboard\'s characters'):
     full = f'{family} {style}'
     ps = f"{family.replace(' ', '')}-{style}"
     name = font['name']
     # Plain family/style names (1/2) so Android picks the face by file, and no typographic names (16/17)
-    # left over from the variable font.
-    for nid in (16, 17, 25):
+    # left over from the variable font. A Modified Version keeps the source's copyright (0), designer
+    # (9, 12) and licence (13, 14) but not its trademark notice (7), manufacturer (8) or vendor URL (11):
+    # those name Google as the maker of a font Google did not make.
+    for nid in (7, 8, 11, 16, 17, 25):
         name.removeNames(nameID=nid)
+    name.setName(DESCRIPTION.format(full=full, what=what), 10, 3, 1, 0x409)
     if style == 'Regular':
         name.setName(family, 1, 3, 1, 0x409)
         name.setName('Regular', 2, 3, 1, 0x409)
@@ -366,9 +379,11 @@ def build(src, out_dir):
             sub.populate(unicodes=keep, glyphs=[a for f in KEY_LABEL_FONTS for a in alternates(f[5])])
             sub.subset(vf_small)
         font = build_key_label(src, loc, glyphs, keep, vf_small)
-        set_names(font, style, weight_class, family)
+        set_names(font, style, weight_class, family,
+                  'a static instance with some glyphs taken from other locations of the variable font, scaled '
+                  'or raised, subset to the keyboard\'s characters')
         save(font, out_dir, file_name)
-    for file_name, style, weight_class, loc in INSTANCES:
+    for file_name, family, style, weight_class, loc in INSTANCES:
         vf = TTFont(src)
         static = instancer.instantiateVariableFont(vf, loc, updateFontNames=False)
         for tag in ('STAT', 'MVAR', 'HVAR', 'avar', 'fvar', 'gvar', 'cvar'):
@@ -377,7 +392,7 @@ def build(src, out_dir):
         sub = Subsetter(subset_options())
         sub.populate(unicodes=keep)
         sub.subset(static)
-        set_names(static, style, weight_class)
+        set_names(static, style, weight_class, family)
         save(static, out_dir, file_name)
 
 

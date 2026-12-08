@@ -14,8 +14,8 @@ A rebuild is byte-for-byte identical to the checked-in files.
 
 | File | Family | Location (wght / wdth / opsz) | Size | Draws |
 | --- | --- | --- | --- | --- |
-| `strip_chip.ttf` | Frog Strip Sans Chip | 450 / 86 / 15 | 110,612 bytes | the clip chip's label ("Call Anna b…") |
-| `strip_word.ttf` | Frog Strip Sans Word | 344 / 85 / 15 | 110,616 bytes | the three suggestion words (Android fakes the bold of the word Space commits) |
+| `strip_chip.ttf` | Frog Strip Sans Chip | 450 / 86 / 15 | 111,072 bytes | the clip chip's label ("Call Anna b…") |
+| `strip_word.ttf` | Frog Strip Sans Word | 344 / 85 / 15 | 111,076 bytes | the three suggestion words (Android fakes the bold of the word Space commits) |
 
 Plain instances, no per-glyph changes, subset to the key fonts' 490 characters, with the key face's
 vertical metrics so the strip's baselines do not move. Gboard draws the chip's label heavier and
@@ -35,4 +35,5 @@ python3 tools/strip_font/instance_strip_font.py fit GSF.ttf CAPTURES --target wo
 ```
 
 Both are Modified Versions of Google Sans Flex under the OFL, renamed so they are never mistaken for
-the original.
+the original, with the same name-table entries as the key fonts (`set_names` in
+`../key_font/instance_key_font.py`).

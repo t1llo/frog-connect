@@ -196,9 +196,9 @@ The Android app bundles third-party fonts, data and a little derived code under 
 full list is in [android/README.md](android/README.md#third-party-assets), and the licence texts ship in
 the app:
 
-- **Fonts**: Google Sans Flex (Copyright 2015 The Google Sans Flex Authors, SIL Open Font License 1.1),
-  as static instances for the key labels and the suggestion strip, some of them Modified Versions under
-  the same licence. Licence:
+- **Fonts**: Frog Sans, Frog Key Sans and Frog Strip Sans, static instances of Google Sans Flex
+  (Copyright 2015 The Google Sans Flex Authors, SIL Open Font License 1.1) for the keys, panels and
+  suggestion strip: Modified Versions under the same licence, renamed. Licence:
   [`GoogleSansFlex-OFL.txt`](android/app/src/main/assets/licenses/GoogleSansFlex-OFL.txt).
 - **Dictionaries**: AOSP LatinIME word lists (Apache License 2.0), Tatoeba sentences (CC BY 2.0 FR),
   Taskmaster-1/2/3 (CC BY 4.0, Google LLC), MultiWOZ 2.2 (MIT) and Unicode CLDR (Unicode License v3).

@@ -7,7 +7,7 @@ usage: fit_key_font.py search VARIABLE_TTF CAPTURES [--font regular|medium] [--c
        fit_key_font.py labels VARIABLE_TTF CAPTURES [--fonts DIR]
 
 CAPTURES holds <scene>__<gboard|frog>__<light|dark>.png keyboard captures at 1080 px (3 px = 1 dp),
-the Frog ones drawn with the former fonts (google_sans_flex_*.ttf in app/src/main/res/font). Labels
+the Frog ones drawn with the former fonts (frog_sans_*.ttf in app/src/main/res/font). Labels
 are measured with measure_labels.py.
 
 Prediction. Glyphs are rendered with FreeType (Pillow) at 8x and box-filtered to 1080 px, at the
@@ -47,7 +47,7 @@ import instance_key_font as ikf  # noqa: E402
 import measure_labels as ml  # noqa: E402
 
 FONT_DIR = os.path.normpath(os.path.join(HERE, '..', '..', 'app', 'src', 'main', 'res', 'font'))
-OLD = {'regular': 'google_sans_flex_regular.ttf', 'medium': 'google_sans_flex_medium.ttf'}
+OLD = {'regular': 'frog_sans_regular.ttf', 'medium': 'frog_sans_medium.ttf'}
 NEW = {'regular': 'key_label_regular.ttf', 'medium': 'key_label_medium.ttf'}
 
 SS = 8
