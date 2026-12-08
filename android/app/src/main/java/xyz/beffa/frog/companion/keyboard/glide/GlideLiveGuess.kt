@@ -19,17 +19,28 @@ class GlideLiveGuess {
     private var lastBest: String? = null
     private var lastFit = 0f
     private var shown = false
+    /** Whether the last update's best word was the one before's too, fitting as well ([GlideRules.steadyShows]). */
+    private var steady = false
 
     /** A new glide: nothing is known about its path yet. */
     fun reset() {
         lastBest = null
         shown = false
+        steady = false
     }
 
     /** The word to show for live decode [d] ([decode]), or null to keep what is shown. */
     fun next(d: Decode): String? {
         val whole = wholeWord(d.words)
-        val guess = GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole) ?: whole
+        // A word the path keeps meaning update after update is what the lift would type: it stands.
+        // A rare word the path keeps meaning update after update, fitting it as a finished glide does,
+        // is what the lift would type ("buffers", "mealtime" glided to their end): it stands. Not a name
+        // or a short word, which the first keys of a longer word often fit ("Etty", "et" on the way to
+        // "eindeutige"); a common word needs no help.
+        val stands = steady && d.words.first().let {
+            !it.common && it.fit >= -GlideRules.LIVE_GOOD_FIT && it.word.length >= STANDS_LENGTH && it.word[0].isLowerCase()
+        }
+        val guess = if (stands) whole else GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole) ?: whole
         if (guess != null) shown = true
         return guess
     }
@@ -51,6 +62,9 @@ class GlideLiveGuess {
     companion object {
         /** Candidates the whole-word live decode keeps, enough for [GlideRules.liveGuess] to pass over rare words. */
         const val WORDS = 12
+
+        /** Letters a rare steady word needs to keep the strip over a word beginning ([next]). */
+        const val STANDS_LENGTH = 4
 
         /** Word beginnings kept per live decode. */
         const val BEGINNINGS = 4
@@ -82,9 +96,10 @@ class GlideLiveGuess {
         val best = candidates.firstOrNull()
         if (best == null) {
             lastBest = null
+            steady = false
             return null
         }
-        val steady = best.word == lastBest && best.fit >= lastFit - GlideRules.LIVE_STEADY_DROP && GlideRules.steadyShows(candidates)
+        steady = best.word == lastBest && best.fit >= lastFit - GlideRules.LIVE_STEADY_DROP && GlideRules.steadyShows(candidates)
         lastBest = best.word
         lastFit = best.fit
         return if (steady) {

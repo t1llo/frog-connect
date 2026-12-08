@@ -148,13 +148,14 @@ object GlideRules {
 
     /**
      * Whether the live decode of word beginnings ([GestureDecoder.decodeOpen]) may read a path whose end
-     * sits on a key as heading on from it: only when no common word of [candidates] (the whole-word
-     * decode) fits within [LIVE_GOOD_FIT]. On o after w nothing does ("who" fits at -3), and "would"
-     * shows, as on Gboard; on l after h-e "hell" does, and shows, not "help".
+     * sits on a key as heading on from it: only when no word of [candidates] (the whole-word decode)
+     * fits within [LIVE_GOOD_FIT], an acronym of a rare word ("WOR" on r after w-o) aside. After
+     * w-o-r-l-d "world" does, and after h-e-l "hell", so neither gives way to a word they begin
+     * ("worldwide", "help"); a rare word glided to its end keeps the strip too.
      */
     fun openAtKeys(candidates: List<GestureDecoder.Candidate>): Boolean {
         val best = candidates.firstOrNull() ?: return true
-        return candidates.none { it.common && it.fit >= -LIVE_GOOD_FIT && best.score - it.score <= LIVE_MARGIN }
+        return candidates.none { it.fit >= -LIVE_GOOD_FIT && best.score - it.score <= LIVE_MARGIN && (it.common || !isAcronym(it.word)) }
     }
 
     /**
@@ -166,8 +167,8 @@ object GlideRules {
      * [between] is [GestureDecoder.decodeOpen]'s list for paths between keys, [onKeys] its list with
      * paths ending on a key too, decoded only when [openAtKeys] allows (else empty). A beginning must
      * fit within [LIVE_MIN_FIT] and score more than [LIVE_BEGIN_PENALTY] above [wholeGuess]; the best
-     * of [onKeys] must also fit [LIVE_GOOD_FIT] better than every common word of [candidates]. Null
-     * when the whole-word live word stands.
+     * of [onKeys] must also fit [LIVE_GOOD_FIT] better than every word of [candidates] (rare acronyms
+     * aside). Null when the whole-word live word stands.
      */
     fun beginningGuess(
         between: List<GestureDecoder.Candidate>,
@@ -179,8 +180,8 @@ object GlideRules {
         fun beats(b: GestureDecoder.Candidate?): Boolean =
             b != null && b.fit >= -LIVE_MIN_FIT && (whole == null || b.score - LIVE_BEGIN_PENALTY > whole.score)
         val b1 = between.firstOrNull()?.takeIf { beats(it) }
-        val commonFit = candidates.filter { it.common }.maxOfOrNull { it.fit } ?: -Float.MAX_VALUE
-        val b2 = onKeys.firstOrNull()?.takeIf { beats(it) && it.fit >= commonFit + LIVE_GOOD_FIT }
+        val wholeFit = candidates.filter { it.common || !isAcronym(it.word) }.maxOfOrNull { it.fit } ?: -Float.MAX_VALUE
+        val b2 = onKeys.firstOrNull()?.takeIf { beats(it) && it.fit >= wholeFit + LIVE_GOOD_FIT }
         return when {
             b1 == null -> b2?.word
             b2 == null -> b1.word
