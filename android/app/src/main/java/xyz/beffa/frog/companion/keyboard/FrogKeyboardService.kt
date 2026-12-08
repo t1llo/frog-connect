@@ -183,10 +183,29 @@ class FrogKeyboardService :
 
     private data class Correction(val typed: String, val corrected: String, val separator: String, val context: TypingContext)
 
-    /** Space's question that got no answer within its frame ([computeAutoCorrection]), for [finishWord]. */
+    /** Space's question that had no answer in hand ([computeAutoCorrection]), for [finishWord]. */
     private var spaceMissed: SuggestionEngine.Query? = null
     /** A word Space committed as typed whose correction is still coming ([awaitLateCorrection]). */
     private var lateCorrection: LateCorrection? = null
+    /** The editor calls of [applyLateCorrection], on the current connection. */
+    private val lateEditor = object : LateCorrection.Editor {
+        var ic: InputConnection? = null
+        override fun beginBatchEdit() {
+            ic?.beginBatchEdit()
+        }
+        override fun endBatchEdit() {
+            ic?.endBatchEdit()
+        }
+        override fun compose(text: CharSequence) {
+            ic?.setComposingText(composingText(text), 1)
+        }
+        override fun deleteSurroundingText(beforeLength: Int) {
+            ic?.deleteSurroundingText(beforeLength, 0)
+        }
+        override fun commitText(text: CharSequence) {
+            ic?.commitText(text, 1)
+        }
+    }
 
     // Glide typing ---------------------------------------------------------------------------------
     private var glideEngine: GlideEngine? = null
@@ -962,18 +981,22 @@ class FrogKeyboardService :
     }
 
     /**
-     * Space committed [typed] as typed because its correction ([query]) was not in within a frame: it is
-     * applied when it comes, a few milliseconds later, while nothing happened since ([LateCorrection]), with
-     * Delete's undo and the learning a correction at Space gets.
+     * Space committed [typed] as typed because its correction ([query]) was not in hand: it is applied when
+     * it comes, a few milliseconds later, right away or while the next word is being typed after it
+     * ([LateCorrection]), with Delete's undo and the learning a correction at Space gets.
      */
     private fun awaitLateCorrection(query: SuggestionEngine.Query, typed: String, separator: String, context: TypingContext) {
         if (!beforeCursor.tracking) return
         val late = LateCorrection(typed, separator, context, beforeCursor.expectedStart)
         lateCorrection = late
         suggestionEngine.answerLate(query) { answer ->
+            val fix = answer.result.autoCorrection
             if (lateCorrection === late) {
                 lateCorrection = null
-                applyLateCorrection(late, answer.result.autoCorrection)
+                applyLateCorrection(late, fix)
+            } else if (fix != null && fix != typed) {
+                // Another word was committed as typed before this one's correction came.
+                suggestionEngine.spaceWaits.lateLost()
             }
         }
     }
@@ -981,24 +1004,36 @@ class FrogKeyboardService :
     private fun applyLateCorrection(late: LateCorrection, fix: String?) {
         val ic = currentInputConnection ?: return
         val tracking = beforeCursor.tracking
+        // The next word may already be under way right after the separator: it is kept as it is.
+        val word = composing
         val replacement = late.replacement(
             fix,
-            composing = composing.isNotEmpty(),
+            word,
             selStart = if (tracking) beforeCursor.expectedStart else -1,
             selEnd = if (tracking) beforeCursor.expectedEnd else -1,
-        ) { beforeCursor.at(late.at, late.at) ?: ic.getTextBeforeCursor(late.committed.length + 1, 0) } ?: return
-        ic.beginBatchEdit()
-        ic.deleteSurroundingText(late.committed.length, 0)
-        ic.commitText(replacement, 1)
-        ic.endBatchEdit()
-        beforeCursor.replaced(late.committed, replacement)
-        val corrected = fix ?: return
-        correction = Correction(late.typed, corrected, late.separator, late.context)
-        if (late.separator == " " && lastCommittedWord == late.context.then(late.typed)) lastCommittedWord = late.context.then(corrected)
+        ) {
+            if (word.isEmpty()) {
+                beforeCursor.at(late.at, late.at) ?: ic.getTextBeforeCursor(late.committed.length + 1, 0)
+            } else {
+                beforeCursor.known() ?: LateCorrection.beforeWord(ic.getTextBeforeCursor(late.committed.length + word.length + 1, 0), word)
+            }
+        }
+        if (replacement == null || fix == null) {
+            if (fix != null && fix != late.typed) suggestionEngine.spaceWaits.lateLost()
+            return
+        }
+        lateEditor.ic = ic
+        late.apply(replacement, word, lateEditor, beforeCursor)
+        lateEditor.ic = null
+        // As at Space, Delete's first press undoes the correction, until a letter is typed after it.
+        if (word.isEmpty()) correction = Correction(late.typed, fix, late.separator, late.context)
+        lastCommittedWord = late.corrected(lastCommittedWord, fix)
+        composingContext = late.corrected(composingContext, fix)
         if (learning()) {
             suggestionEngine.unlearn(late.typed, late.context)
-            suggestionEngine.learn(corrected, late.context)
+            suggestionEngine.learn(fix, late.context)
         }
+        suggestionEngine.spaceWaits.lateApplied()
         refreshStrip()
     }
 
@@ -1863,19 +1898,19 @@ class FrogKeyboardService :
     }
 
     /**
-     * What Space commits instead of [typed]: the decision the strip's answer for this word already carries,
-     * or one that comes within a frame ([SuggestionEngine.SPACE_WAIT_MS]); else [typed] as is, so Space never
-     * pauses visibly, and the correction follows when it comes ([spaceMissed]). [readContext] false leaves a word whose context is still unknown as typed rather than
-     * read the editor.
+     * What Space commits instead of [typed]: the decision the answer in hand for this word already carries,
+     * computed at its last key ([prefetchWord]); else [typed] as is, at once, and the correction follows
+     * when it comes ([spaceMissed]): Space never waits for the suggestion worker. [readContext] false leaves
+     * a word whose context is still unknown as typed rather than read the editor.
      */
     private fun computeAutoCorrection(typed: String, readContext: Boolean = true): String? {
         val query = suggestionQuery(typed, readContext)?.takeIf { it.autoCorrect } ?: return null
-        val answer = suggestionEngine.awaitForSpace(query)
+        val answer = suggestionEngine.spaceAnswer(query)
         val waits = suggestionEngine.spaceWaits
         if (suggestionEngine.timeSpace && waits.count % WaitStats.LOG_EVERY == 0) {
-            android.util.Log.d("FrogKeyboard", "Space waits for its correction: ${waits.summary()}")
+            android.util.Log.d("FrogKeyboard", "WaitStats, Space's corrections: ${waits.summary()}")
         }
-        // Not in within the frame: committed as typed, and corrected when it comes ([awaitLateCorrection]).
+        // Not in hand: committed as typed, and corrected when it comes ([awaitLateCorrection]).
         if (answer == null) spaceMissed = query
         return answer?.result?.autoCorrection
     }
@@ -1966,8 +2001,9 @@ class FrogKeyboardService :
     }
 
     /**
-     * Asks for the word being typed as its key is handled, not a frame later when the strip is rebuilt: the
-     * answer carries Space's autocorrection, so Space finds it made ([SuggestionEngine.prefetch]).
+     * Asks for the word being typed as its key is handled (every key that changes it, and the read of its
+     * context), not a frame later when the strip is rebuilt: the answer carries Space's autocorrection, so
+     * Space finds it made ([SuggestionEngine.prefetch], [SuggestionEngine.spaceAnswer]).
      */
     private fun prefetchWord() {
         if (composing.isEmpty() || emojiSearchActive) return
