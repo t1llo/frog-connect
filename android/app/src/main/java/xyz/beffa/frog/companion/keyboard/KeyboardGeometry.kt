@@ -245,18 +245,14 @@ object KeyLabels {
 
     /**
      * The two-language space label ("EN • ES") in Frog Key Sans: letter spacing (em) that lands its ink
-     * box on Gboard's (530-654 x 2172-2201 at 1080 px), then a size scale and an outline (reference px)
-     * per theme. Gboard's dark label carries 0.86x the ink of its light one, more than its contrast
-     * gives (0.77x); Frog's thin 13 dp text renders closer to the contrast, about +3.5% over Gboard's
-     * ink in light and -3.5% under it in dark at one weight. A 0.8% smaller light label and a 0.15 px
-     * dark outline put both within about 1% of Gboard's 208k / 178k (calibrated on Frog's r05 letters
-     * and old space label). Gboard's own face (a Pixel's Google Sans Text) takes none of this.
+     * box on Gboard's (530-654 x 2172-2201 at 1080 px), then an outline (reference px) per theme. Gboard's dark label carries 0.85x the ink of its light one (208k / 178k on r05, 213k /
+     * 181k on r06). On r06 the earlier 0.8% smaller, unoutlined light label came out 3 px narrow with
+     * 0.96x Gboard's ink; at full size with a 0.1 px outline it is 126 px wide with 1.01x, and the dark
+     * one (0.15 px) 126 px with 1.02x. Gboard's own face (a Pixel's Google Sans Text) takes none of this.
      */
     const val SPACE_LABEL_SPACING = 0.0125f
 
-    fun spaceLabelScale(dark: Boolean): Float = if (dark) 1f else 0.992f
-
-    fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0f
+    fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0.1f
 
     /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):

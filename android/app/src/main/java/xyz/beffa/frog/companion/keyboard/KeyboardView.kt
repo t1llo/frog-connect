@@ -535,7 +535,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     val fitted = theme.keyLabelsFitted
                     labelPaint.color = theme.ink
                     labelPaint.typeface = theme.keyLabelFace
-                    labelPaint.textSize = text.spaceSize * if (fitted) KeyLabels.spaceLabelScale(theme.dark) else 1f
+                    labelPaint.textSize = text.spaceSize
                     labelPaint.letterSpacing = if (fitted) KeyLabels.SPACE_LABEL_SPACING else 0f
                     val stroke = if (fitted) KeyLabels.spaceLabelStroke(theme.dark) * unit else 0f
                     if (stroke > 0f) {
