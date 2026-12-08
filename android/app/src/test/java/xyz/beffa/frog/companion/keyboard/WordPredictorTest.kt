@@ -41,6 +41,43 @@ class WordPredictorTest {
         assertNull(auto("ill", TypingContext("seriously", "is")))
     }
 
+    /** The unambiguous English contractions Hex forces, typed without the apostrophe. */
+    @Test fun addsTheApostropheToUnambiguousContractions() {
+        val pairs = mapOf(
+            "thats" to "that's", "shes" to "she's", "hes" to "he's", "youll" to "you'll", "theyd" to "they'd",
+            "theyll" to "they'll", "whod" to "who'd", "thered" to "there'd", "thatll" to "that'll", "therell" to "there'll",
+            "whatll" to "what'll", "cmon" to "c'mon", "mightnt" to "mightn't",
+        )
+        val wrong = ArrayList<String>()
+        for ((typed, want) in pairs) {
+            for (context in listOf(TypingContext.NONE, TypingContext.START, TextRules.typingContext("I think "))) {
+                if (auto(typed, context) != want) wrong.add("$typed -> ${auto(typed, context)} (want $want)")
+            }
+            val capital = typed.replaceFirstChar(Char::titlecase)
+            if (auto(capital, TypingContext.START) != want.replaceFirstChar(Char::titlecase)) wrong.add("$capital -> ${auto(capital, TypingContext.START)}")
+            // Typed with its apostrophe, the contraction is a word Space leaves alone.
+            if (auto(want) != null) wrong.add("$want -> ${auto(want)}")
+        }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+    }
+
+    /**
+     * Contractions that are words of their own keep their behaviour: "its" stays "its" at a field start (the
+     * eval's trap), and so do "were", "wed", "well", "hell" and "shell"; the AOSP whitelist still makes "ill",
+     * "id" and "lets" the contraction, and each is offered in the strip.
+     */
+    @Test fun ambiguousContractionsAreUnchanged() {
+        for (word in listOf("its", "were", "wed", "well", "hell", "shell")) {
+            for (context in listOf(TypingContext.NONE, TypingContext.START)) assertNull("$word in $context", auto(word, context))
+        }
+        assertEquals("I'll", auto("ill"))
+        assertEquals("I'd", auto("id"))
+        assertEquals("let's", auto("lets"))
+        for ((word, contraction) in listOf("its" to "it's", "were" to "we're", "well" to "we'll", "hell" to "he'll")) {
+            assertTrue(word, en.suggest(word, TypingContext.NONE).suggestions.contains(contraction))
+        }
+    }
+
     @Test fun itsBecomesItIsAfterAVerbOfThinkingOrSaying() {
         // The sentence scene: "I think its fine." -> "I think it's fine.", as on Gboard.
         assertEquals("it's", auto("its", TextRules.typingContext("I think ")))

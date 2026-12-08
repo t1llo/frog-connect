@@ -18,7 +18,7 @@
   },
   "en": {
    "bigram_contexts": 20825,
-   "bytes": 3591674,
+   "bytes": 3591856,
    "chat_corpora": {
     "multiwoz": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b",
     "taskmaster": "d92cb6af3005f1dc09c39e75e7daf4a04905e00b"
@@ -84,7 +84,7 @@
    },
    "quadgram_contexts": 49741,
    "trigram_contexts": 92697,
-   "words": 100002
+   "words": 100003
   },
   "es": {
    "bigram_contexts": 12598,

@@ -381,8 +381,14 @@ OFFENSIVE_EXTRA = {
 
 # Contractions typed without the apostrophe, forced like the AOSP English whitelist ("im" -> "I'm").
 # Most elisions are already found by the error model (an apostrophe left out is cheap); these are the ones
-# a name or another word would win otherwise ("jaime" -> "Jaime", "dovè" -> "dove"). Written for Frog.
+# a name or another word would win otherwise ("jaime" -> "Jaime", "dovè" -> "dove", "thats" -> "that"). Written
+# for Frog; the English ones are the unambiguous pairs Hex forces (https://github.com/anomalyco/hex, MIT). Forms
+# that are words of their own ("ill", "id", "were", "wed", "well", "its", "lets", "hell", "shell") are not listed:
+# the AOSP whitelist and the predictor decide those.
 CURATED_CONTRACTIONS = {
+    'en': {'thats': "that's", 'shes': "she's", 'hes': "he's", 'youll': "you'll", 'theyd': "they'd",
+           'theyll': "they'll", 'whod': "who'd", 'thered': "there'd", 'thatll': "that'll", 'therell': "there'll",
+           'whatll': "what'll", 'cmon': "c'mon", 'mightnt': "mightn't"},
     'fr': {"jaime": "j'aime", 'cest': "c'est", 'jai': "j'ai", 'quil': "qu'il", 'quils': "qu'ils",
            'cetait': "c'était", 'daccord': "d'accord", 'aujourdhui': "aujourd'hui",
            'jespere': "j'espère", 'quelquun': "quelqu'un", 'jusqua': "jusqu'à", 'nimporte': "n'importe"},
@@ -843,8 +849,10 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
         if not entry[1] and len(key) >= 4 and key.endswith('s') and key[:-1] in offensive_keys and key not in allow:
             entry[1] = True
     for typed, target in CURATED_CONTRACTIONS.get(lang, {}).items():
-        if typed not in words:
-            whitelist.setdefault(typed, (typed, target, True))
+        # Forced even where a list has the typed form as a rare word ("cmon"): its target has the apostrophe.
+        whitelist.setdefault(typed, (typed, target, typed not in words))
+        # The target is a word, so that typed with its apostrophe it stays ("c'mon" is in no list).
+        words.setdefault(target, [CURATED_FREQUENCY, False])
     for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []):
         # Lower-case chat spellings are words of their own ("ok" next to "OK"), never corrected away.
         entry = words.setdefault(extra, [CURATED_FREQUENCY, False])
