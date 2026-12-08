@@ -183,27 +183,44 @@ class FrogKeyboardService :
 
     private data class Correction(val typed: String, val corrected: String, val separator: String, val context: TypingContext)
 
-    /** Space's question that had no answer in hand ([computeAutoCorrection]), for [finishWord]. */
-    private var spaceMissed: SuggestionEngine.Query? = null
-    /** A word Space committed as typed whose correction is still coming ([awaitLateCorrection]). */
-    private var lateCorrection: LateCorrection? = null
-    /** The editor calls of [applyLateCorrection], on the current connection. */
+    /**
+     * A finished word's autocorrection without waiting for the worker at Space, and the late one when it
+     * was not in hand ([SpaceCorrector], [computeAutoCorrection], [finishWord]).
+     */
+    private val spaceCorrector by lazy(LazyThreadSafetyMode.NONE) { SpaceCorrector(suggestionEngine, spaceHost) }
+    private val spaceHost = object : SpaceCorrector.Host {
+        override val mirror get() = beforeCursor
+        override val composing: CharSequence get() = this@FrogKeyboardService.composing
+        override fun relearn(typed: String, fix: String, context: TypingContext) {
+            if (!learning()) return
+            suggestionEngine.unlearn(typed, context)
+            suggestionEngine.learn(fix, context)
+        }
+        override fun editor(): LateCorrection.Editor? = if (currentInputConnection != null) lateEditor else null
+        override fun textBeforeCursor(length: Int): CharSequence? = currentInputConnection?.getTextBeforeCursor(length, 0)
+        override fun corrected(late: LateCorrection, fix: String, undoable: Boolean) {
+            if (undoable) correction = Correction(late.typed, fix, late.separator, late.context)
+            lastCommittedWord = late.corrected(lastCommittedWord, fix)
+            composingContext = late.corrected(composingContext, fix)
+            refreshStrip()
+        }
+    }
+    /** A late correction's editor calls, on the current connection. */
     private val lateEditor = object : LateCorrection.Editor {
-        var ic: InputConnection? = null
         override fun beginBatchEdit() {
-            ic?.beginBatchEdit()
+            currentInputConnection?.beginBatchEdit()
         }
         override fun endBatchEdit() {
-            ic?.endBatchEdit()
+            currentInputConnection?.endBatchEdit()
         }
         override fun compose(text: CharSequence) {
-            ic?.setComposingText(composingText(text), 1)
+            currentInputConnection?.setComposingText(composingText(text), 1)
         }
         override fun deleteSurroundingText(beforeLength: Int) {
-            ic?.deleteSurroundingText(beforeLength, 0)
+            currentInputConnection?.deleteSurroundingText(beforeLength, 0)
         }
         override fun commitText(text: CharSequence) {
-            ic?.commitText(text, 1)
+            currentInputConnection?.commitText(text, 1)
         }
     }
 
@@ -879,6 +896,8 @@ class FrogKeyboardService :
                 }
                 ic.commitText(text, 1)
                 beforeCursor.committed(text)
+                // "teh." with the correction still coming: it will keep the mark after the word.
+                spaceCorrector.followedBy(text)
                 autoSpace = false
             }
             ic.endBatchEdit()
@@ -928,6 +947,7 @@ class FrogKeyboardService :
                 lastCommittedWord = TextRules.typingContext("$before ")
                 ic.commitText(" ", 1)
                 beforeCursor.committed(" ")
+                spaceCorrector.followedBy(" ")
             }
         }
         ic.endBatchEdit()
@@ -954,6 +974,7 @@ class FrogKeyboardService :
         separator: String,
         readContext: Boolean = true,
         endsOffer: Boolean = separator.isNotEmpty(),
+        waitMs: Long = 0L,
     ) {
         val ic = currentInputConnection ?: return
         val typed = composing.toString()
@@ -966,7 +987,7 @@ class FrogKeyboardService :
             return
         }
         val fix = if (autocorrect && prefs.autocorrect && !suggestionsOff && !autocorrectOff) {
-            computeAutoCorrection(typed, readContext)
+            computeAutoCorrection(typed, readContext, waitMs)
         } else {
             null
         }
@@ -977,67 +998,9 @@ class FrogKeyboardService :
         val context = composingContext ?: TypingContext.NONE
         lastCommittedWord = if (separator == " ") context.then(final) else null
         if (fix != null) correction = Correction(typed, fix, separator, context)
-        val missed = spaceMissed
-        spaceMissed = null
-        if (missed != null) awaitLateCorrection(missed, typed, separator, context)
+        // Committed as typed for want of an answer: corrected in place when it comes.
+        spaceCorrector.committed(typed, separator, context)
         learn(final, context)
-    }
-
-    /**
-     * Space committed [typed] as typed because its correction ([query]) was not in hand: it is applied when
-     * it comes, a few milliseconds later, right away or while the next word is being typed after it
-     * ([LateCorrection]), with Delete's undo and the learning a correction at Space gets.
-     */
-    private fun awaitLateCorrection(query: SuggestionEngine.Query, typed: String, separator: String, context: TypingContext) {
-        if (!beforeCursor.tracking) return
-        val late = LateCorrection(typed, separator, context, beforeCursor.expectedStart)
-        lateCorrection = late
-        suggestionEngine.answerLate(query) { answer ->
-            val fix = answer.result.autoCorrection
-            if (lateCorrection === late) {
-                lateCorrection = null
-                applyLateCorrection(late, fix)
-            } else if (fix != null && fix != typed) {
-                // Another word was committed as typed before this one's correction came.
-                suggestionEngine.spaceWaits.lateLost()
-            }
-        }
-    }
-
-    private fun applyLateCorrection(late: LateCorrection, fix: String?) {
-        val ic = currentInputConnection ?: return
-        val tracking = beforeCursor.tracking
-        // The next word may already be under way right after the separator: it is kept as it is.
-        val word = composing
-        val replacement = late.replacement(
-            fix,
-            word,
-            selStart = if (tracking) beforeCursor.expectedStart else -1,
-            selEnd = if (tracking) beforeCursor.expectedEnd else -1,
-        ) {
-            if (word.isEmpty()) {
-                beforeCursor.at(late.at, late.at) ?: ic.getTextBeforeCursor(late.committed.length + 1, 0)
-            } else {
-                beforeCursor.known() ?: LateCorrection.beforeWord(ic.getTextBeforeCursor(late.committed.length + word.length + 1, 0), word)
-            }
-        }
-        if (replacement == null || fix == null) {
-            if (fix != null && fix != late.typed) suggestionEngine.spaceWaits.lateLost()
-            return
-        }
-        lateEditor.ic = ic
-        late.apply(replacement, word, lateEditor, beforeCursor)
-        lateEditor.ic = null
-        // As at Space, Delete's first press undoes the correction, until a letter is typed after it.
-        if (word.isEmpty()) correction = Correction(late.typed, fix, late.separator, late.context)
-        lastCommittedWord = late.corrected(lastCommittedWord, fix)
-        composingContext = late.corrected(composingContext, fix)
-        if (learning()) {
-            suggestionEngine.unlearn(late.typed, late.context)
-            suggestionEngine.learn(fix, late.context)
-        }
-        suggestionEngine.spaceWaits.lateApplied()
-        refreshStrip()
     }
 
     override fun onDelete(repeat: Int) {
@@ -1364,7 +1327,8 @@ class FrogKeyboardService :
         autoSpace = false
         lastCommittedWord = null
         separatorAfterUncomposedWord(ic)
-        if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = "", endsOffer = true)
+        // What Enter sends cannot be corrected after it: it alone waits for a correction not in hand, one frame.
+        if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = "", endsOffer = true, waitMs = ENTER_WAIT_MS)
         // A labelled action, then the field's own (Previous, Next, Go…); a multi-line field gets "\n" as
         // text, never an Enter key event an app could read as Send; anything else gets the key event.
         val info = currentInputEditorInfo
@@ -1751,7 +1715,7 @@ class FrogKeyboardService :
         composingGlued = false
         composingResumed = false
         rejectedCorrections.clear()
-        lateCorrection = null
+        spaceCorrector.clear()
         noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         // Debug builds time Space's wait for its correction (logged by computeAutoCorrection).
         suggestionEngine.timeSpace = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -1903,18 +1867,18 @@ class FrogKeyboardService :
     /**
      * What Space commits instead of [typed]: the decision the answer in hand for this word already carries,
      * computed at its last key ([prefetchWord]); else [typed] as is, at once, and the correction follows
-     * when it comes ([spaceMissed]): Space never waits for the suggestion worker. [readContext] false leaves
-     * a word whose context is still unknown as typed rather than read the editor.
+     * when it comes ([SpaceCorrector]): Space never waits for the suggestion worker. Enter alone waits, at
+     * most [waitMs]. [readContext] false leaves a word whose context is still unknown as typed rather than
+     * read the editor.
      */
-    private fun computeAutoCorrection(typed: String, readContext: Boolean = true): String? {
+    private fun computeAutoCorrection(typed: String, readContext: Boolean = true, waitMs: Long = 0L): String? {
         val query = suggestionQuery(typed, readContext)?.takeIf { it.autoCorrect } ?: return null
-        val answer = suggestionEngine.spaceAnswer(query)
+        val answer = spaceCorrector.decide(query, waitMs)
         val waits = suggestionEngine.spaceWaits
-        if (suggestionEngine.timeSpace && waits.count % WaitStats.LOG_EVERY == 0) {
+        if (waitMs <= 0L && suggestionEngine.timeSpace && waits.count % WaitStats.LOG_EVERY == 0) {
             android.util.Log.d("FrogKeyboard", "WaitStats, Space's corrections: ${waits.summary()}")
         }
-        // Not in hand: committed as typed, and corrected when it comes ([awaitLateCorrection]).
-        if (answer == null) spaceMissed = query
+        // Not in hand: committed as typed, and corrected when it comes ([SpaceCorrector.committed]).
         return answer?.result?.autoCorrection
     }
 
@@ -1963,6 +1927,8 @@ class FrogKeyboardService :
         if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = " ")
         ic.commitText(emoji, 1)
         beforeCursor.committed(emoji)
+        // A correction still coming for the word keeps the emoji after it: "the 🍕".
+        spaceCorrector.followedBy(emoji)
         ic.endBatchEdit()
         if (glideBatch) ic.endBatchEdit()
         if (learning()) prefs.recordEmoji(emoji)
@@ -3459,5 +3425,12 @@ class FrogKeyboardService :
         const val CURSOR_LOOKAHEAD = 2_000
         /** Text read before a new word for its context; enough for two words. */
         const val CONTEXT_CHARS = 64
+
+        /**
+         * Longest Enter waits for a correction not in hand (one frame at 60 Hz): what it sends or breaks the
+         * line after cannot be corrected later, as Space's word can ([SpaceCorrector]). Rarely reached: the
+         * word was asked for at its last key.
+         */
+        const val ENTER_WAIT_MS = 16L
     }
 }

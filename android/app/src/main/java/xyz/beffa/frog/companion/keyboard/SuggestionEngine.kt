@@ -156,7 +156,8 @@ class SuggestionEngine(
      * computed now, waiting at most [timeoutMs] (also for dictionaries still loading). It takes the place
      * of a strip question still waiting, so it runs right after the word the worker is busy with. Null when
      * the time runs out. Blocks the calling thread: the strip's short wait for words it must show in the
-     * same frame ([StripModeRules.waitsForWords]); Space never calls it ([spaceAnswer]).
+     * same frame ([StripModeRules.waitsForWords]), and Enter's at most one frame ([SpaceCorrector.decide]);
+     * Space never calls it ([spaceAnswer]).
      */
     fun await(query: Query, timeoutMs: Long = AWAIT_MS): Answer? {
         latest(query)?.let { return it }

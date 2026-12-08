@@ -1,7 +1,9 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LateCorrectionTest {
@@ -164,5 +166,52 @@ class LateCorrectionTest {
             calls += "commit:$text"
             editor.commitText(text)
         }
+    }
+
+    /** "teh" ended by a mark, then a space and the next word, before its correction came: all kept after it. */
+    @Test fun keepsWhatWasTypedRightAfterIt() {
+        val l = LateCorrection("teh", "", TypingContext("hello"), at = 9)
+        assertTrue(l.followedBy(".", 10))
+        assertTrue(l.followedBy(" ", 11))
+        assertEquals("teh. ", l.committed)
+        assertEquals(11, l.at)
+        assertEquals("the. ", l.replacement("the", "", 11, 11) { "hello teh. " })
+        assertEquals("the. ", l.replacement("the", "w", 12, 12) { "hello teh. " })
+        // The next context followed "teh. ", not "teh": left as it is.
+        assertEquals(TypingContext.START, l.corrected(TypingContext.START, "the"))
+        assertEquals(TypingContext("hello").then("teh"), l.corrected(TypingContext("hello").then("teh"), "the"))
+    }
+
+    /** Text that went anywhere but right after it (the cursor had moved) is not kept: nothing changes. */
+    @Test fun keepsNothingCommittedElsewhere() {
+        val l = LateCorrection("teh", " ", TypingContext("hello"), at = 10)
+        assertFalse(l.followedBy(".", 5))
+        assertFalse(l.followedBy("", 10))
+        assertEquals("teh ", l.committed)
+        assertEquals(10, l.at)
+    }
+
+    /** Applied with what followed it: one batch edit, the word being typed composed again after it. */
+    @Test fun appliesWithWhatFollowedIt() {
+        val editor = FakeEditor("hello teh, ")
+        editor.setComposingText("w")
+        val l = LateCorrection("teh", "", TypingContext("hello"), at = 9)
+        assertTrue(l.followedBy(", ", 11))
+        val mirror = BeforeCursorMirror()
+        mirror.restart(11, 11)
+        mirror.remember("hello teh, ", 64, 11)
+        mirror.composing(1)
+        val replacement = l.replacement("the", "w", 12, 12) { mirror.known() }
+        assertEquals("the, ", replacement)
+        l.apply(replacement!!, "w", object : LateCorrection.Editor {
+            override fun beginBatchEdit() = editor.beginBatchEdit()
+            override fun endBatchEdit() = editor.endBatchEdit()
+            override fun compose(text: CharSequence) = editor.setComposingText(text)
+            override fun deleteSurroundingText(beforeLength: Int) = editor.deleteSurroundingText(beforeLength)
+            override fun commitText(text: CharSequence) = editor.commitText(text)
+        }, mirror)
+        assertEquals("hello the, w", editor.text.toString())
+        assertEquals("w", editor.composingText)
+        assertEquals("hello the, ", mirror.known().toString())
     }
 }

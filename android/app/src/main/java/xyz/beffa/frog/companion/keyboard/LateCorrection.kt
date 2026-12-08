@@ -4,14 +4,35 @@ package xyz.beffa.frog.companion.keyboard
  * A word Space committed as typed because its correction was not in hand ([SuggestionEngine.spaceAnswer]
  * never waits): [typed] and the [separator] after it, committed in [context], left the cursor at [at]. When
  * the correction comes a few milliseconds later ([SuggestionEngine.answerLate]) it is applied in place, so
- * the text ends up as if Space had waited for it: right away, or while the next word is being typed right
- * after the separator ("teh w" becomes "the w", the word being typed kept as it is). Anything else leaves
- * the word as typed, as a person who moved on expects: the cursor moved or a selection made, more than the
- * next word's letters typed (another separator, a pick), the text before it changed. Pure, for unit tests.
+ * the text ends up as if Space had waited for it: right away, after the marks, spaces or emoji typed right
+ * after it ([followedBy]: "teh." becomes "the."), or while the next word is being typed right after that
+ * ("teh w" becomes "the w", the word being typed kept as it is). Anything else leaves the word as typed, as
+ * a person who moved on expects: the cursor moved or a selection made, another word finished, the text
+ * before it changed. Pure, for unit tests ([SpaceCorrector] runs it).
  */
-class LateCorrection(val typed: String, val separator: String, val context: TypingContext, val at: Int) {
-    /** What Space committed, right before the cursor or before the word being typed if nothing changed. */
-    val committed: String get() = typed + separator
+class LateCorrection(val typed: String, val separator: String, val context: TypingContext, at: Int) {
+    /** The cursor right after [committed]. */
+    var at = at
+        private set
+
+    /** What was committed right after [separator] while the correction was coming ([followedBy]): kept. */
+    var after = ""
+        private set
+
+    /** What was committed, right before the cursor or before the word being typed if nothing changed. */
+    val committed: String get() = typed + separator + after
+
+    /**
+     * [text] was committed right after [committed] (a mark, a space, an emoji), leaving the cursor at
+     * [cursor]: the correction will keep it after the word. False, nothing changed, when it went anywhere
+     * else.
+     */
+    fun followedBy(text: String, cursor: Int): Boolean {
+        if (text.isEmpty() || cursor != at + text.length) return false
+        after += text
+        at = cursor
+        return true
+    }
 
     /** The editor calls a late correction makes (InputConnection's, the cursor moving with each edit). */
     interface Editor {
@@ -41,7 +62,7 @@ class LateCorrection(val typed: String, val separator: String, val context: Typi
         // The word started where the text does or after a non-letter: never part of a longer word.
         val start = text.length - committed.length
         if (start > 0 && TextRules.isWordChar(text[start - 1])) return null
-        return fix + separator
+        return fix + separator + after
     }
 
     /**
@@ -63,11 +84,11 @@ class LateCorrection(val typed: String, val separator: String, val context: Typi
     }
 
     /**
-     * [next], a context that followed the typed word ("teh" before the next word), as it follows [fix]
-     * instead; any other context as it is.
+     * [next], a context that followed the typed word right after its space ("teh" before the next word), as
+     * it follows [fix] instead; any other context as it is.
      */
     fun corrected(next: TypingContext?, fix: String): TypingContext? =
-        if (separator == " " && next != null && next == context.then(typed)) context.then(fix) else next
+        if (separator == " " && after.isEmpty() && next != null && next == context.then(typed)) context.then(fix) else next
 
     companion object {
         /**
