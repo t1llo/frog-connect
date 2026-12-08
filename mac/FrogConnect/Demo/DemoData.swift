@@ -12,7 +12,7 @@ enum DemoScenario: String, CaseIterable {
 nonisolated enum DemoData {
     static let macID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
     static let phoneID = UUID(uuidString: "00000000-0000-4000-8000-0000000000a1")!
-    static let phoneName = "Pixel 9"
+    static let phoneName = "My Phone"
     static let macName = "Demo Mac"
 
     /// Today at 9:41, the time the demo stands still at.

@@ -278,7 +278,9 @@ final class AppModel {
 
     func sendFiles(_ urls: [URL], fromMenu: Bool) {
         guard !urls.isEmpty else { return }
-        guard !isDemo else { report(.sendingFiles(count: urls.count, to: "Pixel 9"), fromMenu: fromMenu); return }
+        #if DEBUG
+        if isDemo { report(.sendingFiles(count: urls.count, to: DemoData.phoneName), fromMenu: fromMenu); return }
+        #endif
         // A dropped file's security scope is opened with its clip and closed when the clip is done.
         Task { report(await link.sendFiles(urls), fromMenu: fromMenu) }
     }
