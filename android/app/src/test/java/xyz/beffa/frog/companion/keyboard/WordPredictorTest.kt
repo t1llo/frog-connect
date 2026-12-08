@@ -195,11 +195,13 @@ class WordPredictorTest {
         assertNull(auto("Monday"))
     }
 
-    @Test fun offersCompletionsAndTheCapitalisedWord() {
+    @Test fun offersCompletionsAndTheCapitalOnlyBesideTheEmoji() {
         val th = en.suggest("th", TypingContext.NONE)
         assertNull(th.autoCorrection)
         assertTrue(th.suggestions.take(3).containsAll(listOf("the", "that")))
-        assertEquals("Pizza", en.suggest("pizza", TypingContext.NONE).suggestions.first())
+        val pizza = en.suggest("pizza", TypingContext.NONE)
+        assertEquals("Pizza", pizza.besideEmoji)
+        assertTrue("${pizza.suggestions}", pizza.suggestions.none { it.equals("pizza", ignoreCase = true) })
         assertEquals("Tomorrow", en.suggest("Tomorr", TypingContext.NONE).suggestions.first())
     }
 
@@ -296,6 +298,59 @@ class WordPredictorTest {
         history.clear()
         assertEquals("hello", auto("helo", context, p))
     }
+
+    /** The strip [p] shows for [typed] in [context], as the keyboard arranges it (emoji from the shipped data). */
+    private fun stripOf(p: WordPredictor, typed: String, context: TypingContext): TextRules.StripSlots {
+        val r = p.suggest(typed, context)
+        val emoji = if (r.typedIsValid && r.autoCorrection == null) ShippedEmoji.pick(typed, r.emoji) else null
+        return TextRules.arrangeStrip(typed, r.suggestions, r.autoCorrection, emoji, r.besideEmoji)
+    }
+
+    /**
+     * Like Gboard, no slot repeats the typed word or another slot in another case ("helo | Helo | hello" was
+     * Frog's): the one capital is the one beside the emoji ("pizza | 🍕 | Pizza"). A word only its case is
+     * off for ("monday") still gets its casing as the correction, with autocorrect off too.
+     */
+    @Test fun noSlotRepeatsTheTypedWordOrAnotherSlotInAnotherCase() {
+        val history = UserHistory().apply {
+            repeat(2) { learn("helo", null) }
+            keep("helo")
+        }
+        val p = english(history)
+        val words = "the he hel hello helo world today party ice pizza pasta coffee love cat rain monkey thanks birthday us its were well hell happy bye lol".split(' ')
+        val wrong = ArrayList<String>()
+        for (typed in words) {
+            for (context in listOf(TypingContext.NONE, TypingContext.START, TextRules.typingContext("hello how are you the "))) {
+                val r = p.suggest(typed, context)
+                if (r.suggestions.any { it.equals(typed, ignoreCase = true) }) wrong.add("$typed: ${r.suggestions}")
+                if (r.suggestions.map { it.lowercase() }.toSet().size != r.suggestions.size) wrong.add("$typed: ${r.suggestions}")
+                val strip = stripOf(p, typed, context)
+                val shown = strip.words.filter { it.isNotEmpty() }
+                val capital = typed.replaceFirstChar(Char::titlecase)
+                val twins = shown.filterIndexed { i, w -> shown.indexOfFirst { it.equals(w, ignoreCase = true) } != i }
+                if (twins.isNotEmpty() && !(strip.emoji != null && twins == listOf(capital))) wrong.add("$typed in $context: ${strip.words}")
+            }
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+        assertEquals("Monday", auto("monday"))
+        assertEquals("Monday", en.suggest("monday", TypingContext.NONE, allowAutoCorrect = false).suggestions.first())
+    }
+
+    /** rec_typing: "helo" kept as typed and typed again shows helo / hello / help, never "Helo", nothing bold. */
+    @Test fun aKeptWordShowsTheWordItIsNear() {
+        for (uses in 1..3) {
+            val history = UserHistory()
+            val p = english(history)
+            repeat(uses) { history.learn("helo", null, 1, sentenceStart = true) }
+            history.keep("helo")
+            for (context in listOf(TextRules.typingContext("hello how are you the "), TypingContext.START, TypingContext.NONE)) {
+                assertEquals("$uses in $context", StripSlotsOf("helo", "hello", "help"), stripOf(p, "helo", context))
+            }
+        }
+    }
+
+    @Suppress("TestFunctionName")
+    private fun StripSlotsOf(vararg words: String) = TextRules.StripSlots(words.toList())
 
     /** A word no dictionary knows, typed once and left as typed, is no correction, completion or next word yet. */
     @Test fun aWordTypedOnceStaysModest() {
@@ -635,15 +690,17 @@ class WordPredictorTest {
     }
 
     /**
-     * rec_typing, "hello" at the field start: Gboard shows hello / 🤗 / hellos. The shipped dictionary lacks
-     * "hellos" (AOSP frequency 25, outside its 100,000 words) and no other common word continues "hello",
-     * so the capitalised word fills the slot, as "Pizza" does; never a correction such as "help".
+     * rec_typing, "hello" at the field start: Gboard shows hello / 🤗 / hellos, never "Hello". The shipped
+     * dictionary lacks "hellos" (AOSP frequency 25, outside its 100,000 words) and no other word continues
+     * "hello", so the next best word takes the slot: "hello" is too common a word to be written as a name.
      */
-    @Test fun helloAtTheFieldStartShowsAnInflectionOrElseItsCapital() {
-        val strip = typingStrip("hello", TypingContext.START)
-        assertEquals(listOf("hello", ""), strip.words.take(2))
-        assertEquals("🤗", strip.emoji)
-        assertTrue(strip.words[2], strip.words[2] in setOf("hellos", "Hello"))
+    @Test fun helloAtTheFieldStartNeverOffersItsCapital() {
+        for (context in listOf(TypingContext.START, TypingContext.NONE, committed("I said "))) {
+            val strip = typingStrip("hello", context)
+            assertEquals(listOf("hello", ""), strip.words.take(2))
+            assertEquals("🤗", strip.emoji)
+            assertTrue(strip.words[2], strip.words[2] in setOf("hellos", "help"))
+        }
     }
 
     /** The capitalised typed word ("He", "World") only fills a slot no common continuing word takes. */
@@ -659,8 +716,8 @@ class WordPredictorTest {
             val r = en.suggest(typed, TypingContext.NONE)
             assertFalse("$typed: ${r.suggestions}", r.suggestions.take(3).contains(twin))
         }
-        // When only rare words continue it ("pizzas", "pizzazz"), the capital leads, as on Gboard.
-        assertEquals("Pizza", en.suggest("pizza", TextRules.typingContext("I love ")).suggestions.first())
+        // When only rare words continue it ("pizzas", "pizzazz"), the capital sits beside the emoji, as on Gboard.
+        assertEquals("Pizza", en.suggest("pizza", TextRules.typingContext("I love ")).besideEmoji)
         // A name the dictionary writes with a capital is no twin: it is the word's own spelling.
         assertEquals("London", en.suggest("london", TypingContext.NONE).autoCorrection)
     }
@@ -702,7 +759,8 @@ class WordPredictorTest {
 
     /**
      * Beside the emoji, neither the possessive ("party's", the typed word again) nor a name ("Iceland" for
-     * "ice") counts as the typed word's continuation: with no common lower-case one, the capital takes it.
+     * "ice") counts as the typed word's continuation: with no common lower-case one, a rarer inflection takes
+     * the slot ("partying", "iced"), as "party" and "ice" are too common to be written as names.
      */
     @Test fun neitherThePossessiveNorANameSitsBesideTheEmoji() {
         for (typed in listOf("party", "today", "ice", "cat", "world", "pizza")) {
@@ -711,11 +769,10 @@ class WordPredictorTest {
             // Only the typed word's own capital may start with one.
             assertTrue("$typed: $beside", beside!![0].isLowerCase() || beside.equals(typed, ignoreCase = true))
         }
-        assertEquals("Party", en.suggest("party", TypingContext.NONE).besideEmoji)
-        assertEquals("Ice", en.suggest("ice", TypingContext.NONE).besideEmoji)
-        // Nor does a name push the capital down the strip: "ice" offers "Ice" before "Iceland".
-        val ice = en.suggest("ice", TypingContext.NONE).suggestions
-        assertTrue("$ice", "Ice" in ice && (ice.indexOf("Ice") < ice.indexOf("Iceland") || "Iceland" !in ice))
+        assertEquals("partying", en.suggest("party", TypingContext.NONE).besideEmoji)
+        assertEquals("iced", en.suggest("ice", TypingContext.NONE).besideEmoji)
+        // A rarer word often written as a name keeps its capital beside the emoji.
+        for (typed in listOf("pizza", "pasta", "sushi")) assertEquals(typed.replaceFirstChar(Char::titlecase), en.suggest(typed, TypingContext.NONE).besideEmoji)
     }
 
     /** "cat" (the emoji search strip): cat / 😺 / …, the grinning cat before the animals, "catch" not "Cat". */
