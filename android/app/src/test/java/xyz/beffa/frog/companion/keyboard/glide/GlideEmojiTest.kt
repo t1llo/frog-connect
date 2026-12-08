@@ -57,4 +57,31 @@ class GlideEmojiTest {
         assertEquals("would", would.words[1])
         assertEquals(-1, would.autoIndex)
     }
+
+    /**
+     * Golden, rec_glide (round 5): Gboard showed "helo | 🤗 | help" after hello ("helo" a word it had
+     * learned from an earlier scene) and "works | 🌎 | worlds" after world. Frog offers the common
+     * words the path fits best: "help" first for hello, ahead of anything that merely shares its first
+     * and last keys ("hero"), and "works | worlds" for world. A word the person typed on exactly the
+     * glided word's keys comes first, so with "helo" learned the strip reads "helo | 🤗 | help".
+     */
+    @Test fun recGlideAlternativesAreCommonPathPlausibleWords() {
+        val capture = GlideTestKit.captureKeyboard()
+        val index = GlideIndex.build(capture.chars.concatToString(), listOf(lexicon))
+        fun strip(word: String, decoder: GestureDecoder): TextRules.StripSlots {
+            val p = GlideTestKit.recGlidePath(word)
+            val got = decoder.decodeWithAlternatives(capture, p.xs, p.ys, p.size).map { it.word }
+            assertEquals(word, got.first())
+            return GlideRules.afterGlideSlots(word, got, afterGlide(word))
+        }
+        val plain = GestureDecoder(index)
+        val hello = strip("hello", plain)
+        assertEquals("🤗", hello.emoji)
+        assertEquals("help", hello.words[0])
+        assertTrue("${hello.words}", hello.words[2].isNotEmpty() && hello.words[2] != "help")
+        assertEquals(listOf("works", "", "worlds"), strip("world", plain).words)
+
+        val learned = GlideIndex.build(capture.chars.concatToString(), listOf(LearnedLexicon(listOf("helo" to 3), minCount = 3)), commonFrom = Float.NEGATIVE_INFINITY)
+        assertEquals(listOf("helo", "", "help"), strip("hello", GestureDecoder(listOf(index, learned))).words)
+    }
 }

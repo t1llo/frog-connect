@@ -360,11 +360,18 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
 
     private fun offered(word: String, pool: List<Candidate>): Int = pool.count { GlideRules.offers(it.word, word) }
 
-    /** [best], then the qualifying words of [pool] best ranked first, then the rest by score, [limit] in all. */
+    /**
+     * [best], then the qualifying words of [pool] best ranked first, then the rest by score, [limit] in
+     * all. A common word on exactly [best]'s keys ranks first: the glide could as well have meant it
+     * ("too" for "to", a "helo" the person typed for "hello", as Gboard offers "helo | 🤗 | help").
+     */
     private fun ranked(best: Candidate, pool: List<Candidate>, limit: Int): List<Candidate> {
         val qualified = pool.filter { qualifies(best, it) }
         val chosen = qualified.filter { !GlideRules.hasPlainTwin(it.word, qualified) }
-            .sortedByDescending { c -> c.fit + ALT_PRIOR_WEIGHT * c.prior + c.bonus + if (inflected(c)) INFLECTION_BONUS else 0f }
+            .sortedWith(
+                compareByDescending<Candidate> { c -> c.common && sameKeys(c.word, best.word) }
+                    .thenByDescending { c -> c.fit + ALT_PRIOR_WEIGHT * c.prior + c.bonus + if (inflected(c)) INFLECTION_BONUS else 0f },
+            )
         val out = ArrayList<Candidate>(pool.size + 1)
         out.add(best)
         out.addAll(chosen)
@@ -388,6 +395,16 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
     }
 
     private val findScratch = IntArray(MAX_TEMPLATE_KEYS * 2)
+    private val twinScratch = IntArray(MAX_TEMPLATE_KEYS * 2)
+
+    /** Whether [a] and [b] glide over the same keys ("hello" and "helo": h-e-l-o). */
+    private fun sameKeys(a: String, b: String): Boolean {
+        val index = indexes.firstOrNull() ?: return false
+        val n = index.keysOf(a, findScratch)
+        if (n < 2 || index.keysOf(b, twinScratch) != n) return false
+        for (i in 0 until n) if (findScratch[i] != twinScratch[i]) return false
+        return true
+    }
 
     /**
      * Adds [form] to [pool] when the lexicon has it and neither [best] nor [pool] holds it, scored on the
