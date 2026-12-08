@@ -1,5 +1,5 @@
 # Everyday text messages for English next-word predictions, written for Frog from general knowledge
-# (MIT like the rest of Frog; no corpus, keyboard or other product's output was used).
+# (MIT like the rest of Frog Connect; no corpus, keyboard or other product's output was used).
 #
 # The corpora behind en.dict are a language-learning sentence collection and task dialogs with a booking
 # assistant: they know "talk to you about" and "i am looking for", but rarely the short replies, check-ins and

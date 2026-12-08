@@ -22,7 +22,7 @@ Sources (downloaded into --cache when missing; every input is pinned by SHA-256)
     Taskmaster-1/2/3 by Google LLC, CC BY 4.0, https://github.com/google-research-datasets/Taskmaster
     MultiWOZ 2.2, MIT License, https://github.com/budzianowski/multiwoz
   * Unicode CLDR emoji annotations (cldr-json) and emoji-test.txt, Unicode License v3
-  * lists written for Frog, MIT like the rest of Frog: keyword and phrase -> emoji and chat words (CURATED_*
+  * lists written for Frog, MIT like the rest of Frog Connect: keyword and phrase -> emoji and chat words (CURATED_*
     below), how common emoji are in messages (EMOJI_POPULAR) and everyday text messages (tools/phrases_<lang>.tsv)
 
 Only the Python standard library is used. The output is byte-for-byte deterministic for the same inputs.
@@ -418,7 +418,7 @@ KN_MIN_CONTINUATION = 2 * CHAT_UNIT  # a continuation seen once in Tatoeba or tw
 # breadth stays while their templates no longer outweigh everyday sentences ("I am looking" 4,116 times).
 CHAT_DAMPING = 0.75
 
-# Everyday text messages, written for Frog from general knowledge (MIT like the rest of Frog): the replies and
+# Everyday text messages, written for Frog from general knowledge (MIT like the rest of Frog Connect): the replies and
 # sign-offs people type every day but books and the dialog corpora rarely contain. Each line is one message
 # and counts as CURATED_CHAT_UNIT sentences, enough to lead a specific context but not to override a common
 # one ("do you" has some 20,000 continuations in Tatoeba). No line may contain a context of the next-word

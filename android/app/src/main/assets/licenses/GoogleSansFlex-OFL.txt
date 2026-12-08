@@ -1,7 +1,7 @@
 Copyright 2015 The Google Sans Flex Authors (https://github.com/googlefonts/googlesans-flex)
 
 Frog Keyboard bundles four fonts made from the Google Sans Flex variable font with fontTools
-(companion/android/tools/key_font/instance_key_font.py), each subset to the characters the
+(android/tools/key_font/instance_key_font.py), each subset to the characters the
 keyboard draws: the static instances google_sans_flex_regular.ttf (wght 380, wdth 86, opsz 15)
 and google_sans_flex_medium.ttf (wght 485, wdth 100, opsz 15), and "Frog Key Sans"
 (key_label_regular.ttf, key_label_medium.ttf), the same instances with some glyphs taken from
@@ -9,7 +9,7 @@ other locations of the variable font, scaled or raised. They are Modified Versio
 licence below and keep its terms; no Reserved Font Name is declared.
 
 Its suggestion strip uses two more static instances of the same variable font, built the same
-way (companion/android/tools/strip_font/instance_strip_font.py) and named "Frog Strip Sans":
+way (android/tools/strip_font/instance_strip_font.py) and named "Frog Strip Sans":
 strip_chip.ttf (wght 450, wdth 86, opsz 15) for the clip chip's label and strip_word.ttf
 (wght 344, wdth 85, opsz 15) for the suggestion words. They are Modified Versions under the
 licence below too.
