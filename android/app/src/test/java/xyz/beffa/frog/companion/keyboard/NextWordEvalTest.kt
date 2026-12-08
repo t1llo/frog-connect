@@ -80,6 +80,19 @@ class NextWordEvalTest {
     }
 
     /**
+     * nextword, "how are ": Gboard shows things / you / the. The centre is "you" here too, and "things" is among
+     * the three. The corpora put "we" before it: Tatoeba continues "how are" with you 4,560, we 1,170, things
+     * 550, the 190 (in count units); the dialogs with you 432, the 408, they 130 and never "things"; so no
+     * weighting of the trigram over the bigram ("are things" is not even among "are"'s continuations) ranks
+     * "things" second without overruling the counts.
+     */
+    @Test fun howAreKeepsYouInTheCentreAndThingsInTheStrip() {
+        val top = predictions(english(), "how are ").take(3)
+        assertEquals("you", TextRules.arrangePredictions(top).words[1])
+        assertTrue("$top", "things" in top)
+    }
+
+    /**
      * No message written for Frog (CURATED_CHAT in tools/build_dictionaries.py) contains an [EVAL] or
      * [HOLD_OUT] context followed by a word, nor a context's last word followed by an expected word
      * ("you later"): the list may neither teach the two sets their answers nor push other words into them.
