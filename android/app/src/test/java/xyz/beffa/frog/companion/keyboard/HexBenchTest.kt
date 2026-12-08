@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -27,6 +28,10 @@ import java.util.zip.GZIPInputStream
  * Case and the sentence's punctuation are ignored, as in Hex's gate; the keyboard learns nothing during the
  * run. Prints one line per language and writes them, with every sentence the keyboard got wrong and every
  * correct word it changed, to build/hexbench/.
+ *
+ * Fails when a critical case outside [KNOWN_CRITICAL_FAILURES] fails, or when English clean-changed rises
+ * above [MAX_CLEAN_CHANGED]: the gate short-word correction was shipped against. Hex's own thresholds.json
+ * (70% fewer errors, at most 0.5% clean-changed in every language) is not Frog's gate yet.
  */
 class HexBenchTest {
     private class Score(val lang: String) {
@@ -56,6 +61,7 @@ class HexBenchTest {
         val critical = Json.parseToJsonElement(resource("critical-cases.json").readBytes().decodeToString()).jsonObject
         val out = File("build/hexbench").apply { mkdirs() }
         val lines = ArrayList<String>()
+        val regressions = ArrayList<String>()
         for (lang in langs) {
             val layout = LAYOUTS[lang] ?: error("no layout for $lang")
             val p = WordPredictor(listOf(Dictionaries.lexicon(lang)), UserHistory(), layout)
@@ -86,7 +92,15 @@ class HexBenchTest {
                 val (name, input, want) = case.jsonArray.map { it.jsonPrimitive.content }
                 val got = type(p, input.split(' '))
                 score.criticalTotal++
-                if (same(got, want)) score.critical++ else score.failedCritical.add("$name: '$input' -> '$got' (want '$want')")
+                if (same(got, want)) {
+                    score.critical++
+                } else {
+                    score.failedCritical.add("$name: '$input' -> '$got' (want '$want')")
+                    if ("$lang: $name" !in KNOWN_CRITICAL_FAILURES) regressions.add("$lang critical case $name: '$input' -> '$got'")
+                }
+            }
+            MAX_CLEAN_CHANGED[lang]?.let { max ->
+                if (score.cleanChanged > max * score.cleanWords) regressions.add("$lang clean-changed ${score.cleanChanged}/${score.cleanWords}")
             }
             File(out, "$lang-noisy-wrong.tsv").writeText(wrong.toString())
             File(out, "$lang-clean-changed.tsv").writeText(changed.toString())
@@ -94,6 +108,7 @@ class HexBenchTest {
             println(score)
         }
         File(out, "result.txt").writeText(lines.joinToString("\n", postfix = "\n"))
+        assertTrue(regressions.joinToString("; "), regressions.isEmpty())
     }
 
     private class Row(val reference: String, val hit: String)
@@ -146,6 +161,16 @@ class HexBenchTest {
     }
 
     private companion object {
+        /** Critical cases Frog has failed since the benchmark came in (r6); any other failing is a regression. */
+        val KNOWN_CRITICAL_FAILURES = setOf(
+            "de: restore transposed dank", // "dnak" -> "danke": dank and danke are one slip apart, danke likelier
+            "pt: restore você está", // "esta" is a word ("this"), so its accent is not restored
+            "pt: restore é", // "e" is a word ("and")
+        )
+
+        /** The most clean words Space may change (share of words), per language: the r6 gate. */
+        val MAX_CLEAN_CHANGED = mapOf("en" to 0.0019)
+
         /** The layout each language's taps were made on (Hex: Spanish with ñ, German with ä ö ü, French AZERTY). */
         val LAYOUTS = linkedMapOf(
             "en" to KeyLayout.QWERTY,
