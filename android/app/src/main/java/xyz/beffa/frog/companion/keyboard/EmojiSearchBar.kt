@@ -158,6 +158,19 @@ class EmojiSearchBar(
 
     override fun onScrimTap() = listener.onCloseEmojiSearch()
 
+    /** Redraws the results with the newer emoji artwork once [EmojiFont] has it. */
+    private val fontArrived: () -> Unit = { resultsView.invalidate() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        EmojiFont.addListener(fontArrived)
+    }
+
+    override fun onDetachedFromWindow() {
+        EmojiFont.removeListener(fontArrived)
+        super.onDetachedFromWindow()
+    }
+
     /** Shows [emojis], best first, for [newQuery]. */
     fun update(newQuery: String, emojis: List<String>) {
         val sameResults = emojis == ranked
@@ -226,7 +239,7 @@ class EmojiSearchBar(
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }
-                canvas.drawText(results[i], cx, cy + dy, emojiPaint)
+                EmojiFont.drawCentered(canvas, results[i], cx, cy + dy, emojiPaint)
             }
         }
 

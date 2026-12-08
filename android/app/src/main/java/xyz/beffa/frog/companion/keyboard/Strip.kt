@@ -354,6 +354,19 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         geometry = geometryFor(w)
     }
 
+    /** Redraws the emoji slot with the newer emoji artwork once [EmojiFont] has it. */
+    private val emojiFontArrived: () -> Unit = { invalidate() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        EmojiFont.addListener(emojiFontArrived)
+    }
+
+    override fun onDetachedFromWindow() {
+        EmojiFont.removeListener(emojiFontArrived)
+        super.onDetachedFromWindow()
+    }
+
     /** Centre of idle tool [i]: Gboard spaces grid, tools and right button evenly edge to edge. */
     private fun toolX(i: Int): Float {
         val slots = tools.size + 1
@@ -855,7 +868,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         textPaint.textSize = StripGeometry.emojiTextSize(theme.density, s, geometry.textScale)
         textPaint.getFontMetrics(fontMetrics)
         val baseline = cy - (fontMetrics.ascent + fontMetrics.descent) / 2f
-        canvas.drawText(emoji, (left + right - textPaint.measureText(emoji)) / 2f, baseline, textPaint)
+        EmojiFont.drawCentered(canvas, emoji, (left + right) / 2f, baseline, textPaint)
         textPaint.textSize = wordSize
     }
 

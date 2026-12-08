@@ -342,4 +342,30 @@ class EmojiPanelLayoutTest {
         assertEquals(130f - 15f + 1f, cellW, eps)
         assertEquals(1486f - 1352f + 1f, EmojiPanelLayout.ROW_HEIGHT_DP * 3f, eps)
     }
+
+    @Test fun fittedTitleLettersLandOnGboardsInk() {
+        // At 3x the title is drawn from x 162 (TITLE_X_DP) on the baseline y 1229, 60 px tall.
+        val f = EmojiPanelLayout.TitleFit
+        val x = EmojiPanelLayout.TITLE_X_DP * 3f
+        val base = 1229f
+        assertEquals(162f, x, 0.01f)
+        // E: ink columns 167-194 and cap top 1186, as on emoji__gboard (Frog's font drew 167-191).
+        val r = f.E_RECTS
+        var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE; var top = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
+        for (i in r.indices step 4) {
+            left = minOf(left, r[i]); top = minOf(top, r[i + 1]); right = maxOf(right, r[i + 2]); bottom = maxOf(bottom, r[i + 3])
+        }
+        assertEquals(167, (x + left).toInt())
+        assertEquals(194, (x + right).toInt())
+        assertEquals(1186, (base + top).toInt())
+        assertEquals(0f, bottom, 0f)
+        // m: the font's m (left side bearing 138 of 2000 units) at 0.96 x M_SCALE, grown by half the
+        // stroke, starts on Gboard's column 202 (Frog's font drew it from 200).
+        val mLeft = x + f.M_X + 138f / 2000f * 60f * 0.96f * f.M_SCALE - f.M_STROKE / 2f
+        assertEquals(202, mLeft.toInt())
+        // The dots: tops on row 1182 (Frog's font: 1184), right edges in columns 297 and 312.
+        assertEquals(1182, (base + f.DOT_Y - f.DOT_RADIUS).toInt())
+        assertEquals(297, (x + f.J_DOT_X + f.DOT_RADIUS).toInt())
+        assertEquals(312, (x + f.I_DOT_X + f.DOT_RADIUS).toInt())
+    }
 }

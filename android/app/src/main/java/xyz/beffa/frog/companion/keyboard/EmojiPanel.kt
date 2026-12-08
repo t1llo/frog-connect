@@ -231,7 +231,19 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         }
     }
 
+    /** Redraws with the newer emoji artwork once [EmojiFont] has it. */
+    private val fontArrived: () -> Unit = {
+        grid.invalidate()
+        popup.invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        EmojiFont.addListener(fontArrived)
+    }
+
     override fun onDetachedFromWindow() {
+        EmojiFont.removeListener(fontArrived)
         handler.removeCallbacksAndMessages(null)
         popup.dismiss()
         super.onDetachedFromWindow()
@@ -437,6 +449,21 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             textScaleX = EmojiGlyphs.regularWidth(EmojiGlyphs.SEARCH_HINT_WIDTH)
             color = theme.hintInk
         }
+        /** "Emoji" fitted to Gboard's letters ([EmojiPanelLayout.TitleFit]) when the bundled face draws it. */
+        private val fitTitle = EmojiGlyphs.bundledMedium
+        private val fitUnit = titlePaint.textSize / EmojiPanelLayout.TitleFit.SIZE_PX
+        private val titleE = Path().apply {
+            val r = EmojiPanelLayout.TitleFit.E_RECTS
+            for (i in r.indices step 4) addRect(r[i], r[i + 1], r[i + 2], r[i + 3], Path.Direction.CW)
+        }
+        private val titleM = Paint(titlePaint).apply {
+            textScaleX = titlePaint.textScaleX * EmojiPanelLayout.TitleFit.M_SCALE
+            style = Paint.Style.FILL_AND_STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = EmojiPanelLayout.TitleFit.M_STROKE * fitUnit
+        }
+        /** Where "oȷı" starts: the font's advance for "Em", as in the plain title. */
+        private val titleRestX = titlePaint.measureText("Em")
         private val pill = RectF()
         private val pillH = dp(34f)
         private var geo = EmojiPanelLayout.header(theme.density, theme.metrics.scale, 0f)
@@ -486,7 +513,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             canvas.drawCircle(backCx, cy, pillH / 2f, paint)
             EmojiGlyphs.drawBack(canvas, backCx, cy, glyphUnit, theme.ink, iconPaint)
             // Title
-            canvas.drawText(title, geo.titleX, baseline(titlePaint, cy), titlePaint)
+            val titleBase = baseline(titlePaint, cy)
+            if (fitTitle && mode == Mode.EMOJI) drawFittedTitle(canvas, geo.titleX, titleBase)
+            else canvas.drawText(title, geo.titleX, titleBase, titlePaint)
             if (mode != Mode.EMOJI) return
             // Search pill
             pill.top = cy - pillH / 2f
@@ -512,6 +541,20 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 val fg = if (i == selected) onTabSelected else iconColor
                 icons.drawTab(canvas, i, cx, cy, dp(18f), fg, bg)
             }
+        }
+
+        /** "Emoji" letter by letter, see [EmojiPanelLayout.TitleFit]. */
+        private fun drawFittedTitle(canvas: Canvas, x: Float, base: Float) {
+            val u = fitUnit
+            canvas.drawText(TITLE_M, x + EmojiPanelLayout.TitleFit.M_X * u, base, titleM)
+            canvas.drawText(TITLE_REST, x + titleRestX, base, titlePaint)
+            canvas.save()
+            canvas.translate(x, base)
+            canvas.scale(u, u)
+            canvas.drawPath(titleE, titlePaint)
+            canvas.drawCircle(EmojiPanelLayout.TitleFit.J_DOT_X, EmojiPanelLayout.TitleFit.DOT_Y, EmojiPanelLayout.TitleFit.DOT_RADIUS, titlePaint)
+            canvas.drawCircle(EmojiPanelLayout.TitleFit.I_DOT_X, EmojiPanelLayout.TitleFit.DOT_Y, EmojiPanelLayout.TitleFit.DOT_RADIUS, titlePaint)
+            canvas.restore()
         }
 
         private fun targetAt(x: Float): Int = when {
@@ -687,7 +730,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                             canvas.drawText(sec.items[i], cx, baseline(emoticonPaint, cy), emoticonPaint)
                             emoticonPaint.textSize = base
                         } else {
-                            canvas.drawText(sec.items[i], cx, cy + emojiDy, emojiPaint)
+                            EmojiFont.drawCentered(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
                             if (sec.cells?.get(i)?.hasVariants == true) {
                                 canvas.save()
                                 canvas.translate(
@@ -1070,7 +1113,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                canvas.drawText(items[i], r.centerX(), r.centerY() + dy, emojiPaint)
+                EmojiFont.drawCentered(canvas, items[i], r.centerX(), r.centerY() + dy, emojiPaint)
             }
         }
     }
@@ -1227,7 +1270,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             canvas.restore()
         }
 
-        /** Tab icons: 0 recent, 1 smileys, 2 people, 3 animals, 4 food, 5 travel, 6 activities, 7 objects, 8 symbols, 9 flags. */
+        /** Tab icons: 0 recent, 1 smileys, 2 people, 3 animals (a monkey face), 4 food, 5 travel, 6 activities, 7 objects, 8 symbols, 9 flags. */
         fun drawTab(canvas: Canvas, tab: Int, cx: Float, cy: Float, size: Float, color: Int, cut: Int) {
             begin(canvas, cx, cy, size)
             fill.color = color
@@ -1271,19 +1314,21 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                     canvas.drawCircle(14.67f, 8.09f, 1f, fill)
                     stroke.strokeCap = Paint.Cap.ROUND
                 }
-                3 -> { // paw
-                    oval.set(3.4f, 8.2f, 7.4f, 13f); canvas.drawOval(oval, fill)
-                    oval.set(7.4f, 3.6f, 11.2f, 8.8f); canvas.drawOval(oval, fill)
-                    oval.set(12.8f, 3.6f, 16.6f, 8.8f); canvas.drawOval(oval, fill)
-                    oval.set(16.6f, 8.2f, 20.6f, 13f); canvas.drawOval(oval, fill)
-                    path.reset()
-                    path.moveTo(12f, 10.6f)
-                    path.cubicTo(9.4f, 10.6f, 6.2f, 15.6f, 6.6f, 18.2f)
-                    path.cubicTo(7f, 20.6f, 9.8f, 19.8f, 12f, 19.8f)
-                    path.cubicTo(14.2f, 19.8f, 17f, 20.6f, 17.4f, 18.2f)
-                    path.cubicTo(17.8f, 15.6f, 14.6f, 10.6f, 12f, 10.6f)
-                    path.close()
-                    canvas.drawPath(path, fill)
+                3 -> { // monkey face: round ears at the sides, a crown and a wide lower face
+                    // Fitted so the slice that peeks past a 360 dp edge (from x 1070 at 1080 px, the left
+                    // ear and cheek) lands where Gboard's animal tab does.
+                    canvas.drawCircle(5.26f, 13.34f, 3.03f, fill)
+                    canvas.drawCircle(18.74f, 13.34f, 3.03f, fill)
+                    fill.color = cut
+                    canvas.drawCircle(5.56f, 13.34f, 1.16f, fill)
+                    canvas.drawCircle(18.44f, 13.34f, 1.16f, fill)
+                    fill.color = color
+                    canvas.drawCircle(12f, 9.6f, 5.5f, fill)
+                    oval.set(3.76f, 13.32f, 20.24f, 21.52f); canvas.drawOval(oval, fill)
+                    fill.color = cut
+                    oval.set(8.45f, 10.95f, 10.55f, 13.45f); canvas.drawOval(oval, fill)
+                    oval.set(13.45f, 10.95f, 15.55f, 13.45f); canvas.drawOval(oval, fill)
+                    oval.set(10.7f, 15.9f, 13.3f, 17.7f); canvas.drawOval(oval, fill)
                 }
                 4 -> { // cup on a saucer
                     path.reset()
@@ -1365,6 +1410,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
     }
 
     private companion object {
+        const val TITLE_M = "m"
+        /** o, dotless j and dotless i: their dots are drawn as Gboard's ([EmojiPanelLayout.TitleFit]). */
+        const val TITLE_REST = "o\u0237\u0131"
         const val TABS = 10
         const val NONE = -1
         const val BACK = -2
@@ -1398,6 +1446,9 @@ internal object EmojiGlyphs {
     /** [bundled] when labels fall back to the bundled medium face, else 1. */
     fun mediumWidth(bundled: Float) = if (systemMedium) 1f else bundled
 
+    /** Whether titles fall back to the bundled medium face (and so take [EmojiPanelLayout.TitleFit]). */
+    val bundledMedium: Boolean get() = !systemMedium
+
     private const val STROKE = 6f
 
     /** ←: a 2 dp shaft and two arms meeting in a mitred point, 48 px of ink. */
@@ -1409,9 +1460,15 @@ internal object EmojiGlyphs {
         lineTo(24f, 0f)
     }
 
-    /** A magnifier with 52 px of ink: a ring and a handle cut square at 45 degrees. */
+    private const val MAGNIFIER_STROKE = 6.05f
+
+    /**
+     * A magnifier with 52 px of ink: a ring and a handle cut square at 45 degrees. Round 7: the ring
+     * 16.4 px and the stroke [MAGNIFIER_STROKE], fitted to emoji_search__gboard's field glyph (squared
+     * error 18.6 -> 10.6); the header pill's magnifier was 1.4-2.7% light the same way.
+     */
     private val magnifier = Path().apply {
-        addCircle(-6.75f, -6.75f, 16.2f, Path.Direction.CW)
+        addCircle(-6.75f, -6.75f, 16.4f, Path.Direction.CW)
         moveTo(4.7f, 4.7f)
         lineTo(24f, 24f)
     }
@@ -1448,11 +1505,16 @@ internal object EmojiGlyphs {
         op(handle, Path.Op.UNION)
     }
 
-    /** ✕ for the clear button: arms 4.2 px wide reaching 9.5 px out each way. */
+    /**
+     * ✕ for the clear button: arms 4.5 px wide reaching 9.75 px out each way, on a 22.4 px disc.
+     * Fitted to emoji_search__gboard (both themes): the ✕ was 7.5% light and the disc 0.6 px wide.
+     */
     private val cross = Path().apply {
-        moveTo(-9.5f, -9.5f); lineTo(9.5f, 9.5f)
-        moveTo(9.5f, -9.5f); lineTo(-9.5f, 9.5f)
+        moveTo(-9.75f, -9.75f); lineTo(9.75f, 9.75f)
+        moveTo(9.75f, -9.75f); lineTo(-9.75f, 9.75f)
     }
+    private const val CLEAR_RADIUS = 22.4f
+    private const val CROSS_STROKE = 4.5f
 
     private fun begin(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         canvas.save()
@@ -1478,6 +1540,7 @@ internal object EmojiGlyphs {
 
     fun drawMagnifier(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         begin(canvas, cx, cy, unit, color, paint)
+        paint.strokeWidth = MAGNIFIER_STROKE
         canvas.drawPath(magnifier, paint)
         end(canvas, paint)
     }
@@ -1489,13 +1552,13 @@ internal object EmojiGlyphs {
         end(canvas, paint)
     }
 
-    /** The search field's clear button: a 46 px disc in [color] with a ✕ cut out in [cut]. */
+    /** The search field's clear button: a 45 px disc in [color] with a ✕ cut out in [cut]. */
     fun drawClear(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, cut: Int, paint: Paint) {
         begin(canvas, cx, cy, unit, color, paint)
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(0f, 0f, 23f, paint)
+        canvas.drawCircle(0f, 0f, CLEAR_RADIUS, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 4.2f
+        paint.strokeWidth = CROSS_STROKE
         paint.color = cut
         canvas.drawPath(cross, paint)
         end(canvas, paint)
