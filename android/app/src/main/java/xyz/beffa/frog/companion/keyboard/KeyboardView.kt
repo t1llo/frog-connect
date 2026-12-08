@@ -315,8 +315,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 labelPaint.textSize = fit.textSize
                 labelPaint.letterSpacing = fit.letterSpacing
                 val pens = FloatArray(label.length)
-                measureWidths(label)
-                KeyLabels.layoutPens(label, penWidths, unit, KeyLabels.PAD_SYMBOLS_DX, pens, KeyLabels::padSymbolsExtra)
+                val spacing = measureWidths(label)
+                KeyLabels.layoutPens(label, penWidths, spacing, unit, KeyLabels.PAD_SYMBOLS_DX, pens, KeyLabels::padSymbolsExtra)
                 labelPaint.letterSpacing = 0f
                 padSymbolsPens = pens
             }
@@ -456,46 +456,54 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             val sub = slot.key.sub ?: continue
             if (sub.isEmpty() || sub == "+" || captionPens.containsKey(sub)) continue
             val pens = FloatArray(sub.length)
-            measureWidths(sub)
-            KeyLabels.layoutPens(sub, penWidths, text.glyphUnit, 0f, pens, KeyLabels::padCaptionExtra)
+            val spacing = measureWidths(sub)
+            KeyLabels.layoutPens(sub, penWidths, spacing, text.glyphUnit, 0f, pens, KeyLabels::padCaptionExtra)
             captionPens[sub] = pens
         }
         labelPaint.letterSpacing = 0f
     }
 
     /**
-     * [labelPaint]'s per-character advances of [s] into [penWidths], each with the paint's letter
-     * spacing added as Android adds it to every glyph of a run (measured without it, so the spacing
-     * is counted once whichever way the platform reports it).
+     * [labelPaint]'s per-character advances of [s] into [penWidths], measured without letter spacing
+     * and then each given the paint's spacing in px (unrounded, as Android 11+ applies it), which it
+     * returns. Measuring without it keeps the platform's edge handling of spacing out of the widths.
      */
-    private fun measureWidths(s: String) {
+    private fun measureWidths(s: String): Float {
         if (penWidths.size < s.length) penWidths = FloatArray(s.length)
-        val spacing = labelPaint.letterSpacing
+        val em = labelPaint.letterSpacing
         labelPaint.letterSpacing = 0f
         labelPaint.getTextWidths(s, 0, s.length, penWidths)
-        labelPaint.letterSpacing = spacing
-        val extra = spacing * labelPaint.textSize
-        for (i in s.indices) penWidths[i] += extra
+        labelPaint.letterSpacing = em
+        val spacing = em * labelPaint.textSize
+        for (i in s.indices) penWidths[i] += spacing
+        return spacing
     }
 
     /** Lays out [spaceLabel] glyph by glyph ([KeyLabels.spaceLabelExtra]) with the paint [drawKey] sets up for it. */
     private fun layoutSpaceLabel() {
         val label = spaceLabel
         if (spacePens.size < label.length) spacePens = FloatArray(label.length)
-        measureWidths(label)
-        KeyLabels.layoutPens(label, penWidths, text.glyphUnit, KeyLabels.SPACE_LABEL_DX, spacePens, KeyLabels::spaceLabelExtra)
+        val spacing = measureWidths(label)
+        KeyLabels.layoutPens(label, penWidths, spacing, text.glyphUnit, KeyLabels.SPACE_LABEL_DX, spacePens, KeyLabels::spaceLabelExtra)
         labelPaint.getFontMetrics(spaceMetrics)
         spaceBaselineDy = -(spaceMetrics.ascent + spaceMetrics.descent) / 2f
         spacePensValid = true
     }
 
-    /** Draws [s] glyph by glyph at [pens] from [x] (left-aligned), on baseline [y]; spaces are skipped. */
+    /**
+     * Draws [s] glyph by glyph with each glyph's origin at [x] + [pens] ([KeyLabels.layoutPens]), on
+     * baseline [y]; spaces are skipped. The pens already carry the letter spacing, so the paint's is
+     * off while drawing.
+     */
     private fun drawPens(canvas: Canvas, s: String, pens: FloatArray, x: Float, y: Float) {
         val align = labelPaint.textAlign
+        val em = labelPaint.letterSpacing
         labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.letterSpacing = 0f
         for (i in s.indices) {
             if (s[i] != ' ') canvas.drawText(s, i, i + 1, x + pens[i], y, labelPaint)
         }
+        labelPaint.letterSpacing = em
         labelPaint.textAlign = align
     }
 

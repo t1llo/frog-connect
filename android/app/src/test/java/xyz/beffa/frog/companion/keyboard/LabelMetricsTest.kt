@@ -481,8 +481,8 @@ class LabelMetricsTest {
     private fun penShifts(label: String, widths: FloatArray, dx: Float, extra: (CharSequence, Int) -> Float): FloatArray {
         val plain = FloatArray(label.length)
         val fitted = FloatArray(label.length)
-        KeyLabels.layoutPens(label, widths, 1f, 0f, plain) { _, _ -> 0f }
-        KeyLabels.layoutPens(label, widths, 1f, dx, fitted, extra)
+        KeyLabels.layoutPens(label, widths, 0.5f, 1f, 0f, plain) { _, _ -> 0f }
+        KeyLabels.layoutPens(label, widths, 0.5f, 1f, dx, fitted, extra)
         return FloatArray(label.length) { fitted[it] - plain[it] }
     }
 
@@ -490,14 +490,32 @@ class LabelMetricsTest {
     fun pensWithoutExtrasAreWherePaintCentresTheLabel() {
         val widths = floatArrayOf(10f, 20f, 5f)
         val pens = FloatArray(3)
-        KeyLabels.layoutPens("abc", widths, 3f, 0f, pens) { _, _ -> 0f }
+        KeyLabels.layoutPens("abc", widths, 0f, 3f, 0f, pens) { _, _ -> 0f }
         assertEquals(-17.5f, pens[0], 1e-4f)
         assertEquals(-7.5f, pens[1], 1e-4f)
         assertEquals(12.5f, pens[2], 1e-4f)
         // Extras and the shift scale with the unit.
-        KeyLabels.layoutPens("abc", widths, 3f, 1f, pens) { _, i -> if (i == 0) 2f else 0f }
+        KeyLabels.layoutPens("abc", widths, 0f, 3f, 1f, pens) { _, i -> if (i == 0) 2f else 0f }
         assertEquals(-17.5f - 3f + 3f, pens[0], 1e-4f)
         assertEquals(-7.5f + 6f - 3f + 3f, pens[1], 1e-4f)
+    }
+
+    /**
+     * With letter spacing, Paint centres a run on its spaced advances and draws each glyph half a
+     * spacing into its cell (Robolectric native graphics, API 35, whose keyboard matches the r07c device
+     * captures): at 0.0125 em of 39 px "EN • ES" (advances 23 27 9 14 9 23 22 px, 130.41 spaced) its
+     * E's origin is 65.21 - 0.24 = 64.96 px left of the centre.
+     */
+    @Test
+    fun spacedPensMatchPaintsCentredRun() {
+        val spacing = 0.0125f * 39f
+        val widths = floatArrayOf(23f, 27f, 9f, 14f, 9f, 23f, 22f).map { it + spacing }.toFloatArray()
+        val pens = FloatArray(7)
+        KeyLabels.layoutPens("EN • ES", widths, spacing, 1f, 0f, pens) { _, _ -> 0f }
+        assertEquals(-64.9625f, pens[0], 1e-3f)
+        // Each next glyph one spaced advance on, and the run centred: its cells span -65.21 to 65.21.
+        for (i in 1 until 7) assertEquals(pens[i - 1] + widths[i - 1], pens[i], 1e-4f)
+        assertEquals(0f, (pens[0] - spacing / 2f) + (pens[6] - spacing / 2f + widths[6]), 1e-3f)
     }
 
     /**

@@ -276,16 +276,22 @@ object KeyLabels {
     const val SPACE_LABEL_DX = -0.5f
 
     /**
-     * Pen positions for a label drawn glyph by glyph: [out] gets each character's x relative to the
-     * label's centre, where [widths] are the characters' advances at the drawn size (as
-     * Paint.getTextWidths gives them, letter spacing included) and [extra] adds reference pixels
-     * (times [unit]) after a character. With no extra the pens are where Paint would draw the whole
-     * label centred; [dx] (reference px) then moves the label. Whole-pixel extras whose sum is even
-     * (or offset by [dx]) move each glyph by whole pixels, so the rounding of glyph origins stays.
+     * Glyph origins for a label drawn glyph by glyph, with the paint's letter spacing at 0: [out] gets
+     * each character's x relative to the label's centre. [widths] are the characters' advances at the
+     * drawn size measured without letter spacing, plus [spacing] (the letter spacing in px); [extra]
+     * adds reference pixels (times [unit]) after a character and [dx] (reference px) moves the label.
+     *
+     * With no extra and no shift the origins are where Paint draws the whole label centred with that
+     * letter spacing: the run centred on its spaced advances, each glyph half a spacing into its cell
+     * (checked against the platform's own renderer, Robolectric native graphics on API 35, whose
+     * r8-base keyboard reproduces the r07c device captures' ink boxes exactly). Drawn one by one with
+     * the paint's spacing on, a glyph does not land there, so the spacing is placed here instead, which
+     * also keeps API 29's whole-pixel rounding of letter spacing out of it.
      */
     inline fun layoutPens(
         label: CharSequence,
         widths: FloatArray,
+        spacing: Float,
         unit: Float,
         dx: Float,
         out: FloatArray,
@@ -293,7 +299,7 @@ object KeyLabels {
     ) {
         var x = 0f
         for (i in label.indices) {
-            out[i] = x
+            out[i] = x + spacing / 2f
             x += widths[i] + extra(label, i) * unit
         }
         val start = -x / 2f + dx * unit
