@@ -4,14 +4,15 @@
 usage: instance_tile_font.py build VARIABLE_TTF [--out app/src/main/res/font] [--any-source]
        instance_tile_font.py fit VARIABLE_TTF CAPTURES
        instance_tile_font.py check VARIABLE_TTF CAPTURES
+       instance_tile_font.py pairs BOOK_TTF TILE_TTF
 
 VARIABLE_TTF is GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf from google/fonts (ofl/googlesansflex),
 SIL Open Font License 1.1, no Reserved Font Name, pinned to the same release as the key fonts
 (../key_font/instance_key_font.py). One font is written, subset like the key fonts:
 
-  frog_sans_tile.ttf  Frog Tile Sans: the clipboard panel's tile text (clips and tips, also on the
-                      My Mac page). Frog Sans Book (wght 325, wdth 86, opsz 15) with the per-glyph
-                      changes below, fitted to Gboard's clip tiles.
+  frog_sans_tile.ttf  Frog Tile Sans: the clipboard panel's clip text (tips and the My Mac page
+                      keep Frog Sans Book). Frog Sans Book (wght 325, wdth 86, opsz 15) with the
+                      per-glyph changes below, fitted to Gboard's clip tiles.
 
 Gboard's tile text (Google Sans Text) is not one Flex location. At the size Frog draws it (14.8 sp,
 44.4 px at 3 px per dp) its capitals and figures stand 2 px lower than Flex's, its ascenders 1 px
@@ -27,14 +28,19 @@ font keeps the book's vertical metrics, so line heights do not move.
 fit: measures every glyph of the three demo clips ("Call Anna back", "https://example.com/docs",
 "Meeting at 5pm in room 4") on CAPTURES (clipboard__<gboard|frog>__<light|dark>.png at 1080 px,
 the Frog ones drawn with frog_sans_book.ttf), searches each measured character's location and
-scale for Gboard's ink width, top and ink, then the side bearings for Gboard's glyph positions,
-and prints the table. Prediction is geometric and differential: a glyph's box moves by its outline
+scale for Gboard's ink width, top and ink, then the side bearings for Gboard's glyph positions
+(bounded: no bearing more than half a pixel closer to its ink than the book's, shape changes
+included, nor more than a pixel further), and prints the table. Prediction is geometric and differential: a glyph's box moves by its outline
 bounds' change at 44.4 px, its ink by its outline area's ratio, and later glyphs by the advance
 change, from the captured Frog glyph.
 
 check: predicts every word's ink box and ink with GLYPHS against Gboard's, before and after.
 
-Requires fontTools, Pillow and numpy.
+pairs: every ordered pair of letters, figures and common punctuation, shaped with kerning in both
+faces: the closest their outlines come on any scanline. Fails when a pair touches, or comes under
+half a pixel apart, that did not in the book face.
+
+Requires fontTools, Pillow, numpy and scipy (fit), uharfbuzz (pairs).
 """
 import argparse
 import functools
@@ -51,6 +57,7 @@ import instance_key_font as ikf  # noqa: E402
 
 from fontTools.misc.roundTools import otRound  # noqa: E402
 from fontTools.pens.areaPen import AreaPen  # noqa: E402
+from fontTools.pens.basePen import BasePen  # noqa: E402
 from fontTools.pens.boundsPen import BoundsPen  # noqa: E402
 from fontTools.pens.recordingPen import DecomposingRecordingPen  # noqa: E402
 from fontTools.pens.ttGlyphPen import TTGlyphPen  # noqa: E402
@@ -82,35 +89,37 @@ RAISE = 45
 # Measured exceptions to the classes: Gboard's 't' stands 1 px lower, its 'g' ends half a px higher.
 SHAPES = {'t': {'lift': -45}, 'g': {'raise': 22}}
 
-# By character, from `fit` (the class defaults above apply first; 'loc' entries merge).
+# By character, from `fit` (the class defaults above apply first; 'loc' entries merge), checked on the
+# device: fit's 'c' (wdth 98, 1.5 px wider) inked 1.5-2 px wider than Gboard's on the r8 captures, where
+# the book's 'c' matched it (r07c), so 'c' keeps the book's shape and spacing.
 GLYPHS = {
     ' ': {'lsb': 22, 'rsb': 22},
-    '.': {'loc': {'wght': 305}, 'lsb': 22, 'rsb': 33},
-    '/': {'rsb': 33},
+    '.': {'loc': {'wght': 305}, 'lsb': 22, 'rsb': 11},
+    '/': {'lsb': -11, 'rsb': 33},
     '4': {'loc': {'wght': 385, 'wdth': 70}, 'lsb': 44},
-    '5': {'loc': {'wdth': 98}, 'sx': 0.94, 'lsb': 22, 'rsb': -22},
-    ':': {'loc': {'wght': 305, 'wdth': 90}, 'lsb': -22},
+    '5': {'loc': {'wdth': 98}, 'sx': 0.94, 'lsb': 33, 'rsb': -22},
+    ':': {'loc': {'wght': 305, 'wdth': 90}, 'lsb': -22, 'rsb': 33},
     'A': {'sx': 0.97, 'rsb': 44},
-    'C': {'loc': {'wght': 405, 'wdth': 82}, 'lsb': 11, 'rsb': -66},
-    'M': {'loc': {'wdth': 82}, 'lsb': -22, 'rsb': -22},
-    'a': {'lsb': 22, 'rsb': -33},
-    'b': {'loc': {'wght': 345, 'wdth': 90}, 'sx': 0.97},
-    'c': {'loc': {'wdth': 98}, 'lsb': -44, 'rsb': -11},
-    'd': {'lsb': -66, 'rsb': 33},
-    'e': {'lsb': 11, 'rsb': -11},
-    'g': {'loc': {'wdth': 90}, 'lsb': -22, 'rsb': 11},
-    'h': {'loc': {'wght': 345, 'wdth': 98}, 'sx': 0.97, 'lsb': -11, 'rsb': -66},
-    'i': {'loc': {'wdth': 114}, 'lsb': -22, 'rsb': -22},
+    'C': {'loc': {'wght': 405, 'wdth': 82}, 'rsb': -11},
+    'M': {'loc': {'wdth': 82}, 'lsb': -11, 'rsb': 22},
+    'a': {'rsb': -22},
+    'b': {'loc': {'wght': 345, 'wdth': 90}, 'sx': 0.97, 'rsb': 22},
+    'd': {'lsb': -22, 'rsb': -11},
+    'e': {'rsb': -11},
+    'g': {'loc': {'wdth': 90}, 'lsb': 11, 'rsb': -22},
+    'h': {'loc': {'wght': 345, 'wdth': 98}, 'sx': 0.97, 'lsb': -22, 'rsb': -22},
+    'i': {'loc': {'wdth': 114}, 'lsb': -33, 'rsb': -22},
     'k': {'loc': {'wght': 345}, 'sx': 0.94, 'lsb': 22},
-    'l': {'loc': {'wdth': 102}, 'lsb': -11, 'rsb': 22},
-    'm': {'loc': {'wdth': 78}, 'lsb': -11},
-    'o': {'lsb': -33, 'rsb': 33},
-    'p': {'rsb': -11},
+    'l': {'loc': {'wdth': 102}, 'lsb': -22, 'rsb': 33},
+    'm': {'loc': {'wdth': 78}, 'lsb': -11, 'rsb': 11},
+    'n': {'rsb': 11},
+    'o': {'lsb': -22, 'rsb': 22},
+    'p': {'lsb': -11, 'rsb': -11},
+    'r': {'rsb': -11},
     's': {'loc': {'wght': 345, 'wdth': 94}, 'lsb': 11, 'rsb': -22},
-    't': {'lsb': -22, 'rsb': -11},
-    'x': {'rsb': 22},
+    't': {'rsb': -22},
+    'x': {'lsb': 11, 'rsb': 44},
 }
-
 
 def spec_for(ch, glyphs=None):
     glyphs = GLYPHS if glyphs is None else glyphs
@@ -382,7 +391,9 @@ def cmd_fit(a):
             entry['sx'] = own['sx']
         if entry:
             table[ch] = entry
-    # Side bearings: ridge least squares on every glyph's left and right ink edge.
+    # Side bearings: ridge least squares on every glyph's left and right ink edge, bounded so no glyph's
+    # bearing ends more than MAX_TIGHTEN closer to its ink than the book's (shape changes included) or
+    # more than MAX_LOOSEN further: fitted on three strings, the bearings must not overfit them.
     boxes = pred.glyph_boxes(table)
     idx = {c: i for i, c in enumerate(chars)}
     n = len(chars)
@@ -401,11 +412,18 @@ def cmd_fit(a):
         ys += [g[0] - p[0], g[2] - p[2]]
     m = np.vstack([np.array(rows), a.ridge * np.eye(2 * n)])
     y = np.concatenate([np.array(ys), np.zeros(2 * n)])
-    x, *_ = np.linalg.lstsq(m, y, rcond=None)
+    lo, hi = np.zeros(2 * n), np.zeros(2 * n)
+    for c in chars:
+        for side, (lo_u, hi_u) in enumerate(bearing_bounds(b, c, table)):
+            lo[side * n + idx[c]], hi[side * n + idx[c]] = lo_u * PX, hi_u * PX
+    from scipy.optimize import lsq_linear
+    x = lsq_linear(m, y, bounds=(lo, hi)).x
     step = 11  # a quarter pixel at 44.4 px
     for c in chars:
-        lsb = int(round(x[idx[c]] / PX / step)) * step
-        rsb = int(round(x[n + idx[c]] / PX / step)) * step
+        lo_l, hi_l = bearing_bounds(b, c, table)[0]
+        lo_r, hi_r = bearing_bounds(b, c, table)[1]
+        lsb = int(np.clip(round(x[idx[c]] / PX / step) * step, lo_l, hi_l))
+        rsb = int(np.clip(round(x[n + idx[c]] / PX / step) * step, lo_r, hi_r))
         if lsb or rsb:
             e = table.setdefault(c, {})
             if lsb:
@@ -417,6 +435,135 @@ def cmd_fit(a):
         print(f'    {c!r}: {e},')
     print('}')
     report(pred, table)
+
+
+# A fitted side bearing may end at most MAX_TIGHTEN units (half a pixel at 44.4 px) closer to its ink
+# than Frog Sans Book's, the shape changes included, and at most MAX_LOOSEN further: any pair of
+# glyphs then sits at most a pixel tighter than in the book face (`pairs` checks it on every pair).
+MAX_TIGHTEN = 22
+MAX_LOOSEN = 44
+
+
+def bearing_bounds(builder, ch, glyphs):
+    """((lo, hi) for lsb, (lo, hi) for rsb) in font units, for [ch]'s fitted 'lsb' / 'rsb'."""
+    if ch == ' ':
+        return ((-MAX_TIGHTEN, MAX_LOOSEN), (-MAX_TIGHTEN, MAX_LOOSEN))
+    shape = {k: v for k, v in spec_for(ch, glyphs).items() if k not in ('lsb', 'rsb')}
+    o = builder.geometry(ch, {})
+    s = builder.geometry(ch, shape)
+    out = []
+    for book, now in ((o[1], s[1]), (o[0] - o[2], s[0] - s[2])):
+        lo = -MAX_TIGHTEN - (now - book)
+        out.append((int(np.ceil(lo / 11.0)) * 11 if lo > 0 else -int(np.floor(-lo / 11.0)) * 11, MAX_LOOSEN))
+    return tuple(out)
+
+
+# Ordered pairs `pairs` checks: letters, figures and common punctuation.
+PAIR_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;/-\'"?!()@&'
+
+
+class _FlatPen(BasePen):
+    """Collects a glyph's outline as straight edges, curves split into short chords."""
+
+    def __init__(self, glyphset):
+        super().__init__(glyphset)
+        self.edges = []
+        self._last = None
+
+    def _moveTo(self, pt):
+        self._last = self._start = pt
+
+    def _lineTo(self, pt):
+        self.edges.append((self._last, pt))
+        self._last = pt
+
+    def _curveToOne(self, p1, p2, p3):
+        p0 = self._last
+        for i in range(1, 9):
+            t = i / 8.0
+            u = 1.0 - t
+            self._lineTo((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
+                          u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
+
+    def _qCurveToOne(self, p1, p2):
+        p0 = self._last
+        for i in range(1, 9):
+            t = i / 8.0
+            u = 1.0 - t
+            self._lineTo((u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]))
+
+    def _closePath(self):
+        if self._last != self._start:
+            self._lineTo(self._start)
+
+
+ROW = 8  # font units between the scanlines an ink gap is measured on
+
+
+def ink_rows(glyphset, name):
+    """{scanline: (leftmost, rightmost) ink x} of [name]'s outline, in font units."""
+    pen = _FlatPen(glyphset)
+    glyphset[name].draw(pen)
+    rows = {}
+    for (x0, y0), (x1, y1) in pen.edges:
+        if y0 == y1:
+            continue
+        lo, hi = sorted((y0, y1))
+        for r in range(int(np.ceil(lo / ROW)), int(np.floor(hi / ROW)) + 1):
+            y = r * ROW
+            if not (lo <= y < hi):
+                continue
+            x = x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+            a, b = rows.get(r, (x, x))
+            rows[r] = (min(a, x), max(b, x))
+    return rows
+
+
+def pair_gaps(path):
+    """{pair: ink gap in font units} for every ordered pair of PAIR_CHARS, shaped with kerning: the
+    closest the two outlines come on any scanline they share (no shared scanline: no entry)."""
+    import uharfbuzz as hb
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
+    tt = TTFont(path)
+    gs = tt.getGlyphSet()
+    order = tt.getGlyphOrder()
+    rows = {}
+    out = {}
+    for pair in (x + y for x in PAIR_CHARS for y in PAIR_CHARS):
+        buf = hb.Buffer()
+        buf.add_str(pair)
+        buf.guess_segment_properties()
+        hb.shape(font, buf, {'liga': False})
+        names = [order[i.codepoint] for i in buf.glyph_infos]
+        for name in names:
+            if name not in rows:
+                rows[name] = ink_rows(gs, name)
+        r1, r2 = rows[names[0]], rows[names[1]]
+        p1, p2 = buf.glyph_positions
+        shared = r1.keys() & r2.keys()
+        if shared:
+            dx = p1.x_advance + p2.x_offset - p1.x_offset
+            out[pair] = min(dx + r2[r][0] - r1[r][1] for r in shared)
+    return out
+
+
+def cmd_pairs(a):
+    """Every pair's ink gap in [a.tile] against [a.book]. Fails when a pair touches that did not in the
+    book face, or comes under half a pixel apart that was not; lists the pairs that come within a pixel
+    more than half a pixel closer than in the book face."""
+    book, tile = pair_gaps(a.book), pair_gaps(a.tile)
+    one = 1.0 / PX
+    touching = [(k, book[k], tile[k]) for k in book if book[k] > 0 >= tile[k]]
+    tight = [(k, book[k], tile[k]) for k in book if 0 < tile[k] < one / 2 <= book[k]]
+    closer = [(k, book[k], tile[k]) for k in book if 0 < tile[k] < one and tile[k] < book[k] - one / 2]
+    close = [k for k in book if 0 < tile[k] < one]
+    print(f'{len(book)} pairs at {SIZE:.1f} px: {len(touching)} newly touching, {len(tight)} newly under half a pixel '
+          f'apart; {len(close)} under 1 px apart ({sum(0 < book[k] < one for k in book)} in the book face), '
+          f'{len(closer)} of them over half a pixel closer than there')
+    for k, g0, g1 in sorted(set(touching + tight + closer), key=lambda t: t[2])[:20]:
+        print(f'  {k!r}: {g0 * PX:+.2f} -> {g1 * PX:+.2f} px')
+    if touching or tight:
+        sys.exit(1)
 
 
 def report(pred, glyphs):
@@ -446,6 +593,9 @@ def main():
     p.add_argument('variable_ttf')
     p.add_argument('--out', default=os.path.normpath(os.path.join(HERE, '..', '..', 'app', 'src', 'main', 'res', 'font')))
     p.add_argument('--any-source', action='store_true', help='skip the SHA-256 pin of the variable font')
+    p = sub.add_parser('pairs', help='ink gaps of every pair against the book face (needs uharfbuzz)')
+    p.add_argument('book')
+    p.add_argument('tile')
     for name in ('fit', 'check'):
         p = sub.add_parser(name)
         p.add_argument('variable_ttf')
@@ -454,6 +604,8 @@ def main():
         if name == 'fit':
             p.add_argument('--ridge', type=float, default=0.5, help='pull of the side bearings towards 0')
     a = ap.parse_args()
+    if a.cmd == 'pairs':
+        return cmd_pairs(a)
     digest = ikf.sha256(a.variable_ttf)
     if digest != ikf.PINNED_SHA256 and not a.any_source:
         sys.exit(f'{a.variable_ttf}: SHA-256 {digest} is not the pinned release {ikf.PINNED_SHA256} (use --any-source)')
