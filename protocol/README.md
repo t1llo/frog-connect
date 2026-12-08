@@ -37,6 +37,10 @@ client ID it does not know, it uses the pending secret; if that client's `hello`
 `{clientId, name, secret}` permanently and clears the pending secret. A client ID the Mac does not know
 while no pending secret exists is disconnected immediately, without a server handshake.
 
+A pending secret pairs one phone. If the code was withdrawn, expired or already used by the time a
+client's `hello` decrypts (its handshake came earlier), the Mac closes the connection without sending its
+own `hello`, so the phone does not take itself for paired.
+
 ## 2. Handshake (cleartext)
 
 Each side sends exactly 52 bytes:
@@ -98,7 +102,7 @@ phone writes insertion order, and both read either.
 | `unpair` | — | none |
 
 - The first frame in each direction must be `hello`. The server sends its `hello` only after the
-  client's `hello` decrypted.
+  client's `hello` decrypted and, for a new pairing, after it stored the phone.
 - `text` bodies are UTF-8 with `mime` `text/plain`. `image` bodies are PNG or JPEG with the matching
   `mime`. `file` bodies are the raw file.
 - A receiver sends `ack` after it has stored a clip. It remembers the last 64 clip IDs and drops a

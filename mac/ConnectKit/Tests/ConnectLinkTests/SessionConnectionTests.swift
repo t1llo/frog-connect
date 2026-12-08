@@ -58,6 +58,7 @@ struct SessionConnectionTests {
         }
         func takeReceived() -> Data { inner.takeReceived() }
         var isClosed: Bool { inner.isClosed }
+        var hasEnded: Bool { inner.hasEnded }
     }
 
     @Test(arguments: [1, 4096])

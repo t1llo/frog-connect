@@ -534,14 +534,23 @@ extension PhoneLink: SessionConnectionDelegate {
         guard connections[connection.id] != nil else { return false }
         let name = name.isEmpty ? "Android phone" : name
         if candidate.isPending {
+            // One code, one phone: taken before the first await, so a second client with the same code, or one
+            // whose handshake came just before Cancel or the expiry, is closed instead of stored.
+            guard pairingStore.registry.consumePending(candidate.secret, now: now()) else {
+                Self.log.info("Refused a pairing: its code was withdrawn, expired or already used")
+                return false
+            }
             do {
                 apply(try await pairingStore.save(id: peerID, name: name, secret: candidate.secret, at: now()))
             } catch {
                 lastError = "The new phone could not be stored: \(error.localizedDescription)"
                 Self.log.error("Could not store a pairing: \(error.localizedDescription, privacy: .public)")
+                // The code on screen still works for the next try.
+                if pairing.pendingSecret(now: now()) == candidate.secret {
+                    pairingStore.registry.setPending(candidate.secret, expiresAt: pairing.expiresAt)
+                }
                 return false
             }
-            pairingStore.registry.setPending(nil, expiresAt: nil)
             pairing.didPair(phoneName: name)
             pairingURL = nil
             pairingTimer?.cancel()

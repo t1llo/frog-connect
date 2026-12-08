@@ -17,6 +17,10 @@ public struct SecretCandidate: Sendable, Equatable {
 /// the pairing, saves the clip and seals its `ack`), then calls `resume` to go on with the bytes already
 /// buffered. Frames are sealed in counter order, so nothing the owner seals can overtake a frame the
 /// session sealed but the owner had not written yet.
+///
+/// The Mac's `hello` is what tells the phone it is paired, so it is held back until the owner accepts the
+/// session: `resume` writes it first, and so does the first frame the owner seals. A session the owner
+/// closes instead (a pairing code withdrawn meanwhile, a pairing that could not be stored) never sends it.
 public struct ServerSession: Sendable {
     public enum Phase: Sendable, Equatable {
         case awaitingHandshake
@@ -47,7 +51,7 @@ public struct ServerSession: Sendable {
         case write(Data)
         /// A known (or pairing) client sent its handshake and got ours: show "Connecting…".
         case handshaking(peerID: UUID)
-        /// The client's hello decrypted. The session pauses until `resume`.
+        /// The client's hello decrypted. The session pauses until `resume`, which sends the Mac's hello.
         case established(peerID: UUID, name: String, platform: String, candidate: SecretCandidate)
         /// A clip within the limits. Store it, then `ack` it unless storing failed, then `resume`.
         case clip(CompanionClipHeader, body: Data)
@@ -83,6 +87,8 @@ public struct ServerSession: Sendable {
     private var sealer: CompanionFrameSealer?
     private var opener: CompanionFrameOpener?
     private var pendingHello: PendingHello?
+    /// The Mac's sealed hello, until the owner accepts the session.
+    private var heldReply: Data?
     private let randomNonce: @Sendable () -> Data
 
     private struct PendingHello: Sendable {
@@ -119,7 +125,14 @@ public struct ServerSession: Sendable {
     public mutating func resume(now: Date, candidates: (UUID) -> [SecretCandidate]) -> [Output] {
         guard isPaused, !isClosed else { return [] }
         isPaused = false
-        return process(now: now, candidates: candidates)
+        let reply = takeHeldReply()
+        return (reply.isEmpty ? [] : [.write(reply)]) + process(now: now, candidates: candidates)
+    }
+
+    /// The Mac's hello, once: whatever is written next must follow it.
+    private mutating func takeHeldReply() -> Data {
+        defer { heldReply = nil }
+        return heldReply ?? Data()
     }
 
     private mutating func process(now: Date, candidates: (UUID) -> [SecretCandidate]) -> [Output] {
@@ -167,8 +180,8 @@ public struct ServerSession: Sendable {
                     peerPlatform = platform
                     pendingHello = nil
                     phase = .established
-                    out.append(.write(try seal(.hello(name: localName, platform: CompanionProtocol.platformMac,
-                                                      version: CompanionProtocol.version), now: now)))
+                    heldReply = try seal(.hello(name: localName, platform: CompanionProtocol.platformMac,
+                                                version: CompanionProtocol.version), now: now)
                     out.append(.established(peerID: pending.clientID, name: name, platform: platform, candidate: candidate))
                     isPaused = true
 
@@ -211,10 +224,11 @@ public struct ServerSession: Sendable {
 
     // MARK: Sending
 
-    /// One sealed frame for the pipe. Only once established.
+    /// One sealed frame for the pipe. Only once established; the first one carries the Mac's hello before it.
     public mutating func send(_ message: CompanionMessage, now: Date) throws -> Data {
         guard phase == .established, sealer != nil else { throw SendError.notEstablished }
-        return try seal(message, now: now)
+        let frame = try seal(message, now: now)
+        return takeHeldReply() + frame
     }
 
     public mutating func ack(_ clipID: String, now: Date) throws -> Data {
@@ -241,7 +255,7 @@ public struct ServerSession: Sendable {
         if now.timeIntervalSince(max(lastByteAt, startedAt)) >= CompanionProtocol.receiveTimeout {
             return close(.timeout)
         }
-        if phase == .established, now.timeIntervalSince(lastSentAt) >= transport.pingInterval,
+        if phase == .established, heldReply == nil, now.timeIntervalSince(lastSentAt) >= transport.pingInterval,
            let frame = try? seal(.ping, now: now) {
             return [.write(frame)]
         }
@@ -256,6 +270,7 @@ public struct ServerSession: Sendable {
         sealer = nil
         opener = nil
         pendingHello = nil
+        heldReply = nil
         return [.closed(reason)]
     }
 }

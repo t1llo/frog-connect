@@ -144,6 +144,41 @@ struct ServerSessionTests {
         #expect(harness.established?.isPending == true)
     }
 
+    @Test func theMacsHelloWaitsUntilTheOwnerAccepts() throws {
+        let secret = CompanionBytes.random(count: 32)
+        let list = [SecretCandidate(secret: secret, isPending: true)]
+        let now = Date(timeIntervalSince1970: 1_000)
+        var session = ServerSession(localID: macID, localName: "Test Mac", transport: .tcp, now: now)
+        var phone = FakePhone(secret: secret)
+        guard case let .write(serverHandshake)? = session.receive(phone.handshake.encoded(), now: now, candidates: { _ in list }).first else {
+            Issue.record("Expected the server handshake"); return
+        }
+        try phone.receiveServerHandshake(serverHandshake, macID: macID)
+        let outputs = session.receive(try phone.frame(.hello(name: "Test phone", platform: "android", version: 1)), now: now,
+                                      candidates: { _ in list })
+        #expect(outputs == [.established(peerID: phone.id, name: "Test phone", platform: "android", candidate: list[0])],
+                "Nothing is written before the owner decides")
+
+        // Refused (the code was withdrawn meanwhile): the phone never hears it is paired.
+        var refused = session
+        #expect(refused.close(.local("refused")) == [.closed(.local("refused"))])
+
+        // Accepted: the hello goes first, then anything the owner sends.
+        var accepted = session
+        let resumed = accepted.resume(now: now, candidates: { _ in list })
+        guard case let .write(reply)? = resumed.first else { Issue.record("Expected the Mac's hello"); return }
+        #expect(try phone.messages(reply) == [.hello(name: "Test Mac", platform: "macos", version: 1)])
+
+        // A clip sealed before `resume` (the owner flushing its queue) carries the hello before it.
+        var early = session
+        var earlyPhone = phone
+        earlyPhone.reader = CompanionFrameReader()
+        earlyPhone.opener = CompanionFrameOpener(key: try #require(phone.opener).key)
+        let frame = try early.send(.ping, now: now)
+        #expect(try earlyPhone.messages(frame) == [.hello(name: "Test Mac", platform: "macos", version: 1), .ping])
+        #expect(early.resume(now: now, candidates: { _ in list }).isEmpty, "The hello goes once")
+    }
+
     @Test func unknownClientIsClosedWithoutAByte() {
         var harness = SessionHarness(macID: macID, candidates: [])
         harness.feed(CompanionHandshake.random(deviceID: UUID()).encoded())

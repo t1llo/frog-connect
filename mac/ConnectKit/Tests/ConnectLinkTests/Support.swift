@@ -29,6 +29,8 @@ protocol PhoneWire: Sendable {
     func write(_ data: Data)
     func takeReceived() -> Data
     var isClosed: Bool { get }
+    /// Everything the Mac sent has been collected and nothing more comes.
+    var hasEnded: Bool { get }
 }
 
 /// Bytes collected by a background drain.
@@ -58,6 +60,7 @@ final class MemoryWire: PhoneWire {
     func write(_ data: Data) { pipe.feed(data) }
     func takeReceived() -> Data { box.take() }
     var isClosed: Bool { pipe.isClosed }
+    var hasEnded: Bool { box.isClosed }
 }
 
 /// The phone's end of a real TCP connection to 127.0.0.1.
@@ -82,6 +85,7 @@ final class TCPWire: PhoneWire {
     func write(_ data: Data) { connection.send(content: data, completion: .idempotent) }
     func takeReceived() -> Data { box.take() }
     var isClosed: Bool { box.isClosed }
+    var hasEnded: Bool { box.isClosed }
     func cancel() { connection.cancel() }
 }
 
@@ -105,12 +109,22 @@ final class TestPhone {
     /// Handshake and hellos. Returns the Mac's hello.
     @discardableResult
     func connect(name: String = "Test phone", expectMacID macID: UUID? = nil) async throws -> CompanionMessage {
+        try await handshake(expectMacID: macID)
+        return try await hello(name: name)
+    }
+
+    /// The first half of `connect`: both handshakes, and the keys from them.
+    func handshake(expectMacID macID: UUID? = nil) async throws {
         wire.write(CompanionHandshake(deviceID: id, nonce: nonce).encoded())
         let server = try await serverHandshake()
         if let macID { #expect(server.deviceID == macID) }
         let keys = CompanionKeys.derive(secret: secret, clientNonce: nonce, serverNonce: server.nonce)
         sealer = CompanionFrameSealer(key: keys.clientToServer)
         opener = CompanionFrameOpener(key: keys.serverToClient)
+    }
+
+    /// The second half: the phone's hello. Returns the Mac's.
+    func hello(name: String = "Test phone") async throws -> CompanionMessage {
         send(.hello(name: name, platform: "android", version: 1))
         return try await next()
     }
@@ -133,9 +147,10 @@ final class TestPhone {
     func next(timeout: Duration = .seconds(3)) async throws -> CompanionMessage {
         let deadline = ContinuousClock.now + timeout
         while true {
+            let ended = wire.hasEnded
             reader.append(wire.takeReceived())
             if let sealed = try reader.readSealedFrame() { return try CompanionMessage.decode(try opener!.open(sealed)) }
-            if ContinuousClock.now > deadline { throw TimedOut() }
+            if ended || ContinuousClock.now > deadline { throw TimedOut() }
             try await Task.sleep(for: .milliseconds(5))
         }
     }

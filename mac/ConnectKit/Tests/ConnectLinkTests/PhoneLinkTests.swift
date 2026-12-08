@@ -50,6 +50,61 @@ struct PhoneLinkTests {
         _ = url
     }
 
+    /// The code's secret, read from the QR text the sheet shows.
+    private func shownSecret(_ fixture: LinkFixture) async throws -> Data {
+        fixture.link.beginPairing()
+        try await eventually { fixture.link.pairingURL != nil }
+        let text = try #require(fixture.link.pairingURL)
+        return try #require(CompanionPairingURL(string: text)).secret
+    }
+
+    @Test func aPairingThatFinishesAfterCancelIsRefused() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let secret = try await shownSecret(fixture)
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        let phone = TestPhone(MemoryWire(pipe), secret: secret)
+        try await phone.handshake()
+        fixture.link.endPairing()
+        await #expect(throws: TimedOut.self) { try await phone.hello() }
+        try await eventually { pipe.isClosed }
+        #expect(fixture.link.phones.isEmpty)
+        #expect(try fixture.secrets.read(phoneID: phone.id) == nil)
+    }
+
+    @Test func aPairingThatFinishesAfterTheCodeExpiredIsRefused() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let secret = try await shownSecret(fixture)
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        let phone = TestPhone(MemoryWire(pipe), secret: secret)
+        try await phone.handshake()
+        fixture.clock.advance(PairingCodeSession.lifetime)
+        await #expect(throws: TimedOut.self) { try await phone.hello() }
+        #expect(fixture.link.phones.isEmpty)
+    }
+
+    @Test func oneCodePairsOnePhone() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let secret = try await shownSecret(fixture)
+        let firstPipe = MemoryPipe(), secondPipe = MemoryPipe()
+        fixture.link.accept(firstPipe)
+        fixture.link.accept(secondPipe)
+        let first = TestPhone(MemoryWire(firstPipe), secret: secret)
+        let second = TestPhone(MemoryWire(secondPipe), secret: secret)
+        // Both shook hands while the code was valid.
+        try await first.handshake()
+        try await second.handshake()
+        #expect(try await first.hello(name: "First phone") == .hello(name: "Test Mac", platform: "macos", version: 1))
+        await #expect(throws: TimedOut.self) { try await second.hello(name: "Second phone") }
+        try await eventually { secondPipe.isClosed }
+        #expect(fixture.link.phones.map(\.name) == ["First phone"])
+        #expect(!fixture.link.pairingStore.registry.hasPending)
+    }
+
     @Test func receivedTextGoesOnTheClipboardAndIsAcked() async throws {
         let fixture = LinkFixture()
         await fixture.load()

@@ -69,6 +69,22 @@ struct PairingRegistryTests {
         registry.setPending(nil, expiresAt: nil)
         #expect(registry.candidates(for: phone, now: now) == [.init(secret: stored, isPending: false)])
     }
+
+    @Test func thePendingSecretPairsOnce() {
+        let registry = PairingRegistry()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let pending = Data(repeating: 2, count: 32)
+        registry.setPending(pending, expiresAt: now + 10)
+        #expect(!registry.consumePending(Data(repeating: 3, count: 32), now: now), "Another secret")
+        #expect(!registry.consumePending(pending, now: now + 10), "Expired")
+        #expect(registry.consumePending(pending, now: now))
+        #expect(!registry.consumePending(pending, now: now), "Already used")
+        #expect(!registry.hasPending)
+        #expect(registry.candidates(for: UUID(), now: now).isEmpty)
+        registry.setPending(pending, expiresAt: now + 10)
+        registry.setPending(nil, expiresAt: nil)
+        #expect(!registry.consumePending(pending, now: now), "Withdrawn")
+    }
 }
 
 @Suite("Pairing store")

@@ -56,6 +56,18 @@ public final class PairingRegistry: Sendable {
 
     public var hasPending: Bool { state.withLock { $0.pending != nil } }
 
+    /// Uses up the pending secret for one pairing. True only while it is still the code on screen and
+    /// unexpired; it is gone afterwards, so a code withdrawn, expired or already used pairs nothing, even
+    /// for a client whose handshake came before that.
+    public func consumePending(_ secret: Data, now: Date) -> Bool {
+        state.withLock { state in
+            guard let pending = state.pending, pending == secret, now < state.pendingExpiresAt else { return false }
+            state.pending = nil
+            state.pendingExpiresAt = .distantPast
+            return true
+        }
+    }
+
     func setSecret(_ secret: Data?, for id: UUID) {
         state.withLock { $0.secrets[id] = secret }
     }
