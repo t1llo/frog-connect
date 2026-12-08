@@ -268,7 +268,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     private fun computeLabelFits(medium: android.graphics.Typeface, regular: android.graphics.Typeface, unit: Float) {
         val pad = layout.padStyle
-        val darkModeKey = KeyLabels.darkModeKey(theme.dark, theme.modeKey, theme.specialKey)
+        val darkInk = KeyLabels.darkInkOnModeKey(theme.modeKey, theme.onModeKey)
         labelFits = Array(slots.size) { r ->
             Array(slots[r].size) { c ->
                 val slot = slots[r][c]
@@ -276,7 +276,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 when {
                     pad && slot.key.type == KeyType.TO_MORE_SYMBOLS -> fitLabel(label, regular, KeyLabels.PAD_SYMBOLS_KEY, unit)
                     pad -> null
-                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, darkModeKey = darkModeKey)?.let { fitLabel(label, medium, it, unit) }
+                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, darkInk = darkInk)?.let { fitLabel(label, medium, it, unit) }
                 }
             }
         }

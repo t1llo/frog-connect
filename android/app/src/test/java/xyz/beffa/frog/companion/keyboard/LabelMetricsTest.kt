@@ -66,7 +66,7 @@ class LabelMetricsTest {
 
     @Test
     fun narrowerTargetTightensTheSpacing() {
-        // ?123 is 86 px wide on the bottom row and 96 px on symbols page 2, at about the same height.
+        // ?123 is 90 px wide on the bottom row and 96 px on symbols page 2, at about the same height.
         val glyphs = listOf(
             Glyph(40f, -740f, 470f, 10f, 520f), Glyph(60f, -720f, 330f, 0f, 520f),
             Glyph(40f, -730f, 470f, 0f, 520f), Glyph(35f, -730f, 480f, 10f, 520f),
@@ -107,39 +107,45 @@ class LabelMetricsTest {
         assertNotNull(more)
         assertEquals(73f, more!!.width, 0f)
         assertEquals(37f, more.height, 0f)
-        // Gboard's bottom-row ?123 is 86 x 33 px on light and 90 x 34 on dark, on the same #C0C6DC key;
-        // symbols page 2's is 96 px (asked 1 px wider: hinted at key size it draws up to 1 px narrower).
-        val light = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true)!!
-        assertEquals(86f, light.width, 0f)
-        assertEquals(33f, light.height, 0f)
-        val dark = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, darkModeKey = true)!!
+        // Gboard 15.1's bottom-row ?123 is 90 x 34 px in both themes (dark ink on the #C0C6DC key);
+        // light ink on a dark function key keeps the older 86 x 33. Symbols page 2's is 96 px (asked
+        // 1 px wider: hinted at key size it draws up to 1 px narrower).
+        val dark = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true)!!
         assertEquals(90.5f, dark.width, 0f)
         assertEquals(34f, dark.height, 0f)
+        assertSame(dark, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, darkInk = true))
+        val light = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, darkInk = false)!!
+        assertEquals(86f, light.width, 0f)
+        assertEquals(33f, light.height, 0f)
         assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false)!!.width, 0f)
-        assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, darkModeKey = true)!!.width, 0f)
+        assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, darkInk = false)!!.width, 0f)
         // ABC is 88 x 34 in both themes: asked half a pixel taller, its outline adding to the face.
         val abc = KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true)!!
         assertEquals(34.5f, abc.height, 0f)
-        assertSame(abc, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, darkModeKey = true))
+        assertSame(abc, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, darkInk = false))
         // Labels Gboard has no measurement for keep the plain modifier size.
         assertNull(KeyLabels.modifierBox(KeyType.TO_LETTERS, "123", bottomRow = true))
         assertNull(KeyLabels.modifierBox(KeyType.TO_MORE_SYMBOLS, "*#", bottomRow = true))
     }
 
     @Test
-    fun onlyGboardsDarkModeKeyTakesTheLargerQuestionLabel() {
-        fun darkModeKey(style: KeyboardThemeStyle, dark: Boolean): Boolean {
+    fun darkInkOnTheModeKeyTakesGboardsQuestionLabel() {
+        fun darkInk(style: KeyboardThemeStyle, dark: Boolean): Boolean {
             val p = KeyboardPalettes.fixedPalette(style, dark)
-            return KeyLabels.darkModeKey(dark, p.modeKey, p.specialKey)
+            return KeyLabels.darkInkOnModeKey(p.modeKey, p.onModeKey)
         }
-        // Clean (and Dynamic Color, which reads the same roles from the wallpaper) on dark.
-        assertTrue(darkModeKey(KeyboardThemeStyle.CLEAN, dark = true))
-        assertFalse(darkModeKey(KeyboardThemeStyle.CLEAN, dark = false))
-        // Every other dark theme draws ?123 on its function key, at the measured light size.
+        // Gboard 15.1 draws ?123 90 x 34 in both of Clean's themes (and Dynamic Color reads the same roles).
+        assertTrue(darkInk(KeyboardThemeStyle.CLEAN, dark = true))
+        assertTrue(darkInk(KeyboardThemeStyle.CLEAN, dark = false))
+        // Every light theme draws dark ink on its function key; every other dark theme light ink.
         val others = KeyboardThemeStyle.entries.filter { it != KeyboardThemeStyle.CLEAN && it != KeyboardThemeStyle.DYNAMIC && !it.isMine }
-        for (style in others) for (dark in listOf(false, true)) assertFalse(style.id, darkModeKey(style, dark))
+        for (style in others) {
+            val dark = style.fixedDark ?: true
+            assertEquals(style.id, !dark, darkInk(style, dark))
+            if (style.fixedDark == null) assertTrue(style.id, darkInk(style, dark = false))
+        }
         val mine = KeyboardPalettes.customPalette(MyTheme(0xFF202124.toInt(), 0xFF3C4043.toInt(), 0xFF8AB4F8.toInt()))
-        assertFalse(KeyLabels.darkModeKey(true, mine.modeKey, mine.specialKey))
+        assertFalse(KeyLabels.darkInkOnModeKey(mine.modeKey, mine.onModeKey))
     }
 
     @Test

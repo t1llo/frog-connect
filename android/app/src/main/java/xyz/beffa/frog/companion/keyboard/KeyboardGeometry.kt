@@ -420,14 +420,14 @@ object KeyLabels {
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
      * "123" or another script's letters keep the plain modifier size). [bottomRow]: the key sits on the
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
-     * [darkModeKey]: a dark theme with Gboard's own mode-key colours (see the function of that name),
-     * where Gboard's bottom-row ?123 is drawn larger.
+     * [darkInk]: the bottom row's ?123 is drawn in dark ink on a light key (see [darkInkOnModeKey]), as
+     * Gboard 15.1 draws it in both its themes.
      */
-    fun modifierBox(type: KeyType, label: String, bottomRow: Boolean, darkModeKey: Boolean = false): LabelBox? = when {
+    fun modifierBox(type: KeyType, label: String, bottomRow: Boolean, darkInk: Boolean = true): LabelBox? = when {
         type == KeyType.TO_SYMBOLS && label == "?123" -> when {
             !bottomRow -> SYMBOLS_KEY_ROW3
-            darkModeKey -> SYMBOLS_KEY_DARK
-            else -> SYMBOLS_KEY
+            darkInk -> SYMBOLS_KEY
+            else -> SYMBOLS_KEY_LIGHT_INK
         }
         type == KeyType.TO_LETTERS && label == "ABC" -> LETTERS_KEY
         type == KeyType.TO_MORE_SYMBOLS && label == "=\\<" -> MORE_SYMBOLS_KEY
@@ -435,11 +435,15 @@ object KeyLabels {
     }
 
     /**
-     * Whether ?123 takes [SYMBOLS_KEY_DARK]: a [dark] theme whose ?123 has a mode-key fill of its own
-     * ([modeKey] unlike [specialKey]: Clean and Dynamic Color, Gboard's #151B2C on #C0C6DC). Other dark
-     * themes draw ?123 in light ink on their function key, which keeps the measured light box.
+     * Whether ?123 takes [SYMBOLS_KEY]: its ink ([onModeKey]) is darker than its key ([modeKey]), as on
+     * every light theme and on Clean and Dynamic Color's dark one (Gboard's #151B2C on #C0C6DC in both).
+     * Other dark themes draw ?123 in light ink on their function key, which keeps [SYMBOLS_KEY_LIGHT_INK].
      */
-    fun darkModeKey(dark: Boolean, modeKey: Int, specialKey: Int): Boolean = dark && modeKey != specialKey
+    fun darkInkOnModeKey(modeKey: Int, onModeKey: Int): Boolean = luma(onModeKey) < luma(modeKey)
+
+    /** Relative brightness of an ARGB colour (Rec. 709 weights on the 0-255 channels). */
+    private fun luma(argb: Int): Float =
+        0.2126f * ((argb shr 16) and 0xFF) + 0.7152f * ((argb shr 8) and 0xFF) + 0.0722f * (argb and 0xFF)
 
     /*
      * Boxes below are what the fitter is asked for. Where that differs from Gboard's measured ink, the
@@ -448,16 +452,17 @@ object KeyLabels {
      */
 
     /**
-     * ?123 on the bottom row: Gboard's is 86 x 33 px of ink (#151B2C on the #C0C6DC key), its centre
-     * 0.5 px right of and 1.5 px below the key centre's pixel; drawn 86 x 33, 2.5% more ink.
+     * ?123 on the bottom row: Gboard 15.1's is 90 x 34 px of ink (#151B2C on the #C0C6DC key) in both
+     * themes, its centre 0.5 px right of the key centre's pixel (r05: x 41-130, y 2169-2202); drawn
+     * 90 x 34 with the same ink.
      */
-    val SYMBOLS_KEY = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
+    val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
 
     /**
-     * ?123 on the bottom row on dark surfaces: on the same #C0C6DC key Gboard draws it 90 x 34 px
-     * (9% more ink than on light), one pixel higher; drawn 90 x 34 with the same ink.
+     * ?123 in light ink on a dark function key: the 86 x 33 px an older Gboard drew on light, half a
+     * pixel lower; light ink on a dark face reads heavier, so these themes keep the smaller box.
      */
-    val SYMBOLS_KEY_DARK = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
+    val SYMBOLS_KEY_LIGHT_INK = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
 
     /** ?123 in the third row of symbols page 2: Gboard's is 96 px wide and heavier (ink 1.18x the bottom row's). */
     val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f)
