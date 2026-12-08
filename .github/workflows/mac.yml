@@ -1,0 +1,52 @@
+# ConnectKit's tests and an ad-hoc signed Debug build of Frog Connect for Mac (mac/). swift test reads
+# protocol/test-vectors.json, so protocol changes run it too.
+name: Mac
+
+on:
+  push:
+    branches: [main]
+    paths: ['mac/**', 'protocol/**', '.github/workflows/mac.yml']
+  pull_request:
+    paths: ['mac/**', 'protocol/**', '.github/workflows/mac.yml']
+  workflow_dispatch:
+
+# A newer commit on the same branch or pull request replaces a run still in progress.
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Package.swift needs Swift tools 6.2 (Xcode 26 or later); the runner's default Xcode may be older.
+      - name: Select the newest Xcode
+        run: |
+          xcode="$(for app in /Applications/Xcode_*.app; do realpath "$app"; done \
+            | grep -viE 'beta|release_candidate|_rc' | sort -uV | tail -1)"
+          echo "Using $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          major="$(xcodebuild -version | awk '/^Xcode/ { split($2, v, "."); print v[1] }')"
+          if [ "$major" -lt 26 ]; then echo "::error::Frog Connect needs Xcode 26 or later, found $major"; exit 1; fi
+
+      - name: Test ConnectKit
+        run: swift test
+
+      - name: Build the app (Debug, ad-hoc signed)
+        run: |
+          xcodebuild -project FrogConnect.xcodeproj -scheme "Frog Connect" -configuration Debug \
+            -derivedDataPath ../build/DerivedData -destination 'platform=macOS' \
+            build CODE_SIGN_IDENTITY=-
