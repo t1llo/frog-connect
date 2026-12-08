@@ -99,15 +99,27 @@ object ToolbarIcons {
                 units = GRID_STROKE
             }
             Kind.CLIPBOARD -> {
-                // Gboard's board is 48 x 56 px at 3x: a 1.75 unit outline, the clasp on top and three
-                // square-ended lines, the last one short.
-                rr(4.68f, 5.02f, 19.32f, 20.88f, 1.3f)
-                units = 1.75f
-                rr(8.25f, 4.6f, 15.85f, 8.05f, 0.5f, fill)
-                fill.addCircle(12f, 4.4f, 2.35f, Path.Direction.CW)
-                rr(8.25f, 10.38f, 15.85f, 11.98f, 0f, fill)
-                rr(8.25f, 13.45f, 15.85f, 15.05f, 0f, fill)
-                rr(8.25f, 16.62f, 13.75f, 18.22f, 0f, fill)
+                // Fitted to Gboard's toolbar clipboard (r06 sentence, 47 x 55 px at 3x): a 1.78 unit
+                // outline, a square tab hanging from its top edge, and on that edge a ring 5.9 units
+                // across with a round hole 1.9 units across, open through the edge and the tab; then
+                // three square-ended lines, the last one short.
+                val body = Path()
+                r.set(4.544f - CLIP_HALF, 5.204f - CLIP_HALF, 19.456f + CLIP_HALF, 21.106f + CLIP_HALF)
+                body.addRoundRect(r, CLIP_RADIUS + CLIP_HALF, CLIP_RADIUS + CLIP_HALF, Path.Direction.CW)
+                val inside = Path()
+                r.set(4.544f + CLIP_HALF, 5.204f + CLIP_HALF, 19.456f - CLIP_HALF, 21.106f - CLIP_HALF)
+                inside.addRoundRect(r, CLIP_RADIUS - CLIP_HALF, CLIP_RADIUS - CLIP_HALF, Path.Direction.CW)
+                body.op(inside, Path.Op.DIFFERENCE)
+                val clasp = Path()
+                r.set(8.071f, 4.314f, 15.929f, 8.25f)
+                clasp.addRect(r, Path.Direction.CW)
+                clasp.addCircle(12f, CLIP_RING_Y, 2.946f, Path.Direction.CW)
+                body.op(clasp, Path.Op.UNION)
+                body.op(Path().apply { addCircle(12f, CLIP_RING_Y, 0.954f, Path.Direction.CW) }, Path.Op.DIFFERENCE)
+                rr(8.071f, 10.482f, 15.929f, 12.179f, 0f, body)
+                rr(8.071f, 13.607f, 15.929f, 15.3f, 0f, body)
+                rr(8.071f, 16.814f, 13.571f, 18.429f, 0f, body)
+                return Glyph(body, null, units)
             }
             Kind.CLIP_PLAIN -> {
                 // The plain clipboard of Gboard's second clipboard tip, fitted to it at the tips' 14 dp
@@ -418,6 +430,14 @@ object ToolbarIcons {
      */
     private const val GRID_STROKE = 1.72f
     private const val GRID_RADIUS = 0.95f
+
+    /**
+     * The toolbar clipboard's outline: half its 1.78 unit width (5 px at 3x, as Gboard's), the corner
+     * radius of its centre line, and the height of the ring's centre, on the board's top edge.
+     */
+    private const val CLIP_HALF = 0.89f
+    private const val CLIP_RADIUS = 1.25f
+    private const val CLIP_RING_Y = 5.304f
 
     /** The "off" slash's ends and the gap beside it, in box units. */
     private const val OFF_X0 = 2.4f
