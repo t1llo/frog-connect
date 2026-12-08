@@ -21,7 +21,7 @@ Android 10+ lets only the app on screen and the keyboard in use read the clipboa
 - The emoji key opens Gboard's emoji panel: recently used emoji, every Unicode 18.0 emoji the phone's font can draw in nine categories, skin tones and genders on long-press (the last choice sticks, and Settings has a default skin tone), search by name or keyword in all seven keyboard languages, and a :-) tab with emoticons and kaomoji. Backspace deletes a whole emoji, flags and family emoji included. Emoji are drawn by the phone's own emoji font, as they are in the app you type into; Apple's emoji artwork is Apple's and can't ship in an Android app. GIFs, stickers and Emoji Kitchen are left out: they need Google's content service.
 - Clips an app marks sensitive (password managers) stay on the phone, except short numeric one-time codes.
 - Long-press the space bar to pick a language, open Language settings or switch keyboards. With one language the globe key switches to the next keyboard, as on Gboard. Settings → Frog Keyboard has its switches.
-- All toolbar and panel icons are drawn in code for Frog; no third-party icons, fonts or images are bundled.
+- The keyboard's toolbar, key and panel glyphs (`KeyGlyphs`, `ToolbarIcons`, `ChipGlyphs`) are drawn in code for Frog. The app's own screens use a few Material Icons, and the keyboard's fonts are made from Google Sans Flex; both are listed under [Third-party assets](#third-party-assets).
 
 Turn it on from the card in the app: **Turn on Frog Keyboard** (Android's keyboard list), then **Switch to Frog Keyboard**. Not there yet: voice typing.
 
@@ -114,10 +114,20 @@ The application ID is `com.tillo.frogcompanion`; the Kotlin package is `xyz.beff
 
 - **Frog Sans** (`app/src/main/res/font/frog_sans_regular.ttf`, `frog_sans_medium.ttf`) and **Frog Key Sans** (`key_label_regular.ttf`, `key_label_medium.ttf`), the fonts of Frog Keyboard's keys and panels, made from **Google Sans Flex**. Copyright 2015 The Google Sans Flex Authors, licensed under the SIL Open Font License 1.1 (no Reserved Font Name). The bundled files are static instances of the variable font from [google/fonts](https://github.com/google/fonts/tree/main/ofl/googlesansflex) (regular wght 380 / wdth 86 and medium wght 485 / wdth 100, optical size 15, ROND 0, built by `tools/key_font/instance_key_font.py`), subset to Latin, punctuation, currency and math characters. Frog Key Sans takes some glyphs from other locations of the same variable font, scaled or raised to match Gboard's key labels (listed in `tools/key_font/README.md`). All four are Modified Versions under the same licence, renamed so they are never mistaken for the original. Full licence: `app/src/main/assets/licenses/GoogleSansFlex-OFL.txt`. When the device ships Google Sans Text, the keyboard uses that instead.
 - **Frog Strip Sans** (`app/src/main/res/font/strip_chip.ttf`, `strip_word.ttf`), the suggestion strip's clip chip label and suggestion words: plain static instances of the same Google Sans Flex variable font (chip wght 450 / wdth 86, words wght 344 / wdth 85, optical size 15, ROND 0, built by `tools/strip_font/instance_strip_font.py`, see `tools/strip_font/README.md`), subset like the key fonts and renamed. Copyright 2015 The Google Sans Flex Authors, SIL Open Font License 1.1 (no Reserved Font Name); Modified Versions under the same licence. Full licence: `app/src/main/assets/licenses/GoogleSansFlex-OFL.txt`. When the device ships Google Sans Text, the strip uses that instead.
+- **Material Icons** (Copyright Google LLC, Apache License 2.0): the check mark, settings gear and back arrow on the app's screens come from `androidx.compose.material:material-icons-core`, and the path data of four drawables is taken from Material Icons: `res/drawable/ic_kind_file.xml` (insert_drive_file), `ic_kind_image.xml` (image), `ic_dir_sent.xml` (arrow_outward) and `ic_dir_received.xml` (arrow_outward, turned). Notice and licence: `app/src/main/assets/licenses/material-icons.txt`.
 
 ## Third-party code
 
 - **AOSP LatinIME** (Copyright (C) 2011 The Android Open Source Project, Apache License 2.0): the column placement of Frog Keyboard's long-press panel (`keyboard/MoreKeysPanel.kt`) is derived from LatinIME's `MoreKeysKeyboard.java`, and the US English long-press letters (`keyboard/Layouts.kt`) follow the English entries of its `KeyboardTextsTable.java`. The notice and the license text ship in the app as `app/src/main/assets/licenses/aosp-latinime.txt`.
+
+## Third-party libraries
+
+The APK includes these libraries, all under the Apache License 2.0; versions are in `gradle/libs.versions.toml`, and the notice with the licence text is `app/src/main/assets/licenses/third-party-libraries.txt`:
+
+- AndroidX and Jetpack Compose, including Material 3 and material-icons-core (The Android Open Source Project);
+- the Kotlin standard library, kotlinx.coroutines, kotlinx.serialization and JetBrains Java Annotations (JetBrains s.r.o.);
+- ZXing core (ZXing authors) and ZXing Android Embedded (ZXing authors and Journey Mobile), for the pairing code scanner;
+- JSpecify (The JSpecify Authors) and Guava ListenableFuture (The Guava Authors), pulled in by AndroidX.
 
 ## Third-party data
 

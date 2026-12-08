@@ -192,9 +192,9 @@ see [SECURITY.md](SECURITY.md).
 
 MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Tillo Beffa.
 
-The Android app bundles third-party fonts, data and a little derived code under their own licences. The
-full list is in [android/README.md](android/README.md#third-party-assets), and the licence texts ship in
-the app:
+The Android app bundles third-party fonts, icons, data, libraries and a little derived code under their
+own licences. The full list is in [android/README.md](android/README.md#third-party-assets), and the
+licence texts ship in the app:
 
 - **Fonts**: Frog Sans, Frog Key Sans and Frog Strip Sans, static instances of Google Sans Flex
   (Copyright 2015 The Google Sans Flex Authors, SIL Open Font License 1.1) for the keys, panels and
@@ -210,5 +210,12 @@ the app:
 - **Code**: the long-press panel's column placement and the US English long-press letters follow AOSP
   LatinIME (Apache License 2.0). Notice:
   [`aosp-latinime.txt`](android/app/src/main/assets/licenses/aosp-latinime.txt).
+- **Icons**: Material Icons (Copyright Google LLC, Apache License 2.0) on the app's screens, from
+  `material-icons-core` and in four drawables. Notice:
+  [`material-icons.txt`](android/app/src/main/assets/licenses/material-icons.txt).
+- **Libraries**: AndroidX and Jetpack Compose (The Android Open Source Project), Kotlin, kotlinx.coroutines
+  and kotlinx.serialization (JetBrains), ZXing and ZXing Android Embedded, JSpecify and Guava
+  ListenableFuture, all Apache License 2.0. Notice:
+  [`third-party-libraries.txt`](android/app/src/main/assets/licenses/third-party-libraries.txt).
 
 The Mac app has no third-party code. Emoji on the phone are drawn by the phone's own emoji font.
