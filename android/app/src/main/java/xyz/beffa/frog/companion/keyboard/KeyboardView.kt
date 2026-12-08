@@ -499,7 +499,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, cy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
             KeyType.EMOJI -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI, cx, cy - 0.5f * unit, unit, theme.ink, iconPaint)
             KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, text.glyphUnit, theme.ink, iconPaint)
-            KeyType.TO_NUMBERS -> {
+            KeyType.TO_NUMBERS -> if (theme.keyLabelsFitted) {
+                // Gboard draws this key as an icon of four digits; the bundled face's read as text.
+                KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.NUMBER_KEY, cx, cy, text.glyphUnit, theme.ink, iconPaint)
+            } else {
                 // Gboard's medium digits, spaced apart, fitted line by line ([KeyLabels.NUM_KEY_TOP]).
                 labelPaint.color = theme.ink
                 labelPaint.typeface = theme.keyLabelMediumFace

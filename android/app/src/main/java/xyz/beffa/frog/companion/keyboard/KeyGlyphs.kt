@@ -55,6 +55,9 @@ object KeyGlyphs {
 
         /** The same digits on the number and phone pads, fitted there (Gboard's pad digits are 1.3x). */
         PAD_DIGIT_2, PAD_DIGIT_6, PAD_DIGIT_7, PAD_DIGIT_9,
+
+        /** The symbols pages' number-pad key: "1 2" over "3 4", drawn as an icon like Gboard's (relative to the key centre). */
+        NUMBER_KEY,
     }
 
     /** Gboard's outline icon weight: 2 dp. */
@@ -166,6 +169,69 @@ object KeyGlyphs {
         val g = Glyph.entries[i]
         VectorDigits.shapeOf(g)?.let { digitPath(it, VectorDigits.scaleOf(g)) }
     }
+
+    /*
+     * [Glyph.NUMBER_KEY]: Gboard's "1 2 / 3 4" key is an icon of four stroked digits, each fitted by
+     * coordinate descent to Gboard 15.1's coverage on the r06 symbols captures (both themes: every
+     * digit's box exact but the 4's, a pixel wider; ink within 1.1%). Butt ends and mitred corners;
+     * the digits' own stroke widths, as Gboard's verticals are a little heavier than its bars.
+     */
+
+    /** "1": a flag up to the top of a stem, 14 x 30 px of ink. */
+    private val numOne = Path().apply {
+        moveTo(-23.3f, -27.25f)
+        lineTo(-13f, -30.25f)
+        lineTo(-13f, -5.25f)
+    }
+    private const val NUM_ONE_STROKE = 5.35f
+
+    /** "2": an elliptical hook and a curved diagonal down to the foot, 21 x 30 px with its bar. */
+    private val numTwo = Path().apply {
+        arcTo(RectF(15.9f - 7f, -24.25f - 7.5f, 15.9f + 7f, -24.25f + 7.5f), 184.7f, 390.35f - 184.7f, true)
+        quadTo(13.15f, -12f, 8.85f, -7.65f)
+    }
+    private const val NUM_TWO_STROKE = 5f
+
+    /** The 2's foot: a lighter bar from under the diagonal's outer edge. */
+    private val numTwoBar = Path().apply {
+        moveTo(8.85f - NUM_TWO_STROKE / 2f, -7.15f)
+        lineTo(26.15f, -7.15f)
+    }
+    private const val NUM_TWO_BAR_STROKE = 4f
+
+    /**
+     * "3": a small upper bowl and a larger lower one meeting at a short middle bar, each ending in a
+     * straight terminal, 20 x 29 px of ink.
+     */
+    private val numThree = Path().apply {
+        val upper = RectF(-15f - 6.75f, 13.45f - 5.6f, -15f + 6.75f, 13.45f + 5.6f)
+        val a = Math.toRadians(201.25)
+        moveTo(-23.4f, 10.3f)
+        lineTo((-15f + 6.75f * kotlin.math.cos(a)).toFloat(), (13.45f + 5.6f * kotlin.math.sin(a)).toFloat())
+        arcTo(upper, 201.25f, 450f - 201.25f, false)
+        lineTo(-18.65f, 13.45f + 5.6f)
+        val lower = RectF(-15.15f - 7.2f, 25.65f - 6.15f, -15.15f + 7.2f, 25.65f + 6.15f)
+        moveTo(-18.65f, lower.top)
+        lineTo(-15.15f, lower.top)
+        arcTo(lower, 270f, 524.5f - 270f, false)
+        lineTo(-22f, 25.6f)
+    }
+    private const val NUM_THREE_STROKE = 4.7f
+
+    /** "4": a bar and a diagonal up to the stem's top, 22 x 29 px of ink with the stem. */
+    private val numFour = Path().apply {
+        moveTo(25.65f, 25.4f)
+        lineTo(6.85f, 25.4f)
+        lineTo(18.15f, 7.65f)
+    }
+    private const val NUM_FOUR_STROKE = 4.5f
+
+    /** The 4's stem, a little heavier than its bar. */
+    private val numFourStem = Path().apply {
+        moveTo(19.1f, 7.65f)
+        lineTo(19.1f, 35f)
+    }
+    private const val NUM_FOUR_STEM_STROKE = 4.7f
 
     /** A bar over a straight left leg and a right leg whose foot flares right: Gboard's π is 44 x 38 px of ink. */
     private val pi = Path().apply {
@@ -478,6 +544,22 @@ object KeyGlyphs {
                 paint.strokeCap = Paint.Cap.BUTT
                 paint.strokeWidth = VectorDigits.stroke(glyph) + heavier
                 digitPaths[glyph.ordinal]?.let { canvas.drawPath(it, paint) }
+            }
+            Glyph.NUMBER_KEY -> {
+                paint.strokeCap = Paint.Cap.BUTT
+                paint.strokeJoin = Paint.Join.MITER
+                paint.strokeWidth = NUM_ONE_STROKE
+                canvas.drawPath(numOne, paint)
+                paint.strokeWidth = NUM_TWO_STROKE
+                canvas.drawPath(numTwo, paint)
+                paint.strokeWidth = NUM_TWO_BAR_STROKE
+                canvas.drawPath(numTwoBar, paint)
+                paint.strokeWidth = NUM_THREE_STROKE
+                canvas.drawPath(numThree, paint)
+                paint.strokeWidth = NUM_FOUR_STROKE
+                canvas.drawPath(numFour, paint)
+                paint.strokeWidth = NUM_FOUR_STEM_STROKE
+                canvas.drawPath(numFourStem, paint)
             }
             Glyph.GEAR -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
