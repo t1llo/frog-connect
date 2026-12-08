@@ -166,6 +166,11 @@
         <intent>
             <action android:name="android.view.InputMethod" />
         </intent>
+        <!-- androidx.emoji2 finds the phone's emoji font provider (Play services) through this
+             action; the AAR does not declare it, so without it API 30+ hides the provider. -->
+        <intent>
+            <action android:name="androidx.content.action.LOAD_EMOJI_FONT" />
+        </intent>
     </queries>
 
 </manifest>
