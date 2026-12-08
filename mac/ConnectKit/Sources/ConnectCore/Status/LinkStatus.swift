@@ -20,7 +20,7 @@ public enum PhoneConnectionState: Sendable, Equatable {
     }
 
     /// Wi-Fi, then Bluetooth, then a handshake under way.
-    var rank: Int {
+    public var rank: Int {
         switch self {
         case .wifi: 3
         case .bluetooth: 2

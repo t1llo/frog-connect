@@ -1,0 +1,291 @@
+import ConnectCore
+import Foundation
+import Testing
+@testable import ConnectLink
+
+@Suite("Phone link")
+@MainActor
+struct PhoneLinkTests {
+    @Test func pairingStoresThePhoneAndShowsSuccess() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        _ = try await fixture.pairPhone()
+        #expect(fixture.link.phones.map(\.name) == ["Test phone"])
+        #expect(fixture.link.pairing.state == .paired(phoneName: "Test phone"))
+        #expect(fixture.link.pairingURL == nil, "The code is gone once used")
+        #expect(fixture.link.status.line == "Test phone · Connected over Wi-Fi")
+        #expect(fixture.link.status.menuIcon == .connected)
+        #expect(fixture.notifier.paired == ["Test phone"])
+        #expect(fixture.clipboard.connectivity == [true])
+        #expect(!fixture.link.pairingStore.registry.hasPending)
+    }
+
+    @Test func unknownPhoneIsRefusedWithoutACode() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        pipe.feed(CompanionHandshake.random(deviceID: UUID()).encoded())
+        try await eventually { pipe.isClosed }
+        #expect(pipe.sentCount == 0, "Not even a server handshake")
+        #expect(fixture.link.phones.isEmpty)
+    }
+
+    @Test func expiredCodePairsNothing() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        fixture.link.beginPairing()
+        try await eventually { fixture.link.pairingURL != nil }
+        let urlString = try #require(fixture.link.pairingURL)
+        let url = try #require(CompanionPairingURL(string: urlString))
+        fixture.clock.advance(PairingCodeSession.lifetime)
+        fixture.link.tickPairing()
+        #expect(fixture.link.pairing.state == .expired)
+        #expect(fixture.link.pairingURL == nil)
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        pipe.feed(CompanionHandshake(deviceID: UUID(), nonce: CompanionBytes.random(count: 32)).encoded())
+        try await eventually { pipe.isClosed }
+        #expect(pipe.sentCount == 0)
+        _ = url
+    }
+
+    @Test func receivedTextGoesOnTheClipboardAndIsAcked() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let body = Data("Fixture from the phone".utf8)
+        phone.send(.clip(CompanionClipHeader(id: "clip-1", kind: .text, mime: "text/plain", size: body.count), body: body))
+        #expect(try await phone.next() == .ack(id: "clip-1"))
+        #expect(fixture.clipboard.texts.map(\.0) == ["Fixture from the phone"])
+        #expect(fixture.clipboard.texts.first?.1 == false)
+        #expect(fixture.link.recents.items.first?.direction == .received)
+        #expect(fixture.link.recents.items.first?.title == "Fixture from the phone")
+        #expect(fixture.link.recents.items.first?.statusText == "From Test phone")
+
+        // The same clip again: acked, not stored twice.
+        phone.send(.clip(CompanionClipHeader(id: "CLIP-1", kind: .text, mime: "text/plain", size: body.count), body: body))
+        #expect(try await phone.next() == .ack(id: "CLIP-1"))
+        #expect(fixture.clipboard.texts.count == 1)
+    }
+
+    @Test func receivedSecretIsConcealedAndHidden() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let body = Data("Tr0ub4dor&3".utf8)
+        phone.send(.clip(CompanionClipHeader(id: "s", kind: .text, mime: "text/plain", size: body.count), body: body))
+        #expect(try await phone.next() == .ack(id: "s"))
+        #expect(fixture.clipboard.texts.first?.1 == true, "Marked concealed")
+        #expect(fixture.link.recents.items.first?.title == "Hidden text")
+    }
+
+    @Test func receivedFileIsSavedAndAnnounced() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let body = Data([1, 2, 3])
+        phone.send(.clip(CompanionClipHeader(id: "file-1", kind: .file, mime: "application/octet-stream", name: "../notes.bin", size: 3), body: body))
+        #expect(try await phone.next() == .ack(id: "file-1"))
+        let saved = fixture.downloads.appendingPathComponent("-notes.bin")
+        #expect(try Data(contentsOf: saved) == body)
+        #expect(fixture.link.recents.items.first?.fileURL?.lastPathComponent == "-notes.bin")
+        #expect(fixture.notifier.files.map(\.1) == ["Test phone"])
+    }
+
+    @Test func withClipboardReceivingOffTextWaitsInRecentAndImagesAreSaved() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        fixture.link.settings.receiveToClipboard = false
+        let phone = try await fixture.pairPhone()
+        let body = Data("Kept for later".utf8)
+        phone.send(.clip(CompanionClipHeader(id: "t", kind: .text, mime: "text/plain", size: body.count), body: body))
+        #expect(try await phone.next() == .ack(id: "t"))
+        #expect(fixture.clipboard.texts.isEmpty)
+        #expect(fixture.link.recents.items.first?.text == "Kept for later")
+        #expect(await fixture.link.copyRecent("t"))
+        #expect(fixture.clipboard.texts.map(\.0) == ["Kept for later"])
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        phone.send(.clip(CompanionClipHeader(id: "i", kind: .image, mime: "image/png", size: png.count), body: png))
+        #expect(try await phone.next() == .ack(id: "i"))
+        #expect(fixture.clipboard.images.isEmpty)
+        #expect(fixture.link.recents.items.first?.fileURL?.lastPathComponent == "Image from Test phone.png")
+    }
+
+    @Test func failedStoreIsNotAckedAndTheRetryIs() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        fixture.clipboard.works = false
+        let body = Data("x".utf8)
+        let clip = CompanionMessage.clip(CompanionClipHeader(id: "r", kind: .text, mime: "text/plain", size: 1), body: body)
+        phone.send(clip)
+        try await phone.expectSilence()
+        fixture.clipboard.works = true
+        phone.send(clip)
+        #expect(try await phone.next() == .ack(id: "r"))
+    }
+
+    @Test func copiesGoToTheConnectedPhoneUntilAcked() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        fixture.link.clipboardDidCopy(.text("Fixture copy"))
+        guard case let .clip(header, body) = try await phone.next() else { Issue.record("Expected a clip"); return }
+        #expect(String(data: body, encoding: .utf8) == "Fixture copy")
+        #expect(header.kind == .text)
+        #expect(fixture.link.recents.items.first?.status == .sending)
+        #expect(fixture.link.recents.items.first?.statusText == "Sending to Test phone")
+        phone.send(.ack(id: header.id))
+        try await eventually { fixture.link.recents.items.first?.status == .delivered }
+
+        fixture.link.settings.autoSend = false
+        fixture.link.clipboardDidCopy(.text("Not sent"))
+        try await phone.expectSilence()
+    }
+
+    @Test func manualSendsSayWhatHappened() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        #expect(await fixture.link.send(.secret) == .refusedSecret)
+        #expect(await fixture.link.send(.empty) == .nothingToSend)
+        let phone = try await fixture.pairPhone()
+        #expect(await fixture.link.send(.copy(.text("Fixture note"))) == .sent(to: "Test phone"))
+        guard case .clip = try await phone.next() else { Issue.record("Expected a clip"); return }
+
+        try FileManager.default.createDirectory(at: fixture.folder, withIntermediateDirectories: true)
+        let file = fixture.folder.appendingPathComponent("slides.pdf")
+        try Data([7, 7]).write(to: file)
+        #expect(await fixture.link.sendFiles([file, fixture.folder]) == .sendingFiles(count: 1, to: "Test phone"))
+        guard case let .clip(header, body) = try await phone.next() else { Issue.record("Expected the file"); return }
+        #expect(header.name == "slides.pdf")
+        #expect(header.mime == "application/pdf")
+        #expect(body == Data([7, 7]))
+        #expect(await fixture.link.sendFiles([fixture.folder]) == .noUsableFiles)
+    }
+
+    @Test func nothingIsQueuedForAnOfflinePhone() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        (phone.wire as? MemoryWire)?.pipe.close()
+        try await eventually { fixture.link.state(of: phone.id) == .offline }
+        #expect(await fixture.link.send(.copy(.text("Nobody home"))) == .noPhoneConnected)
+        #expect(fixture.link.recents.items.first?.status == .notDelivered)
+        #expect(fixture.link.recents.items.first?.statusText == "Not sent: no phone connected")
+        let back = try await fixture.reconnect(phone)
+        try await back.expectSilence()
+    }
+
+    @Test func unacknowledgedClipIsSentAgainOnReconnect() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        fixture.link.clipboardDidCopy(.text("Fixture again"))
+        guard case .clip = try await phone.next() else { Issue.record("Expected a clip"); return }
+        (phone.wire as? MemoryWire)?.pipe.close()
+        try await eventually { fixture.link.state(of: phone.id) == .offline }
+
+        let again = try await fixture.reconnect(phone)
+        guard case let .clip(_, body) = try await again.next() else { Issue.record("Expected the clip again"); return }
+        #expect(String(data: body, encoding: .utf8) == "Fixture again")
+    }
+
+    @Test func largeClipWaitsForWiFiThenGoesOverTCP() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone(transport: .bluetooth)
+        #expect(fixture.link.status.line == "Test phone · Connected over Bluetooth")
+        let big = Data(count: CompanionProtocol.maxClipBluetooth + 1)
+        fixture.link.clipboardDidCopy(.image(big))
+        try await phone.expectSilence()
+        #expect(fixture.link.recents.items.first?.status == .waitingForWiFi)
+
+        let wifi = try await fixture.reconnect(phone, transport: .tcp)
+        guard case let .clip(header, body) = try await wifi.next() else { Issue.record("Expected the image over TCP"); return }
+        #expect(body.count == big.count)
+        #expect(header.kind == .image)
+        #expect(fixture.link.recents.items.first?.status == .sending)
+        #expect(fixture.link.state(of: phone.id) == .wifi, "Wi-Fi wins over Bluetooth")
+    }
+
+    @Test func unpairTellsThePhoneAndForgetsIt() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        await fixture.link.unpair(phone.id)
+        #expect(try await phone.next() == .unpair)
+        #expect(fixture.link.phones.isEmpty)
+        #expect(try fixture.secrets.read(phoneID: phone.id) == nil)
+        try await eventually { phone.wire.isClosed }
+    }
+
+    @Test func phoneUnpairingMakesTheMacForgetIt() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        phone.send(.unpair)
+        try await eventually { fixture.link.phones.isEmpty }
+        #expect(fixture.notifier.unpaired == ["Test phone"])
+        #expect(fixture.link.status.line == "No phone paired")
+    }
+
+    @Test func newerSessionOnTheSameTransportReplacesTheOlder() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let newer = try await fixture.reconnect(phone)
+        try await eventually { phone.wire.isClosed }
+        #expect(!newer.wire.isClosed)
+        #expect(fixture.link.state(of: phone.id) == .wifi)
+    }
+
+    @Test func helloRenamesThePhone() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        let renamed = TestPhone(MemoryWire(pipe), id: phone.id, secret: phone.secret)
+        try await renamed.connect(name: "Renamed phone")
+        try await eventually { fixture.link.phones.first?.name == "Renamed phone" }
+    }
+
+    @Test func tooManyWaitingConnectionsAreRefused() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let pipes = (0..<PhoneLink.maxPendingConnections).map { _ in MemoryPipe() }
+        for pipe in pipes { fixture.link.accept(pipe) }
+        let extra = MemoryPipe()
+        fixture.link.accept(extra)
+        #expect(extra.isClosed)
+        #expect(!pipes.contains { $0.isClosed })
+    }
+
+    @Test func loadingKnowsThePhonesBeforeAnyConnection() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        let macID = fixture.link.macID
+        // A second link over the same file and Keychain: the app after a relaunch.
+        let store = PairingStore(fileURL: fixture.folder.appendingPathComponent(PairingStore.fileName), secrets: fixture.secrets,
+                                 registry: PairingRegistry())
+        let relaunched = PhoneLink(environment: .test, pairingStore: store, files: FolderFileStore(folder: fixture.downloads),
+                                   macName: "Test Mac", timers: false)
+        await relaunched.load()
+        #expect(relaunched.macID == macID)
+        #expect(relaunched.phones.map(\.id) == [phone.id])
+        let pipe = MemoryPipe()
+        relaunched.accept(pipe)
+        try await TestPhone(MemoryWire(pipe), id: phone.id, secret: phone.secret).connect(expectMacID: macID)
+        try await eventually { relaunched.state(of: phone.id) == .wifi }
+    }
+
+    @Test func demoAcceptsNothing() {
+        let fixture = LinkFixture(environment: .demo)
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        #expect(pipe.isClosed)
+    }
+}

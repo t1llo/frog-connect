@@ -100,5 +100,10 @@ public struct ReceivedClipLog: Sendable, Equatable {
         if ids.count > CompanionProtocol.rememberedClipIDs { ids.removeFirst(ids.count - CompanionProtocol.rememberedClipIDs) }
     }
 
+    /// Forgets an ID whose clip could not be stored, so the phone's next try is stored.
+    public mutating func remove(_ id: String) {
+        ids.removeAll { $0 == id.lowercased() }
+    }
+
     public var count: Int { ids.count }
 }

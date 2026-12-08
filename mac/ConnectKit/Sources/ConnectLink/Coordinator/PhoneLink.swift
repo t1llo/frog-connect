@@ -1,0 +1,605 @@
+public import ConnectCore
+public import Foundation
+public import Observation
+import os
+
+/// The phone connection as a whole: paired phones, live connections, pairing, what goes out and what
+/// comes in. Everything the interface shows lives here, on the main actor; the work itself (sealing,
+/// reading files, the Keychain, saving) happens on other actors.
+///
+/// Transports run only while a phone is paired or the pairing sheet is open, so nothing listens,
+/// advertises or asks for a permission before the person pairs a phone.
+@MainActor
+@Observable
+public final class PhoneLink {
+    /// TCP connections that may wait for their hello at once.
+    public static let maxPendingConnections = 8
+
+    public let environment: LinkEnvironment
+    public private(set) var isLoaded = false
+    public private(set) var macID: UUID?
+    public private(set) var macName: String
+    public private(set) var phones: [PairedPhone] = []
+    public private(set) var phoneStates: [UUID: PhoneConnectionState] = [:]
+    public private(set) var recents = RecentLog()
+    public private(set) var pairing = PairingCodeSession()
+    /// The QR text while a code is shown and the Mac ID is on disk.
+    public private(set) var pairingURL: String?
+    public private(set) var pairingHosts: [String] = []
+    public private(set) var bluetooth: BluetoothAvailability = .unknown
+    public private(set) var listener: ListenerState = .stopped
+    public private(set) var conflict: ConflictRules.Conflict?
+    /// The last thing that went wrong, in one sentence, for the window.
+    public var lastError: String?
+    public var settings = LinkSettings()
+    /// Whether the Frog app is running, from the app's workspace watch; part of conflict detection.
+    public var frogRunning = false { didSet { if frogRunning != oldValue { evaluateConflict() } } }
+    /// Frog's Mac ID from its pairing file, when it has one; part of conflict detection.
+    public var legacyMacID: UUID? { didSet { evaluateConflict() } }
+
+    @ObservationIgnored public weak var clipboard: (any ClipboardSink)?
+    @ObservationIgnored public weak var notifier: (any LinkNotifier)?
+    @ObservationIgnored public let pairingStore: PairingStore
+    @ObservationIgnored public let now: @Sendable () -> Date
+    @ObservationIgnored private let files: any ReceivedFileStore
+    @ObservationIgnored private let timers: Bool
+    @ObservationIgnored private let computerName: @Sendable () async -> String
+    @ObservationIgnored private let addresses: @Sendable () async -> [String]
+    @ObservationIgnored private var connections: [UUID: Connection] = [:]
+    @ObservationIgnored private var outbox = Outbox()
+    @ObservationIgnored private var received = ReceivedClipLog()
+    @ObservationIgnored private var macIDPersisted = false
+    @ObservationIgnored private var pairingTimer: Task<Void, Never>?
+    @ObservationIgnored private var transports: LiveTransports?
+    @ObservationIgnored private var serviceName: String?
+    @ObservationIgnored private var discovered: [DiscoveredServer] = []
+    @ObservationIgnored private var portTaken = false
+    @ObservationIgnored private var anyConnected = false
+    private static let log = Logger(subsystem: "frog-connect", category: "link")
+
+    private struct Connection {
+        let connection: SessionConnection
+        let transport: CompanionTransport
+        var peerID: UUID?
+        var peerName = ""
+        var established = false
+    }
+
+    /// - Parameters:
+    ///   - timers: runs the connections' and the pairing code's timers; tests turn them off and tick by hand.
+    ///   - computerName: this Mac's name, read once at load (off the main thread in the app).
+    ///   - addresses: the IPv4 addresses for the pairing code.
+    public init(environment: LinkEnvironment, pairingStore: PairingStore, files: any ReceivedFileStore,
+                macName: String = "",
+                now: @escaping @Sendable () -> Date = Date.init,
+                timers: Bool = true,
+                computerName: @escaping @Sendable () async -> String = { "Mac" },
+                addresses: @escaping @Sendable () async -> [String] = { await LinkWork.currentAddresses() }) {
+        self.environment = environment
+        self.pairingStore = pairingStore
+        self.files = files
+        self.macName = macName
+        self.now = now
+        self.timers = timers
+        self.computerName = computerName
+        self.addresses = addresses
+    }
+
+    // MARK: Status
+
+    public var status: LinkStatus {
+        LinkStatus(phones: phones.map { LinkStatus.Phone(name: $0.name, state: phoneStates[$0.id] ?? .offline) },
+                   pairing: pairing.isShowing, attention: attention)
+    }
+
+    /// Why the menu bar shows the attention icon: a conflict, or no way for a phone to reach this Mac.
+    public var attention: String? {
+        if let conflict { return conflict.menuTitle }
+        if transportsRunning, listener.isUnavailable, bluetooth.isUnavailable { return "Wi-Fi and Bluetooth are unavailable" }
+        return nil
+    }
+
+    public var transportsRunning: Bool { transports != nil }
+
+    public func state(of phoneID: UUID) -> PhoneConnectionState { phoneStates[phoneID] ?? .offline }
+
+    public var hasConnectedPhone: Bool { phoneStates.values.contains { $0.isConnected } }
+
+    public var connectedPhoneNames: [String] {
+        phones.filter { phoneStates[$0.id]?.isConnected == true }.map(\.name)
+    }
+
+    // MARK: Lifecycle
+
+    /// Reads the pairings (and with them the Keychain) off the main thread, then starts the transports
+    /// if a phone is paired. A known phone never meets an empty registry.
+    public func load() async {
+        guard !isLoaded else { return }
+        if macName.isEmpty { macName = await computerName() }
+        let snapshot = await pairingStore.load()
+        apply(snapshot)
+        isLoaded = true
+        updateTransports()
+    }
+
+    /// Closes every connection and stops the transports.
+    public func shutdown() async {
+        endPairing()
+        let all = connections.values.map(\.connection)
+        for connection in all { await connection.close(.local("Frog Connect quit")) }
+        stopTransports()
+    }
+
+    private func apply(_ snapshot: PairingSnapshot) {
+        macID = snapshot.macID
+        macIDPersisted = snapshot.macIDPersisted
+        if phones != snapshot.phones { phones = snapshot.phones }
+        refreshStates()
+    }
+
+    // MARK: Transports
+
+    private func updateTransports() {
+        let shouldRun = environment == .live && isLoaded && (!phones.isEmpty || pairing.isActive)
+        if shouldRun, transports == nil, let macID {
+            let transports = LiveTransports(macID: macID, link: self)
+            self.transports = transports
+            listener = .starting
+            transports.start()
+        } else if !shouldRun, transports != nil {
+            stopTransports()
+        }
+    }
+
+    private func stopTransports() {
+        transports?.stop()
+        transports = nil
+        listener = .stopped
+        bluetooth = .unknown
+        serviceName = nil
+        discovered = []
+        portTaken = false
+        for record in connections.values {
+            let connection = record.connection
+            Task { await connection.close(.local("stopped")) }
+        }
+        evaluateConflict()
+    }
+
+    func listenerChanged(_ state: ListenerState, portTaken taken: Bool) {
+        guard transports != nil else { return }
+        let portChanged = state.port != listener.port
+        listener = state
+        if taken != portTaken { portTaken = taken; evaluateConflict() }
+        if portChanged { refreshPairingURL() }
+    }
+
+    func bluetoothChanged(_ availability: BluetoothAvailability) {
+        guard transports != nil else { return }
+        bluetooth = availability
+    }
+
+    func serviceRegistered(_ name: String?) {
+        serviceName = name
+        evaluateConflict()
+    }
+
+    func serversChanged(_ servers: [DiscoveredServer]) {
+        discovered = servers
+        evaluateConflict()
+    }
+
+    /// A network came or went: new addresses for a code on screen.
+    func networkChanged() {
+        refreshPairingURL()
+    }
+
+    private func evaluateConflict() {
+        guard let macID else { conflict = nil; return }
+        let found = transports == nil && !frogRunning ? nil : ConflictRules.detect(
+            frogRunning: frogRunning, portTaken: portTaken, servers: discovered, ownName: serviceName, ownID: macID,
+            legacyMacID: legacyMacID, computerName: macName)
+        if found != conflict { conflict = found }
+    }
+
+    // MARK: Pairing
+
+    /// Shows a new pairing code. The Mac ID is written first, so the code never names an ID the Mac forgets.
+    public func beginPairing() {
+        guard isLoaded else { return }
+        let secret = CompanionBytes.random(count: CompanionProtocol.secretLength)
+        pairing.begin(secret: secret, now: now())
+        pairingStore.registry.setPending(secret, expiresAt: pairing.expiresAt)
+        pairingURL = nil
+        lastError = nil
+        updateTransports()
+        startPairingTimer()
+        if macIDPersisted {
+            refreshPairingURL()
+        } else {
+            Task {
+                do {
+                    let snapshot = try await pairingStore.ensureMacIDPersisted()
+                    macIDPersisted = snapshot.macIDPersisted
+                    refreshPairingURL()
+                } catch {
+                    lastError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Hides the code and forgets its secret.
+    public func endPairing() {
+        pairing.cancel()
+        pairingStore.registry.setPending(nil, expiresAt: nil)
+        pairingURL = nil
+        pairingTimer?.cancel()
+        pairingTimer = nil
+        updateTransports()
+    }
+
+    /// Expires the code once its ten minutes are up; the timer calls it every second.
+    public func tickPairing() {
+        let wasShowing = pairing.isShowing
+        pairing.tick(now: now())
+        if wasShowing, !pairing.isShowing {
+            pairingStore.registry.setPending(nil, expiresAt: nil)
+            pairingURL = nil
+            pairingTimer?.cancel()
+            pairingTimer = nil
+            refreshStates()
+        }
+    }
+
+    private func startPairingTimer() {
+        pairingTimer?.cancel()
+        guard timers else { return }
+        pairingTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                self.tickPairing()
+            }
+        }
+    }
+
+    private func refreshPairingURL() {
+        guard pairing.isShowing, macIDPersisted, macID != nil else { return }
+        let addresses = self.addresses
+        Task {
+            let hosts = await addresses()
+            guard pairing.isShowing, let macID else { return }
+            pairingHosts = hosts
+            let url = pairing.url(macID: macID, macName: macName, port: listener.port, hosts: hosts)
+            if url != pairingURL { pairingURL = url }
+        }
+    }
+
+    // MARK: Phones
+
+    public func unpair(_ phoneID: UUID) async {
+        let live = connections.values.filter { $0.peerID == phoneID }.map(\.connection)
+        for connection in live { await connection.sendUnpairAndClose() }
+        await forget(phoneID)
+    }
+
+    private func forget(_ phoneID: UUID) async {
+        do {
+            apply(try await pairingStore.remove(phoneID))
+        } catch {
+            lastError = error.localizedDescription
+            Self.log.error("Could not forget a phone: \(error.localizedDescription, privacy: .public)")
+        }
+        outbox.forget(phone: phoneID)
+        for record in connections.values where record.peerID == phoneID {
+            let connection = record.connection
+            Task { await connection.close(.local("forgotten")) }
+        }
+        refreshStates()
+        refreshSentStatuses()
+        updateTransports()
+    }
+
+    // MARK: Connections
+
+    /// Takes a new connection from a transport, or from a test.
+    public func accept(_ pipe: any BytePipe) {
+        guard isLoaded, let macID, environment != .demo else { pipe.close(); return }
+        guard connections.values.filter({ !$0.established }).count < Self.maxPendingConnections else {
+            Self.log.info("Refusing a connection: too many waiting for their hello")
+            pipe.close()
+            return
+        }
+        let registry = pairingStore.registry
+        let now = self.now
+        let connection = SessionConnection(pipe: pipe, localID: macID, localName: macName,
+                                           candidates: { registry.candidates(for: $0, now: now()) },
+                                           delegate: self, now: now, tickInterval: timers ? .seconds(1) : nil)
+        connections[connection.id] = Connection(connection: connection, transport: pipe.transport)
+        Task.detached(priority: .userInitiated) { await connection.run() }
+    }
+
+    /// Wi-Fi before Bluetooth.
+    private func bestConnection(for phoneID: UUID) -> (id: UUID, record: Connection)? {
+        let live = connections.filter { $0.value.established && $0.value.peerID == phoneID }
+        if let tcp = live.first(where: { $0.value.transport == .tcp }) { return (tcp.key, tcp.value) }
+        return live.first.map { ($0.key, $0.value) }
+    }
+
+    private func refreshStates() {
+        var states: [UUID: PhoneConnectionState] = [:]
+        for record in connections.values {
+            guard let peer = record.peerID else { continue }
+            let state: PhoneConnectionState = record.established ? (record.transport == .tcp ? .wifi : .bluetooth) : .connecting
+            if let current = states[peer], current.rank >= state.rank { continue }
+            states[peer] = state
+        }
+        let known = Set(phones.map(\.id))
+        states = states.filter { known.contains($0.key) }
+        if states != phoneStates { phoneStates = states }
+        let connected = states.values.contains { $0.isConnected }
+        if connected != anyConnected {
+            anyConnected = connected
+            clipboard?.phoneConnectivityChanged(anyConnected: connected)
+        }
+    }
+
+    // MARK: Sending
+
+    /// A new copy from the clipboard watcher.
+    public func clipboardDidCopy(_ copy: ClipboardCopy) {
+        guard isLoaded, settings.autoSend, !phones.isEmpty else { return }
+        dispatch(OutgoingClip(copy))
+    }
+
+    /// Sends what was on the clipboard when the person asked.
+    public func send(_ snapshot: ClipboardRules.Snapshot) async -> ClipboardRules.Outcome {
+        switch snapshot {
+        case .files(let urls): return await sendFiles(urls)
+        case .copy(let copy):
+            let reached = dispatch(OutgoingClip(copy))
+            return reached.isEmpty ? .noPhoneConnected : .sent(to: RecentLog.sentPeerLabel(connected: reached, paired: []))
+        case .secret: return .refusedSecret
+        case .empty: return .nothingToSend
+        }
+    }
+
+    /// Sends files, one clip each; folders and files over 200 MB are left out.
+    public func sendFiles(_ urls: [URL]) async -> ClipboardRules.Outcome {
+        let clips = await LinkWork.fileClips(urls)
+        guard !clips.isEmpty else { return .noUsableFiles }
+        var reached: [String] = []
+        for clip in clips { reached = dispatch(clip) }
+        return reached.isEmpty ? .noPhoneConnected
+            : .sendingFiles(count: clips.count, to: RecentLog.sentPeerLabel(connected: reached, paired: []))
+    }
+
+    /// Queues the clip for each connected phone and sends it. Returns the names of the phones it went to.
+    @discardableResult
+    private func dispatch(_ clip: OutgoingClip) -> [String] {
+        let connected = phones.filter { bestConnection(for: $0.id) != nil }
+        outbox.enqueue(clip, for: connected.map(\.id))
+        let peer = RecentLog.sentPeerLabel(connected: connected.map(\.name), paired: phones.map(\.name))
+        recents.insert(RecentItem(id: clip.id, direction: .sent, kind: clip.kind, title: clip.title, peerName: peer, date: now(),
+                                  status: connected.isEmpty ? .notDelivered : (outbox.status(of: clip.id) ?? .sending),
+                                  fileURL: clip.fileURL, size: clip.size))
+        for phone in connected { flush(phone.id) }
+        return connected.map(\.name)
+    }
+
+    /// Sends every queued clip that is not in flight and fits the best link to this phone.
+    private func flush(_ phoneID: UUID) {
+        defer { refreshSentStatuses() }
+        guard let (sessionID, record) = bestConnection(for: phoneID) else { return }
+        let clips = outbox.takeSendable(for: phoneID, session: sessionID, maxSize: record.transport.maxClipSize)
+        guard !clips.isEmpty else { return }
+        let connection = record.connection
+        Task { [weak self] in
+            for clip in clips {
+                do {
+                    try await connection.send(clip)
+                } catch SessionConnection.SendError.closed {
+                    // The close puts it back in the queue for the next session.
+                } catch {
+                    Self.log.error("Could not send a clip: \(String(describing: error), privacy: .public)")
+                    self?.sendFailed(clip.id, phoneID: phoneID)
+                }
+            }
+        }
+    }
+
+    private func sendFailed(_ clipID: String, phoneID: UUID) {
+        outbox.failed(clipID, phone: phoneID)
+        if !outbox.isPending(clipID) { recents.update(clipID) { $0.status = .notDelivered } }
+        refreshSentStatuses()
+    }
+
+    private func refreshSentStatuses() {
+        for item in recents.items where item.direction == .sent && (item.status == .sending || item.status == .waitingForWiFi) {
+            let status = outbox.status(of: item.id) ?? .notDelivered
+            if status != item.status { recents.update(item.id) { $0.status = status } }
+        }
+    }
+
+    // MARK: Recents
+
+    public func clearRecents() { recents.clear() }
+
+    /// Puts a received text that waited in Recent on the clipboard.
+    public func copyRecent(_ id: String) async -> Bool {
+        guard let item = recents.items.first(where: { $0.id == id }), let text = item.text, let clipboard else { return false }
+        return await clipboard.writeReceived(text: text, concealed: item.isHidden)
+    }
+
+    // MARK: Receiving
+
+    private func store(_ header: CompanionClipHeader, body: Data, from phoneName: String) async -> SessionConnection.ReceiveResult {
+        if received.contains(header.id) { return .duplicate }
+        // Claimed before the first await, so the same clip arriving over a second link is not stored twice.
+        received.insert(header.id)
+        let result = await save(header, body: body, from: phoneName)
+        if result == .failed { received.remove(header.id) }
+        return result
+    }
+
+    private func save(_ header: CompanionClipHeader, body: Data, from peer: String) async -> SessionConnection.ReceiveResult {
+        let settings = self.settings
+        var item = RecentItem(id: header.id, direction: .received, kind: header.kind,
+                              title: RecentItem.title(kind: header.kind, name: header.name, text: nil), peerName: peer,
+                              date: now(), status: .received, size: body.count)
+        switch header.kind {
+        case .text:
+            guard let (text, secret) = await LinkWork.readText(body) else { return .failed }
+            item = RecentItem(id: header.id, direction: .received, kind: .text,
+                              title: secret ? RecentItem.hiddenTitle : RecentItem.title(kind: .text, name: nil, text: text),
+                              peerName: peer, date: item.date, status: .received, size: body.count, isHidden: secret)
+            if settings.receiveToClipboard {
+                guard let clipboard, await clipboard.writeReceived(text: text, concealed: secret) else { return .failed }
+            } else {
+                item.text = text
+            }
+        case .image:
+            if settings.receiveToClipboard {
+                guard let clipboard, await clipboard.writeReceived(image: body, mime: header.mime) else { return .failed }
+            } else {
+                do {
+                    item.fileURL = try await files.save(body, suggestedName: FileSaver.imageName(mime: header.mime, from: peer))
+                } catch {
+                    Self.log.error("Could not save a received image: \(error.localizedDescription, privacy: .public)")
+                    return .failed
+                }
+            }
+        case .file:
+            do {
+                let url = try await files.save(body, suggestedName: header.name)
+                item = RecentItem(id: header.id, direction: .received, kind: .file, title: url.lastPathComponent, peerName: peer,
+                                  date: item.date, status: .received, fileURL: url, size: body.count)
+                if settings.notifyOnFile { notifier?.fileSaved(url, from: peer) }
+            } catch {
+                Self.log.error("Could not save a received file: \(error.localizedDescription, privacy: .public)")
+                return .failed
+            }
+        }
+        recents.insert(item)
+        return .stored
+    }
+
+    // MARK: Demo
+
+    /// Shows fixed, made-up state for screenshots. Only the demo environment uses it.
+    @_spi(Demo) public func showDemo(macID: UUID, macName: String, phones: [PairedPhone], states: [UUID: PhoneConnectionState],
+                                     recents: [RecentItem], pairing: PairingCodeSession, pairingURL: String?,
+                                     bluetooth: BluetoothAvailability, conflict: ConflictRules.Conflict?) {
+        precondition(environment == .demo)
+        self.macID = macID
+        self.macName = macName
+        self.phones = phones
+        self.phoneStates = states
+        self.recents = RecentLog(recents)
+        self.pairing = pairing
+        self.pairingURL = pairingURL
+        self.pairingHosts = ["192.0.2.10"]
+        self.bluetooth = bluetooth
+        self.conflict = conflict
+        self.listener = .listening(port: CompanionProtocol.defaultTCPPort, fallback: false)
+        self.isLoaded = true
+    }
+}
+
+extension PhoneLink: SessionConnectionDelegate {
+    public func connection(_ connection: SessionConnection, isHandshakingWith peerID: UUID) async {
+        guard connections[connection.id] != nil else { return }
+        connections[connection.id]?.peerID = peerID
+        refreshStates()
+    }
+
+    public func connection(_ connection: SessionConnection, establishedWith peerID: UUID, name: String, platform: String,
+                           candidate: SecretCandidate) async -> Bool {
+        guard connections[connection.id] != nil else { return false }
+        let name = name.isEmpty ? "Android phone" : name
+        if candidate.isPending {
+            do {
+                apply(try await pairingStore.save(id: peerID, name: name, secret: candidate.secret, at: now()))
+            } catch {
+                lastError = "The new phone could not be stored: \(error.localizedDescription)"
+                Self.log.error("Could not store a pairing: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+            pairingStore.registry.setPending(nil, expiresAt: nil)
+            pairing.didPair(phoneName: name)
+            pairingURL = nil
+            pairingTimer?.cancel()
+            pairingTimer = nil
+            notifier?.phonePaired(name)
+        } else if let snapshot = await pairingStore.rename(peerID, to: name) {
+            apply(snapshot)
+        }
+        guard connections[connection.id] != nil else { return false }
+        connections[connection.id]?.established = true
+        connections[connection.id]?.peerName = name
+        // One session per phone and link: the newest wins.
+        for (id, other) in connections where id != connection.id && other.peerID == peerID && other.transport == connection.transport {
+            let older = other.connection
+            Task { await older.close(.local("replaced by a newer connection")) }
+        }
+        refreshStates()
+        updateTransports()
+        flush(peerID)
+        return true
+    }
+
+    public func connection(_ connection: SessionConnection, received header: CompanionClipHeader, body: Data) async
+        -> SessionConnection.ReceiveResult {
+        guard let record = connections[connection.id] else { return .failed }
+        return await store(header, body: body, from: record.peerName.isEmpty ? "Phone" : record.peerName)
+    }
+
+    public func connection(_ connection: SessionConnection, receivedAck clipID: String) async {
+        guard let peer = connections[connection.id]?.peerID else { return }
+        let id = clipID.lowercased()
+        if outbox.acknowledge(id, from: peer) {
+            recents.update(id) { if $0.direction == .sent { $0.status = .delivered } }
+        }
+        refreshSentStatuses()
+    }
+
+    public func connectionReceivedUnpair(_ connection: SessionConnection) async {
+        guard let peer = connections[connection.id]?.peerID else { return }
+        let name = phones.first { $0.id == peer }?.name ?? "Your phone"
+        await forget(peer)
+        notifier?.phoneUnpairedThisMac(name)
+    }
+
+    public func connection(_ connection: SessionConnection, closedWith reason: ServerSession.CloseReason) async {
+        guard let record = connections.removeValue(forKey: connection.id) else { return }
+        if let peer = record.peerID, record.established {
+            outbox.sessionClosed(connection.id, phone: peer)
+            refreshStates()
+            // What was in flight goes out over the phone's other link, if it has one.
+            flush(peer)
+        } else {
+            refreshStates()
+        }
+    }
+}
+
+/// Work that must not run on the main actor.
+public enum LinkWork {
+    /// UTF-8 text and whether it looks like a password or key. Nil when it is not UTF-8.
+    @concurrent
+    public static func readText(_ body: Data) async -> (String, Bool)? {
+        guard let text = String(data: body, encoding: .utf8) else { return nil }
+        return (text, ClipboardSecret.detect(text) != nil)
+    }
+
+    @concurrent
+    public static func fileClips(_ urls: [URL]) async -> [OutgoingClip] {
+        urls.compactMap(OutgoingClip.file)
+    }
+
+    @concurrent
+    public static func currentAddresses() async -> [String] {
+        InterfaceAddresses.current()
+    }
+}
