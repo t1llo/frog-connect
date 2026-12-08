@@ -1,0 +1,8 @@
+# Baseline profile: the app's own code, compiled ahead of time at install.
+#
+# The keyboard starts in its own process whenever Android has stopped it, often right as a text field
+# is tapped. Without this profile its first frames run in the interpreter until the JIT catches up, so
+# the first show after a restart is slower. The libraries we use ship their own profiles; AGP merges them
+# with this one and R8 rewrites the names.
+HSPLxyz/beffa/frog/companion/**->**(**)**
+Lxyz/beffa/frog/companion/**;
