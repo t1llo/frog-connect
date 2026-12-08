@@ -214,6 +214,8 @@ class FrogKeyboardService :
     )
     /** The focused field as far as the strip cares (password fields get the number row). */
     private var stripField = StripModeRules.FieldInfo(0)
+    /** The last field opened, so a restart of it is told from a restart into another one. */
+    private var lastFieldKey: ClipChipState.FieldKey? = null
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
 
@@ -557,7 +559,9 @@ class FrogKeyboardService :
         stripField = StripModeRules.FieldInfo(info.inputType)
         // The clip on offer follows into a new field (Gboard), also one a committed word hid in the last
         // field; a restart of the same field keeps it hidden. An Undo stays with the old field.
-        clipChip.onNewField(newField = !restarting)
+        val fieldKey = ClipChipState.FieldKey(info.packageName, info.fieldId, info.fieldName, info.inputType, info.hintText?.toString())
+        clipChip.onNewField(newField = !ClipChipState.sameField(restarting, lastFieldKey, fieldKey))
+        lastFieldKey = fieldKey
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
         demoLink = KeyboardDemo.status(this)

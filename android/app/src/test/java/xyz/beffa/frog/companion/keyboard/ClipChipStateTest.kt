@@ -51,6 +51,28 @@ class ClipChipStateTest {
         assertEquals(true, s.chip(t0 + 110_000, password = true)?.masked)
     }
 
+    @Test fun aRestartIntoAnotherFieldOffersTheClipAgain() {
+        val chat = ClipChipState.FieldKey("com.example.chat", 7, null, 0x4001, "Message")
+        val webEmail = ClipChipState.FieldKey("com.android.chrome", 0, null, 0x21, null)
+        val webPassword = ClipChipState.FieldKey("com.android.chrome", 0, null, 0xe1, null)
+        // The same field restarted (an app's setText, a messenger field cleared after Send): kept hidden.
+        assertTrue(ClipChipState.sameField(restarting = true, previous = chat, current = chat.copy()))
+        // A WebView moves to its next form input through a restart: that is a new field.
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = webEmail, current = webPassword))
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = chat, current = chat.copy(fieldId = 8)))
+        // Not a restart, or nothing opened before: always a new field.
+        assertTrue(!ClipChipState.sameField(restarting = false, previous = chat, current = chat))
+        assertTrue(!ClipChipState.sameField(restarting = true, previous = null, current = chat))
+
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onNewField()
+        s.onWordCommitted()
+        assertNull(s.chip(t0 + 10_000, password = false))
+        s.onNewField(newField = !ClipChipState.sameField(restarting = true, previous = webEmail, current = webPassword))
+        assertEquals(true, s.chip(t0 + 11_000, password = true)?.masked)
+    }
+
     @Test fun aWordCommittedWithItsSpaceHidesTheOfferInItsFieldOnly() {
         // r04's sentence scene: after "i think its fine. " the toolbar shows, not the copy.
         val s = ClipChipState()

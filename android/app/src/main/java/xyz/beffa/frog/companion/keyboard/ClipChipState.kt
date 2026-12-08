@@ -11,7 +11,7 @@ package xyz.beffa.frog.companion.keyboard
  *   in rec_accent_cursor (about 66 s), rec_glide, rec_delete_hold (about 80 s) and extras_mac (85 s).
  * - The first word committed with a separator hides it for the rest of that field only
  *   ([onWordCommitted]): r04's sentence scene showed the toolbar after "i think its fine. ", typed
- *   298-303 s after the copy. A restart of the same field keeps it hidden ([onNewField]).
+ *   298-303 s after the copy. A restart of the same field keeps it hidden ([onNewField], [sameField]).
  * - A character, a cursor move ("é" and a drag in rec_accent_cursor), a delete, a whole held delete
  *   (rec_delete_hold: 4 s, the chip throughout) and the clipboard panel keep it. The strip shows it only
  *   while idle: words (typed, glided or predicted) and an Undo chip come first ([StripModeRules]).
@@ -326,6 +326,19 @@ class ClipChipState {
     /** Something other than a delete happened: a delete's Undo is no longer offered. */
     fun endDeleteRun() = deleteUndo.end()
 
+    /**
+     * What tells one editor field from another (EditorInfo's packageName, fieldId, fieldName, inputType
+     * and hintText). An input restart is not always the same field: a WebView moves between its form
+     * inputs through restartInput, so a restart counts as the same field only when these match too.
+     */
+    data class FieldKey(
+        val packageName: String?,
+        val fieldId: Int,
+        val fieldName: String?,
+        val inputType: Int,
+        val hint: String?,
+    )
+
     /** [r] is now on offer, also in this field; anything newer than a demo clip's stand-in replaces that too. */
     private fun offer(r: Recent) {
         recent = r
@@ -360,6 +373,13 @@ class ClipChipState {
         /** A stamp this little ahead of the clock still means "just now" (the clocks are read apart). */
         private const val CLOCK_SLACK_MS = 2_000L
         private val LINK = Regex("^\\s*(https?://|www\\.)", RegexOption.IGNORE_CASE)
+
+        /**
+         * Whether onStartInputView opens the same field again ([onNewField] with newField false): a
+         * [restarting] start whose field is the one before ([previous]) by every [FieldKey] attribute.
+         */
+        fun sameField(restarting: Boolean, previous: FieldKey?, current: FieldKey): Boolean =
+            restarting && previous == current
 
         fun lifetime(r: Recent): Long = when {
             r.undo -> UNDO_CHIP_MS
