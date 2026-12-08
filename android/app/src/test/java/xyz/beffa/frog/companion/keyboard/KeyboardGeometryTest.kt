@@ -36,7 +36,10 @@ class KeyboardGeometryTest {
         assertEquals(156f, ref.stripHeight, 0.5f)
         // Gboard's strip icons and suggestions are centred 65.5 px below the keyboard top, not at 78.
         assertEquals(65.5f, ref.stripRowCenter, 0.5f)
-        assertEquals(65.5f, KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f).stripRowCenter, 1f)
+        // Docked, the strip is 52 dp on every screen and its row centred 21.83 dp down (Hex: 21.7 at 411 dp).
+        val pixel = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f, rows = KeyRows.WIDE)
+        assertEquals(52f * 2.625f, pixel.stripHeight, 1e-3f)
+        assertEquals(65.5f / 3f * 2.625f, pixel.stripRowCenter, 1e-3f)
     }
 
     @Test
@@ -105,14 +108,129 @@ class KeyboardGeometryTest {
         assertEquals(listOf(6, 166, 272, 378, 806, 913, 1074), KeyboardGeometry.cellEdges(bottom, 6f, 1074f).map { it.toInt() })
     }
 
+    /** Every rect of every page, the pads and the number-row letters, as plain numbers. */
+    private fun allRects(m: KeyboardMetrics, width: Int): List<Any> {
+        val pages = listOf(FieldKind.TEXT, FieldKind.EMAIL, FieldKind.URL, FieldKind.PASSWORD).flatMap {
+            listOf(Layouts.letters(it, numberRow = false), Layouts.letters(it, numberRow = true), Layouts.symbols(it), Layouts.moreSymbols(it))
+        } + listOf(Layouts.numbers(false), Layouts.numbers(true), Layouts.letters(FieldKind.TEXT, false, KeyLayout.QWERTZ_UMLAUT))
+        return pages.flatMap { page ->
+            val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, Layouts.letters(FieldKind.TEXT, numberRow = true)))
+            listOf<Any>(grid.height) + grid.rows.flatten()
+        }
+    }
+
+    private fun metricsOf(m: KeyboardMetrics): List<Float> = listOf(
+        m.stripHeight, m.stripRowCenter, m.rowScale, m.stripScale, m.labelScale, m.capFactor, m.radius, m.maxBodyPx,
+        m.sidePad, m.halfGap, m.halfGapDense, m.glyph(1f / 3f),
+    ) + listOf(m.keyRows, m.padRows).flatMap { listOf(it.topPad, it.face, it.gap, it.bottomExtra, it.bottomPad) }
+
+    /**
+     * r05 is captured at 360 dp: there the docked keyboard's rows for its bucket ([KeyRows.REFERENCE])
+     * give exactly the width-scaled reference geometry, to the last bit, for every page, height preset
+     * and resize factor, with row 1 at y 1671 as on Gboard.
+     */
     @Test
-    fun sameKeyboardPixelsOnA411dpPixel() {
-        val pixel = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f)
+    fun the360dpBucketIsTheReferenceGeometryExactly() {
+        assertEquals(KeyRows.REFERENCE, KeyRows.of(360f, landscape = false))
+        for (factor in listOf(1f, KeyboardGeometry.presetFactor(KeyboardHeight.TALL), 0.85f, 1.2f)) {
+            for (heightDp in listOf(804f, 760f, 400f)) {
+                val scaled = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = heightDp, heightFactor = factor)
+                val bucket = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = heightDp, heightFactor = factor, rows = KeyRows.REFERENCE)
+                assertEquals("metrics x$factor h$heightDp", metricsOf(scaled), metricsOf(bucket))
+                assertEquals("rects x$factor h$heightDp", allRects(scaled, 1080), allRects(bucket, 1080))
+            }
+        }
+        val m = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = 804f, rows = KeyRows.REFERENCE)
+        val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 1080, m)
+        assertEquals(1671f, 2412f - 144f - grid.height + grid.rows[0][0].face.top, 0f)
+        assertEquals(156f, m.stripHeight, 0f)
+    }
+
+    /**
+     * A 411 dp Pixel (1080 px at 2.625): Gboard's 47 dp keys every 58.9 dp under a 52 dp strip, the
+     * labels grown with the keys; across, the same pixel columns as at 360 dp.
+     */
+    @Test
+    fun gboardsRowsOnA411dpPixel() {
+        val rows = KeyRows.of(411f, landscape = false)
+        assertEquals(KeyRows.WIDE, rows)
+        val pixel = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f, rows = rows)
+        assertEquals(1f, pixel.capFactor, 0f)
+        assertEquals(47f * 2.625f, pixel.keyRows.face, 1e-3f)
+        assertEquals(58.9f * 2.625f, pixel.keyRows.pitch, 1e-3f)
+        assertEquals(136.5f, pixel.stripHeight, 1e-3f)
+        assertEquals(47f / KeyboardGeometry.KEY_FACE_DP, pixel.labelScale, 1e-5f)
         val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 1080, pixel)
-        assertEquals(597f, grid.height.toFloat(), 1f)
-        assertEquals(156f, pixel.stripHeight, 1f)
         assertRow(gboardRow1, grid.rows[0], "row1")
         assertRow(gboardRow4, grid.rows[3], "row4")
+        // Row 2 starts one pitch below row 1; strip and rows take 284 dp (Hex: 52.2 dp to row 1, 223.7 of
+        // rows, then 12.2 dp of bottom margin that Frog keeps at its 360 dp share, 8.5 dp).
+        near(155, grid.rows[1][0].face.top, "row2 top")
+        near(123, grid.rows[0][0].face.bottom, "row1 bottom")
+        assertTrue((pixel.stripHeight + grid.height) / 2.625f in 283f..286f)
+        // The number pad follows the letters' pitch.
+        assertEquals(58.9f / (KeyboardGeometry.KEY_FACE_DP + KeyboardGeometry.KEY_GAP_DP), pixel.padRows.pitch / (KeyboardGeometry.PAD_FACE_DP + KeyboardGeometry.PAD_GAP_DP) / 2.625f, 1e-4f)
+        // Before buckets, every length scaled by 411 / 360: a 59.4 dp strip (156 px) and 46.2 dp keys.
+        val widthScaled = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f)
+        assertEquals(156f, widthScaled.stripHeight, 1f)
+    }
+
+    /** A 392.7 dp phone (1080 px at 2.75) is in the 360-399 dp bucket: the reference rows in dp, not grown with the width. */
+    @Test
+    fun aSamsungAt392dpKeepsTheReferenceRowsInDp() {
+        val rows = KeyRows.of(392f, landscape = false)
+        assertEquals(KeyRows.REFERENCE, rows)
+        assertEquals(KeyRows.REFERENCE, KeyRows.of(399.9f, landscape = false))
+        assertEquals(KeyRows.WIDE, KeyRows.of(400f, landscape = false))
+        val m = KeyboardMetrics(density = 2.75f, widthDp = 392.7f, heightDp = 872f, rows = rows)
+        assertEquals(KeyboardGeometry.KEY_FACE_DP * 2.75f, m.keyRows.face, 1e-3f)
+        assertEquals((KeyboardGeometry.KEY_FACE_DP + KeyboardGeometry.KEY_GAP_DP) * 2.75f, m.keyRows.pitch, 1e-3f)
+        assertEquals(52f * 2.75f, m.stripHeight, 1e-3f)
+        assertEquals(1f, m.labelScale, 0f)
+        // Across, the width still scales: the side margin stays 13 px of 1080.
+        val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 1080, m)
+        near(13, grid.rows[0][0].face.left, "row1 left")
+        near(1067, grid.rows[0].last().face.right, "row1 right")
+        // About 50-60 px shorter than the width-scaled keyboard was.
+        val widthScaled = KeyboardMetrics(density = 2.75f, widthDp = 392.7f, heightDp = 872f)
+        val before = widthScaled.stripHeight + KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 1080, widthScaled).height
+        assertTrue(before - (m.stripHeight + grid.height) in 50f..70f)
+    }
+
+    /** Under 360 dp (a cover screen): 37.7 dp keys every 48 dp. */
+    @Test
+    fun narrowScreensTakeTheCompactRows() {
+        assertEquals(KeyRows.COMPACT, KeyRows.of(320f, landscape = false))
+        assertEquals(KeyRows.COMPACT, KeyRows.of(359f, landscape = false))
+        val m = KeyboardMetrics(density = 3f, widthDp = 320f, heightDp = 700f, rows = KeyRows.COMPACT)
+        assertEquals(37.7f * 3f, m.keyRows.face, 1e-3f)
+        assertEquals(48f * 3f, m.keyRows.pitch, 1e-3f)
+        assertEquals(156f, m.stripHeight, 0f)
+    }
+
+    /**
+     * Landscape: Gboard's 39 dp keys every 43 dp, labels sized as for a 43.2 dp key, under the same 52 dp
+     * strip; the cap leaves them alone on a phone turned (227 dp of a 360 dp tall window).
+     */
+    @Test
+    fun landscapeTakesGboardsLandscapeRows() {
+        assertEquals(KeyRows.LANDSCAPE, KeyRows.of(411f, landscape = true))
+        assertEquals(KeyRows.LANDSCAPE, KeyRows.of(320f, landscape = true))
+        val land = KeyboardMetrics(density = 3f, widthDp = 800f, heightDp = 360f, rows = KeyRows.LANDSCAPE)
+        assertEquals(1f, land.capFactor, 0f)
+        assertEquals(39f * 3f, land.keyRows.face, 1e-3f)
+        assertEquals(43f * 3f, land.keyRows.pitch, 1e-3f)
+        assertEquals(156f, land.stripHeight, 0f)
+        assertEquals(43.2f / KeyboardGeometry.KEY_FACE_DP, land.labelScale, 1e-5f)
+        val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 2400, land)
+        val bodyDp = (land.stripHeight + grid.height) / land.density
+        assertTrue("landscape body $bodyDp dp", bodyDp in 220f..230f)
+        near(129, grid.rows[1][0].face.top, "row2 top")
+        // A short split-screen window still caps it.
+        val split = KeyboardMetrics(density = 3f, widthDp = 800f, heightDp = 250f, rows = KeyRows.LANDSCAPE)
+        val splitGrid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 2400, split)
+        assertTrue((split.stripHeight + splitGrid.height) / split.density <= 0.7f * 250f + 0.5f)
+        assertTrue(split.capFactor < 1f)
     }
 
     @Test

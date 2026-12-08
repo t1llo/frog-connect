@@ -214,6 +214,7 @@ class KeyboardTheme(
 
     private val screenWidthDp = context.resources.configuration.screenWidthDp.toFloat()
     private val screenHeightDp = context.resources.configuration.screenHeightDp.toFloat()
+    private val smallestWidthDp = context.resources.configuration.smallestScreenWidthDp.toFloat()
 
     /** Gboard's px at 1080 px (360 dp) to px here: the floating card's measures ([FloatingGeometry]). */
     val referenceUnit = FloatingGeometry.unit(density, screenWidthDp)
@@ -227,8 +228,9 @@ class KeyboardTheme(
         private set
 
     /**
-     * Gboard's key-area geometry for this window (see [KeyboardGeometry]): the floating card's own
-     * ([FloatingGeometry.metrics]) while floating; resize mode scales the key rows, live through [applyResize].
+     * Gboard's key-area geometry for this window (see [KeyboardGeometry]): docked, Gboard's rows for the
+     * screen ([KeyRows]); one-handed, the reference rows scaled to the narrowed width; the floating card's
+     * own ([FloatingGeometry.metrics]) while floating. Resize mode scales the key rows, live through [applyResize].
      */
     var metrics: KeyboardMetrics = buildMetrics()
         private set
@@ -241,6 +243,7 @@ class KeyboardTheme(
             widthDp = widthDpOverride ?: screenWidthDp,
             heightDp = screenHeightDp,
             heightFactor = rows * (if (widthDpOverride != null) OneHandedGeometry.ROW_SCALE else 1f),
+            rows = if (widthDpOverride != null) null else KeyRows.of(smallestWidthDp.takeIf { it > 0f } ?: screenWidthDp, screenWidthDp > screenHeightDp),
         )
     }
 
