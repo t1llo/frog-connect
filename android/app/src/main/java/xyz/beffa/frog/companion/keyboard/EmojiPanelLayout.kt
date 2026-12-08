@@ -468,6 +468,16 @@ object EmojiSearchLayout {
     fun resultCenterY(index: Int, density: Float, rows: Int = RESULT_ROWS) =
         (resultRow(index, rows) + 0.5f) * RESULT_ROW_PITCH_DP * density
 
+    /**
+     * Top and bottom of result [index]'s row band: the rows [resultAt] hit-tests, so a pressed highlight
+     * covers exactly what a tap there picks. The last row ends with the results ([resultsDp]), 157.5 px
+     * under the first row's 160.5 at density 3, and never runs past the strip into the divider.
+     */
+    fun resultTop(index: Int, density: Float, rows: Int = RESULT_ROWS) =
+        resultRow(index, rows) * RESULT_ROW_PITCH_DP * density
+    fun resultBottom(index: Int, density: Float, rows: Int = RESULT_ROWS) =
+        minOf((resultRow(index, rows) + 1) * RESULT_ROW_PITCH_DP, resultsDp(rows)) * density
+
     /** Width of the scrolling strip for [count] results. */
     fun contentWidth(count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)) =
         columns.width(columns(count, rows))

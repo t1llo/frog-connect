@@ -199,7 +199,6 @@ class EmojiSearchBar(
         }
         private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pressedTone }
         private val pitch = dp(EmojiSearchLayout.RESULT_PITCH_DP)
-        private val rowH = dp(EmojiSearchLayout.RESULT_ROW_DP)
         private var pressed = -1
         private var downX = 0f
         private var downY = 0f
@@ -222,7 +221,8 @@ class EmojiSearchBar(
                 val cy = EmojiSearchLayout.resultCenterY(i, density, rows)
                 if (i == pressed) {
                     canvas.drawRoundRect(
-                        cx - pitch / 2f, cy - rowH / 2f, cx + pitch / 2f, cy + rowH / 2f,
+                        cx - pitch / 2f, EmojiSearchLayout.resultTop(i, density, rows),
+                        cx + pitch / 2f, EmojiSearchLayout.resultBottom(i, density, rows),
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }

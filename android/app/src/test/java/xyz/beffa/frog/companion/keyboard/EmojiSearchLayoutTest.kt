@@ -144,6 +144,29 @@ class EmojiSearchLayoutTest {
         assertTrue(cardTop + EmojiSearchLayout.resultCenterY(1, d) + 46f < top + EmojiSearchLayout.dividerTop(d))
     }
 
+    @Test fun thePressedHighlightCoversTheRowATapPicks() {
+        // Rows are 160.5 px apart; the highlight follows the hit-test bands and stays inside the 318 px strip.
+        val strip = EmojiSearchLayout.resultsDp(2) * d
+        assertEquals(318f, strip, 0.01f)
+        assertEquals(0f, EmojiSearchLayout.resultTop(0, d), 0.01f)
+        assertEquals(160.5f, EmojiSearchLayout.resultBottom(0, d), 0.01f)
+        assertEquals(160.5f, EmojiSearchLayout.resultTop(1, d), 0.01f)
+        assertEquals(318f, EmojiSearchLayout.resultBottom(1, d), 0.01f)
+        assertTrue(EmojiSearchLayout.resultBottom(3, d) <= strip)
+        // Each row's glyph centre sits inside its band, and a tap anywhere in the band picks that result.
+        for (i in 0 until 4) {
+            val top = EmojiSearchLayout.resultTop(i, d)
+            val bottom = EmojiSearchLayout.resultBottom(i, d)
+            assertTrue(EmojiSearchLayout.resultCenterY(i, d) in top..bottom)
+            val x = EmojiSearchLayout.resultCenterX(i, d)
+            assertEquals(i, EmojiSearchLayout.resultAt(x, top + 0.01f, 16, d))
+            assertEquals(i, EmojiSearchLayout.resultAt(x, bottom - 0.01f, 16, d))
+        }
+        // The one-row fit: the band is the whole 159 px strip, not the 160.5 px pitch.
+        assertEquals(0f, EmojiSearchLayout.resultTop(3, d, rows = 1), 0.01f)
+        assertEquals(159f, EmojiSearchLayout.resultBottom(3, d, rows = 1), 0.01f)
+    }
+
     @Test fun theFullSearchFitsAboveAPortraitKeyboard() {
         // Portrait: 603 px of room from y 912 to the keyboard at 1515.
         assertEquals(EmojiSearchLayout.Fit.FULL, EmojiSearchLayout.fit(603, d))
