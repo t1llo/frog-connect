@@ -547,8 +547,12 @@ object KeyLabels {
     const val FLOATING_FUNCTION_GLYPH_SCALE = 0.6f
     const val ONE_HANDED_FUNCTION_GLYPH_SCALE = 0.87f
 
-    /** ?123 in the third row of symbols page 2: Gboard's is 96 px wide and heavier (ink 1.18x the bottom row's). */
-    val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f)
+    /**
+     * ?123 in the third row of symbols page 2: Gboard's is 97 x 35 px and heavier (ink 1.18x the bottom
+     * row's), in light as in dark, where the bundled face renders lighter on a light key (r06: 0.97x
+     * of Gboard's ink in light at the dark outline).
+     */
+    val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f, lightStroke = 1.15f)
 
     /** ABC on the bottom row: Gboard's is 88 x 34 px on the #C0C6DC key (drawn 88 x 34), a little heavier than the face. */
     val LETTERS_KEY = LabelBox(89f, 34.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
@@ -575,7 +579,14 @@ enum class KeyArea { DOCKED, ONE_HANDED, FLOATING }
  * the key centre; [stroke] outlines the glyphs (reference pixels wide) for labels Gboard draws
  * heavier than the face.
  */
-class LabelBox(val width: Float, val height: Float, val stroke: Float = 0f, val dx: Float = 0f, val dy: Float = 0f)
+class LabelBox(
+    val width: Float, val height: Float, val stroke: Float = 0f, val dx: Float = 0f, val dy: Float = 0f,
+    val lightStroke: Float = stroke,
+) {
+    /** This box with the outline the theme draws it with: [lightStroke] on a light keyboard, [stroke] on a dark one. */
+    fun forTheme(dark: Boolean): LabelBox =
+        if (dark || lightStroke == stroke) this else LabelBox(width, height, lightStroke, dx, dy)
+}
 
 /**
  * How to draw a label so its ink fills a [LabelBox]: [textSize] gives the height, [letterSpacing] (em)

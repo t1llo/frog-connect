@@ -286,7 +286,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     pad && slot.key.type == KeyType.TO_MORE_SYMBOLS -> fitLabel(label, regular, KeyLabels.PAD_SYMBOLS_KEY, unit)
                     pad -> null
                     else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, ownModeKey = ownModeKey, area = keyArea)
-                        ?.let { fitLabel(label, medium, it, unit) }
+                        ?.let { fitLabel(label, medium, it.forTheme(theme.dark), unit) }
                 }
             }
         }
