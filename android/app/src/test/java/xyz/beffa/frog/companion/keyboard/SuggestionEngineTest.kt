@@ -262,28 +262,140 @@ class SuggestionEngineTest {
     }
 
     /**
-     * Fast typing on a slow phone (a word takes the predictor 4 ms more): letters 20 ms apart, the strip
-     * asking a frame (8 ms) after each, and Space 5 ms after the last letter, before the strip asked for the
-     * whole word. Space then computes it itself, still within its frame. Prints the waits; asserts the bound.
+     * Fast typing on a slow phone (a word takes the predictor 4 ms more): letters 20 ms apart, each asking
+     * for its word as the key is handled ([SuggestionEngine.prefetch]) and the strip a frame (8 ms) later,
+     * and Space 5 ms after the last letter. Space waits at most its frame; a correction not in by then is
+     * applied when it comes ([SuggestionEngine.answerLate]), so all 40 are corrected. Prints the waits.
      */
-    @Test fun fastTypingWaitsAtMostAFrame() {
-        val e = phoneEngine(ms = 4)
+    @Test fun fastTypingWaitsAtMostAFrameAndStillCorrectsEveryWord() = typeEval(letterMs = 20, spaceMs = 5, predictorMs = 4)
+
+    /**
+     * A burst, as capture.py's type_word sends its taps in one adb batch: letters 2 ms apart, Space right
+     * after the last, on a phone busy elsewhere (20 ms per word). Space misses its frame's answer for the
+     * whole word and commits it as typed; every correction then comes late and is applied: 40/40.
+     */
+    @Test fun aBurstOfTapsStillCorrectsEveryWord() = typeEval(letterMs = 2, spaceMs = 0, predictorMs = 20)
+
+    private fun typeEval(letterMs: Long, spaceMs: Long, predictorMs: Long) {
+        val e = phoneEngine(ms = predictorMs)
         ready(e)
         var corrected = 0
+        var late = 0
         for ((typed, want) in DeviceEvalReplayTest.AUTOCORRECT) {
-            for (n in 1 until typed.length) {
-                Thread.sleep(8)
+            for (n in 1..typed.length) {
+                e.prefetch(startQuery(typed.substring(0, n)))
+                if (n == typed.length) break
+                val frame = minOf(8L, letterMs)
+                Thread.sleep(frame)
                 e.request(startQuery(typed.substring(0, n))) {}
-                Thread.sleep(12)
+                Thread.sleep(letterMs - frame)
             }
-            Thread.sleep(5)
-            val committed = e.awaitForSpace(startQuery(typed))?.result?.autoCorrection ?: typed
-            if (committed == want) corrected++
-            e.learn(committed, TypingContext.START)
+            Thread.sleep(spaceMs)
+            var committed = e.awaitForSpace(startQuery(typed))?.result?.autoCorrection
+            if (committed == null && e.spaceWaits.missed > late) {
+                late++
+                val came = CountDownLatch(1)
+                e.answerLate(startQuery(typed)) {
+                    committed = it.result.autoCorrection
+                    came.countDown()
+                }
+                assertTrue(came.await(5, TimeUnit.SECONDS))
+            }
+            if ((committed ?: typed) == want) corrected++
+            e.learn(committed ?: typed, TypingContext.START)
         }
-        println("fast typing, Space waits: ${e.spaceWaits.summary()}, corrected $corrected/${DeviceEvalReplayTest.AUTOCORRECT.size}")
+        println("letters ${letterMs}ms apart, Space ${spaceMs}ms after, predictor ${predictorMs}ms: Space waits ${e.spaceWaits.summary()}, corrected $corrected/${DeviceEvalReplayTest.AUTOCORRECT.size}, $late late")
+        assertEquals(DeviceEvalReplayTest.AUTOCORRECT.size, corrected)
         // Wall-clock waits mean little on shared CI runners (noisy neighbours, throttled CPUs).
         if (System.getenv("CI") == null) assertTrue(e.spaceWaits.maxMicros < (SuggestionEngine.SPACE_WAIT_MS + FRAME_SLACK_MS) * 1_000)
+        finish(e)
+    }
+
+    /**
+     * A correction Space did not wait for still comes, although the strip's next question (the predictions
+     * after the space) took the place of the one Space left waiting, and before Space's word is learned.
+     */
+    @Test fun aCorrectionSpaceDidNotWaitForStillComes() {
+        val e = slowEngine(predictorMs = 60)
+        e.timeSpace = true
+        ready(e)
+        assertNull(e.awaitForSpace(query("teh")))
+        val came = CountDownLatch(1)
+        var fix: String? = null
+        e.answerLate(query("teh")) {
+            fix = it.result.autoCorrection
+            came.countDown()
+        }
+        e.request(query("", TypingContext("teh"))) {}
+        e.learn("teh", TypingContext.NONE)
+        assertTrue(came.await(5, TimeUnit.SECONDS))
+        assertEquals("the", fix)
+        finish(e)
+    }
+
+    /** The strip's question for the word a key already asked for joins it: computed once, answered to both. */
+    @Test fun theStripJoinsTheQuestionItsKeyAsked() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val e = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = MemoryStore(),
+            deliver = direct,
+            worker = worker,
+            newPredictor = { _, _, _ ->
+                object : SuggestionEngine.Predictor by SlowPredictor(80) {
+                    override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): WordPredictor.Result {
+                        calls.incrementAndGet()
+                        return SlowPredictor(80).suggest(typed, context, allowAutoCorrect)
+                    }
+                }
+            },
+        )
+        ready(e)
+        e.prefetch(query("teh"))
+        e.prefetch(query("teh"))
+        Thread.sleep(30) // the worker is on it
+        val came = CountDownLatch(1)
+        var fix: String? = null
+        e.request(query("teh")) {
+            fix = it.result.autoCorrection
+            came.countDown()
+        }
+        assertTrue(came.await(5, TimeUnit.SECONDS))
+        assertEquals("the", fix)
+        e.prefetch(query("teh")) // answered already: nothing to compute
+        worker.submit {}.get(5, TimeUnit.SECONDS)
+        assertEquals(1, calls.get())
+        finish(e)
+    }
+
+    /** The history is saved after the questions queued when it is due, not before them. */
+    @Test fun aDueSaveWaitsForQueuedQuestions() {
+        val order = ArrayList<String>()
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                synchronized(order) { order.add("save") }
+            }
+        }
+        val e = SuggestionEngine(openLexicon = { Dictionaries.lexicon(it) }, store = store, deliver = direct, worker = worker)
+        ready(e)
+        val first = CountDownLatch(1)
+        val hold = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        worker.execute { first.await(5, TimeUnit.SECONDS) }
+        repeat(20) { e.learn("word$it", TypingContext.NONE) } // the 20th change makes a save due
+        worker.execute {
+            held.countDown()
+            hold.await(5, TimeUnit.SECONDS)
+        }
+        first.countDown()
+        // The learns ran and queued the due save behind the held worker; a question comes after it.
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+        e.request(query("teh")) { synchronized(order) { order.add("answer") } }
+        hold.countDown()
+        worker.submit {}.get(5, TimeUnit.SECONDS)
+        worker.submit {}.get(5, TimeUnit.SECONDS)
+        synchronized(order) { assertEquals(listOf("answer", "save"), order) }
         finish(e)
     }
 

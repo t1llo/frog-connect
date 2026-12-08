@@ -9,10 +9,12 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Runs the [WordPredictor] on one background thread so a keystroke never waits for it: the keyboard
  * asks with [request], the newest question wins, and the answer comes back on [deliver] (the main
- * thread). Each key that changes the word asks for the strip's words, and that answer carries the
- * autocorrection for exactly that word and context, so Space ([awaitForSpace]) finds its decision made.
- * When it is not (Space in the same frame as the last letter, the worker still on it), Space waits at most
- * one frame ([SPACE_WAIT_MS]) before the word is committed as typed: never a visible pause.
+ * thread). Each key that changes the word asks for the word at once ([prefetch]), and that answer, which the
+ * strip then shows, carries the autocorrection for exactly that word and context, so Space ([awaitForSpace])
+ * finds its decision made. When it is not (Space right after the last letter, the worker still on it), Space
+ * waits at most one frame ([SPACE_WAIT_MS]) and commits the word as typed; the keyboard then applies the
+ * correction when it comes ([answerLate]), as long as nothing was typed since: never a visible pause, and
+ * never a correction skipped. History saves wait while questions are queued ([saveWhenIdle]).
  *
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
  * person's [UserHistory]; learning calls are queued to it as well.
@@ -87,8 +89,28 @@ class SuggestionEngine(
     @Volatile private var computing: Pending? = null
     @Volatile private var computingGeneration = 0
 
-    /** A question waiting for the worker; [direct] answers on the worker instead of on [deliver]. */
-    private class Pending(val query: Query, val direct: Boolean, val onAnswer: (Answer) -> Unit)
+    /**
+     * A question waiting for the worker; [direct] answers on the worker instead of on [deliver]. A strip
+     * question for the same words asked while it is computed is [attach]ed to it instead of asked again.
+     */
+    private class Pending(val query: Query, val direct: Boolean, val onAnswer: (Answer) -> Unit) {
+        private var also: ((Answer) -> Unit)? = null
+        private var done = false
+
+        /** Also hands its answer to [onAnswer] (on [deliver]); false once it was answered. */
+        @Synchronized fun attach(onAnswer: (Answer) -> Unit): Boolean {
+            if (done) return false
+            val before = also
+            also = if (before == null) onAnswer else { a -> before(a); onAnswer(a) }
+            return true
+        }
+
+        /** Marks it answered; what was [attach]ed to it. */
+        @Synchronized fun finish(): ((Answer) -> Unit)? {
+            done = true
+            return also
+        }
+    }
 
     /** Loads [languages] ahead of the first keystroke. */
     fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue { predictorFor(languages, keyLayout) }
@@ -96,8 +118,36 @@ class SuggestionEngine(
     /** The newest answer, when it answers [query]. */
     fun latest(query: Query): Answer? = last?.takeIf { it.query == query && it.generation == requested }
 
-    /** Computes [query] in the background; [onAnswer] runs on [deliver] unless a newer request replaced it. */
-    fun request(query: Query, onAnswer: (Answer) -> Unit) = submit(Pending(query, direct = false, onAnswer))
+    /**
+     * Computes [query] in the background; [onAnswer] runs on [deliver] unless a newer request replaced it.
+     * The same question already being computed (a [prefetch]) is not asked again: its answer is handed on.
+     */
+    fun request(query: Query, onAnswer: (Answer) -> Unit): Boolean {
+        val c = computing
+        if (c != null && c.query == query && computingGeneration == requested && c.attach(onAnswer)) return true
+        return submit(Pending(query, direct = false, onAnswer))
+    }
+
+    /**
+     * Starts computing [query] now, at the key that changed the word, rather than at the strip's next frame,
+     * so Space finds its decision made. Nothing when it is answered, being computed or waiting already.
+     */
+    fun prefetch(query: Query) {
+        if (latest(query) != null) return
+        if (computing?.query == query && computingGeneration == requested) return
+        if (pending.get()?.query == query) return
+        submit(Pending(query, direct = true) {})
+    }
+
+    /**
+     * Space committed [query]'s word as typed ([awaitForSpace] ran out): [onAnswer] gets its answer on
+     * [deliver] as soon as it is computed, before any history change asked for after it, and unlike a strip
+     * question no newer question replaces it. Its correction can then still be applied.
+     */
+    fun answerLate(query: Query, onAnswer: (Answer) -> Unit) = execute {
+        val answer = last?.takeIf { it.query == query && it.generation == applied } ?: compute(query)
+        deliver.execute { onAnswer(answer) }
+    }
 
     /**
      * The answer to [query]: the one the strip already has, the one the worker is computing for it, or one
@@ -215,7 +265,9 @@ class SuggestionEngine(
         } finally {
             computing = null
         }
+        val attached = request.finish()
         if (request.direct) request.onAnswer(answer) else deliver.execute { request.onAnswer(answer) }
+        if (attached != null) deliver.execute { attached(answer) }
     }
 
     private fun compute(query: Query): Answer {
@@ -244,7 +296,25 @@ class SuggestionEngine(
     private fun history(): UserHistory = history ?: store.load().also { history = it }
 
     private fun changed(saveNow: Boolean = false) {
-        if (saveNow || ++unsaved >= SAVE_EVERY) save()
+        when {
+            saveNow -> save()
+            ++unsaved == SAVE_EVERY -> saveWhenIdle()
+        }
+    }
+
+    /**
+     * Saves the history once no question waits for the worker: encoding it takes a phone milliseconds, which
+     * a strip question or Space's correction queued behind it would wait for. While one waits, the save goes
+     * back in the queue behind it.
+     */
+    private fun saveWhenIdle() {
+        execute {
+            when {
+                unsaved == 0 -> Unit
+                pending.get() != null -> saveWhenIdle()
+                else -> save()
+            }
+        }
     }
 
     /** Queues a history change; answers computed before it stop counting as current right away. */
