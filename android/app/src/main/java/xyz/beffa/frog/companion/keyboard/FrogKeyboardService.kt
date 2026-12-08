@@ -1553,6 +1553,8 @@ class FrogKeyboardService :
         composingResumed = false
         rejectedCorrections.clear()
         noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        // Debug builds time Space's wait for its correction (logged by computeAutoCorrection).
+        suggestionEngine.timeSpace = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         syncLexicons()
     }
 
@@ -1699,13 +1701,19 @@ class FrogKeyboardService :
     }
 
     /**
-     * What Space commits instead of [typed]: the strip's answer, or the exact one waited for up to
-     * [SuggestionEngine.AWAIT_MS], as LatinIME. [readContext] false leaves a word whose context is still
-     * unknown as typed rather than read the editor.
+     * What Space commits instead of [typed]: the decision the strip's answer for this word already carries,
+     * or one that comes within a frame ([SuggestionEngine.SPACE_WAIT_MS]); else [typed] as is, so Space never
+     * pauses visibly. [readContext] false leaves a word whose context is still unknown as typed rather than
+     * read the editor.
      */
     private fun computeAutoCorrection(typed: String, readContext: Boolean = true): String? {
         val query = suggestionQuery(typed, readContext)?.takeIf { it.autoCorrect } ?: return null
-        return suggestionEngine.await(query)?.result?.autoCorrection
+        val answer = suggestionEngine.awaitForSpace(query)
+        val waits = suggestionEngine.spaceWaits
+        if (suggestionEngine.timeSpace && waits.count % WaitStats.LOG_EVERY == 0) {
+            android.util.Log.d("FrogKeyboard", "Space waits for its correction: ${waits.summary()}")
+        }
+        return answer?.result?.autoCorrection
     }
 
     override fun onPick(index: Int, word: String) {
