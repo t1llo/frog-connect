@@ -411,6 +411,20 @@ class ClipChipStateTest {
         assertFalse(u.heldPress)
     }
 
+    @Test fun theRunKeepsWhatItsLastDeleteStartedWith() {
+        val u = DeleteUndo()
+        assertNull(u.lastDeleted)
+        // "brown fox|" held back to "brown|": the last delete took the space before "fox".
+        u.record("x", t0, held = true)
+        u.record("o", t0 + 50, held = true)
+        u.record("f", t0 + 100, held = true)
+        assertEquals('f', u.lastDeleted)
+        u.record(" ", t0 + 150, held = true)
+        assertEquals(' ', u.lastDeleted)
+        u.end()
+        assertNull(u.lastDeleted)
+    }
+
     @Test fun aHeldRunAcrossWordsOffersNoUndo() {
         // "hi there|" held: e, r, e, h, t (reaching the word's start), the space, then "hi".
         val s = ClipChipState()

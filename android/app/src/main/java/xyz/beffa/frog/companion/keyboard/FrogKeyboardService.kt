@@ -143,6 +143,8 @@ class FrogKeyboardService :
     private var pendingRecomposeAfterDelete = false
     /** The press whose release the strip settles after was held, not tapped ([DeleteSettle.after]). */
     private var deleteSettleHeld = false
+    /** The first character the settling press's last delete took ([DeleteUndo.lastDeleted]). */
+    private var deleteSettleStop: Char? = null
     /** The word a held Delete stopped right after: predicted after, taken up again by the next letter. */
     private val heldDeleteWord = HeldDeleteWord()
     /** Where the cursor lands after the last delete outside a composing word, until onUpdateSelection reports it; -1 = known. */
@@ -618,6 +620,7 @@ class FrogKeyboardService :
         pendingRecomposeAfterDelete = false
         strip?.removeCallbacks(deleteQuiet)
         deleteSettleHeld = false
+        deleteSettleStop = null
         heldDeleteWord.clear()
         autoSpace = false
         glideSession.clear()
@@ -1143,10 +1146,12 @@ class FrogKeyboardService :
     override fun onDeleteRelease() {
         // A held Delete's Undo shows once the finger is up and the deleting has settled: wake the strip for it.
         if (clipChip.deleteUndo.released(SystemClock.elapsedRealtime())) refreshStrip()
-        // A held run settles on the words after the word it stopped at, a tap takes that word up again.
-        deleteSettleHeld = clipChip.deleteUndo.heldPress
         heldDeleteWord.clear()
         if (suggestionsOff || composing.isNotEmpty()) return
+        // A held run that stopped right after a whole word settles on the words after it, a tap (or a run
+        // that stopped inside a word) takes that word up again. Set only for a settle this release starts.
+        deleteSettleHeld = clipChip.deleteUndo.heldPress
+        deleteSettleStop = clipChip.deleteUndo.lastDeleted
         // The strip settles on what the deletes left ([DeleteSettle]) where the editor says the cursor is:
         // at once when it already reported the last delete (a held run's reports arrive during the hold),
         // else when that report comes (onUpdateSelection), so the word is never recomposed a char off.
@@ -1180,13 +1185,15 @@ class FrogKeyboardService :
      */
     private fun settleAfterDelete() {
         val held = deleteSettleHeld
+        val stop = deleteSettleStop
         deleteSettleHeld = false
+        deleteSettleStop = null
         if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd)
             ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)?.also { beforeCursor.remember(it, CONTEXT_CHARS, selStart) }
             ?: return
-        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0), held)) {
+        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0), held, stop)) {
             DeleteSettle.Recompose -> {
                 lastCommittedWord = null
                 tryRecomposeWordBeforeCursor(before)

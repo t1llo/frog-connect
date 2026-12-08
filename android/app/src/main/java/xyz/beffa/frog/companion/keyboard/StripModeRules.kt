@@ -188,21 +188,23 @@ object StripModeRules {
 
 /**
  * What the strip shows once Delete is up, from the text before the cursor ([before]), the first
- * character after it ([after], null or empty at the field end) and whether the press was [held]. Gboard's
- * r06 rec_delete_hold (light) held Delete from the end of "The quick brown fox … dinner" back to
- * "The quick brown|" and showed the words after "brown" ("bag | is | and"), with no word composing, from
- * the first frames after the release; its clip chip stayed up throughout the hold.
+ * character after it ([after], null or empty at the field end), whether the press was [held] and the
+ * first character its last delete took ([lastDeleted]). Gboard's r06 rec_delete_hold (light) held Delete
+ * from the end of "The quick brown fox … dinner" back to "The quick brown|" (its last delete took the
+ * space before "fox") and showed the words after "brown" ("bag | is | and"), with no word composing,
+ * from the first frames after the release; its clip chip stayed up throughout the hold.
  */
 sealed interface DeleteSettle {
     /**
-     * A tap that leaves the cursor right after word characters, with no word character after it: the word
-     * is taken up again for its completions.
+     * A tap, or a held run that stopped inside a word ("The quick bro|"), that leaves the cursor right
+     * after word characters, with no word character after it: the word is taken up again for its
+     * completions.
      */
     object Recompose : DeleteSettle
 
     /**
      * The next word is predicted in [context]: after a word and a separator ("The quick brown "), or, when
-     * a held run stopped right after a word ([afterWord], "The quick brown|"), after that word. The word is
+     * a held run stopped right after a whole word ([afterWord], "The quick brown|"), after that word. The word is
      * left as it is; the next letter takes it up again ([HeldDeleteWord]).
      */
     data class Predict(val context: TypingContext, val afterWord: Boolean = false) : DeleteSettle
@@ -211,13 +213,16 @@ sealed interface DeleteSettle {
     object Idle : DeleteSettle
 
     companion object {
-        fun after(before: CharSequence, after: CharSequence?, held: Boolean = false): DeleteSettle {
+        fun after(before: CharSequence, after: CharSequence?, held: Boolean = false, lastDeleted: Char? = null): DeleteSettle {
             val wordAfter = !after.isNullOrEmpty() && TextRules.isWordChar(after[0])
             if (before.isNotEmpty() && TextRules.isWordChar(before[before.length - 1])) {
                 if (wordAfter) return Idle
-                // A held run stops on a word as on its own: the words after it, not its completions. A
-                // token that is no word on its own ("me@gm", "abc123") is taken up again as after a tap.
-                if (held) TextRules.typingContext(before).takeIf { it.previous != null }?.let { return Predict(it, afterWord = true) }
+                // A held run whose last delete took the separator after a word stops on that whole word: the
+                // words after it, not its completions. One that stopped inside a word ("The quick bro|",
+                // its last delete took the "w") and a token that is no word on its own ("me@gm",
+                // "abc123") are taken up again as after a tap.
+                val wholeWord = held && lastDeleted != null && !TextRules.isWordChar(lastDeleted)
+                if (wholeWord) TextRules.typingContext(before).takeIf { it.previous != null }?.let { return Predict(it, afterWord = true) }
                 return Recompose
             }
             if (wordAfter) return Idle

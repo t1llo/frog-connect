@@ -668,6 +668,14 @@ class DeleteUndo {
     var heldPress = false
         private set
 
+    /**
+     * The first character the latest delete took, so the one right after where it left the cursor: a
+     * separator there means a held run stopped right after a whole word ([DeleteSettle.after]). Null
+     * while no run is tracked.
+     */
+    var lastDeleted: Char? = null
+        private set
+
     /** True while a run of deletes is being tracked. */
     val active: Boolean get() = running
 
@@ -686,6 +694,7 @@ class DeleteUndo {
         // A new press starts as a tap; one of its repeats makes it a held one.
         if (!running || !pressed) heldPress = false
         if (held) heldPress = true
+        lastDeleted = deleted[0]
         if (!running) {
             removed.setLength(0)
             bulk = false
@@ -738,6 +747,7 @@ class DeleteUndo {
         running = false
         pressed = false
         heldPress = false
+        lastDeleted = null
         removed.setLength(0)
         bulk = false
         cursor = -1

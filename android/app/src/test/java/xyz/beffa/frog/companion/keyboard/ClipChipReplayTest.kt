@@ -199,7 +199,7 @@ class ClipChipReplayTest {
         seen["rec_delete_hold:hold"] = holdChip
         k.clip.deleteUndo.released(el(o + 77.5))
         assertTrue(k.clip.deleteUndo.heldPress)
-        val settle = DeleteSettle.after(text.substring(0, cursor), null, held = k.clip.deleteUndo.heldPress)
+        val settle = DeleteSettle.after(text.substring(0, cursor), null, held = k.clip.deleteUndo.heldPress, lastDeleted = k.clip.deleteUndo.lastDeleted)
         seen["rec_delete_hold:end"] = k.mode(Field.TEXT, o + 78.3, words = settle is DeleteSettle.Predict)
         assertEquals("The quick brown", text.substring(0, cursor))
 
