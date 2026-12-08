@@ -421,15 +421,25 @@ object KeyLabels {
      * "123" or another script's letters keep the plain modifier size). [bottomRow]: the key sits on the
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
      * [darkInk]: the bottom row's ?123 is drawn in dark ink on a light key (see [darkInkOnModeKey]), as
-     * Gboard 15.1 draws it in both its themes.
+     * Gboard 15.1 draws it in both its themes; [area]: the one-handed keyboard and the floating card
+     * draw the bottom row's page keys at sizes of their own.
      */
-    fun modifierBox(type: KeyType, label: String, bottomRow: Boolean, darkInk: Boolean = true): LabelBox? = when {
+    fun modifierBox(
+        type: KeyType, label: String, bottomRow: Boolean, darkInk: Boolean = true, area: KeyArea = KeyArea.DOCKED,
+    ): LabelBox? = when {
         type == KeyType.TO_SYMBOLS && label == "?123" -> when {
             !bottomRow -> SYMBOLS_KEY_ROW3
-            darkInk -> SYMBOLS_KEY
-            else -> SYMBOLS_KEY_LIGHT_INK
+            !darkInk -> SYMBOLS_KEY_LIGHT_INK
+            area == KeyArea.FLOATING -> FLOATING_SYMBOLS_KEY
+            area == KeyArea.ONE_HANDED -> ONE_HANDED_SYMBOLS_KEY
+            else -> SYMBOLS_KEY
         }
-        type == KeyType.TO_LETTERS && label == "ABC" -> LETTERS_KEY
+        type == KeyType.TO_LETTERS && label == "ABC" -> when {
+            !bottomRow -> LETTERS_KEY
+            area == KeyArea.FLOATING -> FLOATING_LETTERS_KEY
+            area == KeyArea.ONE_HANDED -> ONE_HANDED_LETTERS_KEY
+            else -> LETTERS_KEY
+        }
         type == KeyType.TO_MORE_SYMBOLS && label == "=\\<" -> MORE_SYMBOLS_KEY
         else -> null
     }
@@ -464,6 +474,44 @@ object KeyLabels {
      */
     val SYMBOLS_KEY_LIGHT_INK = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
 
+    /**
+     * The floating card's ?123: Gboard's is 64 x 25 px (0.71 of the docked box across, 0.74 down, a
+     * pixel higher), where the card's 0.7 scale ([FloatingGeometry.LABEL_SCALE]) of [SYMBOLS_KEY] draws
+     * 62 x 24; asked this much larger in the card's own reference pixels.
+     */
+    val FLOATING_SYMBOLS_KEY = LabelBox(92.5f, 35.5f, dx = -0.25f, dy = -1.75f)
+
+    /** The floating card's ABC: [LETTERS_KEY] grown like [FLOATING_SYMBOLS_KEY] (Gboard's was not captured floating). */
+    val FLOATING_LETTERS_KEY = LabelBox(92f, 36f, stroke = 0.3f, dx = -1f, dy = -2f)
+
+    /**
+     * The one-handed keyboard's ?123: Gboard's is 78 x 30 px (0.87 of the docked box), where the
+     * narrowed layout's letter scale (0.92, [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]) of [SYMBOLS_KEY]
+     * draws 83 x 31; asked in the narrowed layout's reference pixels.
+     */
+    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 33f, dx = -0.25f, dy = -1.25f)
+
+    /** The one-handed ABC: [LETTERS_KEY] shrunk like [ONE_HANDED_SYMBOLS_KEY] (Gboard's was not captured one-handed). */
+    val ONE_HANDED_LETTERS_KEY = LabelBox(83.5f, 32.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
+
+    /**
+     * The function keys' vector glyphs (Shift, Delete, emoji, globe, Enter) against the letters' scale.
+     * Docked they share it. On the floating card Gboard draws them at 0.60 of their docked size (Shift
+     * 41 x 39 px against 68 x 65, Delete 46 x 37 against 76 x 60, emoji 36 x 37 against 60 x 60, Enter
+     * 35 x 22 against 57 x 36) and its letters at [FloatingGeometry.LABEL_SCALE]; one-handed at 0.87
+     * (Shift 60 x 56, Delete 66 x 52, emoji 53 x 52, Enter 51 x 32) and its letters at
+     * [OneHandedGeometry.LAYOUT_WIDTH_FRACTION].
+     */
+    fun functionGlyphScale(area: KeyArea): Float = when (area) {
+        KeyArea.DOCKED -> 1f
+        KeyArea.ONE_HANDED -> ONE_HANDED_FUNCTION_GLYPH_SCALE / OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+        KeyArea.FLOATING -> FLOATING_FUNCTION_GLYPH_SCALE / FloatingGeometry.LABEL_SCALE
+    }
+
+    /** The floating card's and the one-handed keyboard's function glyphs, as a fraction of their docked size. */
+    const val FLOATING_FUNCTION_GLYPH_SCALE = 0.6f
+    const val ONE_HANDED_FUNCTION_GLYPH_SCALE = 0.87f
+
     /** ?123 in the third row of symbols page 2: Gboard's is 96 px wide and heavier (ink 1.18x the bottom row's). */
     val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f)
 
@@ -483,6 +531,9 @@ object KeyLabels {
     /** The phone pad's "* #" key: Gboard's is 75 x 41 px (drawn 76 x 40-42), a little heavier than the face. */
     val PAD_SYMBOLS_KEY = LabelBox(77f, 42f, stroke = 0.2f, dy = -0.5f)
 }
+
+/** Which keyboard the keys belong to: full width, one-handed ([OneHandedGeometry]) or the floating card ([FloatingGeometry]). */
+enum class KeyArea { DOCKED, ONE_HANDED, FLOATING }
 
 /**
  * A label's ink box to reach, in reference pixels: [width] x [height] with its centre [dx], [dy] from

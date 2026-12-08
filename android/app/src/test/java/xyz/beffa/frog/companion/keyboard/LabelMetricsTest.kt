@@ -149,6 +149,41 @@ class LabelMetricsTest {
     }
 
     @Test
+    fun floatingAndOneHandedPageKeysHaveGboardsSizes() {
+        // Gboard's ?123 is 64 x 25 px on the floating card and 78 x 30 one-handed, in both themes: neither
+        // is the docked 90 x 34 at the letters' scale (0.7 floating gave 62 x 24, 0.92 one-handed 83 x 31).
+        val floating = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, area = KeyArea.FLOATING)!!
+        val oneHanded = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, area = KeyArea.ONE_HANDED)!!
+        assertSame(KeyLabels.FLOATING_SYMBOLS_KEY, floating)
+        assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY, oneHanded)
+        // In each area's own reference pixels: larger than the docked box floating, smaller one-handed.
+        assertTrue(floating.width * FloatingGeometry.LABEL_SCALE in 63f..65f)
+        assertTrue(oneHanded.width * OneHandedGeometry.LAYOUT_WIDTH_FRACTION in 77f..79f)
+        // ABC follows ?123 there; symbols page 2's third-row ?123 and light ink keep their docked boxes.
+        assertSame(KeyLabels.FLOATING_LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = KeyArea.FLOATING))
+        assertSame(KeyLabels.ONE_HANDED_LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = KeyArea.ONE_HANDED))
+        assertSame(KeyLabels.SYMBOLS_KEY_ROW3, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, area = KeyArea.FLOATING))
+        assertSame(KeyLabels.SYMBOLS_KEY_LIGHT_INK, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, darkInk = false, area = KeyArea.ONE_HANDED))
+    }
+
+    @Test
+    fun functionGlyphsShrinkMoreThanLettersOffTheDockedKeyboard() {
+        // Docked, Shift, Delete, emoji and Enter keep the letters' unit.
+        assertEquals(1f, KeyLabels.functionGlyphScale(KeyArea.DOCKED), 0f)
+        // Floating, Gboard draws them at 0.60 of docked (Shift 41 x 39 px of 68 x 65) and its letters at 0.70.
+        val floating = KeyLabels.functionGlyphScale(KeyArea.FLOATING) * FloatingGeometry.LABEL_SCALE
+        assertEquals(0.6f, floating, 1e-4f)
+        assertEquals(41f, 68f * floating, 1f)
+        assertEquals(39f, 65f * floating, 1f)
+        // One-handed at 0.87 (Shift 60 x 56, Delete 66 x 52), its letters at 330/360.
+        val oneHanded = KeyLabels.functionGlyphScale(KeyArea.ONE_HANDED) * OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+        assertEquals(0.87f, oneHanded, 1e-4f)
+        assertEquals(66f, 76f * oneHanded, 1f)
+        assertEquals(52f, 60f * oneHanded, 1f)
+        assertTrue(KeyLabels.functionGlyphScale(KeyArea.FLOATING) < 1f && KeyLabels.functionGlyphScale(KeyArea.ONE_HANDED) < 1f)
+    }
+
+    @Test
     fun moreSymbolsLabelIsAsLargeAsGboards() {
         // keys_look 8: '=\<' within 10% of Gboard's 73 x 37 px (it was 62 x 33 at the plain modifier size).
         val box = KeyLabels.MORE_SYMBOLS_KEY
