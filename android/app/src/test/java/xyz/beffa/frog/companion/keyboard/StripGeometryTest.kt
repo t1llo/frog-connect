@@ -39,6 +39,23 @@ class StripGeometryTest {
         assertEquals('0', g.digitAt(1080f))
     }
 
+    @Test fun dockedNumberRowSitsOnTheKeysWholePixelCells() {
+        // The docked top row's cells are 106, 106, then eight 107 px from x 6 (KeyboardGeometry.cellEdges),
+        // so its key faces centre on 59, 165, 271.5 … 1020.5; Gboard's rest_password digits are centred
+        // there (ink 48-64, 150-179, 256-286 … 1001-1038), where an even split put them up to 1.5 px right.
+        val docked = StripGeometry(1080f, 156f, 3f, 360f / 411f, 65.5f, 6f, wholePixelCells = true)
+        val centres = floatArrayOf(59f, 165f, 271.5f, 378.5f, 485.5f, 592.5f, 699.5f, 806.5f, 913.5f, 1020.5f)
+        for (i in centres.indices) assertEquals("digit $i", centres[i], docked.digitCenterX(i), 0.001f)
+        // Taps follow the same cells: 112 is the second key's first column, 1073 the last key's last.
+        assertEquals(0, docked.digitSlotAt(111.9f))
+        assertEquals(1, docked.digitSlotAt(112f))
+        assertEquals(9, docked.digitSlotAt(1073f))
+        assertEquals('1', docked.digitAt(-10f))
+        assertEquals('0', docked.digitAt(1080f))
+        // The even split stays for one-handed and floating keys, which are not on whole pixels.
+        assertEquals(6f + 0.5f * 106.8f, g.digitCenterX(0), 0.001f)
+    }
+
     @Test fun chipMatchesGboardsMeasuredBox() {
         // Gboard's chip for a long clip: x 345..733, y 1533..1628 (389 x 96 px).
         val w = g.chipWidth(1000f)!!

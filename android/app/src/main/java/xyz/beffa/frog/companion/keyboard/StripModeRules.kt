@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import android.text.InputType
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.round
@@ -304,6 +305,11 @@ class StripGeometry(
      * which scales its strip text with its controls, as its chip text (25 px caps for the docked 32).
      */
     val textScale: Float = 1f,
+    /**
+     * The keys sit on whole-pixel cells ([KeyboardGeometry.cellEdges]): docked. One-handed and floating
+     * cells fall where they fall, so the number row splits the key area evenly there.
+     */
+    private val wholePixelCells: Boolean = false,
 ) {
     private fun dp(v: Float) = v * density
 
@@ -442,11 +448,35 @@ class StripGeometry(
 
     private val keyColumn: Float get() = (width - 2f * keySidePad) / 10f
 
-    /** Centre of digit slot [i] (0 = "1" … 9 = "0"), over the top-row key centres. */
-    fun digitCenterX(i: Int): Float = keySidePad + (i + 0.5f) * keyColumn
+    /**
+     * Edges of the top row's ten key cells, which the digits sit over. Docked they are the keyboard's
+     * whole-pixel cells ([KeyboardGeometry.cellEdges] for ten equal keys: 106, 106, then eight 107 px at
+     * 1080 px), whose faces centre on 59, 165, 271.5 … 1020.5 px; Gboard's rest_password digits sit
+     * there, where an even split put them up to 1.5 px right. Elsewhere the key area splits evenly.
+     */
+    private val digitEdges: FloatArray = FloatArray(11).also { e ->
+        if (wholePixelCells) {
+            val left = ceil(keySidePad - 1e-3f)
+            var remaining = (floor(width - keySidePad + 1e-3f) - left).coerceAtLeast(0f).toInt()
+            e[0] = left
+            for (i in 0 until 10) {
+                val share = if (i == 9) remaining else floor(remaining / (10f - i) + 1e-4f).toInt()
+                remaining -= share
+                e[i + 1] = e[i] + share
+            }
+        } else {
+            for (i in 0..10) e[i] = keySidePad + i * keyColumn
+        }
+    }
 
-    /** Slot under [x] (0..9). */
-    fun digitSlotAt(x: Float): Int = floor((x - keySidePad) / keyColumn).toInt().coerceIn(0, 9)
+    /** Centre of digit slot [i] (0 = "1" … 9 = "0"), over the top-row key centres. */
+    fun digitCenterX(i: Int): Float = (digitEdges[i] + digitEdges[i + 1]) / 2f
+
+    /** Slot under [x] (0..9); taps beyond the outer cells go to the outer digits. */
+    fun digitSlotAt(x: Float): Int {
+        for (i in 1 until 10) if (x < digitEdges[i]) return i - 1
+        return 9
+    }
 
     /** The digit typed for a tap at [x]: "1".."9", then "0". */
     fun digitAt(x: Float): Char = DIGITS[digitSlotAt(x)]

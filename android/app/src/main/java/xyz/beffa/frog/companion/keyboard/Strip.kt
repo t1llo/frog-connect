@@ -246,13 +246,17 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     // Text sizes from Gboard's measured cap heights, through this font's own cap ratio (measured once).
     private val capRatio: Float = run {
         val p = Paint()
-        p.typeface = theme.keyFace
+        p.typeface = digitFace
         p.textSize = 1000f
         val b = Rect()
         p.getTextBounds("H", 0, 1, b)
         (b.height() / 1000f).takeIf { it in 0.3f..0.95f } ?: 0.711f
     }
-    /** Number-row digits: the key labels' 50 px caps at 3x. */
+    /**
+     * Number-row digits: the key labels' face and 50 px caps at 3x, as the symbols page's digit keys
+     * (the key-label face's 0 is Gboard's 38 px wide one; the strip face's was 35).
+     */
+    private val digitFace: Typeface get() = theme.keyLabelFace
     private val digitCap = theme.metrics.glyph(50f / 3f)
     private val digitSize = digitCap / capRatio
     private val digitWidths = FloatArray(10)
@@ -290,7 +294,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     private var pointerFor = -1f
 
     init {
-        textPaint.typeface = theme.keyFace
+        textPaint.typeface = digitFace
         textPaint.textSize = digitSize
         for (i in 0 until 10) digitWidths[i] = textPaint.measureText(DIGIT_LABELS[i])
     }
@@ -304,6 +308,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         keySidePad = theme.metrics.sidePad,
         controlScale = theme.stripControlScale,
         textScale = if (theme.floating) theme.stripControlScale else 1f,
+        wholePixelCells = theme.widthDpOverride == null && !theme.floating,
     )
 
     /** Left edge of suggestion slot [i] (0..2); [i] = 3 gives the right edge of the last slot. */
@@ -712,7 +717,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** Gboard's password strip: the digits 1-0 at key-label size over the top-row keys, nothing else. */
     private fun drawNumberRow(canvas: Canvas, cy: Float) {
-        textPaint.typeface = theme.keyFace
+        textPaint.typeface = digitFace
         textPaint.textSize = digitSize
         textPaint.color = theme.ink
         val baseline = cy + digitCap / 2f
