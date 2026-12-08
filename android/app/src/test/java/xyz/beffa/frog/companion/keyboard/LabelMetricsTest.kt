@@ -279,7 +279,7 @@ class LabelMetricsTest {
         // Gboard draws , ✓ π ∆ _ and the pads' comma and dash as text, which renders heavier light on dark than a path does.
         val standIns = listOf(
             KeyGlyphs.Glyph.COMMA, KeyGlyphs.Glyph.CHECK, KeyGlyphs.Glyph.PI, KeyGlyphs.Glyph.DELTA,
-            KeyGlyphs.Glyph.PAD_COMMA, KeyGlyphs.Glyph.UNDERSCORE, KeyGlyphs.Glyph.PAD_DASH,
+            KeyGlyphs.Glyph.PAD_COMMA, KeyGlyphs.Glyph.UNDERSCORE, KeyGlyphs.Glyph.PAD_DASH, KeyGlyphs.Glyph.PERIOD,
         )
         for (g in standIns) {
             val light = KeyLabels.textGlyphWeight(g, dark = false)
@@ -288,8 +288,8 @@ class LabelMetricsTest {
             // Under a pixel: the glyph's box grows by at most half a pixel each side.
             assert(dark < 1f) { "$g: $dark" }
         }
-        // Icons Gboard draws as vectors too keep their weight in both themes, and so does the period.
-        for (g in listOf(KeyGlyphs.Glyph.DELETE, KeyGlyphs.Glyph.SHIFT, KeyGlyphs.Glyph.ENTER, KeyGlyphs.Glyph.PERIOD)) {
+        // Icons Gboard draws as vectors too keep their weight in both themes.
+        for (g in listOf(KeyGlyphs.Glyph.DELETE, KeyGlyphs.Glyph.SHIFT, KeyGlyphs.Glyph.ENTER)) {
             assertEquals(0f, KeyLabels.textGlyphWeight(g, dark = true), 0f)
             assertEquals(0f, KeyLabels.textGlyphWeight(g, dark = false), 0f)
         }
@@ -475,5 +475,107 @@ class LabelMetricsTest {
             assertEquals("$page $s", 0f, KeyLabels.glyphShiftDy(s, page, fittedFace = false), 0f)
         }
         assertFalse(KeyLabels.vectorSemicolon(pad = false, fittedFace = false))
+    }
+
+    /** Pens of [label] with [extra], less the pens Paint itself would use (no extra, no shift). */
+    private fun penShifts(label: String, widths: FloatArray, dx: Float, extra: (CharSequence, Int) -> Float): FloatArray {
+        val plain = FloatArray(label.length)
+        val fitted = FloatArray(label.length)
+        KeyLabels.layoutPens(label, widths, 0.5f, 1f, 0f, plain) { _, _ -> 0f }
+        KeyLabels.layoutPens(label, widths, 0.5f, 1f, dx, fitted, extra)
+        return FloatArray(label.length) { fitted[it] - plain[it] }
+    }
+
+    @Test
+    fun pensWithoutExtrasAreWherePaintCentresTheLabel() {
+        val widths = floatArrayOf(10f, 20f, 5f)
+        val pens = FloatArray(3)
+        KeyLabels.layoutPens("abc", widths, 0f, 3f, 0f, pens) { _, _ -> 0f }
+        assertEquals(-17.5f, pens[0], 1e-4f)
+        assertEquals(-7.5f, pens[1], 1e-4f)
+        assertEquals(12.5f, pens[2], 1e-4f)
+        // Extras and the shift scale with the unit.
+        KeyLabels.layoutPens("abc", widths, 0f, 3f, 1f, pens) { _, i -> if (i == 0) 2f else 0f }
+        assertEquals(-17.5f - 3f + 3f, pens[0], 1e-4f)
+        assertEquals(-7.5f + 6f - 3f + 3f, pens[1], 1e-4f)
+    }
+
+    /**
+     * With letter spacing, Paint centres a run on its spaced advances and draws each glyph half a
+     * spacing into its cell (Robolectric native graphics, API 35, whose keyboard matches the r07c device
+     * captures): at 0.0125 em of 39 px "EN • ES" (advances 23 27 9 14 9 23 22 px, 130.41 spaced) its
+     * E's origin is 65.21 - 0.24 = 64.96 px left of the centre.
+     */
+    @Test
+    fun spacedPensMatchPaintsCentredRun() {
+        val spacing = 0.0125f * 39f
+        val widths = floatArrayOf(23f, 27f, 9f, 14f, 9f, 23f, 22f).map { it + spacing }.toFloatArray()
+        val pens = FloatArray(7)
+        KeyLabels.layoutPens("EN • ES", widths, spacing, 1f, 0f, pens) { _, _ -> 0f }
+        assertEquals(-64.9625f, pens[0], 1e-3f)
+        // Each next glyph one spaced advance on, and the run centred: its cells span -65.21 to 65.21.
+        for (i in 1 until 7) assertEquals(pens[i - 1] + widths[i - 1], pens[i], 1e-4f)
+        assertEquals(0f, (pens[0] - spacing / 2f) + (pens[6] - spacing / 2f + widths[6]), 1e-3f)
+    }
+
+    /**
+     * r07c lang_rest / lang_globe: Gboard's "EN • ES" glyphs sit at x 530 552 589 615 635 (ink left
+     * edges), Frog's were 530 554 590 614 636; "ES • EN" 530 550 584 610 632 against 530 552 585 609
+     * 633. The extras move each glyph by whole pixels onto Gboard's, the first one not at all.
+     */
+    @Test
+    fun spaceLabelGlyphsMoveOntoGboards() {
+        // Frog Key Sans advances at the label's 39 px, letter spacing included (E, N, space, bullet, S).
+        val adv = mapOf('E' to 23.24f, 'N' to 27.94f, ' ' to 9.18f, '•' to 14.37f, 'S' to 22.76f)
+        for ((label, moves) in listOf(
+            "EN • ES" to floatArrayOf(0f, -2f, 0f, -1f, 0f, 1f, -1f),
+            "ES • EN" to floatArrayOf(0f, -2f, 0f, -1f, 0f, 1f, -1f),
+        )) {
+            val widths = FloatArray(label.length) { adv.getValue(label[it]) }
+            val shifts = penShifts(label, widths, KeyLabels.SPACE_LABEL_DX, KeyLabels::spaceLabelExtra)
+            for (i in label.indices) {
+                if (label[i] == ' ') continue
+                assertEquals("$label ${label[i]} at $i", moves[i], shifts[i], 1e-4f)
+            }
+        }
+        // Other codes keep their own letter pairs; only the separator is wider.
+        assertEquals(0f, KeyLabels.spaceLabelExtra("DE • FR", 0), 0f)
+        assertEquals(0f, KeyLabels.spaceLabelExtra("DE • FR", 1), 0f)
+        assertEquals(1f, KeyLabels.spaceLabelExtra("DE • FR", 3), 0f)
+        assertEquals(0f, KeyLabels.spaceLabelExtra("ES • EN", 6), 0f)
+    }
+
+    /**
+     * r07c rest_phone: Frog's G, H, I sat +1.5, -0.5, -1 px from Gboard's; D, E, F -1, -0.5, +1.5; P, Q,
+     * R, S +1, +1, +1, -1. The pair extras move them whole pixels; the other groups stay.
+     */
+    @Test
+    fun padCaptionLettersMoveOntoGboards() {
+        val widths = floatArrayOf(25f, 26f, 22f, 24f)
+        fun shifts(caption: String) = penShifts(caption, widths, 0f, KeyLabels::padCaptionExtra)
+        assertTrue(shifts("GHI").contentEquals(floatArrayOf(-1f, 1f, 1f)))
+        assertTrue(shifts("DEF").contentEquals(floatArrayOf(1f, 1f, -1f)))
+        assertTrue(shifts("PQRS").contentEquals(floatArrayOf(-1f, -1f, -1f, 1f)))
+        for (c in listOf("ABC", "JKL", "MNO", "TUV", "WXYZ")) {
+            assertTrue(c, shifts(c).all { it == 0f })
+        }
+    }
+
+    @Test
+    fun padStarMovesAPixelRightAndTheHashStays() {
+        val shifts = penShifts("* #", floatArrayOf(17f, 9f, 27f), KeyLabels.PAD_SYMBOLS_DX, KeyLabels::padSymbolsExtra)
+        assertEquals(1f, shifts[0], 1e-4f)
+        assertEquals(0f, shifts[2], 1e-4f)
+    }
+
+    @Test
+    fun onlyTheBundledFacesPadOneIsCut() {
+        // At the pads' 65 px caps (90.8 px text) the cut falls 4 px right of the glyph's origin, where
+        // Gboard's flag ends; the flag tip starts 2 px right of it.
+        assertEquals(4f, KeyLabels.PAD_ONE_CLIP * 65f / 0.716f, 0.05f)
+        assertEquals(KeyLabels.PAD_ONE_CLIP, KeyLabels.padLeftClip("1", pad = true, fittedFace = true))
+        assertNull(KeyLabels.padLeftClip("1", pad = false, fittedFace = true))
+        assertNull(KeyLabels.padLeftClip("1", pad = true, fittedFace = false))
+        for (s in listOf("2", "7", "4", "0")) assertNull(s, KeyLabels.padLeftClip(s, pad = true, fittedFace = true))
     }
 }

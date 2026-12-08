@@ -255,6 +255,58 @@ object KeyLabels {
     fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0.1f
 
     /**
+     * Extra advance (reference px) after the space label's character at [index], on top of
+     * [SPACE_LABEL_SPACING]. Gboard's face sets a code's E 2 px closer to the letter after it ("EN",
+     * "ES") and the spaces and bullet between the codes a pixel wider each than Frog Key Sans does
+     * (r07c lang_rest and lang_globe, both themes: every glyph's ink moves onto Gboard's within 1 px,
+     * the second letters from 2 px, the second codes' last letters from 2 px).
+     */
+    fun spaceLabelExtra(label: CharSequence, index: Int): Float {
+        val c = label[index]
+        if (c == ' ' || c == '•') return 1f
+        if (index + 1 >= label.length) return 0f
+        val next = label[index + 1]
+        return if (c == 'E' && (next == 'N' || next == 'S')) -2f else 0f
+    }
+
+    /**
+     * How far right of the key's centre (reference px) the fitted space label is centred: with
+     * [spaceLabelExtra]'s net -1 px on "EN • ES", this keeps its first letter on Gboard's (x 530).
+     */
+    const val SPACE_LABEL_DX = -0.5f
+
+    /**
+     * Glyph origins for a label drawn glyph by glyph, with the paint's letter spacing at 0: [out] gets
+     * each character's x relative to the label's centre. [widths] are the characters' advances at the
+     * drawn size measured without letter spacing, plus [spacing] (the letter spacing in px); [extra]
+     * adds reference pixels (times [unit]) after a character and [dx] (reference px) moves the label.
+     *
+     * With no extra and no shift the origins are where Paint draws the whole label centred with that
+     * letter spacing: the run centred on its spaced advances, each glyph half a spacing into its cell
+     * (checked against the platform's own renderer, Robolectric native graphics on API 35, whose
+     * r8-base keyboard reproduces the r07c device captures' ink boxes exactly). Drawn one by one with
+     * the paint's spacing on, a glyph does not land there, so the spacing is placed here instead, which
+     * also keeps API 29's whole-pixel rounding of letter spacing out of it.
+     */
+    inline fun layoutPens(
+        label: CharSequence,
+        widths: FloatArray,
+        spacing: Float,
+        unit: Float,
+        dx: Float,
+        out: FloatArray,
+        extra: (CharSequence, Int) -> Float,
+    ) {
+        var x = 0f
+        for (i in label.indices) {
+            out[i] = x + spacing / 2f
+            x += widths[i] + extra(label, i) * unit
+        }
+        val start = -x / 2f + dx * unit
+        for (i in label.indices) out[i] += start
+    }
+
+    /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
      * its "1", "5" and "7" end short of where the other digits' ink does, its "3", "4" and "6" a pixel
      * past it (r06 rest_text, with [hintScaleX]).
@@ -428,6 +480,9 @@ object KeyLabels {
      */
     fun textGlyphWeight(glyph: KeyGlyphs.Glyph, dark: Boolean): Float = when (glyph) {
         KeyGlyphs.Glyph.COMMA -> if (dark) 0.4f else 0.15f
+        // The bottom row's period: Gboard's dark one is 8 x 8 px against its light 7 x 7 (r07c: Frog's
+        // dark one had 0.958x its ink, the light one 1.03x).
+        KeyGlyphs.Glyph.PERIOD -> if (dark) 0.15f else 0f
         KeyGlyphs.Glyph.PAD_COMMA -> if (dark) 0.35f else 0f
         KeyGlyphs.Glyph.UNDERSCORE -> if (dark) 0.2f else 0f
         KeyGlyphs.Glyph.PAD_DASH -> if (dark) 0.3f else 0f
@@ -465,6 +520,47 @@ object KeyLabels {
     /** Phone pad letter groups are tracked out (em) and sit 1 px above a cap-centred baseline. */
     const val PAD_CAPTION_SPACING = 0.03f
     const val PAD_CAPTION_DY = -1f
+
+    /**
+     * Extra advance (reference px) after the letter at [index] of a phone pad letter group, on top of
+     * [PAD_CAPTION_SPACING]: Gboard's face sets "GH" and "RS" 2 px apart further and "EF" 2 px closer
+     * than Frog Key Sans does (r07c rest_phone, both themes). Each pair's 2 px moves the group a pixel
+     * the other way, so every letter of GHI, DEF and PQRS lands within a pixel of Gboard's (the groups
+     * were 2-3 px off in width).
+     */
+    fun padCaptionExtra(caption: CharSequence, index: Int): Float {
+        if (index + 1 >= caption.length) return 0f
+        val a = caption[index]
+        val b = caption[index + 1]
+        return when {
+            a == 'G' && b == 'H' -> 2f
+            a == 'R' && b == 'S' -> 2f
+            a == 'E' && b == 'F' -> -2f
+            else -> 0f
+        }
+    }
+
+    /**
+     * Where the bundled face's pad "1" is cut on the left, as a fraction of the text size from the
+     * glyph's (whole-pixel) origin, or null for no cut. Gboard's "1" has a shorter flag with an upright
+     * end: Frog Key Sans's flag tip reached 1.7 px further left (r07c rest_phone and rest_number: 23 px
+     * wide against 21, from x 105.3 to Gboard's 107), and cut here its ink box is Gboard's. The cut
+     * takes 0.7% of the digit's ink.
+     */
+    fun padLeftClip(label: String, pad: Boolean, fittedFace: Boolean): Float? =
+        if (pad && fittedFace && label == "1") PAD_ONE_CLIP else null
+
+    const val PAD_ONE_CLIP = 0.044f
+
+    /**
+     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it, the #
+     * where it is (r07c rest_phone, both themes: * x 101-120 against Gboard's 102-121). A pixel less
+     * after the * narrows the label, which [PAD_SYMBOLS_DX] recentres, so the # stays put.
+     */
+    fun padSymbolsExtra(label: CharSequence, index: Int): Float =
+        if (label[index] == '*' && index + 1 < label.length) -1f else 0f
+
+    const val PAD_SYMBOLS_DX = 0.5f
 
     /**
      * The "+" beside the phone pad's 0, in the digit's colour: 25 x 25 px of ink (its outline's

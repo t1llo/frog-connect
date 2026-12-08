@@ -442,7 +442,7 @@ object KeyGlyphs {
             }
             Glyph.PERIOD -> {
                 paint.style = Paint.Style.FILL
-                canvas.drawCircle(-0.15f, 19.2f, 3.6f, paint)
+                canvas.drawCircle(-0.15f, 19.2f, 3.6f + heavier / 2f, paint)
             }
             Glyph.CHECK -> {
                 paint.strokeWidth = 4.5f + heavier
