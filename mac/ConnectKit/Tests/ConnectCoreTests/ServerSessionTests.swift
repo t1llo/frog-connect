@@ -44,6 +44,7 @@ struct SessionHarness {
     var unpaired = false
     var closed: ServerSession.CloseReason?
     var handshaking: UUID?
+    var refused: UUID?
     var stored = Set<String>()
     var now: Date
     /// Whether storing a clip works.
@@ -80,6 +81,7 @@ struct SessionHarness {
             switch output {
             case .write(let data): written.append(data)
             case .handshaking(let peer): handshaking = peer
+            case .refused(let peer): refused = peer
             case .established(_, _, _, let candidate):
                 established = candidate
                 queue += session.resume(now: now, candidates: { _ in list })
@@ -181,9 +183,11 @@ struct ServerSessionTests {
 
     @Test func unknownClientIsClosedWithoutAByte() {
         var harness = SessionHarness(macID: macID, candidates: [])
-        harness.feed(CompanionHandshake.random(deviceID: UUID()).encoded())
+        let stranger = UUID()
+        harness.feed(CompanionHandshake.random(deviceID: stranger).encoded())
         #expect(harness.written.isEmpty)
         #expect(harness.closed == .unknownClient)
+        #expect(harness.refused == stranger, "The owner hears who it was")
         #expect(harness.handshaking == nil)
     }
 

@@ -16,6 +16,19 @@ struct Banner: Identifiable {
         if let conflict = link.conflict {
             banners.append(Banner(id: "conflict", symbol: "exclamationmark.triangle.fill", message: conflict.message))
         }
+        for phone in link.phones {
+            switch link.keyProblems[phone.id] {
+            case .unreadable(let error):
+                banners.append(Banner(id: "key-\(phone.id)", symbol: "key.slash",
+                                      message: String(localized: "The pairing key for \(phone.name) couldn't be read, so it can't connect. \(error.localizedDescription)"),
+                                      actionTitle: String(localized: "Try Again"), action: model.retryKeys))
+            case .missing:
+                banners.append(Banner(id: "key-\(phone.id)", symbol: "key.slash",
+                                      message: String(localized: "The pairing key for \(phone.name) is missing from the Keychain. Unpair it, then pair it again.")))
+            case nil:
+                break
+            }
+        }
         switch link.listener {
         case .localNetworkDenied:
             banners.append(Banner(id: "network", symbol: "wifi.exclamationmark",

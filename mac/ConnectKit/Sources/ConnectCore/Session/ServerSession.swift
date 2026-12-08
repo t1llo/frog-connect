@@ -51,6 +51,9 @@ public struct ServerSession: Sendable {
         case write(Data)
         /// A known (or pairing) client sent its handshake and got ours: show "Connecting…".
         case handshaking(peerID: UUID)
+        /// A client this Mac has no secret for sent its handshake; `.closed(.unknownClient)` follows. Nothing
+        /// was sent back. The owner may know the ID but have failed to read its key.
+        case refused(peerID: UUID)
         /// The client's hello decrypted. The session pauses until `resume`, which sends the Mac's hello.
         case established(peerID: UUID, name: String, platform: String, candidate: SecretCandidate)
         /// A clip within the limits. Store it, then `ack` it unless storing failed, then `resume`.
@@ -147,7 +150,7 @@ public struct ServerSession: Sendable {
                     guard let hello = try reader.readHandshake() else { return out }
                     let list = candidates(hello.deviceID)
                     // Nothing goes back to a client this Mac has no secret for.
-                    guard !list.isEmpty else { return out + close(.unknownClient) }
+                    guard !list.isEmpty else { return out + [.refused(peerID: hello.deviceID)] + close(.unknownClient) }
                     let mine = CompanionHandshake(deviceID: localID, nonce: randomNonce())
                     out.append(.write(mine.encoded()))
                     lastSentAt = now

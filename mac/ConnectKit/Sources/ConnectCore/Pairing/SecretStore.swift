@@ -91,11 +91,44 @@ public struct KeychainSecretStore: SecretStore {
     }
 }
 
-/// Secrets in memory, for tests and the demo.
+/// Secrets in memory, for tests and the demo. Tests can make it fail like a Keychain that says no.
 public final class InMemorySecretStore: SecretStore {
-    private let secrets = OSAllocatedUnfairLock(initialState: [UUID: Data]())
-    public init(_ initial: [UUID: Data] = [:]) { secrets.withLock { $0 = initial } }
-    public func read(phoneID: UUID) throws -> Data? { secrets.withLock { $0[phoneID] } }
-    public func save(_ secret: Data, phoneID: UUID) throws { secrets.withLock { $0[phoneID] = secret } }
-    public func delete(phoneID: UUID) throws { _ = secrets.withLock { $0.removeValue(forKey: phoneID) } }
+    private struct State {
+        var secrets: [UUID: Data]
+        var failingReads = 0
+        var failingDeletes = 0
+        var error = KeychainError.cancelled
+        var reads = 0
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    public init(_ initial: [UUID: Data] = [:]) { state = OSAllocatedUnfairLock(initialState: State(secrets: initial)) }
+
+    /// The next `reads` reads and `deletes` deletes throw `error`, as after Deny at a Keychain prompt.
+    public func fail(reads: Int = 0, deletes: Int = 0, with error: KeychainError = .cancelled) {
+        state.withLock { $0.failingReads = reads; $0.failingDeletes = deletes; $0.error = error }
+    }
+
+    /// How many reads were tried, failed ones included.
+    public var readCount: Int { state.withLock { $0.reads } }
+
+    public func read(phoneID: UUID) throws -> Data? {
+        try state.withLock { state in
+            state.reads += 1
+            if state.failingReads > 0 { state.failingReads -= 1; throw state.error }
+            return state.secrets[phoneID]
+        }
+    }
+
+    public func save(_ secret: Data, phoneID: UUID) throws { state.withLock { $0.secrets[phoneID] = secret } }
+
+    public func delete(phoneID: UUID) throws {
+        try state.withLock { state in
+            if state.failingDeletes > 0 { state.failingDeletes -= 1; throw state.error }
+            state.secrets.removeValue(forKey: phoneID)
+        }
+    }
+
+    /// Every stored phone ID, for checks that nothing was left behind.
+    public var storedIDs: Set<UUID> { state.withLock { Set($0.secrets.keys) } }
 }

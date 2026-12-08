@@ -337,6 +337,77 @@ struct PhoneLinkTests {
         try await eventually { relaunched.state(of: phone.id) == .wifi }
     }
 
+    /// The app after a relaunch over the same file and Keychain, with the fixture's clock.
+    private func relaunch(_ fixture: LinkFixture) async -> PhoneLink {
+        let store = PairingStore(fileURL: fixture.folder.appendingPathComponent(PairingStore.fileName), secrets: fixture.secrets,
+                                 registry: PairingRegistry())
+        let clock = fixture.clock
+        let link = PhoneLink(environment: .test, pairingStore: store, files: FolderFileStore(folder: fixture.downloads),
+                             macName: "Test Mac", now: { clock.now }, timers: false)
+        await link.load()
+        return link
+    }
+
+    /// A known phone's handshake that the link turns away without a byte.
+    private func expectRefused(_ link: PhoneLink, phoneID: UUID) async throws {
+        let pipe = MemoryPipe()
+        link.accept(pipe)
+        pipe.feed(CompanionHandshake.random(deviceID: phoneID).encoded())
+        try await eventually { pipe.isClosed }
+        #expect(pipe.sentCount == 0)
+    }
+
+    @Test func aKeyTheKeychainRefusedAtLaunchIsReadAgainWhenThePhoneComesBack() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        // Relaunched, and the Keychain refuses the first read (Deny at its prompt).
+        fixture.secrets.fail(reads: 1, with: .denied)
+        let relaunched = await relaunch(fixture)
+        #expect(relaunched.phones.map(\.id) == [phone.id], "Still listed as paired")
+        #expect(relaunched.keyProblems == [phone.id: .unreadable(.denied)])
+        #expect(relaunched.attention != nil, "Not a silent offline")
+
+        // The phone's next try is turned away, and its key is read again meanwhile ...
+        try await expectRefused(relaunched, phoneID: phone.id)
+        try await eventually { relaunched.keyProblems.isEmpty }
+        #expect(relaunched.attention == nil)
+        // ... so the try after that connects.
+        let pipe = MemoryPipe()
+        relaunched.accept(pipe)
+        try await TestPhone(MemoryWire(pipe), id: phone.id, secret: phone.secret).connect()
+        try await eventually { relaunched.state(of: phone.id) == .wifi }
+    }
+
+    @Test func refusedKeyReadsBackOffAndTryAgainReadsAtOnce() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let phone = try await fixture.pairPhone()
+        fixture.secrets.fail(reads: 2, with: .denied)
+        let relaunched = await relaunch(fixture)
+        let reads = fixture.secrets.readCount
+
+        try await expectRefused(relaunched, phoneID: phone.id)
+        try await eventually { fixture.secrets.readCount == reads + 1 }
+        #expect(relaunched.keyProblems == [phone.id: .unreadable(.denied)], "Denied again")
+
+        // Retrying right away would bring the Keychain prompt back on every try of the phone.
+        try await expectRefused(relaunched, phoneID: phone.id)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(fixture.secrets.readCount == reads + 1)
+
+        fixture.clock.advance(RetryBackoff.first)
+        try await expectRefused(relaunched, phoneID: phone.id)
+        try await eventually { relaunched.keyProblems.isEmpty }
+
+        // Try Again in the window does not wait.
+        fixture.secrets.fail(reads: 1, with: .locked)
+        let again = await relaunch(fixture)
+        #expect(again.keyProblems == [phone.id: .unreadable(.locked)])
+        await again.retryKeys()
+        #expect(again.keyProblems.isEmpty)
+    }
+
     @Test func movingFromFrogKeepsThePhoneWithoutANewCode() async throws {
         let fixture = LinkFixture()
         await fixture.load()

@@ -1,5 +1,6 @@
 public import Foundation
 import os
+import Security
 
 public struct PairedPhone: Codable, Identifiable, Equatable, Hashable, Sendable {
     public let id: UUID
@@ -16,10 +17,21 @@ public struct PairingSnapshot: Sendable, Equatable {
     public var phones: [PairedPhone]
     /// Whether the Mac ID is on disk yet. It is written when the first pairing code is shown.
     public var macIDPersisted: Bool
+    /// Paired phones whose key is not in the registry, so they cannot connect until it is read.
+    public var keyProblems: [UUID: KeyProblem]
 
-    public init(macID: UUID, phones: [PairedPhone], macIDPersisted: Bool) {
-        self.macID = macID; self.phones = phones; self.macIDPersisted = macIDPersisted
+    public init(macID: UUID, phones: [PairedPhone], macIDPersisted: Bool, keyProblems: [UUID: KeyProblem] = [:]) {
+        self.macID = macID; self.phones = phones; self.macIDPersisted = macIDPersisted; self.keyProblems = keyProblems
     }
+}
+
+/// Why a paired phone's key is not available.
+public enum KeyProblem: Sendable, Equatable {
+    /// The Keychain refused or failed the read: access denied or cancelled at its prompt, a locked keychain
+    /// at login. Reading again can work.
+    case unreadable(KeychainError)
+    /// The Keychain has no key for the phone; it has to be paired again.
+    case missing
 }
 
 /// The secrets a session may try for a client, read synchronously by every connection. Holds the
@@ -97,6 +109,7 @@ public actor PairingStore {
     private var macID = UUID()
     private var phones: [PairedPhone] = []
     private var persisted = false
+    private var keyProblems: [UUID: KeyProblem] = [:]
     private static let log = Logger(subsystem: "frog-connect", category: "pairing")
 
     public init(fileURL: URL, secrets: any SecretStore, registry: PairingRegistry) {
@@ -109,7 +122,9 @@ public actor PairingStore {
         directory.appendingPathComponent(fileName)
     }
 
-    private var snapshot: PairingSnapshot { PairingSnapshot(macID: macID, phones: phones, macIDPersisted: persisted) }
+    private var snapshot: PairingSnapshot {
+        PairingSnapshot(macID: macID, phones: phones, macIDPersisted: persisted, keyProblems: keyProblems)
+    }
 
     /// Reads the file and every phone's secret into the registry. A missing file is a fresh install; a
     /// damaged one is moved aside (never deleted) and Frog Connect starts unpaired.
@@ -126,16 +141,40 @@ public actor PairingStore {
             let aside = fileURL.deletingLastPathComponent().appendingPathComponent("pairings-damaged-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: fileURL, to: aside)
         }
+        keyProblems = [:]
         var loaded: [UUID: Data] = [:]
         for phone in phones {
-            do {
-                if let secret = try secrets.read(phoneID: phone.id) { loaded[phone.id] = secret }
-            } catch {
-                Self.log.error("A pairing key could not be read: \(error.localizedDescription, privacy: .public)")
-            }
+            if let secret = readSecret(phone.id) { loaded[phone.id] = secret }
         }
         registry.replaceSecrets(loaded)
         return snapshot
+    }
+
+    /// Reads the keys that could not be read before, as after a Keychain prompt was denied or the keychain
+    /// was locked at login. Each one read goes into the registry, so that phone's next connection works.
+    /// `only` limits it to some phones.
+    public func reloadSecrets(only ids: Set<UUID>? = nil) -> PairingSnapshot {
+        for (id, problem) in keyProblems where problem != .missing && ids?.contains(id) ?? true {
+            if let secret = readSecret(id) { registry.setSecret(secret, for: id) }
+        }
+        return snapshot
+    }
+
+    /// One phone's key, noting in `keyProblems` why there is none.
+    private func readSecret(_ id: UUID) -> Data? {
+        do {
+            guard let secret = try secrets.read(phoneID: id) else {
+                Self.log.error("A paired phone has no pairing key")
+                keyProblems[id] = .missing
+                return nil
+            }
+            keyProblems[id] = nil
+            return secret
+        } catch {
+            Self.log.error("A pairing key could not be read: \(error.localizedDescription, privacy: .public)")
+            keyProblems[id] = .unreadable(error as? KeychainError ?? .other(errSecInternalError))
+            return nil
+        }
     }
 
     /// Writes the Mac ID before a pairing code shows it, so the phone and the file always agree.
@@ -148,6 +187,7 @@ public actor PairingStore {
     public func save(id: UUID, name: String, secret: Data, at date: Date) throws -> PairingSnapshot {
         try secrets.save(secret, phoneID: id)
         registry.setSecret(secret, for: id)
+        keyProblems[id] = nil
         if let index = phones.firstIndex(where: { $0.id == id }) {
             phones[index].name = name
         } else {
@@ -170,6 +210,7 @@ public actor PairingStore {
             Self.log.error("A pairing key could not be deleted: \(error.localizedDescription, privacy: .public)")
         }
         registry.setSecret(nil, for: id)
+        keyProblems[id] = nil
         phones.removeAll { $0.id == id }
         try persist()
         return snapshot
@@ -200,6 +241,7 @@ public actor PairingStore {
         var loaded: [UUID: Data] = [:]
         for phone in newPhones { loaded[phone.id] = newSecrets[phone.id] }
         registry.replaceSecrets(loaded)
+        keyProblems = [:]
         return snapshot
     }
 

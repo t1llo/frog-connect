@@ -6,6 +6,8 @@ import os
 @MainActor
 public protocol SessionConnectionDelegate: AnyObject, Sendable {
     func connection(_ connection: SessionConnection, isHandshakingWith peerID: UUID) async
+    /// A client with no secret here was turned away (the connection closes next).
+    func connection(_ connection: SessionConnection, refusedUnknownClient peerID: UUID) async
     /// Return false to close the connection, as when a new pairing could not be stored.
     func connection(_ connection: SessionConnection, establishedWith peerID: UUID, name: String, platform: String,
                     candidate: SecretCandidate) async -> Bool
@@ -14,6 +16,10 @@ public protocol SessionConnectionDelegate: AnyObject, Sendable {
     func connection(_ connection: SessionConnection, receivedAck clipID: String) async
     func connectionReceivedUnpair(_ connection: SessionConnection) async
     func connection(_ connection: SessionConnection, closedWith reason: ServerSession.CloseReason) async
+}
+
+extension SessionConnectionDelegate {
+    public func connection(_ connection: SessionConnection, refusedUnknownClient peerID: UUID) async {}
 }
 
 /// Runs one `ServerSession` over one pipe, off the main thread: it reads the pipe's bytes one chunk at a
@@ -123,6 +129,8 @@ public actor SessionConnection {
                 pipe.send(data)
             case .handshaking(let peer):
                 await delegate?.connection(self, isHandshakingWith: peer)
+            case .refused(let peer):
+                await delegate?.connection(self, refusedUnknownClient: peer)
             case let .established(peer, name, platform, candidate):
                 let accepted = await delegate?.connection(self, establishedWith: peer, name: name, platform: platform,
                                                           candidate: candidate) ?? false

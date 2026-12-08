@@ -223,6 +223,12 @@ final class AppModel {
         if !isDemo { link.endPairing() }
     }
 
+    /// Reads the pairing keys the Keychain refused again; macOS may ask for the Keychain once more.
+    func retryKeys() {
+        guard !isDemo else { return }
+        Task { await link.retryKeys() }
+    }
+
     func unpair(_ phoneID: UUID) {
         guard !isDemo else { return }
         Task { await link.unpair(phoneID) }

@@ -156,6 +156,34 @@ struct PairingStoreTests {
         #expect(await store.rename(id, to: "Renamed")?.phones.first?.name == "Renamed")
     }
 
+    @Test func aKeyTheKeychainRefusedIsNotedAndReadAgain() async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = PairingStore.defaultFile(in: folder)
+        let secrets = InMemorySecretStore()
+        let id = UUID(), gone = UUID()
+        let first = PairingStore(fileURL: file, secrets: secrets, registry: PairingRegistry())
+        _ = await first.load()
+        _ = try await first.save(id: id, name: "Test phone", secret: secret, at: Date(timeIntervalSince1970: 0))
+        _ = try await first.save(id: gone, name: "Other phone", secret: secret, at: Date(timeIntervalSince1970: 0))
+        try secrets.delete(phoneID: gone)
+
+        // The app opens again; macOS asks for the Keychain and the person clicks Deny.
+        secrets.fail(reads: 1, with: .denied)
+        let registry = PairingRegistry()
+        let store = PairingStore(fileURL: file, secrets: secrets, registry: registry)
+        let loaded = await store.load()
+        #expect(loaded.phones.count == 2, "Still paired")
+        #expect(loaded.keyProblems == [id: .unreadable(.denied), gone: .missing])
+        #expect(registry.candidates(for: id, now: Date()).isEmpty)
+
+        let reloaded = await store.reloadSecrets()
+        #expect(reloaded.keyProblems == [gone: .missing], "A missing key needs a new pairing, not another read")
+        #expect(registry.candidates(for: id, now: Date()) == [.init(secret: secret, isPending: false)])
+        _ = try await store.remove(gone)
+        #expect(await store.reloadSecrets().keyProblems.isEmpty)
+    }
+
     @Test func damagedFileIsMovedAsideNotDeleted() async throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

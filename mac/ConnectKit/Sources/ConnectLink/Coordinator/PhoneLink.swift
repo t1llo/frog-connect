@@ -21,6 +21,8 @@ public final class PhoneLink {
     public private(set) var macName: String
     public private(set) var phones: [PairedPhone] = []
     public private(set) var phoneStates: [UUID: PhoneConnectionState] = [:]
+    /// Paired phones that cannot connect because their key could not be read from the Keychain.
+    public private(set) var keyProblems: [UUID: KeyProblem] = [:]
     public private(set) var recents = RecentLog()
     public private(set) var pairing = PairingCodeSession()
     /// The QR text while a code is shown and the Mac ID is on disk.
@@ -55,6 +57,8 @@ public final class PhoneLink {
     @ObservationIgnored private var discovered: [DiscoveredServer] = []
     @ObservationIgnored private var portTaken = false
     @ObservationIgnored private var anyConnected = false
+    @ObservationIgnored private var keyBackoff = RetryBackoff()
+    @ObservationIgnored private var keyReloadRunning = false
     private static let log = Logger(subsystem: "frog-connect", category: "link")
 
     private struct Connection {
@@ -92,9 +96,11 @@ public final class PhoneLink {
                    pairing: pairing.isShowing, attention: attention)
     }
 
-    /// Why the menu bar shows the attention icon: a conflict, or no way for a phone to reach this Mac.
+    /// Why the menu bar shows the attention icon: a conflict, a key that cannot be read, or no way for a
+    /// phone to reach this Mac.
     public var attention: String? {
         if let conflict { return conflict.menuTitle }
+        if !keyProblems.isEmpty { return "A phone's pairing key can't be read" }
         if transportsRunning, listener.isUnavailable, bluetooth.isUnavailable { return "Wi-Fi and Bluetooth are unavailable" }
         return nil
     }
@@ -134,7 +140,29 @@ public final class PhoneLink {
         macID = snapshot.macID
         macIDPersisted = snapshot.macIDPersisted
         if phones != snapshot.phones { phones = snapshot.phones }
+        if keyProblems != snapshot.keyProblems { keyProblems = snapshot.keyProblems }
         refreshStates()
+    }
+
+    // MARK: Pairing keys
+
+    /// Reads again the pairing keys the Keychain refused, as the window's Try Again does: after a denied
+    /// Keychain prompt, or a keychain that was locked when Frog Connect opened at login.
+    public func retryKeys() async {
+        keyBackoff = RetryBackoff()
+        await reloadKeys(only: nil)
+    }
+
+    private func reloadKeys(only ids: Set<UUID>?) async {
+        guard isLoaded, !keyReloadRunning else { return }
+        keyReloadRunning = true
+        let snapshot = await pairingStore.reloadSecrets(only: ids)
+        keyReloadRunning = false
+        apply(snapshot)
+        let stillUnreadable = snapshot.keyProblems.contains { id, problem in
+            problem != .missing && ids?.contains(id) ?? true
+        }
+        if stillUnreadable { keyBackoff.failed(at: now()) } else { keyBackoff = RetryBackoff() }
     }
 
     // MARK: Transports
@@ -523,6 +551,13 @@ public final class PhoneLink {
 }
 
 extension PhoneLink: SessionConnectionDelegate {
+    /// A paired phone whose key could not be read is turned away like a stranger. Its key is read again
+    /// (backing off, so a denied Keychain prompt does not come back on every try), and its next try works.
+    public func connection(_ connection: SessionConnection, refusedUnknownClient peerID: UUID) async {
+        guard let problem = keyProblems[peerID], problem != .missing, keyBackoff.allows(now()) else { return }
+        Task { await reloadKeys(only: [peerID]) }
+    }
+
     public func connection(_ connection: SessionConnection, isHandshakingWith peerID: UUID) async {
         guard connections[connection.id] != nil else { return }
         connections[connection.id]?.peerID = peerID
@@ -605,6 +640,22 @@ extension PhoneLink: SessionConnectionDelegate {
         } else {
             refreshStates()
         }
+    }
+}
+
+/// How often a failing Keychain read is tried again on its own: right away, then after 30 s, doubling up
+/// to 10 minutes. Try Again in the window resets it.
+struct RetryBackoff: Sendable, Equatable {
+    static let first: TimeInterval = 30
+    static let longest: TimeInterval = 600
+    private(set) var failures = 0
+    private(set) var notBefore = Date.distantPast
+
+    func allows(_ now: Date) -> Bool { now >= notBefore }
+
+    mutating func failed(at now: Date) {
+        failures += 1
+        notBefore = now.addingTimeInterval(min(Self.first * pow(2, Double(failures - 1)), Self.longest))
     }
 }
 

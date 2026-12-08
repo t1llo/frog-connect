@@ -46,7 +46,9 @@ private struct PhonesForm: View {
             BannerSection()
             Section {
                 ForEach(model.link.phones) { phone in
-                    PhoneRow(phone: phone, state: model.link.state(of: phone.id)) { model.unpair(phone.id) }
+                    PhoneRow(phone: phone, state: model.link.state(of: phone.id), keyProblem: model.link.keyProblems[phone.id]) {
+                        model.unpair(phone.id)
+                    }
                 }
                 Button("Pair Another Phone…", action: model.pairPhone)
             } header: {
@@ -121,6 +123,7 @@ private struct RecentSection: View {
 struct PhoneRow: View {
     let phone: PairedPhone
     let state: PhoneConnectionState
+    var keyProblem: KeyProblem?
     let unpair: () -> Void
     @State private var confirming = false
 
@@ -135,10 +138,10 @@ struct PhoneRow: View {
                 Text(phone.name).font(.headline)
                 HStack(spacing: 6) {
                     Circle().fill(dotColor).frame(width: 7, height: 7)
-                    Text(state.label)
+                    Text(statusText)
                 }
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(keyProblem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 Text("Paired \(phone.pairedAt, format: .relative(presentation: .named))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -171,8 +174,18 @@ struct PhoneRow: View {
         }
     }
 
+    /// How the phone is reached; a phone whose key can't be read can't connect at all.
+    private var statusText: String {
+        switch keyProblem {
+        case .unreadable: String(localized: "Can't connect: pairing key not readable")
+        case .missing: String(localized: "Can't connect: pairing key missing")
+        case nil: state.label
+        }
+    }
+
     private var dotColor: Color {
-        switch state {
+        if keyProblem != nil { return .orange }
+        return switch state {
         case .wifi, .bluetooth: .green
         case .connecting: .orange
         case .offline: .secondary
@@ -181,7 +194,7 @@ struct PhoneRow: View {
 
     private var accessibilityText: String {
         let paired = phone.pairedAt.formatted(.relative(presentation: .named))
-        return "\(phone.name), \(state.label.lowercased()), paired \(paired)"
+        return "\(phone.name), \(statusText.lowercased()), paired \(paired)"
     }
 }
 
