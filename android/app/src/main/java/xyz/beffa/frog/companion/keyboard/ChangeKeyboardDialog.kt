@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -63,12 +62,12 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
     val showing: Boolean get() = dialog?.isShowing == true
 
     /**
-     * Opens the dialog listing [rows] over the keyboard window whose token is [token]. False when the
-     * system refused the window (the token went stale), so the caller can fall back.
+     * Opens the dialog listing [rows] over the keyboard window whose token is [token], dark when the
+     * keyboard is ([KeyboardTheme.dark]: the system's mode, unless the theme keeps one look). False
+     * when the system refused the window (the token went stale), so the caller can fall back.
      */
-    fun show(token: IBinder, rows: List<ChangeKeyboardModel.Row>): Boolean {
+    fun show(token: IBinder, rows: List<ChangeKeyboardModel.Row>, dark: Boolean): Boolean {
         dismiss()
-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val style = if (dark) {
             android.R.style.Theme_DeviceDefault_Dialog_NoActionBar
         } else {

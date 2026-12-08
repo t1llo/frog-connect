@@ -1492,7 +1492,8 @@ class FrogKeyboardService :
         // keyboard does); the keyboard window's layout token is the last resort.
         val ime = window?.window
         val tokens = listOfNotNull(keys?.windowToken, ime?.peekDecorView()?.windowToken, ime?.attributes?.token).distinct()
-        if (tokens.any { changeKeyboard?.show(it, rows) == true }) return
+        // The card follows the keyboard's theme (a fixed dark theme on a light system opens it dark).
+        if (tokens.any { changeKeyboard?.show(it, rows, theme.dark) == true }) return
         if (!showSystemLanguagePicker()) FrogKeyboard.showPicker(this)
     }
 
