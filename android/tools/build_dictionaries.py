@@ -16,7 +16,8 @@ Sources (downloaded into --cache when missing; every input is pinned by SHA-256)
   * Tatoeba sentences, CC BY 2.0 FR, https://tatoeba.org. Tatoeba serves only its latest weekly export, so
     a byte-identical rebuild needs the cached exports the shipped files were built from (keep --cache).
     --new-corpus accepts a newer export instead; its hashes are then recorded in SOURCES.json and should
-    replace TATOEBA_SHA256 below in the same commit as the rebuilt dictionaries.
+    replace TATOEBA_SHA256 below in the same commit as the rebuilt dictionaries. The sentences of the typing
+    benchmark (app/src/test/resources/hexbench/<lang>.tsv.gz, column 1) are left out, so it stays unseen.
   * English only: the user turns of two task-oriented dialog corpora, for conversational next words
     (n-grams only; the unigram costs still come from AOSP and Tatoeba), pinned by commit and SHA-256:
     Taskmaster-1/2/3 by Google LLC, CC BY 4.0, https://github.com/google-research-datasets/Taskmaster
@@ -91,6 +92,10 @@ TATOEBA_SHA256 = {
     'por': '3a3a3edfb11100bfbfe63b089fae8926dba6c237eb734c29d4a07d31cac1b319',
     'nld': 'b8a96bf62b7d95b1a5967429c46c852d95aafe7c4575c4a317c9bb7ebe9ce2ab',
 }
+# The typing benchmark's sentences (HexBenchTest): their Tatoeba IDs, column 1, are left out of the corpus.
+HELD_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'test', 'resources',
+                        'hexbench', '%s.tsv.gz')
+
 # Conversational next words for English: the user turns of task-oriented dialogs (people typing requests and
 # replies), pinned by commit and SHA-256. Each file is cached as <cache>/<name>/<path with '/' as '_'>.
 CHAT_CORPORA = [
@@ -542,12 +547,23 @@ def load_emoji_test(path):
     return qualified, rank, groups
 
 
-def corpus_sentences(path):
+def corpus_sentences(path, held_out=frozenset()):
+    """The corpus's sentences, without those whose Tatoeba ID is in [held_out]."""
     with bz2.open(path, 'rt', encoding='utf-8') as f:
         for line in f:
             parts = line.rstrip('\n').split('\t')
-            if len(parts) >= 3:
+            if len(parts) >= 3 and parts[0] not in held_out:
                 yield parts[2].replace('’', "'").replace('‘', "'")
+
+
+def held_out_ids(lang, sources):
+    """The Tatoeba IDs of the typing benchmark's sentences in [lang] (none when it has no set)."""
+    path = HELD_OUT % lang
+    if not os.path.exists(path):
+        return frozenset()
+    sources['held-out %s.tsv.gz' % lang] = sha256(path)
+    with gzip.open(path, 'rt', encoding='utf-8') as f:
+        return frozenset(line.split('\t', 1)[0] for line in f if line.strip())
 
 
 def read_phrases(path):
@@ -840,13 +856,15 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
     sources[file] = fetch(TATOEBA_URL % (conf['tatoeba'], conf['tatoeba']), path,
                           None if new_corpus else TATOEBA_SHA256[conf['tatoeba']],
                           hint=' (Tatoeba replaced its export: restore the cached file or pass --new-corpus)')
+    held_out = held_out_ids(lang, sources)
+    log('  %s: %d benchmark sentences left out of the corpus' % (lang, len(held_out)))
     by_key = collections.defaultdict(list)
     for w in words:
         by_key[w.lower()].append(w)
 
     def clauses():
         """Yields (tokens, starts_sentence) for each clause of the corpus."""
-        for sentence in corpus_sentences(path):
+        for sentence in corpus_sentences(path, held_out):
             for chunk in SENTENCE_END.split(sentence):
                 for part_i, part in enumerate(CLAUSE_BREAK.split(chunk)):
                     tokens = TOKEN.findall(part)
