@@ -600,6 +600,7 @@ class FrogKeyboardService :
         glideLive = emptyList()
         exitEmojiSearch(restoreEmojiPanel = false)
 
+        adoptSubtypePickedWhileAway()
         keyLayout = prefs.keyLayout
         suggestionLanguages = prefs.suggestionLanguages
         syncSubtypes(makeCurrent = true)
@@ -1257,6 +1258,7 @@ class FrogKeyboardService :
             val primary = specs.first()
             // Within one keyboard a subtype switch only tells the keyboard (no restart, the field keeps its text).
             if (subtypeSwitches.switchTo(primary.id, now)) switchInputMethod(imeId, systemSubtype(primary))
+            if (prefs.lastSubtypeId != primary.id) prefs.lastSubtypeId = primary.id
         } catch (e: RuntimeException) {
             // A SecurityException, or a system without the call: Frog's own language card stands in.
             systemSubtypes = false
@@ -1265,6 +1267,28 @@ class FrogKeyboardService :
             return false
         }
         return true
+    }
+
+    /** Whether this keyboard instance has looked for a subtype picked while it was not running. */
+    private var subtypesAdopted = false
+
+    /**
+     * Once per keyboard instance, before it first shows: a subtype of Frog's picked in another
+     * keyboard's switcher while Frog was not running becomes the primary language, on its layout, as
+     * Gboard honours such a pick ([LanguageSubtypes.pickedWhileAway]). Otherwise Frog's prefs win.
+     */
+    private fun adoptSubtypePickedWhileAway() {
+        if (subtypesAdopted) return
+        subtypesAdopted = true
+        if (!systemSubtypes || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return
+        val current = runCatching { imm.currentInputMethodSubtype?.hashCode() }.getOrNull()
+        subtypeSwitches.actual(current)
+        val languages = prefs.suggestionLanguages
+        val enabled = LanguageSubtypes.enabled(languages, prefs::layoutFor, java.util.Locale.getDefault().country).map { it.id }
+        val picked = LanguageSubtypes.pickedWhileAway(current, prefs.lastSubtypeId, enabled) ?: return
+        if (prefs.layoutFor(picked.language) != picked.layout) prefs.setLayoutFor(picked.language, picked.layout)
+        LanguageSubtypes.languagesAfterPick(languages, picked.language)?.let { prefs.suggestionLanguages = it }
     }
 
     /** The declared subtype [spec] stands for: the system matches it by its id (its hash code). */
@@ -1379,7 +1403,7 @@ class FrogKeyboardService :
         subtypeSwitches.actual(runCatching { imm.currentInputMethodSubtype?.hashCode() }.getOrNull())
         if (!syncSubtypes(makeCurrent = true)) return false
         keys?.cancelAll()
-        subtypeSwitches.pickerOpening()
+        subtypeSwitches.pickerOpening(SystemClock.uptimeMillis())
         imm.showInputMethodPicker()
         return true
     }

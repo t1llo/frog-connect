@@ -109,8 +109,55 @@ class LanguageSubtypesTest {
         assertTrue(s.enable(listOf(2, 3), now = 4000))
         assertFalse(s.onChanged(3, now = 4100))
         // Once the dialog opens, a change is the person's, however soon.
-        s.pickerOpening()
+        s.pickerOpening(now = 4150)
         assertTrue(s.onChanged(2, now = 4200))
+    }
+
+    @Test fun aLostEchoDoesNotSwallowALaterPick() {
+        val s = SubtypeSwitches(quietMs = 500)
+        s.enable(listOf(1, 2), now = 0)
+        s.actual(1)
+        // Frog asks for 2, but the system was on it already (Frog's idea was stale): no echo ever comes.
+        assertTrue(s.switchTo(2, now = 1000))
+        s.actual(1)
+        // Long after, the person picks 2 in the dialog: that is a pick, not the lost echo.
+        assertTrue(s.onChanged(2, now = 1001 + SubtypeSwitches.ECHO_MS))
+
+        // Within the echo window, the dialog opening still drops requests older than the quiet window...
+        assertTrue(s.switchTo(1, now = 5000))
+        s.actual(2)
+        s.pickerOpening(now = 5800)
+        assertTrue(s.onChanged(1, now = 6000))
+        // ...but keeps the switch made just before it opens, whose echo is Frog's.
+        assertTrue(s.switchTo(2, now = 7000))
+        s.pickerOpening(now = 7010)
+        assertFalse(s.onChanged(2, now = 7100))
+    }
+
+    @Test fun aSubtypePickedWhileFrogWasAwayIsFollowedOnlyWhenItIsAPick() {
+        val enUs = LanguageSubtypes.specFor(en, KeyLayout.QWERTY, "US").id
+        val esUs = LanguageSubtypes.specFor(es, KeyLayout.QWERTY_ES, "US").id
+        val enabled = listOf(enUs, esUs)
+        // Picked from another keyboard's switcher: Frog had English current, the system now has Spanish.
+        assertEquals(LanguageSubtypes.byId(esUs), LanguageSubtypes.pickedWhileAway(esUs, enUs, enabled))
+        // Frog's own last switch, or prefs rewritten while it was stopped (no record): prefs win.
+        assertNull(LanguageSubtypes.pickedWhileAway(esUs, esUs, enabled))
+        assertNull(LanguageSubtypes.pickedWhileAway(esUs, null, enabled))
+        // Frog's plain subtype, another keyboard's, nothing, or one no longer enabled.
+        assertNull(LanguageSubtypes.pickedWhileAway(12345, enUs, enabled))
+        assertNull(LanguageSubtypes.pickedWhileAway(null, enUs, enabled))
+        assertNull(LanguageSubtypes.pickedWhileAway(LanguageSubtypes.specFor(es, KeyLayout.QWERTY, "US").id, enUs, enabled))
+        // Frog's last one was turned off in Settings: the system may have moved on its own.
+        assertNull(LanguageSubtypes.pickedWhileAway(esUs, LanguageSubtypes.specFor(en, KeyLayout.QWERTZ, "US").id, enabled))
+    }
+
+    @Test fun theLastSubtypeFrogMadeCurrentIsRemembered() {
+        val prefs = KeyboardPrefs(MemoryPrefs())
+        assertNull(prefs.lastSubtypeId)
+        prefs.lastSubtypeId = 1179779589
+        assertEquals(1179779589, prefs.lastSubtypeId)
+        prefs.lastSubtypeId = null
+        assertNull(prefs.lastSubtypeId)
     }
 
     @Test fun aFreshQueryAndResetForgetWhatFrogAsked() {

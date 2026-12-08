@@ -92,6 +92,14 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
         get() = prefs.getString("blocked_words", null)
         set(v) = prefs.edit().putString("blocked_words", v).apply()
 
+    /**
+     * The system subtype ([LanguageSubtypes.Spec.id]) Frog last made current, or null: a different one
+     * current when the keyboard starts was picked from another keyboard's switcher meanwhile.
+     */
+    var lastSubtypeId: Int?
+        get() = if (prefs.contains("last_subtype_id")) prefs.getInt("last_subtype_id", 0) else null
+        set(v) = prefs.edit().apply { if (v == null) remove("last_subtype_id") else putInt("last_subtype_id", v) }.apply()
+
     /** The key layout in use: the primary language's ([layoutFor]), as Gboard switches both together. */
     val keyLayout: KeyLayout get() = layoutFor(suggestionLanguages.first())
 

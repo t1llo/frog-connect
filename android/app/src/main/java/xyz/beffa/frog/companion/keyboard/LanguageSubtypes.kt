@@ -97,6 +97,20 @@ object LanguageSubtypes {
      */
     fun languagesAfterPick(languages: List<SuggestionLanguage>, picked: SuggestionLanguage): List<SuggestionLanguage>? =
         if (languages.firstOrNull() == picked) null else listOf(picked) + (languages - picked)
+
+    /**
+     * When a keyboard starts: the subtype a person picked while Frog was not running (in another
+     * keyboard's switcher, which lists Frog's subtypes too), which Frog then follows as Gboard does.
+     * That is the system's [current] one when it is one of Frog's [enabled] subtypes and not the one
+     * Frog itself last made current ([lastOwn]). Null when Frog's prefs win: nothing current, another
+     * keyboard's subtype, Frog's own last switch, or no record of one (prefs written while Frog was
+     * stopped, which then lead); also when Frog's last one is no longer enabled (Settings changed the
+     * languages or layouts), as the system may then have moved off it on its own.
+     */
+    fun pickedWhileAway(current: Int?, lastOwn: Int?, enabled: Collection<Int>): Spec? {
+        if (current == null || lastOwn == null || current == lastOwn || current !in enabled || lastOwn !in enabled) return null
+        return byId(current)
+    }
 }
 
 /**
@@ -112,7 +126,11 @@ class SubtypeSwitches(private val quietMs: Long = QUIET_MS) {
         private set
 
     private var enabled: Set<Int>? = null
-    private val pending = ArrayDeque<Int>()
+
+    /** Frog's requests not yet echoed: subtype id and when it was asked for. */
+    private val pending = ArrayDeque<Pending>()
+
+    private class Pending(val id: Int, val at: Long)
     private var quietUntil = Long.MIN_VALUE
 
     /** Records [ids] as the enabled set; true when it differs from the set last given to the system. */
@@ -134,7 +152,7 @@ class SubtypeSwitches(private val quietMs: Long = QUIET_MS) {
         if (current == id) return false
         current = id
         if (pending.size == MAX_PENDING) pending.removeFirst()
-        pending.addLast(id)
+        pending.addLast(Pending(id, now))
         quietUntil = now + quietMs
         return true
     }
@@ -142,7 +160,10 @@ class SubtypeSwitches(private val quietMs: Long = QUIET_MS) {
     /** The system made [id] current: true when a person picked it (follow it), false for Frog's own doing. */
     fun onChanged(id: Int, now: Long): Boolean {
         current = id
-        val i = pending.indexOf(id)
+        // An echo that never came (the system was on that subtype already, or the keyboard was
+        // unbound meanwhile) must not swallow a later pick of the same subtype.
+        dropOlderThan(now - ECHO_MS)
+        val i = pending.indexOfFirst { it.id == id }
         if (i >= 0) {
             // Frog's request (and any older one the system skipped) has arrived.
             repeat(i + 1) { pending.removeFirst() }
@@ -151,9 +172,17 @@ class SubtypeSwitches(private val quietMs: Long = QUIET_MS) {
         return now >= quietUntil
     }
 
-    /** The system dialog is opening: from now on a change is the person's pick. */
-    fun pickerOpening() {
+    /**
+     * The system dialog is opening: from now on a change is the person's pick. Only a request from
+     * the last moment (the switch made just before it opens) may still echo.
+     */
+    fun pickerOpening(now: Long) {
         quietUntil = Long.MIN_VALUE
+        dropOlderThan(now - quietMs)
+    }
+
+    private fun dropOlderThan(time: Long) {
+        while (pending.isNotEmpty() && pending.first().at < time) pending.removeFirst()
     }
 
     /** Forgets what the system was told (a new service instance tells it again). */
@@ -167,6 +196,8 @@ class SubtypeSwitches(private val quietMs: Long = QUIET_MS) {
     companion object {
         /** How long after Frog updates the system its own changes keep arriving. */
         const val QUIET_MS = 500L
+        /** How long Frog's own request may still echo; older ones were lost. */
+        const val ECHO_MS = 2_000L
         private const val MAX_PENDING = 8
     }
 }
