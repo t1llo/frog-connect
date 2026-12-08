@@ -174,6 +174,11 @@ class FrogKeyboardService :
 
     private data class Correction(val typed: String, val corrected: String, val separator: String, val context: TypingContext)
 
+    /** Space's question that got no answer within its frame ([computeAutoCorrection]), for [finishWord]. */
+    private var spaceMissed: SuggestionEngine.Query? = null
+    /** A word Space committed as typed whose correction is still coming ([awaitLateCorrection]). */
+    private var lateCorrection: LateCorrection? = null
+
     // Glide typing ---------------------------------------------------------------------------------
     private var glideEngine: GlideEngine? = null
     private val glideSession = GlideSession()
@@ -923,7 +928,51 @@ class FrogKeyboardService :
         val context = composingContext ?: TypingContext.NONE
         lastCommittedWord = if (separator == " ") context.then(final) else null
         if (fix != null) correction = Correction(typed, fix, separator, context)
+        val missed = spaceMissed
+        spaceMissed = null
+        if (missed != null) awaitLateCorrection(missed, typed, separator, context)
         learn(final, context)
+    }
+
+    /**
+     * Space committed [typed] as typed because its correction ([query]) was not in within a frame: it is
+     * applied when it comes, a few milliseconds later, while nothing happened since ([LateCorrection]), with
+     * Delete's undo and the learning a correction at Space gets.
+     */
+    private fun awaitLateCorrection(query: SuggestionEngine.Query, typed: String, separator: String, context: TypingContext) {
+        if (!beforeCursor.tracking) return
+        val late = LateCorrection(typed, separator, context, beforeCursor.expectedStart)
+        lateCorrection = late
+        suggestionEngine.answerLate(query) { answer ->
+            if (lateCorrection === late) {
+                lateCorrection = null
+                applyLateCorrection(late, answer.result.autoCorrection)
+            }
+        }
+    }
+
+    private fun applyLateCorrection(late: LateCorrection, fix: String?) {
+        val ic = currentInputConnection ?: return
+        val tracking = beforeCursor.tracking
+        val replacement = late.replacement(
+            fix,
+            composing = composing.isNotEmpty(),
+            selStart = if (tracking) beforeCursor.expectedStart else -1,
+            selEnd = if (tracking) beforeCursor.expectedEnd else -1,
+        ) { beforeCursor.at(late.at, late.at) ?: ic.getTextBeforeCursor(late.committed.length + 1, 0) } ?: return
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(late.committed.length, 0)
+        ic.commitText(replacement, 1)
+        ic.endBatchEdit()
+        beforeCursor.replaced(late.committed, replacement)
+        val corrected = fix ?: return
+        correction = Correction(late.typed, corrected, late.separator, late.context)
+        if (late.separator == " " && lastCommittedWord == late.context.then(late.typed)) lastCommittedWord = late.context.then(corrected)
+        if (learning()) {
+            suggestionEngine.unlearn(late.typed, late.context)
+            suggestionEngine.learn(corrected, late.context)
+        }
+        refreshStrip()
     }
 
     override fun onDelete(repeat: Int) {
@@ -1552,6 +1601,7 @@ class FrogKeyboardService :
         composingGlued = false
         composingResumed = false
         rejectedCorrections.clear()
+        lateCorrection = null
         noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         // Debug builds time Space's wait for its correction (logged by computeAutoCorrection).
         suggestionEngine.timeSpace = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -1703,7 +1753,7 @@ class FrogKeyboardService :
     /**
      * What Space commits instead of [typed]: the decision the strip's answer for this word already carries,
      * or one that comes within a frame ([SuggestionEngine.SPACE_WAIT_MS]); else [typed] as is, so Space never
-     * pauses visibly. [readContext] false leaves a word whose context is still unknown as typed rather than
+     * pauses visibly, and the correction follows when it comes ([spaceMissed]). [readContext] false leaves a word whose context is still unknown as typed rather than
      * read the editor.
      */
     private fun computeAutoCorrection(typed: String, readContext: Boolean = true): String? {
@@ -1713,6 +1763,8 @@ class FrogKeyboardService :
         if (suggestionEngine.timeSpace && waits.count % WaitStats.LOG_EVERY == 0) {
             android.util.Log.d("FrogKeyboard", "Space waits for its correction: ${waits.summary()}")
         }
+        // Not in within the frame: committed as typed, and corrected when it comes ([awaitLateCorrection]).
+        if (answer == null) spaceMissed = query
         return answer?.result?.autoCorrection
     }
 
@@ -1796,7 +1848,20 @@ class FrogKeyboardService :
      * input: the input handlers end a run of deletes themselves, and a cursor that moved away from
      * where the deletes left it ends it too ([DeleteUndo.onSelection]).
      */
-    private fun refreshStrip() = stripRefresher.request()
+    private fun refreshStrip() {
+        prefetchWord()
+        stripRefresher.request()
+    }
+
+    /**
+     * Asks for the word being typed as its key is handled, not a frame later when the strip is rebuilt: the
+     * answer carries Space's autocorrection, so Space finds it made ([SuggestionEngine.prefetch]).
+     */
+    private fun prefetchWord() {
+        if (composing.isEmpty() || emojiSearchActive) return
+        val query = suggestionQuery(composing.toString())?.takeIf { it.autoCorrect } ?: return
+        suggestionEngine.prefetch(query)
+    }
 
     /** Rebuilds the strip before returning, for paths that show it at once (a new field, a panel). */
     private fun refreshStripNow() = stripRefresher.runNow()
