@@ -197,8 +197,11 @@ class FrogKeyboardService :
     private var glideContext: GestureDecoder.Context? = null
     /** Counts glides, so a next-word answer that arrives after its glide ended is dropped. */
     private var glideContextSeq = 0
-    /** The words before the glided word, for learning it once it is finished. */
+    /** The words before the glided word, for learning it (and unlearning it, deleted or swapped). */
     private var glideWordContext: TypingContext = TypingContext.NONE
+    /** The word before the glide in progress, and what the person wrote after it how often ([GlideRules.confident]). */
+    private var glideFollowersOf: String? = null
+    private var glideFollowers: Map<String, Int>? = null
 
     // Clip state -----------------------------------------------------------------------------------
     private var status = CompanionStatus(false, null, Link.OFFLINE)
@@ -3186,6 +3189,10 @@ class FrogKeyboardService :
         val engine = glideEngine ?: return false
         engine.cancelLive()
         glideLive = emptyList()
+        val followersOf = glideFollowersOf
+        val followers = glideFollowers
+        glideFollowersOf = null
+        glideFollowers = null
         val locale = primaryLanguage.locale
         val candidates = engine.decode(stroke, glideContext)
             .map { GlideRules.applyShift(it.word, stroke.shift, locale) }
@@ -3213,7 +3220,6 @@ class FrogKeyboardService :
         val before: CharSequence = if (composing.isNotEmpty()) composing.toString() else raw
         val space = GlideRules.needsLeadingSpace(before)
         ic.beginBatchEdit()
-        glideSession.word?.let { learn(it, glideWordContext) }
         if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = "")
         glideSession.clear()
         glideWordContext = TextRules.typingContext(if (space) "$raw " else raw)
@@ -3221,9 +3227,17 @@ class FrogKeyboardService :
             ic.commitText(" ", 1)
             beforeCursor.committed(" ")
         }
+        // A word the person often writes after the one before it stands alone on the strip (its emoji,
+        // or itself), as Gboard's does: counted before this glide is learned.
+        val previous = glideWordContext.previous
+        val confident = previous != null && followersOf != null &&
+            UserHistory.keyOf(previous) == UserHistory.keyOf(followersOf) && GlideRules.confident(word, followers)
         // Finished text, as Gboard types it (no underline); the session still knows it, so a strip pick
         // swaps it and one backspace takes it.
-        glideSession.commit(glideEditor(ic), word, candidates)
+        glideSession.commit(glideEditor(ic), word, candidates, confident)
+        // Learned now, as a word committed with Space is (taken back if one backspace deletes it, swapped
+        // for a strip pick), so the last word glided in a field counts too.
+        learn(word, glideWordContext)
         ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
@@ -3243,13 +3257,22 @@ class FrogKeyboardService :
     private fun requestGlideContext() {
         val seq = ++glideContextSeq
         glideContext = null
+        glideFollowersOf = null
+        glideFollowers = null
         if (suggestionsOff) return
         val context = if (composing.isNotEmpty()) {
             (composingContext ?: TypingContext.NONE).then(composing.toString())
         } else {
             lastCommittedWord ?: TextRules.typingContext(currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return)
         }
-        if (context.previous == null) return
+        val previous = context.previous ?: return
+        if (learning()) {
+            suggestionEngine.followers(previous) {
+                if (seq != glideContextSeq) return@followers
+                glideFollowersOf = previous
+                glideFollowers = it
+            }
+        }
         val query = SuggestionEngine.Query("", context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
         val ready = suggestionEngine.latest(query)
         if (ready != null) {
@@ -3294,7 +3317,6 @@ class FrogKeyboardService :
             return false
         }
         ic.beginBatchEdit()
-        if (word != null) learn(word, glideWordContext)
         if (word != null && endsOffer) clipChip.onWordCommitted()
         if (space) {
             ic.commitText(" ", 1)
@@ -3336,7 +3358,10 @@ class FrogKeyboardService :
             glideSession.clear()
             return false
         }
+        val word = glideSession.word
         if (!glideSession.deleteWord(glideEditor(ic), repeat)) return false
+        // It was learned as it was typed: deleted at once, it was a wrong guess.
+        if (word != null && learning()) suggestionEngine.unlearn(word, glideWordContext)
         correction = null
         autoSpace = false
         lastCommittedWord = null
@@ -3354,9 +3379,15 @@ class FrogKeyboardService :
         if (glideLive.isNotEmpty() || keys?.glide?.isGliding == true) return true
         if (glideSession.word == null || composing.isNotEmpty()) return false
         val ic = currentInputConnection ?: return false
+        val glided = glideSession.word
         ic.beginBatchEdit()
-        glideSession.pick(glideEditor(ic), word)
+        val swapped = glideSession.pick(glideEditor(ic), word)
         ic.endBatchEdit()
+        // The glided word was learned as it was typed: the pick is what the person meant.
+        if (swapped && glided != null && glided != word && learning()) {
+            suggestionEngine.unlearn(glided, glideWordContext)
+            learn(word, glideWordContext)
+        }
         refreshStrip()
         return true
     }
@@ -3370,7 +3401,7 @@ class FrogKeyboardService :
         val word = glideSession.word ?: return null
         if (suggestionsOff || composing.isNotEmpty()) return null
         val emoji = glideEngine?.let { stripEmojiFor(word, it.emojiFor(word)) }
-        return GlideRules.afterGlideSlots(word, glideSession.alternatives, emoji)
+        return GlideRules.afterGlideSlots(word, glideSession.alternatives, emoji, glideSession.confident)
     }
 
     // Password managers ----------------------------------------------------------------------------

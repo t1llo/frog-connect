@@ -77,6 +77,41 @@ class GlideSessionTest {
         assertEquals(TextRules.StripSlots(listOf("", "", ""), -1, "🍕"), alone)
     }
 
+    /**
+     * Gboard after the third "hello world" glided (glide_hello_world dark): only 🌍, centred. A word the
+     * person writes there often stands alone: its emoji, or else itself, no alternatives.
+     */
+    @Test fun aConfidentWordStandsAloneOnTheStrip() {
+        val world = GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = true)
+        assertEquals(TextRules.StripSlots(listOf("", "", ""), -1, "🌍"), world)
+        assertEquals(listOf("", "would", ""), GlideRules.afterGlideSlots("would", listOf("would", "wold", "world"), null, confident = true).words)
+        // Not confident: as ever.
+        assertEquals(listOf("works", "", "worlds"), GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = false).words)
+    }
+
+    @Test fun aWordIsConfidentOnceWrittenTwiceAfterTheWordBeforeIt() {
+        assertFalse(GlideRules.confident("world", null))
+        assertFalse(GlideRules.confident("world", emptyMap()))
+        assertFalse(GlideRules.confident("world", mapOf("world" to 1, "works" to 5)))
+        assertTrue(GlideRules.confident("world", mapOf("world" to 2)))
+        // History keys are in small letters: "World" glided with Shift is the same word.
+        assertTrue(GlideRules.confident("World", mapOf("world" to 3)))
+        assertEquals(2, GlideRules.CONFIDENT_PAIRS)
+    }
+
+    @Test fun theSessionForgetsConfidenceOnAPickOrClear() {
+        val s = GlideSession()
+        s.glided("world", listOf("world", "works", "worlds"), confident = true)
+        assertTrue(s.confident)
+        s.replaced("works")
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"), confident = true)
+        s.clear()
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"))
+        assertFalse(s.confident)
+    }
+
     @Test fun neverMoreThanThreeSlotsNorTheWordBesideItsEmoji() {
         val pool = listOf("would", "works", "words")
         for (n in 0..pool.size) for (emoji in listOf(null, "🌍")) {

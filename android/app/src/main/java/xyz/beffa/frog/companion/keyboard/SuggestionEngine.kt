@@ -248,6 +248,17 @@ class SuggestionEngine(
         deliver.execute { onReady(glide, learned) }
     }
 
+    /**
+     * What the person wrote after [previous] and how often ([UserHistory.followers], keys in
+     * [UserHistory.keyOf]), handed to [onReady] on [deliver], after every history change asked for
+     * before. Read-only: glide typing asks at the start of a glide whether the word it types is one
+     * the person writes there ([xyz.beffa.frog.companion.keyboard.glide.GlideRules.confident]).
+     */
+    fun followers(previous: String, onReady: (Map<String, Int>) -> Unit) = enqueue {
+        val counts = HashMap(history().followers(previous))
+        deliver.execute { onReady(counts) }
+    }
+
     /** Writes the history if anything changed. */
     fun flush() = enqueue { if (unsaved > 0) save() }
 
