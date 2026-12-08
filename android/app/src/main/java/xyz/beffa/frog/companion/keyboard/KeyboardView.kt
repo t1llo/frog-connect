@@ -110,7 +110,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private val haptics by lazy(LazyThreadSafetyMode.NONE) { KeyHapticPlayer(context) }
 
     private fun tickHaptic(constant: Int) {
-        if (vibrateEnabled) haptics.perform(this, constant)
+        haptics.perform(this, constant, vibrateEnabled)
     }
 
     /**
@@ -979,6 +979,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     }
 
     private fun pointerUp(id: Int, x: Float, y: Float, time: Long) {
+        KeyLatencyTrace.keyUp()
         // Glide: older fingers type before the glided word; a glide that typed its word lifts without
         // typing its key, one that typed nothing was handed back (onGlideReverted) and lifts as a key.
         if (glide.isGlidingPointer(id)) machine.flushOlderThanGlide(id, time)

@@ -709,6 +709,7 @@ class FrogKeyboardService :
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        KeyLatencyTrace.flush()
         keys?.cancelAll()
         changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
@@ -808,13 +809,13 @@ class FrogKeyboardService :
     private val keyHaptics by lazy(LazyThreadSafetyMode.NONE) { KeyHapticPlayer(this) }
 
     override fun onKeyFeedback(kind: KeyFeedback) {
-        // One haptic per press, none on release.
-        if (prefs.vibrate) {
-            keyHaptics.perform(
-                keys,
-                if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP,
-            )
-        }
+        KeyLatencyTrace.keyDown()
+        // One haptic per press, none on release; nothing at all with vibration off (the default).
+        keyHaptics.perform(
+            keys,
+            if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_PRESS else HapticFeedbackConstants.KEYBOARD_TAP,
+            prefs.vibrate,
+        )
         if (prefs.sound) {
             val fx = when (kind) {
                 KeyFeedback.DELETE -> AudioManager.FX_KEYPRESS_DELETE
@@ -884,6 +885,7 @@ class FrogKeyboardService :
             lastCommittedWord = null
         }
         if (glideBatch) ic.endBatchEdit()
+        KeyLatencyTrace.committed()
         // Keep Shift ON while physically held (chorded typing); drop after 1 letter on tap.
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
         if (!isWord) updateAutoShift()
@@ -929,6 +931,7 @@ class FrogKeyboardService :
             }
         }
         ic.endBatchEdit()
+        KeyLatencyTrace.committed()
         autoSpace = false
         lastSpaceAt = now
         // Gboard rule: Space on a symbols page returns to letters once a symbol was typed there.
