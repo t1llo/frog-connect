@@ -719,8 +719,9 @@ class FrogKeyboardService :
         // A glided word is finished text: only the session can tell the cursor has left it.
         if (composing.isEmpty() && glideSession.selectionChanged(newSelStart, newSelEnd)) refreshStrip()
         if (pendingRecomposeAfterDelete) {
+            // The report of the last delete: the strip settles where it left the cursor.
             pendingRecomposeAfterDelete = false
-            tryRecomposeWordBeforeCursor()
+            settleAfterDelete()
         }
         if (composing.isEmpty()) updateAutoShift()
         if (textEditPanel?.visibility == View.VISIBLE) syncTextEdit()
@@ -1094,17 +1095,45 @@ class FrogKeyboardService :
     override fun onDeleteRelease() {
         // A held Delete's Undo shows once the finger is up and the deleting has settled: wake the strip for it.
         if (clipChip.deleteUndo.released(SystemClock.elapsedRealtime())) refreshStrip()
-        // Defer recomposing until onUpdateSelection confirms the post-delete cursor position, preventing +1 offset bugs.
         if (suggestionsOff || composing.isNotEmpty()) return
-        pendingRecomposeAfterDelete = true
+        // The strip settles on what the deletes left ([DeleteSettle]) where the editor says the cursor is:
+        // at once when it already reported the last delete (a held run's reports arrive during the hold),
+        // else when that report comes (onUpdateSelection), so the word is never recomposed a char off.
+        if (DeleteSettle.reported(beforeCursor.tracking, beforeCursor.expectedStart, beforeCursor.expectedEnd, selStart, selEnd)) {
+            pendingRecomposeAfterDelete = false
+            settleAfterDelete()
+        } else {
+            pendingRecomposeAfterDelete = true
+        }
     }
 
-    private fun tryRecomposeWordBeforeCursor() {
+    /**
+     * Gboard's strip after deleting ([DeleteSettle]): the word right before the cursor taken up again
+     * for its completions, the next word predicted after a word and its space ("The quick brown " after
+     * a held Delete: bag, is, and), or the idle strip. Reads only what the mirror does not know.
+     */
+    private fun settleAfterDelete() {
+        if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd) return
+        val ic = currentInputConnection ?: return
+        val before = beforeCursor.at(selStart, selEnd)
+            ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)?.also { beforeCursor.remember(it, CONTEXT_CHARS, selStart) }
+            ?: return
+        when (val settle = DeleteSettle.after(before, ic.getTextAfterCursor(1, 0))) {
+            DeleteSettle.Recompose -> {
+                lastCommittedWord = null
+                tryRecomposeWordBeforeCursor(before)
+            }
+            is DeleteSettle.Predict -> lastCommittedWord = settle.context
+            DeleteSettle.Idle -> lastCommittedWord = null
+        }
+        refreshStrip()
+    }
+
+    /** Takes up the word at the end of [before] (the text before the cursor) as the word being typed. */
+    private fun tryRecomposeWordBeforeCursor(before: CharSequence) {
         if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd || selStart <= 0) return
         val ic = currentInputConnection ?: return
-        val after = ic.getTextAfterCursor(1, 0)
-        if (!after.isNullOrEmpty() && TextRules.isWordChar(after[0])) return
-        val word = TextRules.wordBefore(beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(48, 0) ?: return)
+        val word = TextRules.wordBefore(before)
         if (word.isEmpty() || word.length > 40) return
         if (ic.setComposingRegion(selStart - word.length, selStart)) {
             beforeCursor.recomposed(word.length)

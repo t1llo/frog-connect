@@ -186,6 +186,45 @@ object StripModeRules {
 }
 
 /**
+ * What the strip shows once Delete is up, from the text before the cursor ([before]) and the first
+ * character after it ([after], null or empty at the field end). Gboard's rec_delete_hold (both themes)
+ * held Delete from the end of "The quick brown fox … dinner" back to "The quick brown " and showed the
+ * next words ("bag | is | and") from the first frames after the release; its clip chip stayed up
+ * throughout the hold.
+ */
+sealed interface DeleteSettle {
+    /** Right after word characters with no word character after the cursor: the word is taken up again for its completions. */
+    object Recompose : DeleteSettle
+
+    /** After a word and a separator ("The quick brown "): the next word is predicted after it. */
+    data class Predict(val context: TypingContext) : DeleteSettle
+
+    /** An empty field, a sentence start ("Hi. "), mid-token ("me@") or inside a word: the strip is idle (chip or toolbar). */
+    object Idle : DeleteSettle
+
+    companion object {
+        fun after(before: CharSequence, after: CharSequence?): DeleteSettle {
+            val wordAfter = !after.isNullOrEmpty() && TextRules.isWordChar(after[0])
+            if (before.isNotEmpty() && TextRules.isWordChar(before[before.length - 1])) {
+                return if (wordAfter) Idle else Recompose
+            }
+            if (wordAfter) return Idle
+            val context = BeforeCursorMirror.nextWordContext(before) ?: return Idle
+            return if (TextRules.showsToolbarAt(context)) Idle else Predict(context)
+        }
+
+        /**
+         * Whether the editor has already reported where the last delete left the cursor, so the strip
+         * can settle as Delete goes up: the keyboard follows its own edits ([tracking]) and the reported
+         * selection [selStart]..[selEnd] is where they lead ([expectedStart]..[expectedEnd]). A held run's
+         * reports arrive during the hold; a tap's comes after the release, and settles then.
+         */
+        fun reported(tracking: Boolean, expectedStart: Int, expectedEnd: Int, selStart: Int, selEnd: Int): Boolean =
+            tracking && expectedStart == selStart && expectedEnd == selEnd
+    }
+}
+
+/**
  * The hold a space-bar cursor drag puts on the strip ([StripHold]): [dragStart] freezes what the strip
  * shows, [dragEnd] starts settling (the strip is rebuilt for the new cursor at once and keeps the held
  * content only while words it needs are computed), [settle] makes it live again in the frame the new
