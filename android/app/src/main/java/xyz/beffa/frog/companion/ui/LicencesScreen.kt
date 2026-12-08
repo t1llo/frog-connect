@@ -34,7 +34,7 @@ internal object OpenSourceLicences {
     val notices = listOf(
         LicenceNotice(
             "Fonts",
-            "Frog Sans, Frog Key Sans and Frog Strip Sans, made from Google Sans Flex · SIL Open Font License 1.1",
+            "Frog Sans, Frog Key Sans, Frog Strip Sans and Frog Tile Sans, made from Google Sans Flex · SIL Open Font License 1.1",
             "licenses/GoogleSansFlex-OFL.txt",
         ),
         LicenceNotice(

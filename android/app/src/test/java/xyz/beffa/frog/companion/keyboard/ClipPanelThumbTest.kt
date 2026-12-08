@@ -98,4 +98,22 @@ class ClipPanelThumbTest {
         // RECENT's cards: the newest first, as Gboard's ("Call Anna back" top left).
         assertEquals("Call Anna back", records.first().text)
     }
+
+    @Test fun clipTextSitsOnePixelAboveTheMeasuredBaselineInAnUnchangedCard() {
+        // Gboard's clip baselines are 1 px (at 3 px per dp) above where Frog drew them; the cards keep
+        // Gboard's 136 / 200 px heights, and tips keep their own baseline.
+        val px = 3f
+        assertEquals(82.5f, ClipPanelModel.drawnFirstBaselineDp(tip = false, fitted = true) * px, 0.001f)
+        assertEquals(136, kotlin.math.round(ClipPanelModel.cardHeightDp(1, ClipPanelModel.CLIP_FIRST_BASELINE_DP) * px).toInt())
+        assertEquals(200, kotlin.math.round(ClipPanelModel.cardHeightDp(2, ClipPanelModel.CLIP_FIRST_BASELINE_DP) * px).toInt())
+    }
+
+    @Test fun tipsAndTheMacPageKeepTheirBaselinesInTheBookFace() {
+        // Only the clipboard panel's clips draw in the fitted tile face and sit 1 px higher; tips (both
+        // pages) and the Mac page's clip and send tiles keep the book face and their earlier baselines.
+        val px = 3f
+        assertEquals(83.5f, ClipPanelModel.drawnFirstBaselineDp(tip = false, fitted = false) * px, 0.001f)
+        assertEquals(185.5f, ClipPanelModel.drawnFirstBaselineDp(tip = true, fitted = false) * px, 0.001f)
+        assertEquals(185.5f, ClipPanelModel.drawnFirstBaselineDp(tip = true, fitted = true) * px, 0.001f)
+    }
 }
