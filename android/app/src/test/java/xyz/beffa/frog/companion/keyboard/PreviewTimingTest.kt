@@ -20,6 +20,15 @@ class PreviewTimingTest {
 
     private val frame = 33L
 
+    /**
+     * How much longer than its own clock says a Frog bubble stays on screen, compared with when it
+     * appeared: with LINGER_MS at 100, Frog's bubbles were on screen a median 130 ms from their first
+     * frame to the first frame without them (r03, r04 and r05 rec_typing, both themes, the recorder
+     * writing a frame on every change), Gboard's 100 ms (r02, r03, r05). Gboard's frames below are
+     * screen times, so a Frog key-up is replayed this much later to land on the same screen.
+     */
+    private val screenLag = 30L
+
     // "hello how are you teh": Gboard's frames, taps placed just before the frame that first shows them
     // (`input tap` lifts within about 10 ms). The second "l" is not visible as its own bubble (it
     // lands on the first one), only as that bubble staying on.
@@ -72,7 +81,7 @@ class PreviewTimingTest {
         for (now in from..to) {
             taps.forEachIndexed { n, t ->
                 if (t.down == now) keyAt[pool.show(pointerId = n, now = now, keyId = t.key)] = t.key
-                if (t.up == now) pool.release(pointerId = n, now = now, linger = true)
+                if (t.up + screenLag == now) pool.release(pointerId = n, now = now, linger = true)
             }
             val keys = StringBuilder()
             for (i in 0 until pool.capacity) {
@@ -96,7 +105,7 @@ class PreviewTimingTest {
             // ...and gone when Gboard's is, within a frame: still there in Gboard's last frame showing
             // it (less a frame), gone by its first frame without it (plus a frame).
             var gone = t.down
-            while (ch in visible.getValue(gone) || gone < t.up) gone++
+            while (ch in visible.getValue(gone) || gone < t.up + screenLag) gone++
             assertTrue("$ch gone at $gone, Gboard between ${t.lastSeen} and ${t.goneBy}", gone > t.lastSeen - frame && gone <= t.goneBy + frame)
         }
         for ((at, keys) in stacked) {
@@ -143,7 +152,8 @@ class PreviewTimingTest {
             assertEquals(1f, pool.scale(i, now), 0f)
         }
         assertFalse(pool.isVisible(i, 30L + PreviewTiming.LINGER_MS))
-        assertEquals(100L, PreviewTiming.LINGER_MS)
+        // Fitted on screen: 30 ms under the 100 ms that kept Frog's bubbles up 30 ms longer than Gboard's.
+        assertEquals(70L, PreviewTiming.LINGER_MS)
         assertEquals(0L, PreviewTiming.DISMISS_MS)
     }
 
@@ -159,10 +169,11 @@ class PreviewTimingTest {
         assertTrue(pool.isVisible(l, 61L))
         assertEquals(3, pool.visibleCount(61L))
         // Each goes on its own, LINGER_MS after its own key-up.
-        assertFalse(pool.isVisible(h, 110L))
-        assertTrue(pool.isVisible(e, 110L))
-        assertFalse(pool.isVisible(e, 140L))
-        assertTrue(pool.isVisible(l, 140L))
+        val linger = PreviewTiming.LINGER_MS
+        assertFalse(pool.isVisible(h, 10L + linger))
+        assertTrue(pool.isVisible(e, 10L + linger))
+        assertFalse(pool.isVisible(e, 40L + linger))
+        assertTrue(pool.isVisible(l, 40L + linger))
     }
 
     @Test fun pressingAKeyAgainTakesBackItsLingeringBubble() {
@@ -174,8 +185,8 @@ class PreviewTimingTest {
         assertEquals(1, pool.visibleCount(41L))
         pool.release(1, 50L, linger = true)
         // It lingers from its latest key-up.
-        assertTrue(pool.isVisible(again, 149L))
-        assertFalse(pool.isVisible(again, 150L))
+        assertTrue(pool.isVisible(again, 50L + PreviewTiming.LINGER_MS - 1))
+        assertFalse(pool.isVisible(again, 50L + PreviewTiming.LINGER_MS))
     }
 
     @Test fun overflowDropsTheOldestReleasedBubble() {
@@ -219,9 +230,9 @@ class PreviewTimingTest {
         pool.release(1, 120L, linger = true)
         assertTrue(pool.isVisible(a, 120L))
         assertTrue(pool.isVisible(b, 120L))
-        assertFalse(pool.isVisible(a, 190L))
-        assertTrue(pool.isVisible(b, 190L))
-        assertEquals(0, pool.visibleCount(220L))
+        assertFalse(pool.isVisible(a, 90L + PreviewTiming.LINGER_MS))
+        assertTrue(pool.isVisible(b, 90L + PreviewTiming.LINGER_MS))
+        assertEquals(0, pool.visibleCount(120L + PreviewTiming.LINGER_MS))
     }
 
     @Test fun aBubbleCanGoWithoutLingering() {
@@ -278,17 +289,17 @@ class PreviewTimingTest {
 
     @Test fun gboardsR03TypingShowsUpToFourBubblesAtOnce() {
         // r03 rec_typing (light), 2.516 s: Gboard shows "e", "h", "l" and "o" of the second "hello"
-        // together. The pool keeps four, each lingering its own LINGER_MS.
+        // together. The pool keeps four, each lingering its own LINGER_MS (key-ups replayed at screen time).
         val pool = PreviewTiming.Pool(4)
         var t = 0L
         for (k in "helo") {
             pool.show(pointerId = k.code, now = t, keyId = k.code)
-            pool.release(pointerId = k.code, now = t + 10L, linger = true)
+            pool.release(pointerId = k.code, now = t + 10L + screenLag, linger = true)
             t += 30L
         }
         assertEquals(4, pool.visibleCount(95L))
         // The first is gone LINGER_MS after its own key-up, the others stay.
-        assertEquals(3, pool.visibleCount(10L + PreviewTiming.LINGER_MS))
+        assertEquals(3, pool.visibleCount(10L + screenLag + PreviewTiming.LINGER_MS))
     }
 
     @Test fun replayedR03TypingEndsEachBubbleWithinAFrameOfGboards() {
@@ -304,11 +315,11 @@ class PreviewTimingTest {
             val pool = PreviewTiming.Pool(4)
             val down = shown - 5L
             val i = pool.show(pointerId = 0, now = down, keyId = 'e'.code)
-            pool.release(pointerId = 0, now = down + 10L, linger = true)
+            pool.release(pointerId = 0, now = down + 10L + screenLag, linger = true)
             var gone = down
             while (pool.isVisible(i, gone)) gone++
             // Still there in Gboard's last frame showing it, gone by its first frame without it (plus a
-            // frame of the recorder). A shorter linger (100 - 32 = 68 ms) would end every one too early.
+            // frame of the recorder), once Frog's own screen lag is counted.
             assertTrue("e shown at $shown gone at $gone, Gboard last $lastSeen", gone > lastSeen)
             assertTrue("e shown at $shown gone at $gone, Gboard gone by $goneBy", gone <= goneBy + frame)
         }
@@ -319,7 +330,7 @@ class PreviewTimingTest {
         val taps = listOf('h' to 2_470L, 'e' to 2_474L, 'l' to 2_476L, 'l' to 2_500L, 'o' to 2_511L)
         taps.forEachIndexed { n, (k, t) ->
             keyAt[pool.show(pointerId = n, now = t, keyId = k.code)] = k.code
-            pool.release(pointerId = n, now = t + 10L, linger = true)
+            pool.release(pointerId = n, now = t + 10L + screenLag, linger = true)
         }
         val at2516 = (0 until 4).filter { pool.isVisible(it, 2_516L) }.map { keyAt[it].toChar() }.sorted().joinToString("")
         assertEquals("ehlo", at2516)

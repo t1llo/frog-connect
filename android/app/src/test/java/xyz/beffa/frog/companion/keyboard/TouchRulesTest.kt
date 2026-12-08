@@ -74,18 +74,19 @@ class TouchRulesTest {
         // Shown at 0: 98% then full size after 17 ms.
         assertEquals(0.98f, PreviewTiming.scale(0, shownAt = 0, releasedAt = 0), 0.001f)
         assertEquals(1f, PreviewTiming.scale(17, shownAt = 0, releasedAt = 0), 0.001f)
-        // Released at 100: opaque and full size for its whole 100 ms linger...
-        for (now in 100L until 200L) {
+        // Released at 100: opaque and full size for its whole linger...
+        val goneAt = 100L + PreviewTiming.LINGER_MS
+        for (now in 100L until goneAt) {
             assertEquals(1f, PreviewTiming.alpha(now, releasedAt = 100), 0f)
             assertEquals(1f, PreviewTiming.scale(now, shownAt = 0, releasedAt = 100), 0f)
             assertFalse(PreviewTiming.isGone(now, releasedAt = 100))
         }
         // ...then gone at once, with no shrink or fade on the way.
         assertEquals(0L, PreviewTiming.DISMISS_MS)
-        assertTrue(PreviewTiming.isGone(200, releasedAt = 100))
+        assertTrue(PreviewTiming.isGone(goneAt, releasedAt = 100))
         // It keeps asking for frames while it lingers, so its removal frame comes on time.
-        assertTrue(PreviewTiming.isAnimating(150, shownAt = 0, releasedAt = 100))
-        assertFalse(PreviewTiming.isAnimating(200, shownAt = 0, releasedAt = 100))
+        assertTrue(PreviewTiming.isAnimating(goneAt - 1, shownAt = 0, releasedAt = 100))
+        assertFalse(PreviewTiming.isAnimating(goneAt, shownAt = 0, releasedAt = 100))
         assertFalse(PreviewTiming.isAnimating(50, shownAt = 0, releasedAt = 0))
     }
 }

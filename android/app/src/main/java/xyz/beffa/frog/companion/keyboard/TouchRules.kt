@@ -136,14 +136,16 @@ object TouchRules {
 /**
  * Key preview timing, as Gboard shows it (rec_typing, 30 fps): a 17 ms pop from 98% to full size;
  * after release the bubble stays fully opaque and full size for [LINGER_MS], then disappears in a
- * single frame. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
+ * single frame. [LINGER_MS] is fitted on screen, not on the clock: with 100 ms Frog's bubbles stayed
+ * a median 130 ms from their first frame to the first frame without them (r03, r04, r05, both
+ * themes), Gboard's 100 ms (r02, r03, r05), so 30 ms less brings Frog's on-screen time to Gboard's. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
  * once ("h", "e", "l" of "hello"; r03 showed e, h, l and o together), the newest on top; nothing ever
  * fades translucent over the keys. Every key is drawn normally again the moment it is let go
  * ([pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
-    const val LINGER_MS = 100L
+    const val LINGER_MS = 70L
 
     /** Gboard removes a released bubble in one frame: no fade, no shrink. */
     const val DISMISS_MS = 0L
