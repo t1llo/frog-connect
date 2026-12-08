@@ -310,6 +310,26 @@ class LayoutsTest {
         assertTrue(unknown.values.isEmpty())
     }
 
+    @Test fun twoLanguagesShowBothOnTheSpaceBar() {
+        assertEquals("EN • ES", SuggestionLanguage.spaceLabel(listOf(en, es)))
+        assertEquals("ES • EN", SuggestionLanguage.spaceLabel(listOf(es, en)))
+        assertEquals("", SuggestionLanguage.spaceLabel(listOf(en)))
+    }
+
+    @Test fun theCommaShowsAnEmojiHintWhereTheGlobeTookTheEmojiKey() {
+        val two = Layouts.letters(FieldKind.TEXT, numberRow = false, languages = listOf(en, es), showLanguageKey = true)
+        val comma = bottom(two)[1]
+        assertEquals(",", comma.text)
+        assertTrue(comma.emojiHint)
+        assertEquals(1, bottom(two).count { it.emojiHint })
+        assertFalse(bottom(english).any { it.emojiHint })
+        assertFalse(bottom(Layouts.letters(FieldKind.PASSWORD, numberRow = false, showLanguageKey = true)).any { it.emojiHint })
+        assertFalse(bottom(Layouts.letters(FieldKind.EMAIL, numberRow = false, showLanguageKey = true)).any { it.emojiHint })
+        assertFalse(bottom(Layouts.symbols(FieldKind.TEXT, showLanguageKey = true)).any { it.emojiHint })
+        // Searching emoji: no globe and no emoji shortcut, so no hint either.
+        assertFalse(bottom(Layouts.emojiSearch(two)).any { it.emojiHint })
+    }
+
     @Test fun enyeGlidesOnItsOwnKeyAndFoldsOntoNElsewhere() {
         fun keys(layout: KeyLayout) = layout.row1 + layout.row2 + layout.row3
         val words = RankedWordList(listOf("año", "casa"))

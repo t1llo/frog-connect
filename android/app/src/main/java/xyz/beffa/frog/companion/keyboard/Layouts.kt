@@ -9,7 +9,8 @@ enum class KeyType { CHAR, SHIFT, DELETE, SPACE, ENTER, TO_SYMBOLS, TO_LETTERS, 
  * One key. [width] is in key units (a row of ten letters is 10 units). [hint] is drawn small in the
  * corner and is the first choice of the long-press popup; [more] are the other choices. [label]
  * replaces [text] on the key face when they differ (a phone pad's "Pause" types ","), and [sub] is a
- * secondary caption drawn beside the main label (the "ABC" next to a phone pad's 2).
+ * secondary caption drawn beside the main label (the "ABC" next to a phone pad's 2). [emojiHint]
+ * draws Gboard's small smiley above the comma while the globe has the emoji key's place.
  */
 data class Key(
     val type: KeyType,
@@ -19,6 +20,7 @@ data class Key(
     val more: List<String> = emptyList(),
     val label: String? = null,
     val sub: String? = null,
+    val emojiHint: Boolean = false,
 ) {
     /** Long-press choices, hint first. */
     val popup: List<String> get() = listOfNotNull(hint) + more.filter { it != hint }
@@ -271,9 +273,10 @@ enum class SuggestionLanguage(
         fun afterGlobe(languages: List<SuggestionLanguage>): List<SuggestionLanguage> =
             if (languages.size <= 1) languages else languages.drop(1) + languages.first()
 
+        /** The space bar's "EN • ES" (Gboard's bullet, primary first); empty with one language. */
         fun spaceLabel(languages: List<SuggestionLanguage>): String = when {
             languages.size <= 1 -> ""
-            else -> languages.joinToString(" · ") { it.shortCode }
+            else -> languages.joinToString(" • ") { it.shortCode }
         }
     }
 }
@@ -333,7 +336,9 @@ object Layouts {
         val left = when (field) {
             FieldKind.EMAIL -> Key.char("@", more = ",")
             FieldKind.URL -> Key.char("/", more = ", :")
+            // Where the globe took the emoji key's place, Gboard marks the comma with a small smiley.
             else -> Key.char(",", more = commaShortcuts(withEmoji = !emojiKey && field != FieldKind.PASSWORD))
+                .copy(emojiHint = globeForEmoji && field != FieldKind.PASSWORD)
         }
         val period = when (field) {
             FieldKind.EMAIL, FieldKind.URL -> Key.char(".", more = ".com .org .net - _")
@@ -401,7 +406,7 @@ object Layouts {
         val row = bottom.filterNot(gone).map { k ->
             when {
                 k.type == KeyType.SPACE -> k.copy(width = k.width + freed)
-                emojiShortcut in k.more -> k.copy(more = k.more - emojiShortcut)
+                emojiShortcut in k.more -> k.copy(more = k.more - emojiShortcut, emojiHint = false)
                 else -> k
             }
         }

@@ -196,7 +196,7 @@ class TextRulesTest {
         assertEquals(listOf(SuggestionLanguage.DE, SuggestionLanguage.EN), SuggestionLanguage.defaultsFor(Locale.GERMANY))
         assertEquals(listOf(SuggestionLanguage.FR, SuggestionLanguage.EN), SuggestionLanguage.defaultsFor(Locale.FRANCE))
         assertEquals("", SuggestionLanguage.spaceLabel(listOf(SuggestionLanguage.EN)))
-        assertEquals("EN · DE", SuggestionLanguage.spaceLabel(listOf(SuggestionLanguage.EN, SuggestionLanguage.DE)))
+        assertEquals("EN • DE", SuggestionLanguage.spaceLabel(listOf(SuggestionLanguage.EN, SuggestionLanguage.DE)))
     }
 }
 
