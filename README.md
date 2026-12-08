@@ -219,3 +219,7 @@ licence texts ship in the app (Settings → Open-source licences):
   [`third-party-libraries.txt`](android/app/src/main/assets/licenses/third-party-libraries.txt).
 
 The Mac app has no third-party code. Emoji on the phone are drawn by the phone's own emoji font.
+
+Gboard, Google, Android, Pixel, Google Sans and Google Password Manager are trademarks of Google LLC.
+Frog Connect is an independent project, not affiliated with or endorsed by Google; it contains no Gboard
+code, images or data.
