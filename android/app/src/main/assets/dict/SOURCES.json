@@ -17,13 +17,13 @@
    "words": 100000
   },
   "en": {
-   "bigram_contexts": 20840,
-   "bytes": 3594084,
+   "bigram_contexts": 20843,
+   "bytes": 3594203,
    "chat_corpora": {
     "multiwoz": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b",
     "taskmaster": "d92cb6af3005f1dc09c39e75e7daf4a04905e00b"
    },
-   "emoji_keywords": 3376,
+   "emoji_keywords": 3379,
    "inputs_sha256": {
     "cldr annotations en": "6b6b6e0e5f211bc31cf3fa39f385d80dea6cd19ee19bbc6db9071fce3ae5d360",
     "en_US_wordlist.combined.gz": "0f78dd455b532be169a23f233227b811fabced4b5bd7fc9c40cc05839793bcbd",
@@ -83,7 +83,7 @@
     "taskmaster TM-3-2020/data/data_19.json": "7ae99d1237c25519269c3e6969ab0ecd88509828c436cbecb8a86831007c3868"
    },
    "quadgram_contexts": 49742,
-   "trigram_contexts": 92723,
+   "trigram_contexts": 92727,
    "words": 100003
   },
   "es": {
@@ -101,7 +101,7 @@
   },
   "fr": {
    "bigram_contexts": 15769,
-   "bytes": 1171061,
+   "bytes": 1171057,
    "emoji_keywords": 3095,
    "inputs_sha256": {
     "cldr annotations fr": "8448e38ec2e5a377dbaa0b9a552b46cb1d1674c972208836ab5ab52311600f1d",
@@ -115,7 +115,7 @@
   },
   "it": {
    "bigram_contexts": 14594,
-   "bytes": 1133445,
+   "bytes": 1133442,
    "emoji_keywords": 3604,
    "inputs_sha256": {
     "cldr annotations it": "4333f166919774b795429eab5c747ef020837f9e635b83eed1cab35aac8f6d9c",
@@ -140,7 +140,7 @@
   },
   "pt": {
    "bigram_contexts": 12190,
-   "bytes": 969131,
+   "bytes": 969130,
    "emoji_keywords": 3264,
    "inputs_sha256": {
     "cldr annotations pt": "a64a01f9906ec754487d4d903caa6fb62ee9613047a1c8cfd1c82a0216f0df5e",

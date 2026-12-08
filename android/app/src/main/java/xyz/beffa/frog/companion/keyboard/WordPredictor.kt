@@ -356,6 +356,10 @@ class WordPredictor(
      * that word is clearly likelier in its context than every other such word ([SHORT_MARGIN]: "did uou" ->
      * "you", "sound kf" -> "of", "gender lr" -> "or") and not far less likely than the letters meant as typed
      * ([SHORT_LITERAL_SLACK]). A valid word never comes here.
+     *
+     * Chat forms are letters left out, not slips: a short non-word never becomes a shorter word ("aw" is not
+     * "a", "ik" not "I", "hby" not "by"), and a 2-letter one changes one letter only ([isOneLetterOff]: "ew"
+     * is not "we").
      */
     private fun shortCorrection(key: String, ranked: List<Candidate>, floor: Float): Candidate? {
         var best: Candidate? = null
@@ -364,6 +368,7 @@ class WordPredictor(
         val first = ErrorModel.baseOf(key[0])
         for (c in ranked) {
             if (c.blocked || !mayAddApostrophe(c, key)) continue
+            if (letterCount(c.key) < key.length || (key.length == 2 && !isOneLetterOff(c.key, key))) continue
             val slip = c.autoChannel - if (ErrorModel.baseOf(c.key[0]) != first) ErrorModel.FIRST_LETTER else 0f
             if (slip > SHORT_SLIP) continue
             val s = c.lm - slip
@@ -377,6 +382,17 @@ class WordPredictor(
         }
         if (bestScore < floor - SHORT_LITERAL_SLACK || bestScore - second < SHORT_MARGIN) return null
         return best
+    }
+
+    /** [key]'s letters, not counting apostrophes. */
+    private fun letterCount(key: String): Int = key.length - key.count { it == '\'' }
+
+    /** [word] is [key] with at most one letter changed, accents aside ("ro" -> "to", "tu" -> "tú"; not "ew" -> "we"). */
+    private fun isOneLetterOff(word: String, key: String): Boolean {
+        if (word.length != key.length) return false
+        var off = 0
+        for (i in key.indices) if (ErrorModel.baseOf(word[i]) != ErrorModel.baseOf(key[i])) off++
+        return off <= 1
     }
 
     /**
@@ -1027,7 +1043,8 @@ class WordPredictor(
         /**
          * The most a short non-word's correction may cost to type, not counting [ErrorModel.FIRST_LETTER]: one
          * letter onto a touching key ([ErrorModel.NEAR] to about 3.0 for a diagonal one), an accent dropped
-         * on top of it, or a cheaper slip (two letters swapped, a letter doubled).
+         * on top of it, or, typing 3 letters, a cheaper slip (two letters swapped, a letter left out). Never a
+         * letter too many: that would make the word shorter ([shortCorrection]).
          */
         private const val SHORT_SLIP = 3.2f
         /**

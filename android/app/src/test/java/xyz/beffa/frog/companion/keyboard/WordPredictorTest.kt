@@ -112,6 +112,30 @@ class WordPredictorTest {
         }
     }
 
+    /**
+     * Chat forms and interjections stay as typed, as on Gboard, though each is one slip from a common word:
+     * the curated chat words are words, a short non-word never becomes a shorter word ("hby" -> "by",
+     * German "mmn" -> "mm") and a 2-letter one changes one letter at most ("ew" is not "we").
+     */
+    @Test fun shortChatFormsStayAsTyped() {
+        val contexts = listOf(TypingContext.NONE, TypingContext.START, TextRules.typingContext("ok "))
+        val cases = mapOf(
+            predictor("en") to "aw ew ye ik ui js ie hr hw sm hbu wbu yea xo ofc welp hby",
+            predictor("it") to "ke xke pk",
+            predictor("fr", KeyLayout.AZERTY) to "ds",
+            predictor("pt") to "td",
+            predictor("es", KeyLayout.QWERTY_ES) to "ke",
+            predictor("de", KeyLayout.QWERTZ_UMLAUT) to "mmn",
+        )
+        val wrong = ArrayList<String>()
+        for ((p, words) in cases) {
+            for (word in words.split(' ')) {
+                for (context in contexts) auto(word, context, p)?.let { wrong.add("$word in $context -> $it") }
+            }
+        }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+    }
+
     @Test fun itsBecomesItIsAfterAVerbOfThinkingOrSaying() {
         // The sentence scene: "I think its fine." -> "I think it's fine.", as on Gboard.
         assertEquals("it's", auto("its", TextRules.typingContext("I think ")))
