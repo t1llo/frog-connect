@@ -81,4 +81,21 @@ class ClipPanelThumbTest {
         // Labels still start 30 px in, so 'R' inks from x 33 as on Gboard.
         assertEquals(30f, ClipPanelModel.LABEL_X_DP * 3f, 0.01f)
     }
+
+    @Test fun aFreshInstallShowsRecentThenTipsLikeGboard() {
+        // No local_clips.json yet: nothing is seeded, nothing pinned.
+        val fresh = LocalClipHistory.decode(null)
+        assertTrue(fresh.all().isEmpty())
+        // The capture's three copies: RECENT and TIPS, as on Gboard, with no PINNED section.
+        for ((i, text) in listOf("Meeting at 5pm in room 4", "https://example.com/docs", "Call Anna back").withIndex()) {
+            fresh.record(text, timeMillis = 1_000L + i)
+        }
+        val records = fresh.all()
+        assertEquals(
+            listOf(ClipPanelModel.Section.RECENT, ClipPanelModel.Section.TIPS),
+            ClipPanelModel.sections(enabled = true, pinned = records.count { it.pinned }, recent = records.count { !it.pinned }),
+        )
+        // RECENT's cards: the newest first, as Gboard's ("Call Anna back" top left).
+        assertEquals("Call Anna back", records.first().text)
+    }
 }
