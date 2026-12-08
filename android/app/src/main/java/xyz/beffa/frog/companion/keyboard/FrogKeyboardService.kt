@@ -273,6 +273,9 @@ class FrogKeyboardService :
     }
 
     override fun onDestroy() {
+        // An open dialog's window would outlive the service and keep it referenced.
+        changeKeyboard?.dismiss()
+        changeKeyboard = null
         mainHandler.removeCallbacks(stripRefresh)
         // No strip rebuild after the engines below are closed.
         stripRefresher.cancel()
