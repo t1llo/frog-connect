@@ -682,8 +682,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             else -> theme.key
         }
         canvas.drawCircle(cx, cy, buttonR, paint)
-        // The glyph shrinks with the button one-handed and floating, as Gboard's mic does (39 x 54 px one-handed).
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, cx, cy, theme.dp(21f) * theme.stripControlScale, if (connected) theme.good else theme.ink, iconPaint)
+        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, cx, cy, theme.dp(21f), if (connected) theme.good else theme.ink, iconPaint)
         if (linkTone == Tone.WAITING) {
             val dx = cx + theme.dp(11.5f)
             val dy = cy - theme.dp(11.5f)
