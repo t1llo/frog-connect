@@ -337,6 +337,10 @@ class ClipPanel(
         val gap = tipsGap(spacer)
         if (gap != spacer.layoutParams.height) {
             spacer.layoutParams.height = gap
+            // Same specs as the pass just made: without these, View.measure keeps its cached sizes.
+            spacer.forceLayout()
+            content.forceLayout()
+            scroll.forceLayout()
             super.onMeasure(widthMeasureSpec, hSpec)
         }
     }
