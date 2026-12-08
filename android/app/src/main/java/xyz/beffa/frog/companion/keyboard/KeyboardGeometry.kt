@@ -283,11 +283,12 @@ object KeyLabels {
 
     /**
      * An outline (reference px) for the hints the bundled face draws lighter than Gboard's: its 8 had
-     * 0.97x the ink, and the narrowed 1, 4 and 7 lose some ([hintScaleX]). All ten are within a pixel
+     * 0.97x the ink and its 3 0.97-0.985x, and the narrowed 1, 4 and 7 lose some ([hintScaleX]). All ten are within a pixel
      * of Gboard's box and 3% of its ink after these (r06 rest_text, both themes).
      */
     fun hintStroke(hint: String, fittedFace: Boolean): Float = if (!fittedFace) 0f else when (hint) {
         "1" -> 0.27f
+        "3" -> 0.1f
         "4" -> 0.17f
         "7" -> 0.2f
         "8" -> 0.3f

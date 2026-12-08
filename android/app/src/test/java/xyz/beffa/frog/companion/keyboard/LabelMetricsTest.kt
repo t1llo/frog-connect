@@ -314,10 +314,12 @@ class LabelMetricsTest {
         // (its 4 17 px against 16, its 7 16 against 14); narrowed, the outline restores their ink.
         assertEquals(0.93f, KeyLabels.hintScaleX("4", fittedFace = true), 0f)
         assertEquals(0.9f, KeyLabels.hintScaleX("7", fittedFace = true), 0f)
-        for (h in listOf("2", "3", "5", "6", "9", "0")) {
-            assertEquals(h, 1f, KeyLabels.hintScaleX(h, fittedFace = true), 0f)
-            assertEquals(h, 0f, KeyLabels.hintStroke(h, fittedFace = true), 0f)
-        }
+        for (h in listOf("2", "3", "5", "6", "9", "0")) assertEquals(h, 1f, KeyLabels.hintScaleX(h, fittedFace = true), 0f)
+        for (h in listOf("2", "5", "6", "9", "0")) assertEquals(h, 0f, KeyLabels.hintStroke(h, fittedFace = true), 0f)
+        // The face's 3 carried 0.97-0.985x Gboard's ink at Gboard's 15 x 24 px box; a 0.1 px outline
+        // brings it to 1.00-1.01x in both themes without moving its box.
+        assertEquals(0.1f, KeyLabels.hintStroke("3", fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.hintStroke("3", fittedFace = false), 0f)
         for (h in listOf("1", "4", "7", "8")) {
             assert(KeyLabels.hintScaleX(h, fittedFace = true) in 0.85f..0.99f) { h }
             assert(KeyLabels.hintStroke(h, fittedFace = true) in 0.1f..0.4f) { h }
@@ -366,6 +368,11 @@ class LabelMetricsTest {
         assertEquals(0.25f, KeyLabels.letterGlyphDx("C"), 0f)
         assertEquals(0.75f, KeyLabels.letterGlyphDx("J"), 0f)
         assertEquals(-1.25f, KeyLabels.letterGlyphDx("j"), 0f)
+        // R and H: the face's are 1.4-1.7 px narrower than Gboard's, so their stems sit 1.0 px right
+        // (Gboard R 361-395, H 627-663; Frog 362-395, 628-663, the same in both themes). Labels draw
+        // at whole pixels: a pixel further left would leave the right edges 1.4-1.7 px short.
+        assertEquals(1f, KeyLabels.letterGlyphDx("R"), 0f)
+        assertEquals(0.75f, KeyLabels.letterGlyphDx("H"), 0f)
         // Symmetric glyphs and everything unmeasured stay ink-centred.
         for (s in listOf("o", "w", "m", "O", "@", "1", "")) assertEquals(s, 0f, KeyLabels.letterGlyphDx(s), 0f)
         // Never more than Gboard's largest measured offset.
