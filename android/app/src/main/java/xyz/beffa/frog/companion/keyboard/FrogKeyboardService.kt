@@ -1126,11 +1126,16 @@ class FrogKeyboardService :
         lastCommittedWord = null
         separatorAfterUncomposedWord(ic)
         if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = "", endsOffer = true)
-        // Only "no action" types a newline; Previous, Next, Go… are performed (Previous used to type "\n").
-        if (EditorActions.entersNewline(enterAction)) {
-            sendKeyChar('\n')
-        } else {
-            ic.performEditorAction(enterAction)
+        // A labelled action, then the field's own (Previous, Next, Go…); a multi-line field gets "\n" as
+        // text, never an Enter key event an app could read as Send; anything else gets the key event.
+        val info = currentInputEditorInfo
+        val press = EditorActions.enter(info?.inputType ?: 0, info?.imeOptions ?: 0, info?.actionLabel, info?.actionId ?: 0) {
+            ic.performEditorAction(it)
+        }
+        when (press) {
+            EnterPress.LINE_BREAK -> ic.commitText("\n", 1)
+            EnterPress.KEY -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            EnterPress.ACTION -> Unit
         }
         // What the editor makes of Enter is its own: the next word reads its context.
         beforeCursor.clear()
