@@ -16,6 +16,11 @@ strip_chip.ttf (wght 450, wdth 86, opsz 15) for the clip chip's label and strip_
 (wght 344, wdth 85, opsz 15) for the suggestion words. They are Modified Versions under the
 licence below too.
 
+Its clipboard tiles use "Frog Tile Sans" (frog_sans_tile.ttf), built from the same variable font
+(android/tools/tile_font/instance_tile_font.py): the frog_sans_book.ttf instance with some glyphs
+taken from other locations, scaled, raised or spaced. It is a Modified Version under the licence
+below too.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://openfontlicense.org

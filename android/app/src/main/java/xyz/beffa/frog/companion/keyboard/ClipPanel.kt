@@ -49,12 +49,13 @@ import kotlin.math.roundToInt
  */
 /**
  * The clipboard's tile text face: the phone's Google Sans Text when it has one ([KeyboardTheme.keyFace]),
- * otherwise Frog Sans Book, lighter than the bundled regular as Gboard's tile text is (its clips inked
- * 7-10 % less than Frog Sans Regular at the same size).
+ * otherwise Frog Tile Sans: Frog Sans Book (lighter than the bundled regular, as Gboard's tile text is)
+ * with its capitals, figures, ascenders, descenders, 'm' and spacing fitted to Gboard's clip tiles
+ * (tools/tile_font).
  */
 fun clipTileFace(context: Context, theme: KeyboardTheme): Typeface {
     if (Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT) return theme.keyFace
-    return runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, xyz.beffa.frog.companion.R.font.frog_sans_book) }.getOrNull()
+    return runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, xyz.beffa.frog.companion.R.font.frog_sans_tile) }.getOrNull()
         ?: theme.keyFace
 }
 
@@ -108,14 +109,19 @@ object ClipPanelModel {
     const val LABEL_LETTER_SPACING = 0.02f
 
     /**
-     * A card's text: 14.8 sp in Frog Sans Book ([clipTileFace]; a 280 px wide "Call Anna back", ink
-     * within 3 % of Gboard's where the regular face had 7-10 % more), 64 px between lines, the first
+     * A card's text: 14.8 sp in Frog Tile Sans ([clipTileFace]; every word of the demo clips within
+     * about 1 px and 3 % ink of Gboard's, where Frog Sans Book left 3 px and 5 %), 64 px between lines, the first
      * baseline 83.5 px under a clip card's top (185.5 px under a tip card's, below its icon) and the
      * card ending 52.5 px under the last one: a one-line clip is 136 px tall, two lines 200, a tip 238 and 302.
      */
     const val TEXT_SP = 14.8f
     const val LINE_PITCH_DP = 64f / 3f
     const val CLIP_FIRST_BASELINE_DP = 83.5f / 3f
+    /**
+     * A clip's text is drawn this much above [CLIP_FIRST_BASELINE_DP] (the card keeps its height):
+     * Gboard's clip baselines sit 1 px above where Frog's drew them (every word's ink bottom, r07c).
+     */
+    const val CLIP_TEXT_RAISE_DP = 1f / 3f
     const val TIP_FIRST_BASELINE_DP = 185.5f / 3f
     const val CARD_BOTTOM_DP = 52.5f / 3f
 
@@ -893,7 +899,7 @@ class ClipPanel(
             // Gboard: a tip's first line sits under its 22 dp circle (12 dp in), a clip's near the card
             // top; the card ends 17.5 dp under the last baseline ([ClipPanelModel.cardHeightDp]).
             val firstDp = if (tipIcon != null) ClipPanelModel.TIP_FIRST_BASELINE_DP else ClipPanelModel.CLIP_FIRST_BASELINE_DP
-            firstBaseline = theme.dp(firstDp)
+            firstBaseline = theme.dp(if (tipIcon != null) firstDp else firstDp - ClipPanelModel.CLIP_TEXT_RAISE_DP)
             val lines = layout?.lineCount ?: 1
             setMeasuredDimension(w, theme.dp(ClipPanelModel.cardHeightDp(lines, firstDp)).roundToInt())
         }
