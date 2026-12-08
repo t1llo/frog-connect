@@ -1302,7 +1302,11 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private val popBounds = Rect()
     private var popRecorded = false
 
-    /** Debuggable builds log each pop-in's frames (ms after its first, and draw cost) once it ends. */
+    /**
+     * Debuggable builds log each pop-in's frames once it ends: each frame's time after the first (a
+     * dropped vsync shows as a gap of two frames) and its UI-thread cost (recording the frame, not the
+     * RenderThread's rasterising and compositing: for that, `adb shell dumpsys gfxinfo <pkg> framestats`).
+     */
     private val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val popTraceElapsed = LongArray(POP_TRACE_FRAMES)
     private val popTraceCostNs = LongArray(POP_TRACE_FRAMES)
@@ -1310,7 +1314,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private var popTraceLogged = 0
     private val popTraceLog = Runnable {
         val n = popTraceLogged.coerceAtMost(POP_TRACE_FRAMES)
-        val line = StringBuilder("Panel pop-in frames (ms after the first / draw ms):")
+        val line = StringBuilder("Panel pop-in frames (ms after the first / UI-thread record ms):")
         for (i in 0 until n) {
             line.append(' ').append(popTraceElapsed[i]).append('/').append(String.format(Locale.ROOT, "%.2f", popTraceCostNs[i] / 1e6))
         }
@@ -1404,8 +1408,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     fun selectChoice(i: Int) {
         if (i != selected) {
             selected = i
-            // A selection made during the pop-in shows in its layers too.
-            popRecorded = false
+            // A selection made during the pop-in shows in its layers too: they are recorded again.
+            if (popRecorded) releasePopIn()
             invalidate()
         }
     }
