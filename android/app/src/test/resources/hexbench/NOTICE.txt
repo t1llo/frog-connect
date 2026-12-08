@@ -1,0 +1,46 @@
+Hex typing benchmark (test data only; never packaged in the app)
+=================================================================
+
+These files are the held-out typing benchmark of Hex (https://github.com/anomalyco/hex),
+copied unchanged from android/benchmark/typing/: held-out/{en,es,de,fr,it,pt}.tsv.gz,
+critical-cases.json and thresholds.json. HexBenchTest replays them through Frog Keyboard's
+WordPredictor (./gradlew :app:testDebugUnitTest -Phexbench). tools/build_dictionaries.py leaves
+these sentences out of the Tatoeba text the dictionaries are built from, so the benchmark
+stays unseen.
+
+Each <lang>.tsv.gz row: Tatoeba sentence ID, contributor, reference sentence, the keys a
+simulated sloppy typist hit (including the final space), and the tap coordinates.
+
+Sentences
+---------
+The sentences come from Tatoeba (https://tatoeba.org), licensed under CC BY 2.0 FR
+(https://creativecommons.org/licenses/by/2.0/fr/), or CC0 where released as such. The first two
+columns of each row are the sentence's Tatoeba ID and its contributor ("\N" when Tatoeba lists
+none); each sentence is at https://tatoeba.org/en/sentences/show/<ID>. Punctuation was normalised
+by Hex's generators.
+
+Taps, critical cases and thresholds
+-----------------------------------
+The noisy taps, critical-cases.json and thresholds.json were generated or written by Hex:
+
+MIT License
+
+Copyright (c) 2026 Christopher Langton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

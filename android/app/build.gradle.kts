@@ -98,4 +98,6 @@ class ProtocolVectorsArgument(
 
 tasks.withType<Test>().configureEach {
     jvmArgumentProviders += ProtocolVectorsArgument(rootProject.file("../protocol/test-vectors.json"))
+    // HexBenchTest (hex's noisy-tap typing benchmark) runs only when asked: -Phexbench, or -Phexbench=en,de.
+    providers.gradleProperty("hexbench").orNull?.let { systemProperty("frog.hexbench", it) }
 }
