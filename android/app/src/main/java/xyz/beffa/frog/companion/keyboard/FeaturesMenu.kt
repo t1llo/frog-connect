@@ -248,6 +248,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         // The tip's text and body.
         tipPaint.typeface = theme.keyFace
         tipPaint.textSize = theme.sp(FeaturesMenuLayout.TIP_SP)
+        tipPaint.letterSpacing = FeaturesMenuLayout.TIP_LETTER_SPACING
         tipPaint.getTextBounds(CAP_PROBE, 0, CAP_PROBE.length, capBounds)
         tipCapHalf = capBounds.height() / 2f
         tipWidth = tipPaint.measureText(FeaturesMenuLayout.TIP_TEXT) + theme.dp(FeaturesMenuLayout.TIP_PAD_X_DP) * 2f
@@ -614,6 +615,11 @@ object FeaturesMenuLayout {
      */
     const val TIP_TEXT = "Drag here to replace"
     const val TIP_SP = 14f
+    /**
+     * Gboard's tip text is a touch wider set than the keys' face at the same caps: its line inks
+     * 388 px to Frog's untracked 368, about 1 px more per letter gap (0.024 em at 14 sp).
+     */
+    const val TIP_LETTER_SPACING = 0.024f
     const val TIP_HEIGHT_DP = 38f
     const val TIP_PAD_X_DP = 16f
     const val TIP_GAP_DP = 8f

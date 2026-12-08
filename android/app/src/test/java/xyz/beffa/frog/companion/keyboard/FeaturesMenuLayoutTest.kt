@@ -119,6 +119,10 @@ class FeaturesMenuLayoutTest {
         assertEquals(margin, FeaturesMenuLayout.tipLeft(20f, body, width, margin), 0f)
         // A menu narrower than the tip pins it to the left margin.
         assertEquals(margin, FeaturesMenuLayout.tipLeft(100f, body, 300f, margin), 0f)
+        // Its text, tracked out from the r06 capture's 368 px to Gboard's 388 px (within 2 px).
+        val text = FeaturesMenuLayout.TIP_TEXT
+        val tracked = 368f + FeaturesMenuLayout.trackingDelta(text.length, FeaturesMenuLayout.TIP_SP * density, FeaturesMenuLayout.TIP_LETTER_SPACING)
+        assertEquals(388f, tracked, 2f)
         // Gboard's body is 38 dp tall and ends 8 dp above the keyboard (y 1377-1490).
         assertEquals(114f, FeaturesMenuLayout.TIP_HEIGHT_DP * density, 0.5f)
         assertEquals(keyboardTop - 1491f, FeaturesMenuLayout.TIP_GAP_DP * density, 1f)

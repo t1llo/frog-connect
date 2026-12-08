@@ -346,11 +346,12 @@ class ThemeCatalogTest {
                 assertTrue("channel ${shift / 8}: expected $e ±4, got $a", abs(e - a) <= 4)
             }
         }
-        // The page's own tones without Material You (background, label), as in ThemeScreen.
+        // The page's own tones without Material You (background, label), as in ThemeScreen; Gboard's
+        // thumb at x 1072 in the r06 captures: (150, 150, 159) light, (65, 66, 72) dark.
         assertNear(0xFF96969F.toInt(), ThemeScrollbar.color(0xFFEEEDF4.toInt(), 0xFF44464F.toInt(), dark = false))
-        assertNear(0xFF45474D.toInt(), ThemeScrollbar.color(0xFF1E1F25.toInt(), 0xFFC5C6D0.toInt(), dark = true))
-        // Shown 1.2 s on open, 300 ms after the page stops, then a 250 ms fade.
-        assertTrue(ThemeScrollbar.holdMs(opening = true) in 1200L..1500L)
+        assertNear(0xFF414248.toInt(), ThemeScrollbar.color(0xFF1E1F25.toInt(), 0xFFC5C6D0.toInt(), dark = true))
+        // Shown about 2 s on open (see the open timing below), 300 ms after the page stops, then a 250 ms fade.
+        assertTrue(ThemeScrollbar.holdMs(opening = true) in 1200L..2500L)
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false))
         assertEquals(250, ThemeScrollbar.FADE_MS)
     }
@@ -359,18 +360,19 @@ class ThemeCatalogTest {
     fun scrollbarShowsOnOpenAndWhileScrollingThenFades() {
         val fade = ThemeScrollbar.Fade()
         val settled = ThemeScrollbar.Fade.SETTLED
-        // Open at t = 1000: shown for 1.2 s, so still fully there at the ~1 s capture.
+        // Open at t = 1000: shown for the opening hold.
+        val hold = ThemeScrollbar.INITIAL_MS
         fade.open(1000L, 0)
         // The first report (offset unchanged, still) keeps the open's timing.
         fade.update(1016L, 0, moving = false)
         assertEquals(1f, fade.alpha(2000L), 0f)
-        assertEquals(1200L, fade.next(1000L))
-        assertEquals(1f, fade.alpha(2200L), 0f)
+        assertEquals(hold, fade.next(1000L))
+        assertEquals(1f, fade.alpha(1000L + hold), 0f)
         // Then a 250 ms linear fade, a frame at a time, and gone.
-        assertEquals(ThemeScrollbar.Fade.NEXT_FRAME, fade.next(2300L))
-        assertEquals(0.5f, fade.alpha(2325L), 0.001f)
-        assertEquals(0f, fade.alpha(2450L), 0f)
-        assertEquals(settled, fade.next(2450L))
+        assertEquals(ThemeScrollbar.Fade.NEXT_FRAME, fade.next(1100L + hold))
+        assertEquals(0.5f, fade.alpha(1125L + hold), 0.001f)
+        assertEquals(0f, fade.alpha(1250L + hold), 0f)
+        assertEquals(settled, fade.next(1250L + hold))
         // A scroll brings it back and keeps it while the page moves.
         fade.update(5000L, 0, moving = true)
         assertEquals(1f, fade.alpha(5000L), 0f)
@@ -394,6 +396,33 @@ class ThemeCatalogTest {
         early.update(200L, 60, moving = false)
         assertEquals(300L, early.next(200L))
         assertEquals(0f, early.alpha(750L), 0f)
+    }
+
+    @Test
+    fun scrollbarHoldStartsWhenThePageIsInSightAndLastsToTheCapture() {
+        // Before the page's window shows, the thumb is drawn whole and nothing is scheduled: the page
+        // composes and draws behind the starting window, and a hold started then ran out unseen.
+        val fade = ThemeScrollbar.Fade()
+        assertEquals(1f, fade.alpha(0L), 0f)
+        assertEquals(1f, fade.alpha(60_000L), 0f)
+        assertEquals(ThemeScrollbar.Fade.SETTLED, fade.next(0L))
+        // The capture tap at t = 0: Frog's page is in sight 0.3-0.6 s later, and the screenshot is taken
+        // 2.0 s after the tap (the menu's 1.2 s settle, then 0.8 s) plus up to 0.3 s of screencap
+        // latency. Gboard's thumb is still there then; Frog's must be whole too, whenever its page showed.
+        for (shown in longArrayOf(300L, 450L, 600L)) {
+            val f = ThemeScrollbar.Fade()
+            f.open(shown, 0)
+            f.update(shown + 16L, 0, moving = false)
+            for (capture in 2000L..2300L step 50L) assertEquals("shown $shown, captured $capture", 1f, f.alpha(capture), 0f)
+            // And it is gone within the usual fade after its hold.
+            assertEquals(0f, f.alpha(shown + ThemeScrollbar.INITIAL_MS + ThemeScrollbar.FADE_MS), 0f)
+        }
+        // The window shown late (or never focused): the wait gives up and the hold starts anyway.
+        assertTrue(ThemeScrollbar.SHOW_WAIT_MS in 500L..1500L)
+        // A scroll report before the open (none is sent today) opens it at that frame rather than never.
+        val early = ThemeScrollbar.Fade()
+        early.update(100L, 40, moving = false)
+        assertEquals(ThemeScrollbar.INITIAL_MS, early.next(100L))
     }
 
     @Test

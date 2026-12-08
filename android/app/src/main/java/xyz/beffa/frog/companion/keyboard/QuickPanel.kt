@@ -92,9 +92,8 @@ object MacPageModel {
      */
     fun showsConnection(page: Page): Boolean = !page.paired || !page.connected
 
-    /** The first tip while a paired Mac is not connected, naming it. */
-    fun notConnectedTip(name: String?): String =
-        "${displayName(name)} is not connected right now. Open Frog on your Mac to send and receive copies."
+    /** The first tip while a paired Mac is not connected, naming it (one line for a short name). */
+    fun notConnectedTip(name: String?): String = "${displayName(name)} is offline."
 
     /** The header's title: the paired Mac's name, or "Mac". */
     fun title(page: Page): String = if (page.paired) name(page.name) ?: "Mac" else "Mac"
@@ -109,25 +108,72 @@ object MacPageModel {
 
     /**
      * Frog's own tips, with the clipboard tips' icons: while a paired Mac is not connected that comes
-     * first, then the switch's state and where Mac clips come from.
+     * first, then the switch's state and where Mac clips come from. Short, so that under the one send
+     * tile the first row of tips fits whole above the panel's bottom edge at the default height
+     * (one line each: a two-line tip ends 4 dp above it); when they still do not fit, [tipsGap]
+     * pushes them under the fold.
      */
     fun tips(page: Page): List<ClipPanelModel.Tip> =
         if (!page.paired) {
-            listOf(ClipPanelModel.Tip(ClipPanelModel.TipIcon.PAIR, "Pair your Mac in the Frog app to share what you copy between your phone and your Mac."))
+            listOf(ClipPanelModel.Tip(ClipPanelModel.TipIcon.PAIR, PAIR_TIP))
         } else {
             listOfNotNull(
                 if (showsConnection(page)) ClipPanelModel.Tip(ClipPanelModel.TipIcon.MAC, notConnectedTip(page.name)) else null,
-                ClipPanelModel.Tip(
-                    ClipPanelModel.TipIcon.TOGGLE,
-                    if (page.sendCopies) {
-                        "What you copy is sent to your Mac. The switch above turns this off."
-                    } else {
-                        "Turn on the switch above to send what you copy to your Mac."
-                    },
-                ),
-                ClipPanelModel.Tip(ClipPanelModel.TipIcon.MAC, "Copy something on your Mac to see it here. Tap it to paste."),
+                ClipPanelModel.Tip(ClipPanelModel.TipIcon.TOGGLE, if (page.sendCopies) SENDING_TIP else NOT_SENDING_TIP),
+                ClipPanelModel.Tip(ClipPanelModel.TipIcon.MAC, FROM_MAC_TIP),
             )
         }
+
+    const val SENDING_TIP = "Copies go to the Mac."
+    const val NOT_SENDING_TIP = "Switch on to send."
+    const val FROM_MAC_TIP = "Mac copies land here."
+    /** Two lines, which still fit whole under the pair pill. */
+    const val PAIR_TIP = "Pair a Mac in the Frog app to share copies."
+
+    /** Room a tip card that fits keeps between its bottom and the panel's bottom edge. */
+    const val TIPS_MARGIN_DP = 12f
+    /** Pushed under the fold, the edge falls this far under the tip cards' top: just under their icon circle. */
+    const val TIPS_FOLD_DP = 38f
+
+    /**
+     * The space added above the "TIPS" label so the panel's bottom edge never slices a line of tip
+     * text: none while every card either ends [margin] above the edge or has its text wholly below
+     * it; otherwise the least space that puts the edge [fold] under the top of the highest card that
+     * does neither, its icon showing and its text under the fold, as Gboard's tips sit at the fold of
+     * its clipboard. Cards above it keep their place if they still fit; one that the push brings to
+     * the edge in turn sets the space instead.
+     *
+     * [viewport] is the list's height; [cardsTop] the tip cards' top in the list without the space;
+     * [tops] and [heights] each card's top under [cardsTop] and height ([count] of them); [textTop]
+     * where a card's text starts under its top. All in px.
+     */
+    fun tipsGap(
+        viewport: Int,
+        cardsTop: Int,
+        tops: IntArray,
+        heights: IntArray,
+        count: Int,
+        textTop: Int,
+        margin: Int,
+        fold: Int,
+    ): Int {
+        if (viewport <= 0) return 0
+        var gap = 0
+        // Each pass pushes to the fold of the highest card still cut; that card's text is then under
+        // the edge for good (the space only grows), so at most [count] passes.
+        repeat(count + 1) {
+            var need = gap
+            for (i in 0 until count) {
+                val top = cardsTop + gap + tops[i]
+                val fits = top + heights[i] <= viewport - margin
+                val below = top + textTop >= viewport
+                if (!fits && !below) need = maxOf(need, viewport - fold - cardsTop - tops[i])
+            }
+            if (need <= gap) return gap
+            gap = need
+        }
+        return gap
+    }
 
     /** One piece of the page, top to bottom ([layout]); [ClipPanel] turns each into its own view. */
     sealed interface Block {

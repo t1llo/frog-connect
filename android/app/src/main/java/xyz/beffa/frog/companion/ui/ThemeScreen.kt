@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -99,6 +100,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import xyz.beffa.frog.companion.R
 import xyz.beffa.frog.companion.keyboard.KeyboardPalettes
 import xyz.beffa.frog.companion.keyboard.KeyboardPrefs
@@ -196,7 +199,12 @@ fun ThemeScreen(onBack: () -> Unit) {
     }
     val thumbFade = remember { ThemeScrollbar.Fade() }
     val thumbAlpha = remember { mutableFloatStateOf(1f) }
+    val windowInfo = LocalWindowInfo.current
     LaunchedEffect(scroll) {
+        // The hold starts with the first frame the person sees: the page composes and draws behind the
+        // starting window before its own window shows (and gets focus), and a clock started then had
+        // the thumb gone before the page was long in sight. Until then the thumb is drawn whole.
+        withTimeoutOrNull(ThemeScrollbar.SHOW_WAIT_MS) { snapshotFlow { windowInfo.isWindowFocused }.first { it } }
         thumbFade.open(withFrameMillis { it }, scroll.value)
         snapshotFlow { scroll.value to scroll.isScrollInProgress }.collectLatest { (value, moving) ->
             thumbFade.update(withFrameMillis { it }, value, moving)
