@@ -31,8 +31,12 @@ import java.util.concurrent.Executor
  * moves nothing: the cells, baselines and widths are still measured on the system font.
  */
 internal object EmojiFont {
-    /** Off switch: false draws every emoji with the system font. */
-    const val ENABLED = true
+    /**
+     * Off switch: false draws every emoji with the system font. Off until a device capture shows the
+     * downloadable font loading and drawing the melting, rolling-on-the-floor, loudly crying and
+     * tongue faces as Gboard does (parity ledger C49a); the code below is ready for it.
+     */
+    const val ENABLED = false
 
     private const val TAG = "FrogEmojiFont"
 
