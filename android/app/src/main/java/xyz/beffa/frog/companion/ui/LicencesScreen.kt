@@ -54,7 +54,7 @@ internal object OpenSourceLicences {
         ),
         LicenceNotice(
             "Hex",
-            "Space-bar cursor steps, the Enter key's order and Gboard measurements · MIT License",
+            "Space-bar cursor steps, the Enter key's order, URL and no-suggestion field rules and Gboard measurements · MIT License",
             "licenses/hex-mit.txt",
         ),
         LicenceNotice(
