@@ -184,6 +184,27 @@ struct PairingStoreTests {
         #expect(await store.reloadSecrets().keyProblems.isEmpty)
     }
 
+    @Test func aKeyTheKeychainWouldNotDeleteIsDeletedAtTheNextLaunch() async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = PairingStore.defaultFile(in: folder)
+        let secrets = InMemorySecretStore()
+        let store = PairingStore(fileURL: file, secrets: secrets, registry: PairingRegistry())
+        _ = await store.load()
+        let id = UUID()
+        _ = try await store.save(id: id, name: "Test phone", secret: secret, at: Date(timeIntervalSince1970: 0))
+
+        secrets.fail(deletes: 1, with: .locked)
+        #expect(try await store.remove(id).phones.isEmpty, "Unpaired all the same")
+        #expect(secrets.storedIDs == [id], "The Keychain kept the key this time")
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(id.uuidString))
+
+        let relaunched = await PairingStore(fileURL: file, secrets: secrets, registry: PairingRegistry()).load()
+        #expect(relaunched.phones.isEmpty)
+        #expect(secrets.storedIDs.isEmpty, "Deleted at the next launch")
+        #expect(!(try String(contentsOf: file, encoding: .utf8)).contains(id.uuidString), "and no longer noted")
+    }
+
     @Test func damagedFileIsMovedAsideNotDeleted() async throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

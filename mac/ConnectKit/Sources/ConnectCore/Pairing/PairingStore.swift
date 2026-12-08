@@ -101,6 +101,8 @@ public actor PairingStore {
         var version: Int?
         var macID: UUID
         var phones: [PairedPhone]
+        /// Unpaired phones whose Keychain item could not be deleted yet; each launch tries again.
+        var forgottenKeys: [UUID]?
     }
 
     public nonisolated let fileURL: URL
@@ -110,6 +112,7 @@ public actor PairingStore {
     private var phones: [PairedPhone] = []
     private var persisted = false
     private var keyProblems: [UUID: KeyProblem] = [:]
+    private var forgottenKeys: [UUID] = []
     private static let log = Logger(subsystem: "frog-connect", category: "pairing")
 
     public init(fileURL: URL, secrets: any SecretStore, registry: PairingRegistry) {
@@ -134,6 +137,7 @@ public actor PairingStore {
                 let stored = try Self.decoder.decode(Stored.self, from: data)
                 macID = stored.macID
                 phones = stored.phones
+                forgottenKeys = stored.forgottenKeys ?? []
                 persisted = true
             }
         } catch {
@@ -141,6 +145,7 @@ public actor PairingStore {
             let aside = fileURL.deletingLastPathComponent().appendingPathComponent("pairings-damaged-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: fileURL, to: aside)
         }
+        deleteForgottenKeys()
         keyProblems = [:]
         var loaded: [UUID: Data] = [:]
         for phone in phones {
@@ -188,6 +193,7 @@ public actor PairingStore {
         try secrets.save(secret, phoneID: id)
         registry.setSecret(secret, for: id)
         keyProblems[id] = nil
+        forgottenKeys.removeAll { $0 == id }
         if let index = phones.firstIndex(where: { $0.id == id }) {
             phones[index].name = name
         } else {
@@ -205,9 +211,12 @@ public actor PairingStore {
         return snapshot
     }
 
+    /// Forgets a phone. A key the Keychain will not delete now (locked, access denied) is noted in the file
+    /// and deleted at a later launch, so unpairing never leaves a phone's key behind for good.
     public func remove(_ id: UUID) throws -> PairingSnapshot {
         do { try secrets.delete(phoneID: id) } catch {
-            Self.log.error("A pairing key could not be deleted: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("A pairing key could not be deleted yet: \(error.localizedDescription, privacy: .public)")
+            if !forgottenKeys.contains(id) { forgottenKeys.append(id) }
         }
         registry.setSecret(nil, for: id)
         keyProblems[id] = nil
@@ -232,6 +241,7 @@ public actor PairingStore {
             }
             macID = newID
             phones = newPhones
+            forgottenKeys.removeAll { id in newPhones.contains { $0.id == id } }
             try persist()
         } catch {
             for id in written { try? secrets.delete(phoneID: id) }
@@ -261,8 +271,21 @@ public actor PairingStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try PrivateFile.write(try encoder.encode(Stored(version: Self.fileVersion, macID: macID, phones: phones)), to: fileURL)
+        let stored = Stored(version: Self.fileVersion, macID: macID, phones: phones,
+                            forgottenKeys: forgottenKeys.isEmpty ? nil : forgottenKeys)
+        try PrivateFile.write(try encoder.encode(stored), to: fileURL)
         persisted = true
+    }
+
+    /// Deletes the keys of unpaired phones that the Keychain kept last time.
+    private func deleteForgottenKeys() {
+        guard !forgottenKeys.isEmpty else { return }
+        let before = forgottenKeys
+        forgottenKeys.removeAll { id in
+            guard !phones.contains(where: { $0.id == id }) else { return true }
+            do { try secrets.delete(phoneID: id); return true } catch { return false }
+        }
+        if forgottenKeys != before { try? persist() }
     }
 
     static let decoder: JSONDecoder = {
