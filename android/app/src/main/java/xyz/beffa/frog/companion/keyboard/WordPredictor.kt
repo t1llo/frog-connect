@@ -120,6 +120,8 @@ class WordPredictor(
     private val contextBigrams = arrayOfNulls<Lexicon.Followers>(lexicons.size)
     private val contextTrigrams = arrayOfNulls<Lexicon.Followers>(lexicons.size)
     private val contextQuads = arrayOfNulls<Lexicon.Followers>(lexicons.size)
+    /** [contextBigrams] holds a version 2 dictionary's sentence starts ([Lexicon.SENTENCE_START]): see [languageModel]. */
+    private val contextIsStart = BooleanArray(lexicons.size)
 
     private val locale: Locale = SuggestionLanguage.byId(lexicons.firstOrNull()?.language.orEmpty())?.locale ?: Locale.ROOT
 
@@ -172,7 +174,9 @@ class WordPredictor(
             // A word typed right is mostly being completed: other words it might be a slip for come later, and
             // a shorter word it extends later still ("he" for "hel", typed past; Gboard shows hel / hell / help).
             c.shownScore = when {
-                !valid.asTyped || startsWithFolded(c.key, key) -> c.score
+                // Nor is a short non-word a word it types past ("ar" is not "a"), as for Space ([shortCorrection]).
+                !valid.asTyped -> if (typedPast(c.key, key)) c.score - TYPED_PAST else c.score
+                startsWithFolded(c.key, key) -> c.score
                 startsWithFolded(key, c.key) -> c.score - VALID_TYPED_CORRECTION - TYPED_PAST
                 else -> c.score - VALID_TYPED_CORRECTION
             }
@@ -415,8 +419,37 @@ class WordPredictor(
             }
         }
         if (bestScore < floor - SHORT_LITERAL_SLACK || bestScore - second < SHORT_MARGIN) return null
+        return contextCompletion(key, ranked, bestScore) ?: best
+    }
+
+    /**
+     * A word the word before predicts ([followsContext]) that the typed short non-word starts, when every
+     * slip Space could commit for it is far less likely there: "how ar" -> "are", never "at" ("how are"
+     * P 0.06, "how at" not in the corpus). It is scored as Space scores any completion ([AUTO_COMPLETION_BASE]
+     * plus [AUTO_COMPLETION_PER_CHAR] a letter) and must beat [slipScore], the best slip's, by [SHORT_MARGIN],
+     * as a slip has to beat the next one. Without a word before, the letters keep their meaning, and so they
+     * do when no slip is clearly likelier than the others: then the letters are no clear slip, and a two-letter
+     * fragment completed on Space would be a guess ("you ne" -> "need", "on my ne" -> "nerves").
+     * The strip ranks the context's completion first either way ("how ar": are, area, around).
+     */
+    private fun contextCompletion(key: String, ranked: List<Candidate>, slipScore: Float): Candidate? {
+        var best: Candidate? = null
+        var bestScore = slipScore + SHORT_MARGIN
+        for (c in ranked) {
+            if (c.blocked || c.key.length <= key.length || !startsWithFolded(c.key, key) || !mayAddApostrophe(c, key)) continue
+            val s = c.lm - AUTO_COMPLETION_BASE - AUTO_COMPLETION_PER_CHAR * (letterCount(c.key) - key.length)
+            // Looked up only for a completion that would win, not for every word offered.
+            if (s > bestScore && followsContext(c.key)) {
+                bestScore = s
+                best = c
+            }
+        }
         return best
     }
+
+    /** [word] is shorter than the short non-word [key], which starts with it: "a" for "ar", typed past. */
+    private fun typedPast(word: String, key: String): Boolean =
+        key.length <= SHORT_WORD && word.length < key.length && startsWithFolded(key, word)
 
     /** [key]'s letters, not counting apostrophes. */
     private fun letterCount(key: String): Int = key.length - key.count { it == '\'' }
@@ -458,6 +491,20 @@ class WordPredictor(
         val followers = contextBigrams[lx] ?: return false
         if (contextPrev[lx] < 0) return false
         return costOf(followers, lexicons[lx].find(key)) != null
+    }
+
+    /** A dictionary lists word [key] after the word before (alone or with the one before it). */
+    private fun followsContext(key: String): Boolean {
+        for (lx in lexicons.indices) {
+            if (contextPrev[lx] < 0) continue
+            val lex = lexicons[lx]
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) {
+                if (contextBigrams[lx]?.let { costOf(it, w) } != null || contextTrigrams[lx]?.let { costOf(it, w) } != null) return true
+            }
+        }
+        return false
     }
 
     /** The most a slip may cost for Space to correct a non-word of [length] letters; [shortCorrection] decides at 2 and 3. */
@@ -554,11 +601,12 @@ class WordPredictor(
     /** Offers the longer words under [node] as completions of a typed word that ends here. */
     private fun scanCompletions(lex: Lexicon, node: Int, d: Int, end: Int, prefixCost: Float) {
         val autoAllowed = typedLen >= AUTO_COMPLETION_MIN
+        val apostrophe = lex.codeOf('\'')
         var w = lex.nodeStart[node]
         while (w < end) {
             val rest = lex.keyLength(w) - d
             if (rest > 0) {
-                val channel = prefixCost + COMPLETION_PER_CHAR * rest
+                val channel = prefixCost + COMPLETION_PER_CHAR * lettersAfter(lex, w, d, rest, apostrophe)
                 val prelim = langPrior - lex.cost(w) - channel
                 if (prelim > collector.threshold) {
                     val auto = if (autoAllowed) prefixCost + AUTO_COMPLETION_BASE + AUTO_COMPLETION_PER_CHAR * rest else NO_AUTO
@@ -567,6 +615,17 @@ class WordPredictor(
             }
             w++
         }
+    }
+
+    /**
+     * The [rest] key chars of word [w] after the first [d], not counting apostrophes ([apostrophe] is the code
+     * of "'"): nobody types one, so "that's" is three letters on from "th", like "thats" ([COMPLETION_PER_CHAR]).
+     */
+    private fun lettersAfter(lex: Lexicon, w: Int, d: Int, rest: Int, apostrophe: Int): Int {
+        if (apostrophe == 0) return rest
+        var letters = rest
+        for (i in d until d + rest) if (lex.keyCode(w, i) == apostrophe) letters--
+        return letters
     }
 
     /** The context's likely next words that fit what was typed ("how are y" -> "you"). */
@@ -654,7 +713,9 @@ class WordPredictor(
             }
             val rest = key.length - d
             if (rest > 0 && cur[n] <= completionPrefixMax) {
-                completion = minOf(completion, cur[n] + COMPLETION_PER_CHAR * rest)
+                var letters = rest
+                for (i in d until key.length) if (key[i] == '\'') letters--
+                completion = minOf(completion, cur[n] + COMPLETION_PER_CHAR * letters)
                 if (n >= AUTO_COMPLETION_MIN) completionAuto = minOf(completionAuto, cur[n] + AUTO_COMPLETION_BASE + AUTO_COMPLETION_PER_CHAR * rest)
             }
         }
@@ -705,6 +766,10 @@ class WordPredictor(
         val tri = trigrams?.let { costOf(it, w) }?.let { exp(-it) } ?: 0f
         val p = when {
             trigrams != null -> 0.25f * uni + 0.35f * bi + 0.4f * tri
+            // How sentences start, which a version 2 dictionary lists for the first words its corpora share, as
+            // a mixture that already includes the unigram: it alone ranks the words it lists ("th" -> the, that),
+            // the unigram the rest ("e" -> everything, listed, then even).
+            contextIsStart[lx] -> maxOf(bi, START_UNLISTED * uni)
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni
         }
@@ -777,6 +842,7 @@ class WordPredictor(
                 context.sentenceStart -> lex.followers(Lexicon.SENTENCE_START)
                 else -> null
             }
+            contextIsStart[lx] = prev < 0 && context.sentenceStart && lex.version >= 2
             contextTrigrams[lx] = if (prev >= 0 && prev2 != -1) lex.followers(prev2, prev) else null
             contextQuads[lx] = if (prev >= 0 && prev2 >= 0 && prev3 != -1) lex.followers(prev3, prev2, prev) else null
         }
@@ -1161,6 +1227,12 @@ class WordPredictor(
         private const val RARE_CAPITAL_COST = 13f
 
         private const val USER_PAIR_WEIGHT = 0.5f
+
+        /**
+         * The share of its unigram a word a version 2 dictionary does not list among its sentence starts keeps
+         * there: the weight the unigram has in the bigram mix ([languageModel]).
+         */
+        private const val START_UNLISTED = 0.4f
 
         /** Typed letters up to which a learned pair at most doubles a word's probability ([withPair]). */
         private const val PAIR_CAPPED_PREFIX = 2

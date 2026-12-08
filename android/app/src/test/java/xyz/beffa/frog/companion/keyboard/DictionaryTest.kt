@@ -20,6 +20,24 @@ class DictionaryTest {
         }
     }
 
+    /**
+     * English lists how sentences start (build_dictionaries.py start_mixture): Tatoeba's and the dialog
+     * corpora's own starts mixed equally, Frog's messages added at their share of the counts, for the words
+     * both corpora have among their 255 commonest starts. "I" before "the", "that's" (1.0%) about as often as
+     * "they"; "Help" (Tatoeba 0.02%, dialogs 0.05%) is listed, "He'll" (0.06%, 0.005%) is not.
+     */
+    @Test fun englishListsHowMessagesStart() {
+        val en = Dictionaries.lexicon("en")
+        val starts = en.followers(Lexicon.SENTENCE_START)!!
+        assertTrue(starts.count in 100..255)
+        fun cost(word: String) = starts.costOf(en.find(word))
+        assertTrue(cost("that's") < cost("they"))
+        assertTrue(cost("i") < cost("the"))
+        assertFalse(cost("everything").isNaN())
+        assertFalse(cost("help").isNaN())
+        assertTrue(cost("he'll").isNaN())
+    }
+
     @Test fun loadsWellUnderTheBudget() {
         val bytes = File(Dictionaries.path("en")).readBytes()
         repeat(3) { Lexicon.read(bytes) } // warm up the JIT, as a running keyboard would be

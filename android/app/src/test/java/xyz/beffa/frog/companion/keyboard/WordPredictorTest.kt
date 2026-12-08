@@ -104,8 +104,10 @@ class WordPredictorTest {
         assertEquals("to", auto("tk", TextRules.typingContext("I want ")))
         assertEquals("is", auto("ks", TextRules.typingContext("it ")))
         assertEquals("The", auto("Rhe", TypingContext.START))
-        // "yes" or "eggs" at a field start: neither is clearly likelier, so the letters stay.
-        assertNull(auto("ges", TypingContext.START))
+        // "yes" or "eggs" mid-sentence: neither is clearly likelier, so the letters stay. A message often starts
+        // with "yes" (1.7% of sentence starts, "eggs" far rarer), so there it is.
+        assertNull(auto("ges", TypingContext.NONE))
+        assertEquals("yes", auto("ges", TypingContext.START))
         // Words, however likely a word next to them would be.
         for ((word, before) in listOf("if" to "the sound ", "us" to "did ", "be" to "I want ", "or" to "it ", "ok" to "")) {
             assertNull(word, auto(word, TextRules.typingContext(before)))
@@ -935,6 +937,54 @@ class WordPredictorTest {
         val strip = typingStrip("th")
         assertEquals("the", strip.words[1])
         assertNull(strip.emoji)
+    }
+
+    /**
+     * rec_typing, "how ar": the context's "are" (P 0.06 after "how" in the corpus; "how at" not listed) is the
+     * bold centre and what Space commits, never the slip "at" for "ar". Likewise after "what", "you", "they".
+     * The right slot never holds a shorter word the letters type past ("a"), unless the context itself
+     * predicts it ("what a").
+     */
+    @Test fun aShortNonWordCompletesTheWordTheContextPredictsRatherThanASlip() {
+        val right = mapOf("hello how " to "area", "how " to "area", "what " to "a", "you " to "area", "they " to "area")
+        for ((before, third) in right) {
+            assertEquals(before, TextRules.StripSlots(listOf("ar", "are", third), 1), typingStrip("ar", TextRules.typingContext(before)))
+            // Space commits the bold word, as the keyboard commits each word typed ([committed]).
+            val after = committed(before + "ar")
+            assertEquals(before, "are", after.previous)
+            assertEquals(before, TextRules.typingContext("${before}are ").beforePrevious, after.beforePrevious)
+        }
+        // With no word before to predict it, "ar" is not completed by Space.
+        for (context in listOf(TypingContext.NONE, TypingContext.START)) assertTrue(auto("ar", context) != "are")
+    }
+
+    /**
+     * Sentence-start completions follow how sentences start (en.dict's sentence-start table), not the unigram:
+     * the equal mixture of Tatoeba's and the dialog corpora's own sentence starts, Frog's few hundred messages
+     * added as counts at their 2% share, for the words both corpora often start with (tools/build_dictionaries.py
+     * start_mixture). A completion also pays [WordPredictor]'s 0.2 a letter it adds.
+     *
+     * typing_partial, "th" at a field start: Gboard shows th / the / that's. The table gives the 3.0%, thank
+     * 1.4%, that 1.2%, that's 1.0%, they 1.0% (Tatoeba: the 5.3, they 1.9, that 0.6, that's 0.5; dialogs:
+     * thank 2.8, that 1.7, that's 1.5, the 1.1, they 0.2), so "that" (two letters on) takes the right slot.
+     *
+     * rec_accent_cursor, "é" (and "e") at a field start: Gboard shows eat / everything. "everything" is the one
+     * 'e' word both corpora often start with (table 0.063%: Tatoeba 0.08%, dialogs 0.05%; "eat" 0.015% and
+     * 0.006%); "even" follows on its unigram. The accented letter is folded to e.
+     */
+    @Test fun sentenceStartCompletionsFollowHowSentencesStart() {
+        assertEquals(TextRules.StripSlots(listOf("th", "the", "that")), typingStrip("th", TypingContext.START))
+        assertEquals(TextRules.StripSlots(listOf("e", "everything", "even")), typingStrip("e", TypingContext.START))
+        assertEquals(TextRules.StripSlots(listOf("é", "everything", "even")), typingStrip("é", TypingContext.START))
+        val lex = Dictionaries.lexicon("en")
+        val starts = lex.followers(Lexicon.SENTENCE_START)!!
+        fun percent(word: String) = Math.round(Math.exp(-starts.costOf(lex.find(word)).toDouble()) * 1000) / 10.0
+        assertEquals(listOf(3.0, 1.4, 1.2, 1.0, 1.0), listOf("the", "thank", "that", "that's", "they").map(::percent))
+        assertEquals(0.063, Math.exp(-starts.costOf(lex.find("everything")).toDouble()) * 100, 0.001)
+        // The other captured scenes at a field start keep Gboard's words.
+        assertEquals(TextRules.StripSlots(listOf("helo", "hello", "help"), 1), typingStrip("helo", TypingContext.START))
+        assertEquals(listOf("cat", "", "catch"), typingStrip("cat", TypingContext.START).words)
+        assertEquals(TextRules.StripSlots(listOf("pizza", "", "Pizza"), -1, "\uD83C\uDF55"), typingStrip("pizza", committed("I love ")))
     }
 
     /** After a committed word Gboard never shows an emoji: "hello " -> my / I / how. */
