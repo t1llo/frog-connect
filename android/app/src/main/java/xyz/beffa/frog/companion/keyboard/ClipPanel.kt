@@ -245,6 +245,9 @@ class ClipPanel(
     private var paired = false
     /** Set while this panel is the Mac page ([showMac]) rather than the clipboard. */
     private var mac: MacPageModel.Page? = null
+    /** On the Mac page: the space above its "TIPS" label ([MacPageModel.tipsGap]) and the tips' grid. */
+    private var tipsSpacer: View? = null
+    private var tipsGrid: StaggeredGrid? = null
 
     var editing = false
         private set
@@ -280,6 +283,8 @@ class ClipPanel(
         textSize = theme.sp(ClipPanelModel.TEXT_SP)
         color = theme.ink
     }
+    /** Where a tip's text starts under its card's top: the first baseline less the face's ascent. */
+    private val tipTextTop = (theme.dp(ClipPanelModel.TIP_FIRST_BASELINE_DP) + tilePaint.fontMetrics.ascent).roundToInt()
     /** A disabled tile's text (the Mac page's send tile with nothing to send): Material's 38 % ink. */
     private val disabledInk = ColorUtils.setAlphaComponent(theme.ink, 0x61)
     private val disabledTilePaint = TextPaint(tilePaint).apply { color = disabledInk }
@@ -325,10 +330,31 @@ class ClipPanel(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(
-            widthMeasureSpec,
-            if (fixedHeight > 0) MeasureSpec.makeMeasureSpec(fixedHeight, MeasureSpec.EXACTLY) else heightMeasureSpec,
-        )
+        val hSpec = if (fixedHeight > 0) MeasureSpec.makeMeasureSpec(fixedHeight, MeasureSpec.EXACTLY) else heightMeasureSpec
+        super.onMeasure(widthMeasureSpec, hSpec)
+        // The Mac page: its tips fit whole above the bottom edge or sit under the fold, never sliced.
+        val spacer = tipsSpacer ?: return
+        val gap = tipsGap(spacer)
+        if (gap != spacer.layoutParams.height) {
+            spacer.layoutParams.height = gap
+            super.onMeasure(widthMeasureSpec, hSpec)
+        }
+    }
+
+    /** [MacPageModel.tipsGap] for the measured page: the space above "TIPS" that keeps tip text unsliced. */
+    private fun tipsGap(spacer: View): Int {
+        val grid = tipsGrid ?: return 0
+        var y = content.paddingTop
+        for (i in 0 until content.childCount) {
+            val c = content.getChildAt(i)
+            val lp = c.layoutParams as LinearLayout.LayoutParams
+            if (c === grid) {
+                y += lp.topMargin
+                break
+            }
+            if (c !== spacer) y += lp.topMargin + c.measuredHeight + lp.bottomMargin
+        }
+        return grid.tipsGap(scroll.measuredHeight, y, tipTextTop)
     }
 
     fun show(
@@ -387,6 +413,8 @@ class ClipPanel(
     }
 
     private fun render() {
+        tipsSpacer = null
+        tipsGrid = null
         mac?.let {
             renderMac(it)
             return
@@ -417,11 +445,24 @@ class ClipPanel(
     /** The Mac page, top to bottom, as [MacPageModel.layout] lays it out. */
     private fun renderMac(page: MacPageModel.Page) {
         content.removeAllViews()
+        var tips = false
         for (block in MacPageModel.layout(page)) {
             when (block) {
-                is MacPageModel.Block.Label -> content.addView(LabelView(block.text, theme.dp(block.topGapDp)))
+                is MacPageModel.Block.Label -> {
+                    tips = block.text == MacPageModel.TIPS_LABEL
+                    if (tips) {
+                        val spacer = View(context)
+                        content.addView(spacer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
+                        tipsSpacer = spacer
+                    }
+                    content.addView(LabelView(block.text, theme.dp(block.topGapDp)))
+                }
                 MacPageModel.Block.PairPill -> content.addView(pairPill())
-                is MacPageModel.Block.Grid -> content.addView(grid(block.tiles.map(::macTile), labelled = true))
+                is MacPageModel.Block.Grid -> {
+                    val g = grid(block.tiles.map(::macTile), labelled = true)
+                    if (tips) tipsGrid = g
+                    content.addView(g)
+                }
             }
         }
     }
@@ -491,7 +532,7 @@ class ClipPanel(
 
     // region pieces
 
-    private fun grid(tiles: List<TileView>, labelled: Boolean): View = StaggeredGrid().apply {
+    private fun grid(tiles: List<TileView>, labelled: Boolean): StaggeredGrid = StaggeredGrid().apply {
         for (t in tiles) addView(t)
         // Under a label the cards start 27 px (9 dp) below its baseline; without one, 8 dp down.
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -748,6 +789,13 @@ class ClipPanel(
             val h = ClipPanelModel.place(heights, n, gridGap.roundToInt(), columns, tops)
             setMeasuredDimension(w, h)
         }
+
+        /** [MacPageModel.tipsGap] for these (measured) cards starting [cardsTop] down a [viewport] tall list. */
+        fun tipsGap(viewport: Int, cardsTop: Int, textTop: Int): Int = MacPageModel.tipsGap(
+            viewport, cardsTop, tops, heights, minOf(childCount, heights.size), textTop,
+            margin = theme.dp(MacPageModel.TIPS_MARGIN_DP).roundToInt(),
+            fold = theme.dp(MacPageModel.TIPS_FOLD_DP).roundToInt(),
+        )
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             val w = r - l

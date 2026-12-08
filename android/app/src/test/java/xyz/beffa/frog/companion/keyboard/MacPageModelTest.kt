@@ -40,9 +40,9 @@ class MacPageModelTest {
         // The tips say where Mac clips come from and what the header switch does, in its state.
         val tips = MacPageModel.tips(p)
         assertEquals(listOf(ClipPanelModel.TipIcon.TOGGLE, ClipPanelModel.TipIcon.MAC), tips.map { it.icon })
-        assertTrue(tips[0].text.startsWith("What you copy is sent"))
-        assertTrue(MacPageModel.tips(page(sendCopies = false))[0].text.startsWith("Turn on the switch"))
-        assertTrue(tips[1].text.startsWith("Copy something on your Mac"))
+        assertEquals(MacPageModel.SENDING_TIP, tips[0].text)
+        assertEquals(MacPageModel.NOT_SENDING_TIP, MacPageModel.tips(page(sendCopies = false))[0].text)
+        assertEquals(MacPageModel.FROM_MAC_TIP, tips[1].text)
     }
 
     @Test fun theConnectionShowsOnlyWhenItNeedsAction() {
@@ -52,15 +52,15 @@ class MacPageModelTest {
         val onLabels = MacPageModel.layout(on).filterIsInstance<MacPageModel.Block.Label>().map { it.text }
         assertEquals(listOf("SEND TO MAC", "TIPS"), onLabels)
         assertTrue(onLabels.none { it.contains("CONNECTED") })
-        assertTrue(MacPageModel.tips(on).none { it.text.contains("not connected") })
+        assertTrue(MacPageModel.tips(on).none { it.text.contains("offline") })
         // Paired but not connected: still one label per section, and the first tip names the Mac.
         val off = page(connected = false)
         assertTrue(MacPageModel.showsConnection(off))
         assertEquals(onLabels, MacPageModel.layout(off).filterIsInstance<MacPageModel.Block.Label>().map { it.text })
         val tips = MacPageModel.tips(off)
         assertEquals(listOf(ClipPanelModel.TipIcon.MAC, ClipPanelModel.TipIcon.TOGGLE, ClipPanelModel.TipIcon.MAC), tips.map { it.icon })
-        assertTrue(tips[0].text.startsWith("My Mac is not connected"))
-        assertTrue(MacPageModel.tips(page(connected = false, name = " ")).first().text.startsWith("Your Mac is not connected"))
+        assertEquals("My Mac is offline.", tips[0].text)
+        assertEquals("Your Mac is offline.", MacPageModel.tips(page(connected = false, name = " ")).first().text)
         // Not paired: the pill asks for pairing.
         assertTrue(MacPageModel.showsConnection(page(paired = false)))
     }
@@ -213,5 +213,50 @@ class MacPageModelTest {
         override fun onSendClipboardToMac() { sends++ }
         override fun onOpenFrog() { opens++ }
         override fun onPickClip(entry: ClipEntry) { pasted = entry }
+    }
+
+    // The tips' fold, in px at 3 px per dp: the panel's list is 570 px tall at the default height and
+    // a tip's text starts 140 px under its card's top.
+    private fun gap(cardsTop: Int, vararg cards: Pair<Int, Int>, viewport: Int = 570) = MacPageModel.tipsGap(
+        viewport, cardsTop,
+        cards.map { it.first }.toIntArray(), cards.map { it.second }.toIntArray(), cards.size,
+        textTop = 140, margin = 36, fold = 114,
+    )
+
+    @Test fun shortTipsFitWholeUnderTheSendTile() {
+        // Under a one-line send tile the cards start 284 px down; one-line tips (238 px) end 48 px
+        // (16 dp) above the edge, so nothing moves.
+        assertEquals(0, gap(284, 0 to 238, 0 to 238))
+        // Every tip on a connected Mac's page is short enough for one line in a card (about 22 characters).
+        for (tip in MacPageModel.tips(page()) + MacPageModel.tips(page(sendCopies = false))) {
+            assertTrue(tip.text, tip.text.length <= 22)
+        }
+    }
+
+    @Test fun tipsThatWouldBeSlicedGoUnderTheFold() {
+        // Two-line tips end 11 px above the edge: less than the 12 dp margin, so the edge moves to just
+        // under their icons (114 px under the cards' top), as Gboard's tips sit at its fold.
+        assertEquals(570 - 114 - 284, gap(284, 0 to 238, 0 to 302))
+        // A two-line send tile (cards 348 px down) cuts even one-line tips.
+        assertEquals(570 - 114 - 348, gap(348, 0 to 238, 0 to 238))
+        // Pushed down, no card is sliced any more.
+        val pushed = 284 + gap(284, 0 to 238, 0 to 302)
+        assertEquals(0, gap(pushed, 0 to 238, 0 to 302))
+    }
+
+    @Test fun aCardWhoseTextIsWhollyBelowTheEdgeIsNotSliced() {
+        // A third tip starting 262 px into the grid shows only its top below the first row: fine.
+        assertEquals(0, gap(284, 0 to 238, 0 to 238, 262 to 238))
+        // Cards already starting at the fold need no space; an empty or unmeasured list neither.
+        assertEquals(0, gap(500, 0 to 302))
+        assertEquals(0, gap(284, viewport = 0))
+        assertEquals(0, gap(284))
+    }
+
+    @Test fun thePairTipFitsUnderThePill() {
+        // Unpaired: the pill ends 131 px down, the tip card starts 223 px down; two lines (302 px) end
+        // 45 px above the edge.
+        assertEquals(0, gap(223, 0 to 302))
+        assertTrue(MacPageModel.PAIR_TIP.length <= 44)
     }
 }
