@@ -516,10 +516,22 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyType.SPACE -> when {
                 layout.padStyle -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.SPACE, cx, cy, unit, onSpecial, iconPaint)
                 spaceLabel.isNotEmpty() && face.width() > theme.dp(90f) -> {
-                    labelPaint.color = theme.muted
-                    labelPaint.typeface = theme.keyFace
-                    labelPaint.textSize = text.spaceSize
+                    // Gboard's "EN • ES": full key ink in the key-label face. Frog Key Sans sets it 3 px
+                    // narrower than Gboard's own face and its weight differs per theme ([KeyLabels]).
+                    val fitted = theme.keyLabelsFitted
+                    labelPaint.color = theme.ink
+                    labelPaint.typeface = theme.keyLabelFace
+                    labelPaint.textSize = text.spaceSize * if (fitted) KeyLabels.spaceLabelScale(theme.dark) else 1f
+                    labelPaint.letterSpacing = if (fitted) KeyLabels.SPACE_LABEL_SPACING else 0f
+                    val stroke = if (fitted) KeyLabels.spaceLabelStroke(theme.dark) * unit else 0f
+                    if (stroke > 0f) {
+                        labelPaint.style = Paint.Style.FILL_AND_STROKE
+                        labelPaint.strokeWidth = stroke
+                        labelPaint.strokeJoin = Paint.Join.ROUND
+                    }
                     drawCentered(canvas, spaceLabel, cx, cy, labelPaint)
+                    labelPaint.style = Paint.Style.FILL
+                    labelPaint.letterSpacing = 0f
                 }
             }
             else -> {
@@ -571,6 +583,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             return
         }
         if (isBottomPunctuation(slot)) {
+            if (key.emojiHint) drawCommaEmojiHint(canvas, cx, cy, unit)
             drawBottomSymbol(canvas, label, cx, cy, unit)
             return
         }
@@ -677,6 +690,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, cy + text.letterCap / 2f * s + dy, labelPaint)
             }
         }
+    }
+
+    /**
+     * Gboard's small smiley above the comma while the globe has the emoji key's place ([Key.emojiHint]),
+     * in the comma's ink ([labelPaint] carries its colour and fade).
+     */
+    private fun drawCommaEmojiHint(canvas: Canvas, cx: Float, cy: Float, unit: Float) {
+        KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI_HINT, cx, cy, unit, labelPaint.color, iconPaint)
     }
 
     private fun drawCentered(canvas: Canvas, text: String, cx: Float, cy: Float, paint: Paint) {

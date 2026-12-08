@@ -48,6 +48,18 @@
                 android:resource="@xml/share_targets" />
         </activity>
 
+        <!-- Frog Keyboard's language settings, behind the system "Change keyboard" dialog's button
+             (res/xml/method.xml): MainActivity opens Settings with the keyboard's languages. -->
+        <activity-alias
+            android:name=".ui.LanguageSettings"
+            android:exported="true"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.view.inputmethod.action.IME_LANGUAGE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <activity
             android:name=".clipboard.SendClipboardActivity"
             android:exported="true"

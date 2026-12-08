@@ -236,6 +236,21 @@ object KeyLabels {
     const val HINT_CAP = 22.5f
 
     /**
+     * The two-language space label ("EN • ES") in Frog Key Sans: letter spacing (em) that lands its ink
+     * box on Gboard's (530-654 x 2172-2201 at 1080 px), then a size scale and an outline (reference px)
+     * per theme. Gboard's dark label carries 0.86x the ink of its light one, more than its contrast
+     * gives (0.77x); Frog's thin 13 dp text renders closer to the contrast, about +3.5% over Gboard's
+     * ink in light and -3.5% under it in dark at one weight. A 0.8% smaller light label and a 0.15 px
+     * dark outline put both within about 1% of Gboard's 208k / 178k (calibrated on Frog's r05 letters
+     * and old space label). Gboard's own face (a Pixel's Google Sans Text) takes none of this.
+     */
+    const val SPACE_LABEL_SPACING = 0.0125f
+
+    fun spaceLabelScale(dark: Boolean): Float = if (dark) 1f else 0.992f
+
+    fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0f
+
+    /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
      * its "1", "2" and "5" end short of where the other digits' ink does.
      */
@@ -271,7 +286,8 @@ object KeyLabels {
         "k" -> 1.5f
         "c", "e" -> 1f
         "q", "u", "d", "h" -> 0.75f
-        "b", "n", "p" -> 0.5f
+        // ñ and Ñ have n's and N's outline under the tilde: Gboard's sit as theirs do (lang_globe).
+        "b", "n", "ñ", "p" -> 0.5f
         "a" -> 0.5f
         "y" -> -0.5f
         "f" -> -0.75f
@@ -280,7 +296,7 @@ object KeyLabels {
         "C" -> 1.75f
         "V" -> 1.5f
         "R" -> 1f
-        "H", "N" -> 0.75f
+        "H", "N", "Ñ" -> 0.75f
         "P", "U" -> -0.75f
         "T" -> -0.5f
         else -> 0f

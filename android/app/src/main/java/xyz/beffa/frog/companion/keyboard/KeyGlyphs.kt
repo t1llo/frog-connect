@@ -17,6 +17,9 @@ object KeyGlyphs {
     enum class Glyph {
         SHIFT, SHIFT_ON, SHIFT_LOCKED, DELETE, ENTER, SEARCH, SEND, NEXT, DONE, EMOJI, GLOBE, SPACE,
 
+        /** The comma key's small smiley above the comma, while the globe has the emoji key's place (relative to the key centre). */
+        EMOJI_HINT,
+
         /** The bottom row's comma and period, drawn small and low as Gboard's (relative to the key centre). */
         COMMA, PERIOD,
 
@@ -56,6 +59,9 @@ object KeyGlyphs {
 
     /** Gboard's outline icon weight: 2 dp. */
     private const val STROKE = 6f
+
+    /** [Glyph.EMOJI_HINT]: the emoji key's smiley at this size (Gboard's 14.6 px ring radius to its 26.96). */
+    private const val EMOJI_HINT_SCALE = 14.6f / 26.96f
 
     /**
      * Adds a closed polygon through [points] (x, y pairs) whose corners are rounded: each corner is
@@ -302,11 +308,30 @@ object KeyGlyphs {
         close()
     }
 
+    /**
+     * The globe, fitted to Gboard's on the r05 lang captures (both themes: box exact, ink within 0.4%,
+     * 0.99 IoU): a 60 px ring with a 2 dp (6 unit) stroke, two parallels 9 px off the equator, and
+     * pointed meridians: circular arcs 10.5 px out at the equator that would meet 29 px from the
+     * centre, cut where they reach the ring's middle so no end pokes out of it. Square ends; centred
+     * half a pixel above the key centre, as Gboard's is.
+     */
     private val globe = Path().apply {
-        addCircle(0f, 0f, 26.5f, Path.Direction.CW)
-        addOval(RectF(-11.5f, -26.5f, 11.5f, 26.5f), Path.Direction.CW)
-        moveTo(-25f, -9f); lineTo(25f, -9f)
-        moveTo(-25f, 9f); lineTo(25f, 9f)
+        val r = 27f
+        val cy = -0.5f
+        addCircle(0f, cy, r, Path.Direction.CW)
+        val half = kotlin.math.sqrt(r * r - 9f * 9f)
+        moveTo(-half, cy - 9f); lineTo(half, cy - 9f)
+        moveTo(-half, cy + 9f); lineTo(half, cy + 9f)
+        // A meridian is an arc of radius rho around a centre d to the other side of the globe's centre.
+        val bulge = 10.5f
+        val tip = 29f
+        val rho = (tip * tip + bulge * bulge) / (2f * bulge)
+        val d = rho - bulge
+        // It ends where it crosses the ring's middle circle, at +-a degrees around its own centre.
+        val x = (r * r - rho * rho + d * d) / (2f * d)
+        val a = Math.toDegrees(kotlin.math.atan2(kotlin.math.sqrt(r * r - x * x), x - d).toDouble()).toFloat()
+        arcTo(RectF(d - rho, cy - rho, d + rho, cy + rho), a, 360f - 2f * a, true)
+        arcTo(RectF(-d - rho, cy - rho, -d + rho, cy + rho), a - 180f, 360f - 2f * a, true)
     }
 
     /**
@@ -378,8 +403,22 @@ object KeyGlyphs {
                 canvas.drawPath(emojiMouth, paint)
             }
             Glyph.GLOBE -> {
-                paint.strokeWidth = 5f
+                paint.strokeWidth = STROKE
+                paint.strokeCap = Paint.Cap.BUTT
                 canvas.drawPath(globe, paint)
+            }
+            Glyph.EMOJI_HINT -> {
+                // The emoji key's smiley at 0.54x (a 33 px ring with Gboard's 3.25 px stroke), its centre
+                // 25 px above the comma key's centre and half a pixel left: Gboard's hint, box exact and
+                // ink within 1% on the r05 lang captures, both themes.
+                canvas.translate(-0.5f, -25f)
+                canvas.scale(EMOJI_HINT_SCALE, EMOJI_HINT_SCALE)
+                paint.strokeWidth = 5.98f
+                canvas.drawCircle(0f, 0f, 26.96f, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(-10.51f, -7.53f, 4.5f, paint)
+                canvas.drawCircle(10.51f, -7.53f, 4.5f, paint)
+                canvas.drawPath(emojiMouth, paint)
             }
             Glyph.SPACE -> {
                 paint.style = Paint.Style.FILL

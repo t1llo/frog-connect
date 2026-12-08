@@ -234,6 +234,8 @@ class FrogKeyboardService :
         sync.start()
         runCatching { clipboardManager()?.addPrimaryClipChangedListener(macClipListener) }
         glideEngine = GlideEngine()
+        // The system lists Frog's languages from the start, as its prefs have them (also prefs written while it was stopped).
+        syncSubtypes(makeCurrent = false)
 
         val controller = CompanionApp.controller(this)
         controller.start()
@@ -598,8 +600,10 @@ class FrogKeyboardService :
         glideLive = emptyList()
         exitEmojiSearch(restoreEmojiPanel = false)
 
+        adoptSubtypePickedWhileAway()
         keyLayout = prefs.keyLayout
         suggestionLanguages = prefs.suggestionLanguages
+        syncSubtypes(makeCurrent = true)
         startSuggestions(info)
 
         val enterLook = when {
@@ -1196,19 +1200,23 @@ class FrogKeyboardService :
             if (!switchToNextInputMethod(false)) FrogKeyboard.showPicker(this)
             return
         }
-        applyLanguages(suggestionLanguages.drop(1) + suggestionLanguages.first())
+        applyLanguages(SuggestionLanguage.afterGlobe(suggestionLanguages))
     }
 
-    /** Makes [ordered] the active languages (first = primary) and refreshes keys and speller. */
+    /**
+     * Makes [ordered] the active languages (first = primary) and refreshes keys and speller: the keys
+     * take the primary language's own layout (Spanish brings its ñ key, as on Gboard), and the system's
+     * current subtype follows.
+     */
     private fun applyLanguages(ordered: List<SuggestionLanguage>) {
         if (composing.isNotEmpty()) {
             currentInputConnection?.finishComposingText()
             beforeCursor.committed(composing)
             composing.clear()
         }
-        val rotated = ordered
-        suggestionLanguages = rotated
-        prefs.suggestionLanguages = rotated
+        suggestionLanguages = ordered
+        prefs.suggestionLanguages = ordered
+        keyLayout = prefs.layoutFor(primaryLanguage)
         syncLexicons()
         updateGlide()
         keys?.apply {
@@ -1218,7 +1226,98 @@ class FrogKeyboardService :
                 layout = lettersPage()
             }
         }
+        syncSubtypes(makeCurrent = true)
         refreshStrip()
+    }
+
+    /** Frog's languages as system subtypes ([LanguageSubtypes]); tells Frog's own switches from a person's pick. */
+    private val subtypeSwitches = SubtypeSwitches()
+
+    /** Android 14+ takes Frog's subtypes; below that, or once the system refused, Frog's own language card stands in. */
+    private var systemSubtypes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+    private val imeId: String by lazy { android.content.ComponentName(this, FrogKeyboardService::class.java).flattenToShortString() }
+
+    /**
+     * Mirrors Frog's languages into the system, which lists them in its "Change keyboard" dialog: the
+     * enabled subtypes are the enabled languages, each on its own layout, and with [makeCurrent] the
+     * primary language's subtype becomes the current one. Frog's prefs are the source of truth (also
+     * when they were written while the keyboard was stopped). IPC happens only when something changed.
+     * False when the system takes no subtypes from Frog (below Android 14, or it refused).
+     */
+    private fun syncSubtypes(makeCurrent: Boolean): Boolean {
+        if (!systemSubtypes || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return false
+        val specs = LanguageSubtypes.enabled(prefs.suggestionLanguages, prefs::layoutFor, java.util.Locale.getDefault().country)
+        val ids = specs.map { it.id }
+        val now = SystemClock.uptimeMillis()
+        try {
+            if (subtypeSwitches.enable(ids, now)) imm.setExplicitlyEnabledInputMethodSubtypes(imeId, ids.toIntArray())
+            if (!makeCurrent) return true
+            if (subtypeSwitches.current == null) subtypeSwitches.actual(imm.currentInputMethodSubtype?.hashCode())
+            val primary = specs.first()
+            // Within one keyboard a subtype switch only tells the keyboard (no restart, the field keeps its text).
+            if (subtypeSwitches.switchTo(primary.id, now)) switchInputMethod(imeId, systemSubtype(primary))
+            if (prefs.lastSubtypeId != primary.id) prefs.lastSubtypeId = primary.id
+        } catch (e: RuntimeException) {
+            // A SecurityException, or a system without the call: Frog's own language card stands in.
+            systemSubtypes = false
+            subtypeSwitches.reset()
+            android.util.Log.w("FrogKeyboard", "IME subtypes unavailable; holding space keeps Frog's language card", e)
+            return false
+        }
+        return true
+    }
+
+    /** Whether this keyboard instance has looked for a subtype picked while it was not running. */
+    private var subtypesAdopted = false
+
+    /**
+     * Once per keyboard instance, before it first shows: a subtype of Frog's picked in another
+     * keyboard's switcher while Frog was not running becomes the primary language, on its layout, as
+     * Gboard honours such a pick ([LanguageSubtypes.pickedWhileAway]). Otherwise Frog's prefs win.
+     */
+    private fun adoptSubtypePickedWhileAway() {
+        if (subtypesAdopted) return
+        subtypesAdopted = true
+        if (!systemSubtypes || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return
+        val current = runCatching { imm.currentInputMethodSubtype?.hashCode() }.getOrNull()
+        subtypeSwitches.actual(current)
+        val languages = prefs.suggestionLanguages
+        val enabled = LanguageSubtypes.enabled(languages, prefs::layoutFor, java.util.Locale.getDefault().country).map { it.id }
+        val picked = LanguageSubtypes.pickedWhileAway(current, prefs.lastSubtypeId, enabled) ?: return
+        if (prefs.layoutFor(picked.language) != picked.layout) prefs.setLayoutFor(picked.language, picked.layout)
+        LanguageSubtypes.languagesAfterPick(languages, picked.language)?.let { prefs.suggestionLanguages = it }
+    }
+
+    /** The declared subtype [spec] stands for: the system matches it by its id (its hash code). */
+    private fun systemSubtype(spec: LanguageSubtypes.Spec): android.view.inputmethod.InputMethodSubtype =
+        android.view.inputmethod.InputMethodSubtype.InputMethodSubtypeBuilder()
+            .setSubtypeId(spec.id)
+            .setSubtypeLocale(spec.locale)
+            .setLanguageTag(spec.languageTag)
+            .setSubtypeMode("keyboard")
+            .setSubtypeExtraValue(spec.extraValue)
+            .setIsAsciiCapable(true)
+            .build()
+
+    /**
+     * The system's current subtype changed: after a pick in its "Change keyboard" dialog (or its
+     * keyboard switcher) that language becomes the primary one, on the layout picked. Frog's own
+     * switches arrive here too and change nothing ([SubtypeSwitches]); so does picking the primary one.
+     */
+    override fun onCurrentInputMethodSubtypeChanged(newSubtype: android.view.inputmethod.InputMethodSubtype) {
+        super.onCurrentInputMethodSubtypeChanged(newSubtype)
+        if (!systemSubtypes) return
+        val id = newSubtype.hashCode()
+        if (!subtypeSwitches.onChanged(id, SystemClock.uptimeMillis())) return
+        val spec = LanguageSubtypes.byId(id) ?: LanguageSubtypes.find(newSubtype.languageTag, newSubtype.extraValue) ?: return
+        val current = prefs.suggestionLanguages
+        val layoutChanged = prefs.layoutFor(spec.language) != spec.layout
+        if (layoutChanged) prefs.setLayoutFor(spec.language, spec.layout)
+        val next = LanguageSubtypes.languagesAfterPick(current, spec.language)
+        if (next != null || layoutChanged) applyLanguages(next ?: current)
     }
 
     /** Loads the active languages' dictionaries ahead of the first keystroke. */
@@ -1281,12 +1380,32 @@ class FrogKeyboardService :
     }
 
     /**
-     * Long-press on space or the globe: Gboard's language switcher card, only with 2+ languages (with
-     * one, Gboard's held space does nothing). The touch machine already gave the one long-press haptic.
+     * Long-press on space or the globe, only with 2+ languages (with one, Gboard's held space does
+     * nothing): the system's "Change keyboard" dialog, as on Gboard, listing Frog's languages with the
+     * current one checked. Below Android 14 Frog's own language card stands in. The touch machine
+     * already gave the one long-press haptic.
      */
     override fun onSpaceLongPress() {
         if (!languageCardOnSpace()) return
+        if (showSystemLanguagePicker()) return
         languagePopup?.show(suggestionLanguages, primaryLanguage)
+    }
+
+    /**
+     * Opens the system dialog with the current language checked. The held finger is let go of first,
+     * so it types nothing and drags no cursor under the dialog. False when Frog's subtypes are unavailable.
+     */
+    private fun showSystemLanguagePicker(): Boolean {
+        if (!systemSubtypes) return false
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return false
+        // The dialog checks what the system has current, which may have moved without Frog (a switch
+        // it ignored): ask once, then make it the primary language's.
+        subtypeSwitches.actual(runCatching { imm.currentInputMethodSubtype?.hashCode() }.getOrNull())
+        if (!syncSubtypes(makeCurrent = true)) return false
+        keys?.cancelAll()
+        subtypeSwitches.pickerOpening(SystemClock.uptimeMillis())
+        imm.showInputMethodPicker()
+        return true
     }
 
     /**
@@ -1297,7 +1416,7 @@ class FrogKeyboardService :
      */
     private val languageCardOnSpace: () -> Boolean = { suggestionLanguages.size > 1 && !emojiSearchActive }
 
-    /** The held space was dragged sideways after its long-press: the cursor drag wins, the card closes. */
+    /** The held space was dragged sideways after its long-press: the cursor drag wins, Frog's card closes. */
     override fun onSpaceLongPressCancelled() {
         languagePopup?.dismiss()
     }
@@ -2365,15 +2484,18 @@ class FrogKeyboardService :
         openApp(settings = false)
     }
 
+    /** The quick panel's layout chips: the primary language's own layout. */
     override fun onPickKeyLayout(layout: KeyLayout) {
+        prefs.setLayoutFor(primaryLanguage, layout)
         keyLayout = layout
-        prefs.keyLayout = layout
+        syncLexicons()
         updateGlide()
         keys?.apply {
             if (this.layout.name == "letters") {
                 this.layout = lettersPage()
             }
         }
+        syncSubtypes(makeCurrent = true)
         quickPanel?.showLanguage(keyLayout, suggestionLanguages)
     }
 
@@ -2385,6 +2507,8 @@ class FrogKeyboardService :
         }
         suggestionLanguages = next
         prefs.suggestionLanguages = next
+        // Turning the primary language off hands over to the next one, with its own layout.
+        keyLayout = prefs.layoutFor(primaryLanguage)
         syncLexicons()
         updateGlide()
         keys?.apply {
@@ -2394,6 +2518,7 @@ class FrogKeyboardService :
                 layout = lettersPage()
             }
         }
+        syncSubtypes(makeCurrent = true)
         quickPanel?.showLanguage(keyLayout, suggestionLanguages)
         refreshStrip()
     }
