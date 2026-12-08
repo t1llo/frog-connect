@@ -2936,11 +2936,13 @@ class FrogKeyboardService :
     override fun onGlideUpdate(stroke: GlideStroke) {
         val engine = glideEngine ?: return
         val locale = primaryLanguage.locale
-        engine.decodeLive(stroke, glideContext) { candidates ->
+        engine.decodeLive(stroke, glideContext) { decoded ->
             if (keys?.glide?.isGliding != true) return@decodeLive
             // One centred guess; a rare word half the path happens to fit keeps the last guess instead.
-            val guess = glideLiveGuess.next(candidates) ?: return@decodeLive
-            glideLive = listOf(GlideRules.applyShift(guess, stroke.shift, locale))
+            val guess = glideLiveGuess.next(decoded) ?: return@decodeLive
+            val shown = GlideRules.applyShift(guess, stroke.shift, locale)
+            if (glideLive.singleOrNull() == shown) return@decodeLive
+            glideLive = listOf(shown)
             refreshStrip()
         }
     }

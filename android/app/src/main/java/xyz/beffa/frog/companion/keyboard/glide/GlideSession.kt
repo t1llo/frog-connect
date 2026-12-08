@@ -146,6 +146,65 @@ object GlideRules {
         return best.fit >= -LIVE_STEADY_FIT || (best.fit >= -LIVE_MIN_FIT && lead(candidates) >= LIVE_STEADY_LEAD)
     }
 
+    /**
+     * Whether the live decode of word beginnings ([GestureDecoder.decodeOpen]) may read a path whose end
+     * sits on a key as heading on from it: only when no word of [candidates] (the whole-word decode)
+     * fits within [LIVE_GOOD_FIT], an acronym of a rare word ("WOR" on r after w-o) aside. After
+     * w-o-r-l-d "world" does, and after h-e-l "hell", so neither gives way to a word they begin
+     * ("worldwide", "help"); a rare word glided to its end keeps the strip too.
+     */
+    fun openAtKeys(candidates: List<GestureDecoder.Candidate>): Boolean {
+        val best = candidates.firstOrNull() ?: return true
+        return candidates.none { it.fit >= -LIVE_GOOD_FIT && best.score - it.score <= LIVE_MARGIN && (it.common || !isAcronym(it.word)) }
+    }
+
+    /**
+     * The word a glide still being drawn is on its way to, when it beats the live word the whole-word
+     * decode gives ([wholeGuess], from [candidates], null for none): Gboard shows "he" while a path from
+     * h is still on its way to e, "would" while one from w heads for o, and "work" while w-o-r heads on
+     * for k, where the path so far fits rarer whole words better ("hut", "wet", "weekly", "worry").
+     *
+     * [between] is [GestureDecoder.decodeOpen]'s list for paths between keys, [onKeys] its list with
+     * paths ending on a key too, decoded only when [openAtKeys] allows (else empty). A beginning must
+     * fit within [LIVE_MIN_FIT] and score more than [LIVE_BEGIN_PENALTY] above [wholeGuess] (and above
+     * its own entry in [onKeys] when the path fits it within [LIVE_RARE_FIT]); the best of [onKeys] must
+     * also fit [LIVE_GOOD_FIT] better than every word of [candidates] (rare acronyms aside). Null when
+     * the whole-word live word stands.
+     */
+    fun beginningGuess(
+        between: List<GestureDecoder.Candidate>,
+        onKeys: List<GestureDecoder.Candidate>,
+        candidates: List<GestureDecoder.Candidate>,
+        wholeGuess: String?,
+    ): String? {
+        val whole = if (wholeGuess == null) null else candidates.firstOrNull { it.word == wholeGuess } ?: candidates.firstOrNull()
+        // A whole-word live word the path fits as a finished glide does, with the path on its last key,
+        // is measured as the beginnings are too, read as going on from that key ([onKeys] holds each word
+        // as its own longest beginning): "wolltet" ending on t keeps the strip over "wollen", which the
+        // path fits no better and only its prior puts ahead.
+        val wholeScore = when {
+            whole == null -> 0f
+            whole.fit >= -LIVE_RARE_FIT -> maxOf(whole.score, scoreOf(whole.word, onKeys))
+            else -> whole.score
+        }
+        fun beats(b: GestureDecoder.Candidate?): Boolean =
+            b != null && b.fit >= -LIVE_MIN_FIT && (whole == null || b.score - LIVE_BEGIN_PENALTY > wholeScore)
+        val b1 = between.firstOrNull()?.takeIf { beats(it) }
+        val wholeFit = candidates.filter { it.common || !isAcronym(it.word) }.maxOfOrNull { it.fit } ?: -Float.MAX_VALUE
+        val b2 = onKeys.firstOrNull()?.takeIf { beats(it) && it.fit >= wholeFit + LIVE_GOOD_FIT }
+        return when {
+            b1 == null -> b2?.word
+            b2 == null -> b1.word
+            else -> if (b2.score > b1.score) b2.word else b1.word
+        }
+    }
+
+    /** The score of [word] among [candidates], or -[Float.MAX_VALUE] when it is not one of them. */
+    fun scoreOf(word: String, candidates: List<GestureDecoder.Candidate>): Float {
+        for (c in candidates) if (c.word == word) return c.score
+        return -Float.MAX_VALUE
+    }
+
     /** How far the best of [candidates] scores above the next one. */
     private fun lead(candidates: List<GestureDecoder.Candidate>): Float =
         if (candidates.size < 2) Float.MAX_VALUE else candidates[0].score - candidates[1].score
@@ -233,7 +292,8 @@ object GlideRules {
     /**
      * [LIVE_MIN_FIT] for a glide's first live word ([GlideLiveGuess]): Gboard puts a word up within a
      * frame of the trail, whatever it is ("https" for h-e), so the first word is any common one the
-     * start of the path comes near ("hug" for h-e), and the strip is not left empty for 150 ms.
+     * start of the path comes near, and the strip is not left empty for 150 ms (the word the path is
+     * on its way to, [beginningGuess], usually comes first: "he" for h-e).
      */
     const val LIVE_FIRST_MIN_FIT = 15f
 
@@ -258,6 +318,26 @@ object GlideRules {
 
     /** ...and how far it must lead every common word. */
     const val LIVE_NAME_LEAD = 8f
+
+    /** A common word fitting the path this well (nats) is read as the word the path ends on ([openAtKeys]). */
+    const val LIVE_GOOD_FIT = 2f
+
+    /**
+     * How much better than the whole-word live word a beginning must score ([beginningGuess]): the path
+     * has yet to make it, so it takes a word clearly more likely. Enough for "hell" to stay up on l
+     * after h-e (its beginnings stand aside there anyway), little enough for "work" (heading for k) to
+     * pass "worry" (ending on y) on the way from r to l.
+     */
+    const val LIVE_BEGIN_PENALTY = 1.5f
+
+    /**
+     * How much likelier ([GlideLiveGuess]'s evidence, nats) a new live word must be than the one shown
+     * for the strip to change to it, so two words the path is about as likely to mean do not take turns.
+     */
+    const val LIVE_SWITCH = 1f
+
+    /** How much less likely than the new live word a word extending the one shown may be and show instead. */
+    const val LIVE_EXTEND = 1f
 
     /** How far the steady best word's fit may fall from one update to the next ([steadyShows]). */
     const val LIVE_STEADY_DROP = 0.5f

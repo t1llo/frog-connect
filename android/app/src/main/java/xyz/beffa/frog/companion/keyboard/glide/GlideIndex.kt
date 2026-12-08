@@ -213,6 +213,59 @@ class GlideIndex private constructor(
             )
         }
 
+        /**
+         * Word beginnings, for the live word of a glide still being drawn ([GestureDecoder.decodeOpen]):
+         * every sequence of the first two or more keys of a common word of [base] ([common], not an
+         * acronym), spelled as the likeliest common word it begins, with that word's prior. The last key
+         * of an entry is where the path is heading: w-o reads "would" while a path from w is on its way
+         * to o, w-o-r reads "work" on its way from o to r. A word is its own longest beginning.
+         */
+        fun beginnings(base: GlideIndex): GlideIndex {
+            val kk = base.keyCount
+            val best = HashMap<String, Int>(base.wordCount)
+            for (id in 0 until base.wordCount) {
+                if (!base.common[id]) continue
+                val w = base.words[id]
+                if (w.count { it.isUpperCase() } >= 2 && w.none { it.isLowerCase() }) continue
+                val a = base.seqStart[id]
+                val n = base.seqStart[id + 1] - a
+                // Key ids as chars (+1 keeps them off \u0000), for hashing the sequences.
+                val keys = String(CharArray(n) { (base.seq[a + it].toInt() + 1).toChar() })
+                for (len in 2..n) {
+                    val prefix = keys.substring(0, len)
+                    val have = best[prefix]
+                    if (have == null || base.prior[id] > base.prior[have]) best[prefix] = id
+                }
+            }
+            val entries = best.entries.toList()
+            val count = entries.size
+            val bucketOfEntry = IntArray(count) { i -> entries[i].key.let { (it[0].code - 1) * kk + (it[it.length - 1].code - 1) } }
+            val bucketStart = IntArray(kk * kk + 1)
+            for (b in bucketOfEntry) bucketStart[b + 1]++
+            for (b in 1..kk * kk) bucketStart[b] += bucketStart[b - 1]
+            val order = (0 until count).sortedWith(compareBy<Int>({ bucketOfEntry[it] }, { -base.prior[entries[it].value] }, { entries[it].key }))
+            val seqStart = IntArray(count + 1)
+            var len = 0
+            for ((p, i) in order.withIndex()) {
+                seqStart[p] = len
+                len += entries[i].key.length
+            }
+            seqStart[count] = len
+            val seq = ByteArray(len)
+            var at = 0
+            for (i in order) for (c in entries[i].key) seq[at++] = (c.code - 1).toByte()
+            return GlideIndex(
+                keyChars = base.keyChars,
+                words = Array(count) { base.words[entries[order[it]].value] },
+                prior = FloatArray(count) { base.prior[entries[order[it]].value] },
+                common = BooleanArray(count) { true },
+                seqStart = seqStart,
+                seq = seq,
+                bucketStart = bucketStart,
+                bucketWords = IntArray(count) { it },
+            )
+        }
+
         /** ln(e^a + e^b) without overflow. */
         internal fun logAddExp(a: Float, b: Float): Float {
             val hi = max(a, b)
