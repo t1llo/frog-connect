@@ -96,6 +96,8 @@ class GlideNoisyEvalTest {
      * here, p95 1.5 times); an 8-nat second look measured 2.5 times and one single wide pass 4 times.
      */
     @Test fun decodingWithAlternativesStaysFast() {
+        // Wall-clock ratios are meaningless on shared CI runners (noisy neighbours, throttled CPUs).
+        org.junit.Assume.assumeTrue("timing check skipped on CI", System.getenv("CI") == null)
         repeat(8) { for (p in paths) { decoder.decode(kb, p.xs, p.ys, p.size); decoder.decodeWithAlternatives(kb, p.xs, p.ys, p.size) } }
         val plain = ArrayList<Double>(paths.size * 3)
         val wide = ArrayList<Double>(paths.size * 3)
