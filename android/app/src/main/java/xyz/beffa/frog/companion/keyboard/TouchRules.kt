@@ -206,6 +206,15 @@ object PreviewTiming {
     const val SHOW_MS = 17L
     const val LINGER_MS = 70L
 
+    /**
+     * The least time a bubble stays on screen from the first frame that drew it, whatever its
+     * [LINGER_MS] says: a frame that comes late (the UI thread busy between a tap and its first
+     * draw) must not eat the linger, as it did to the "o" of r07c rec_typing light "world" (drawn
+     * 13 ms, Gboard's shortest 57). One 60 Hz frame under [LINGER_MS], so a tap drawn in the frame
+     * after its release never outlives its linger and on-screen medians stay as fitted.
+     */
+    const val MIN_ON_SCREEN_MS = LINGER_MS - 16L
+
     /** Gboard removes a released bubble in one frame: no fade, no shrink. */
     const val DISMISS_MS = 0L
 
@@ -253,17 +262,29 @@ object PreviewTiming {
         /** Order of showing, for drawing the newest bubble on top (equal timestamps still order). */
         private val serial = LongArray(capacity)
         private val releasedAt = LongArray(capacity)
+        /** When the bubble was first drawn ([drawOrder]), 0 until then: [MIN_ON_SCREEN_MS] counts from it. */
+        private val drawnAt = LongArray(capacity)
         private val active = BooleanArray(capacity)
         private var nextSerial = 1L
 
         /**
-         * A finger's bubble shows for [keyId] (key down, or the finger slid onto another key) at [now],
-         * and the index to draw into is returned. The finger's own held bubble moves along; a key whose
-         * bubble still lingers gets that bubble back; otherwise a free index is used, and with none left
-         * the oldest released bubble (or, with every bubble held, the oldest one) is taken over.
+         * A finger's bubble shows for [keyId] at [now], and the index to draw into is returned: on a key
+         * down ([newTouch]) or as the finger slides onto another key. A sliding finger's own held bubble
+         * moves along; a key whose bubble still lingers gets that bubble back; otherwise a free index is
+         * used, and with none left the oldest released bubble (or, with every bubble held, the oldest
+         * one) is taken over.
+         *
+         * A new touch never takes over another touch's bubble: a bubble still held under the same
+         * pointer id belongs to an earlier touch whose lift never reached the pool (a lost or late up
+         * in a fast burst, where Android reuses pointer id 0 for every tap), so it lingers from [now] as
+         * a lifted bubble would, and the new key gets a bubble of its own.
          */
-        fun show(pointerId: Int, now: Long, keyId: Int = NO_KEY): Int {
+        fun show(pointerId: Int, now: Long, keyId: Int = NO_KEY, newTouch: Boolean = false): Int {
             var slot = held(pointerId)
+            if (newTouch && slot >= 0) {
+                releasedAt[slot] = now.coerceAtLeast(1L)
+                slot = -1
+            }
             if (keyId != NO_KEY) {
                 val lingering = lingering(keyId, now)
                 if (lingering >= 0) {
@@ -278,6 +299,7 @@ object PreviewTiming {
             shownAt[slot] = now
             serial[slot] = nextSerial++
             releasedAt[slot] = 0L
+            drawnAt[slot] = 0L
             active[slot] = true
             return slot
         }
@@ -300,7 +322,7 @@ object PreviewTiming {
         /** Whether bubble [i] is still on screen at [now]; a bubble whose linger is over is freed. */
         fun isVisible(i: Int, now: Long): Boolean {
             if (!active[i]) return false
-            if (PreviewTiming.isGone(now, releasedAt[i])) {
+            if (PreviewTiming.isGone(now, releasedAt[i], drawnAt[i])) {
                 active[i] = false
                 return false
             }
@@ -315,11 +337,15 @@ object PreviewTiming {
 
         /**
          * Writes the visible bubbles' indices into [out], oldest first (so drawing in that order puts
-         * the newest on top), and returns how many there are. Allocation-free.
+         * the newest on top), and returns how many there are; the overlay draws them at [now]. A bubble
+         * drawn for the first time is noted then: it stays at least [MIN_ON_SCREEN_MS] from this frame,
+         * and one not drawn before is drawn now even if its linger ran out while no frame came.
+         * Allocation-free.
          */
         fun drawOrder(now: Long, out: IntArray): Int {
             var n = 0
             for (i in 0 until capacity) {
+                if (active[i] && drawnAt[i] == 0L) drawnAt[i] = now.coerceAtLeast(1L)
                 if (!isVisible(i, now)) continue
                 // Insertion sort by serial: at most a handful of bubbles.
                 var j = n
@@ -334,7 +360,7 @@ object PreviewTiming {
         }
 
         /** True while bubble [i] still changes: popping in, or lingering towards its removal frame. */
-        fun isAnimating(i: Int, now: Long): Boolean = active[i] && PreviewTiming.isAnimating(now, shownAt[i], releasedAt[i])
+        fun isAnimating(i: Int, now: Long): Boolean = active[i] && PreviewTiming.isAnimating(now, shownAt[i], releasedAt[i], drawnAt[i])
 
         /** Always opaque: Gboard never fades a bubble. */
         fun alpha(i: Int, now: Long): Float = PreviewTiming.alpha(now, releasedAt[i])
@@ -368,15 +394,19 @@ object PreviewTiming {
         }
     }
 
-    /** True once a preview released at [releasedAt] (0 = still held) has lingered its time. */
-    fun isGone(now: Long, releasedAt: Long): Boolean = releasedAt != 0L && now - releasedAt >= LINGER_MS + DISMISS_MS
+    /**
+     * True once a preview released at [releasedAt] (0 = still held) has lingered its time and, when
+     * first drawn at [drawnAt] (0 = not yet), been on screen [MIN_ON_SCREEN_MS].
+     */
+    fun isGone(now: Long, releasedAt: Long, drawnAt: Long = 0L): Boolean =
+        releasedAt != 0L && now - releasedAt >= LINGER_MS + DISMISS_MS && (drawnAt == 0L || now - drawnAt >= MIN_ON_SCREEN_MS)
 
     /**
      * True while the preview still needs frames: popping in, or released and waiting for its removal
      * frame (the overlay must draw again once [isGone] turns true).
      */
-    fun isAnimating(now: Long, shownAt: Long, releasedAt: Long): Boolean =
-        now - shownAt < SHOW_MS || (releasedAt != 0L && !isGone(now, releasedAt))
+    fun isAnimating(now: Long, shownAt: Long, releasedAt: Long, drawnAt: Long = 0L): Boolean =
+        now - shownAt < SHOW_MS || (releasedAt != 0L && !isGone(now, releasedAt, drawnAt))
 
     /** Opacity 0..1: a bubble is opaque for as long as it is on screen. */
     @Suppress("UNUSED_PARAMETER")

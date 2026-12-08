@@ -243,10 +243,102 @@ class PreviewTimingTest {
         assertEquals(-1, pool.release(3, 20L, linger = true))
     }
 
+    @Test fun aNewTouchNeverTakesOverAnEarlierTouchsBubble() {
+        val linger = PreviewTiming.LINGER_MS
+        // The lift reached the pool first ("o" up and "r" down in one frame, pointer id 0 both times).
+        var pool = PreviewTiming.Pool(4)
+        val o = pool.show(0, 0L, keyId = 'o'.code, newTouch = true)
+        pool.release(0, 40L, linger = true)
+        val r = pool.show(0, 40L, keyId = 'r'.code, newTouch = true)
+        assertTrue(o != r)
+        assertEquals(2, pool.visibleCount(40L))
+        assertTrue(pool.isVisible(o, 40L + linger - 1))
+        assertFalse(pool.isVisible(o, 40L + linger))
+        assertTrue(pool.isVisible(r, 40L + linger))
+        // The lift never reached it (lost, or the down came first): the older bubble lingers from the down.
+        pool = PreviewTiming.Pool(4)
+        val o2 = pool.show(0, 0L, keyId = 'o'.code, newTouch = true)
+        val r2 = pool.show(0, 40L, keyId = 'r'.code, newTouch = true)
+        assertTrue(o2 != r2)
+        assertTrue(pool.isVisible(o2, 40L + linger - 1))
+        assertFalse(pool.isVisible(o2, 40L + linger))
+        // The new touch's own lift releases its own bubble, not the older one.
+        assertEquals(r2, pool.release(0, 60L, linger = true))
+        assertTrue(pool.isVisible(r2, 60L + linger - 1))
+        assertFalse(pool.isVisible(r2, 60L + linger))
+    }
+
+    @Test fun aLateFirstFrameStillShowsTheBubbleItsMinimumTime() {
+        // r07c rec_typing light "world": the "o" tap was let go, then its first frame came late, and
+        // the linger (counted from the lift) ran out 13 ms after that frame. On screen it now stays at
+        // least MIN_ON_SCREEN_MS from the frame that first drew it.
+        val linger = PreviewTiming.LINGER_MS
+        val min = PreviewTiming.MIN_ON_SCREEN_MS
+        val pool = PreviewTiming.Pool(4)
+        val order = IntArray(4)
+        val o = pool.show(0, 0L, keyId = 'o'.code, newTouch = true)
+        pool.release(0, 0L, linger = true)
+        val firstFrame = 57L
+        assertEquals(1, pool.drawOrder(firstFrame, order))
+        val r = pool.show(0, 70L, keyId = 'r'.code, newTouch = true)
+        assertTrue(pool.isVisible(o, linger))
+        assertTrue(pool.isAnimating(o, firstFrame + min - 1))
+        assertEquals(2, pool.drawOrder(firstFrame + min - 1, order))
+        assertFalse(pool.isVisible(o, firstFrame + min))
+        assertTrue(pool.isVisible(r, firstFrame + min))
+        // Its linger ran out before any frame drew it: the first frame still shows it, for the minimum.
+        val p = pool.show(1, 200L, keyId = 'p'.code, newTouch = true)
+        pool.release(1, 200L, linger = true)
+        assertEquals(2, pool.drawOrder(200L + linger + 10, order))
+        assertTrue(pool.isVisible(p, 200L + linger + 10 + min - 1))
+        assertFalse(pool.isVisible(p, 200L + linger + 10 + min))
+    }
+
+    @Test fun aFrameOnTimeKeepsTheFittedLinger() {
+        // A tap drawn up to one 60 Hz frame after its lift goes exactly LINGER_MS after the lift, as
+        // fitted (r07c on-screen median 99 ms vs Gboard's 96): the minimum never lengthens it.
+        val linger = PreviewTiming.LINGER_MS
+        assertTrue(PreviewTiming.MIN_ON_SCREEN_MS in 50L until linger)
+        for (lag in 0L..16L) {
+            val pool = PreviewTiming.Pool(4)
+            val order = IntArray(4)
+            val i = pool.show(0, 100L, keyId = 1, newTouch = true)
+            pool.release(0, 100L, linger = true)
+            pool.drawOrder(100L + lag, order)
+            assertTrue(pool.isVisible(i, 100L + linger - 1))
+            assertFalse("lag $lag", pool.isVisible(i, 100L + linger))
+        }
+        // Held for a while before the lift, the bubble's linger alone decides.
+        val pool = PreviewTiming.Pool(4)
+        val order = IntArray(4)
+        val i = pool.show(0, 0L, keyId = 1, newTouch = true)
+        pool.drawOrder(8L, order)
+        pool.release(0, 60L, linger = true)
+        assertTrue(pool.isVisible(i, 60L + linger - 1))
+        assertFalse(pool.isVisible(i, 60L + linger))
+    }
+
+    @Test fun overlappingTouchesEachLingerOnTheirOwn() {
+        val pool = PreviewTiming.Pool(4)
+        val a = pool.show(0, 0L, keyId = 1, newTouch = true)
+        val b = pool.show(1, 20L, keyId = 2, newTouch = true)
+        val c = pool.show(2, 40L, keyId = 3, newTouch = true)
+        pool.release(0, 50L, linger = true)
+        pool.release(1, 60L, linger = true)
+        pool.release(2, 70L, linger = true)
+        assertEquals(3, pool.visibleCount(70L))
+        val linger = PreviewTiming.LINGER_MS
+        assertFalse(pool.isVisible(a, 50L + linger))
+        assertTrue(pool.isVisible(b, 50L + linger))
+        assertFalse(pool.isVisible(b, 60L + linger))
+        assertTrue(pool.isVisible(c, 60L + linger))
+        assertFalse(pool.isVisible(c, 70L + linger))
+    }
+
     @Test fun aSlidingFingerMovesItsOwnBubble() {
         val pool = PreviewTiming.Pool(8)
-        val first = pool.show(0, 0L)
-        assertEquals(first, pool.show(0, 50L))
+        val first = pool.show(0, 0L, keyId = 1, newTouch = true)
+        assertEquals(first, pool.show(0, 50L, keyId = 2))
         assertEquals(1, pool.visibleCount(51L))
     }
 

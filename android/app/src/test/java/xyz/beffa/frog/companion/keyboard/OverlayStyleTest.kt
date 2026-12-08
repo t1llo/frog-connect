@@ -94,30 +94,36 @@ class OverlayStyleTest {
     }
 
     @Test fun panelPopsInLikeGboards() {
-        // Gboard's "e" panel (r06 rec_accent_cursor, light and dark): 0.43, 0.62, 0.95 and 1.0 of its
-        // size at alpha 0.40, 0.6, 0.94 and 1 in its frames about 0, 20, 54 and 73 ms after its first.
+        // Gboard's "e" panel (r07c rec_accent_cursor), its selection circle's diameter over the full
+        // 119 px: 0.44, 0.62, 0.97 and full in light frames 0, 24, 46 and 64 ms after its first; 0.65 at
+        // 27 and 0.97 at 52 ms in dark. Alpha grows on the same curve (r06: 0.40, 0.6, 0.94, 1).
         near(0.43f, MoreKeysStyle.popInScale(0), 0.01f, "first frame")
         near(0.4f, MoreKeysStyle.popInAlpha(0), 0.01f, "alpha in the first frame")
-        // At 60 Hz the next frames come 16.7, 33.3, 50 and 66.7 ms after the first.
-        near(0.62f, MoreKeysStyle.popInScale(20), 0.05f, "scale at 20 ms")
-        near(0.6f, MoreKeysStyle.popInAlpha(20), 0.1f, "alpha at 20 ms")
-        near(0.60f, MoreKeysStyle.popInScale(17), 0.05f, "scale one frame in")
-        near(0.95f, MoreKeysStyle.popInScale(54), 0.05f, "scale at 54 ms")
-        near(0.94f, MoreKeysStyle.popInAlpha(54), 0.1f, "alpha at 54 ms")
-        near(0.94f, MoreKeysStyle.popInScale(50), 0.05f, "scale three frames in")
-        near(1f, MoreKeysStyle.popInScale(67), 0.01f, "scale four frames in")
+        near(0.62f, MoreKeysStyle.popInScale(24), 0.02f, "scale at 24 ms")
+        near(0.65f, MoreKeysStyle.popInScale(27), 0.02f, "scale at 27 ms")
+        near(0.966f, MoreKeysStyle.popInScale(46), 0.02f, "scale at 46 ms")
+        near(0.967f, MoreKeysStyle.popInScale(52), 0.025f, "scale at 52 ms")
+        near(0.6f, MoreKeysStyle.popInAlpha(24), 0.05f, "alpha at 24 ms")
+        near(0.94f, MoreKeysStyle.popInAlpha(48), 0.03f, "alpha at 48 ms")
+        // The brief's window: about 0.6 at 20 to 25 ms, about 0.95 at 45 to 55 ms, full by 65 ms.
+        for (t in 20L..25L) near(0.6f, MoreKeysStyle.popInScale(t), 0.035f, "scale at $t ms")
+        for (t in 45L..55L) near(0.965f, MoreKeysStyle.popInScale(t), 0.03f, "scale at $t ms")
+        assertTrue(MoreKeysStyle.POP_IN_MS <= 65L)
+        // At 60 Hz Frog's frames come 16.7, 33.3, 50 and 66.7 ms after the first: full in the fourth.
+        near(0.543f, MoreKeysStyle.popInScale(17), 0.01f, "scale one frame in")
+        near(0.763f, MoreKeysStyle.popInScale(33), 0.015f, "scale two frames in")
+        near(0.979f, MoreKeysStyle.popInScale(50), 0.01f, "scale three frames in")
+        assertEquals(1f, MoreKeysStyle.popInScale(67), 0f)
         assertEquals(1f, MoreKeysStyle.popInScale(MoreKeysStyle.POP_IN_MS), 0f)
         assertEquals(1f, MoreKeysStyle.popInScale(500), 0f)
         assertEquals(1f, MoreKeysStyle.popInAlpha(MoreKeysStyle.POP_IN_MS), 0f)
-        // Scale and alpha grow on the same curve, steadily: never backwards.
-        var last = 0f
+        // Scale and alpha grow on the same curve, steadily: never backwards, and every frame moves.
+        var last = -1f
         for (t in 0L..MoreKeysStyle.POP_IN_MS) {
             val p = MoreKeysStyle.popInProgress(t)
-            assertTrue("progress at $t ms", p >= last)
+            assertTrue("progress at $t ms", p > last)
             last = p
         }
-        // Nearly linear at first, unlike the old decelerating quadratic (0.70 of the size one frame in).
-        assertTrue(MoreKeysStyle.popInScale(17) < 0.65f)
     }
 
     @Test fun thePopInEasingIsTheCubicBezier() {
@@ -192,7 +198,7 @@ class OverlayStyleTest {
         near(MoreKeysStyle.POP_IN_FROM_SCALE, MoreKeysStyle.popInScale(5_016L - first), 0.001f, "first frame scale")
         // Later frames keep that start.
         assertEquals(first, MoreKeysStyle.popInStart(first, now = 5_033L))
-        near(0.62f, MoreKeysStyle.popInScale(5_036L - first), 0.05f, "scale 20 ms after the first frame")
+        near(0.62f, MoreKeysStyle.popInScale(5_040L - first), 0.02f, "scale 24 ms after the first frame")
     }
 
     @Test fun widePanelGlyphsAreSmaller() {

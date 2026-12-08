@@ -2,20 +2,25 @@ package xyz.beffa.frog.companion.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.graphics.ColorUtils
 import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -748,7 +753,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * choices. A lower-case letter without choices (no dots) and with a descender is centred by its
      * ink instead ([OverlayStyle.previewBaseline]), so "g" sits as high as "h" does. Numpads show none.
      */
-    private fun showPreviewFor(pointerId: Int, slot: Slot) {
+    private fun showPreviewFor(pointerId: Int, slot: Slot, newTouch: Boolean = false) {
         val o = overlay ?: return
         if (layout.padStyle) return
         val shifted = shift != ShiftState.OFF
@@ -781,7 +786,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         }
         val dx = OverlayStyle.previewGlyphDx(labelInkDx, PREVIEW_SCALE)
         val keyId = slot.row * PREVIEW_KEY_ROW_STRIDE + slot.col
-        o.showPreview(pointerId, faceInOverlay(slot), label, KeyOverlay.PreviewStyle(size, baseline, dots, centreInk, dx), keyId)
+        o.showPreview(pointerId, faceInOverlay(slot), label, KeyOverlay.PreviewStyle(size, baseline, dots, centreInk, dx), keyId, newTouch)
     }
 
     /** A character as typed now: upper case while Shift is on, preserving ß in popups cleanly. */
@@ -832,6 +837,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
         override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
+        override fun downPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
         }
@@ -921,9 +927,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     // vsync: a slide, trackpad drag or glide never runs a frame behind the finger. The
                     // framework honours this on ACTION_DOWN only, for the whole gesture.
                     requestUnbufferedDispatch(event)
-                    // A new gesture: any pointer still tracked lost its UP.
+                    // A new gesture: any pointer still tracked lost its UP; its bubble lingers as a lifted one.
                     glide.cancel()
-                    if (machine.pointerCount > 0) machine.cancelAll()
+                    if (machine.pointerCount > 0) machine.cancelAll(lingerPreviews = true)
                     pointerDown(event, 0)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1286,6 +1292,36 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private val bounds = Rect()
     private val panelRect = RectF()
     private val cellRect = RectF()
+
+    /**
+     * The pop-in's layers ([recordPopIn]): the shadows and the body, each rendered once into its own
+     * cached layer that the pop-in frames only scale and fade. Drawn under [popBounds] (panel plus the
+     * shadow's reach); [popRecorded] is false until recorded for the current panel and selection.
+     */
+    private val popShadow = RenderNode("FrogPanelShadow").apply { setUseCompositingLayer(true, null) }
+    private val popBody = RenderNode("FrogPanelBody").apply { setUseCompositingLayer(true, null) }
+    private val popNodes = arrayOf(popShadow, popBody)
+    private val popBounds = Rect()
+    private var popRecorded = false
+
+    /**
+     * Debuggable builds log each pop-in's frames once it ends: each frame's time after the first (a
+     * dropped vsync shows as a gap of two frames) and its UI-thread cost (recording the frame, not the
+     * RenderThread's rasterising and compositing: for that, `adb shell dumpsys gfxinfo <pkg> framestats`).
+     */
+    private val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val popTraceElapsed = LongArray(POP_TRACE_FRAMES)
+    private val popTraceCostNs = LongArray(POP_TRACE_FRAMES)
+    private var popTraceCount = 0
+    private var popTraceLogged = 0
+    private val popTraceLog = Runnable {
+        val n = popTraceLogged.coerceAtMost(POP_TRACE_FRAMES)
+        val line = StringBuilder("Panel pop-in frames (ms after the first / UI-thread record ms):")
+        for (i in 0 until n) {
+            line.append(' ').append(popTraceElapsed[i]).append('/').append(String.format(Locale.ROOT, "%.2f", popTraceCostNs[i] / 1e6))
+        }
+        Log.d("FrogKeyboard", line.toString())
+    }
     /** The glide trail, drawn under previews and popups. */
     val glideTrail = GlideTrail(theme)
 
@@ -1306,15 +1342,23 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * free to rise above the keyboard's top edge, shifted sideways only to stay on screen
      * ([OverlayStyle.PREVIEW_RISE_DP]). Bubbles of keys already let go keep lingering; [keyId] (any
      * stable number per key) lets a key pressed again while its bubble lingers take that bubble back
-     * instead of stacking a second one.
+     * instead of stacking a second one. A key down ([newTouch]) never moves an earlier touch's bubble
+     * still held under the same pointer id; a slide (the default) moves the finger's own bubble.
      */
-    fun showPreview(pointerId: Int, key: RectF, label: String, style: PreviewStyle? = null, keyId: Int = PreviewTiming.Pool.NO_KEY) {
+    fun showPreview(
+        pointerId: Int,
+        key: RectF,
+        label: String,
+        style: PreviewStyle? = null,
+        keyId: Int = PreviewTiming.Pool.NO_KEY,
+        newTouch: Boolean = false,
+    ) {
         val now = SystemClock.uptimeMillis()
         val m = theme.metrics
         val d = m.glyph(OverlayStyle.PREVIEW_DIAMETER_DP)
         val cx = OverlayStyle.previewCentreX(key.centerX(), d, width.toFloat())
         val cy = key.centerY() - m.glyph(OverlayStyle.PREVIEW_RISE_DP)
-        val e = previews[pool.show(pointerId, now, keyId)]
+        val e = previews[pool.show(pointerId, now, keyId, newTouch)]
         e.rect.set(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f)
         e.label = label
         e.style = style
@@ -1345,6 +1389,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         choiceKinds = Array(items.size) { Choice.shortcutOf(items[it]) }
         selected = panel.selected
         choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
+        popRecorded = false
+        popTraceCount = 0
         panelClose.reset()
         measureChoiceText()
         invalidate()
@@ -1364,6 +1410,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     fun selectChoice(i: Int) {
         if (i != selected) {
             selected = i
+            // A selection made during the pop-in shows in its layers too: they are recorded again.
+            if (popRecorded) releasePopIn()
             invalidate()
         }
     }
@@ -1387,6 +1435,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /** Forgets the panel; callers outside onDraw invalidate. */
     private fun dropChoices() {
         choicesPanel = null
+        if (popRecorded) releasePopIn()
         panelClose.reset()
         choices = emptyList()
         choiceKinds = emptyArray()
@@ -1465,10 +1514,15 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         canvas.restoreToCount(saved)
     }
 
-    /** Draws the panel at frame time [now]; true while it is still popping in. */
+    /**
+     * Draws the panel at frame time [now]; true while it is still popping in. At rest it is drawn
+     * straight onto [canvas]: two shadow layers, each under the opaque fill, then the cells. During
+     * the pop-in a hardware canvas composites two layers recorded once ([recordPopIn]), the shadows and
+     * the body, scaled and faded as render properties, so no frame re-blurs a shadow or allocates an
+     * offscreen layer; a software canvas falls back to drawing it all scaled ([drawPopInDirect]).
+     */
     private fun drawChoices(canvas: Canvas, panel: MoreKeysPanel, now: Long): Boolean {
         // Nothing behind the panel is dimmed (Gboard): only the panel and its shadow are drawn.
-        val m = theme.metrics
         val dx = choicesDx
         val dy = choicesDy
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
@@ -1476,35 +1530,133 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         // centre. Only the drawing grows; the cells are hit-tested at full size at once.
         choicesShownAt = MoreKeysStyle.popInStart(choicesShownAt, now)
         val elapsed = now - choicesShownAt
-        val popping = elapsed < MoreKeysStyle.POP_IN_MS
-        val saved = canvas.save()
-        val radius = panel.cornerRadius
-        bg.color = theme.key
-        if (popping) {
-            val s = MoreKeysStyle.popInScale(elapsed)
-            val alpha = MoreKeysStyle.popInAlpha(elapsed)
-            canvas.scale(s, s, panel.pivotX + dx, panel.pivotY + dy)
-            // The shadows fade with the panel but show through its translucent fill, as under Gboard's
-            // fading panel: drawn alone (a near-transparent fill casting them; a translucent shadow
-            // colour keeps its own alpha), then fill and cells in one translucent layer, so the fill
-            // and glyphs fade in together. Only for the few pop-in frames.
-            bg.alpha = 1
-            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), (OverlayStyle.SHADOW_AMBIENT_ALPHA * alpha).toInt().coerceAtLeast(1) shl 24)
-            canvas.drawRoundRect(panelRect, radius, radius, bg)
-            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), (OverlayStyle.SHADOW_KEY_ALPHA * alpha).toInt().coerceAtLeast(1) shl 24)
-            canvas.drawRoundRect(panelRect, radius, radius, bg)
-            bg.clearShadowLayer()
-            bg.alpha = 255
-            canvas.saveLayerAlpha(panelRect, (alpha * 255f).toInt().coerceIn(0, 255))
-            canvas.drawRoundRect(panelRect, radius, radius, bg)
-        } else {
-            // Two shadow layers, each drawn with the opaque panel on top of it.
-            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), OverlayStyle.SHADOW_AMBIENT_ALPHA shl 24)
-            canvas.drawRoundRect(panelRect, radius, radius, bg)
-            bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), OverlayStyle.SHADOW_KEY_ALPHA shl 24)
-            canvas.drawRoundRect(panelRect, radius, radius, bg)
-            bg.clearShadowLayer()
+        if (elapsed < MoreKeysStyle.POP_IN_MS) {
+            val started = if (debuggable) System.nanoTime() else 0L
+            if (canvas.isHardwareAccelerated) drawPopInLayers(canvas, panel, elapsed) else drawPopInDirect(canvas, panel, elapsed)
+            if (debuggable) tracePopIn(elapsed, System.nanoTime() - started)
+            return true
         }
+        if (popRecorded) releasePopIn()
+        if (debuggable && popTraceCount > 0) {
+            popTraceLogged = popTraceCount
+            popTraceCount = 0
+            post(popTraceLog)
+        }
+        val saved = canvas.save()
+        bg.color = theme.key
+        drawPanelShadows(canvas, panel.cornerRadius, fillAlpha = FILL_AS_IS, shadowAlpha = 1f)
+        drawCells(canvas, panel)
+        canvas.restoreToCount(saved)
+        return false
+    }
+
+    /**
+     * One pop-in frame from the recorded layers: only their scale about the pressed key's top centre
+     * and their alpha change from frame to frame. The shadows fade with the panel but show through its
+     * translucent fill, as under Gboard's fading panel, so they are a layer of their own under the body.
+     */
+    private fun drawPopInLayers(canvas: Canvas, panel: MoreKeysPanel, elapsed: Long) {
+        if (!popRecorded) recordPopIn(panel)
+        val s = MoreKeysStyle.popInScale(elapsed)
+        val alpha = MoreKeysStyle.popInAlpha(elapsed)
+        val px = panel.pivotX + choicesDx - popBounds.left
+        val py = panel.pivotY + choicesDy - popBounds.top
+        for (node in popNodes) {
+            node.setPivotX(px)
+            node.setPivotY(py)
+            node.setScaleX(s)
+            node.setScaleY(s)
+            node.setAlpha(alpha)
+            canvas.drawRenderNode(node)
+        }
+    }
+
+    /**
+     * Records the pop-in's two layers at full size and opacity, the shadows alone (cast by a
+     * near-transparent fill, as the direct path draws them) and the opaque body with its cells, each
+     * composited from its own cached layer. Recorded again only when the selection changes mid-pop-in.
+     */
+    private fun recordPopIn(panel: MoreKeysPanel) {
+        val margin = ceil(theme.metrics.glyph(OverlayStyle.shadowExtentDp())).toInt() + POP_LAYER_SLACK_PX
+        popBounds.set(
+            floor(panelRect.left).toInt() - margin, floor(panelRect.top).toInt() - margin,
+            ceil(panelRect.right).toInt() + margin, ceil(panelRect.bottom).toInt() + margin,
+        )
+        val w = popBounds.width()
+        val h = popBounds.height()
+        val radius = panel.cornerRadius
+        popShadow.setPosition(popBounds)
+        var c = popShadow.beginRecording(w, h)
+        c.translate(-popBounds.left.toFloat(), -popBounds.top.toFloat())
+        bg.color = theme.key
+        drawPanelShadows(c, radius, fillAlpha = 1, shadowAlpha = 1f)
+        popShadow.endRecording()
+        popBody.setPosition(popBounds)
+        c = popBody.beginRecording(w, h)
+        c.translate(-popBounds.left.toFloat(), -popBounds.top.toFloat())
+        bg.color = theme.key
+        c.drawRoundRect(panelRect, radius, radius, bg)
+        drawCells(c, panel)
+        popBody.endRecording()
+        popRecorded = true
+    }
+
+    /** Notes one pop-in frame for the debug log (allocation-free). */
+    private fun tracePopIn(elapsed: Long, costNs: Long) {
+        val i = popTraceCount
+        if (i >= POP_TRACE_FRAMES) return
+        popTraceElapsed[i] = elapsed
+        popTraceCostNs[i] = costNs
+        popTraceCount = i + 1
+    }
+
+    /** Frees the pop-in layers once the panel is at rest or gone; the next panel records its own. */
+    private fun releasePopIn() {
+        popShadow.discardDisplayList()
+        popBody.discardDisplayList()
+        popRecorded = false
+    }
+
+    /** The pop-in on a software canvas: everything scaled, the fill and cells in one translucent layer. */
+    private fun drawPopInDirect(canvas: Canvas, panel: MoreKeysPanel, elapsed: Long) {
+        val s = MoreKeysStyle.popInScale(elapsed)
+        val alpha = MoreKeysStyle.popInAlpha(elapsed)
+        val radius = panel.cornerRadius
+        val saved = canvas.save()
+        canvas.scale(s, s, panel.pivotX + choicesDx, panel.pivotY + choicesDy)
+        bg.color = theme.key
+        drawPanelShadows(canvas, radius, fillAlpha = 1, shadowAlpha = alpha)
+        bg.alpha = 255
+        canvas.saveLayerAlpha(panelRect, (alpha * 255f).toInt().coerceIn(0, 255))
+        canvas.drawRoundRect(panelRect, radius, radius, bg)
+        drawCells(canvas, panel)
+        canvas.restoreToCount(saved)
+    }
+
+    /**
+     * The panel's two shadow layers, each cast by the fill at [fillAlpha] ([FILL_AS_IS] at rest: the
+     * key colour's own; 1 casts a shadow alone, which keeps its own colour's alpha), at [shadowAlpha]
+     * of their strength.
+     */
+    private fun drawPanelShadows(canvas: Canvas, radius: Float, fillAlpha: Int, shadowAlpha: Float) {
+        val m = theme.metrics
+        val full = shadowAlpha >= 1f
+        if (fillAlpha != FILL_AS_IS) bg.alpha = fillAlpha
+        val ambient = if (full) OverlayStyle.SHADOW_AMBIENT_ALPHA else (OverlayStyle.SHADOW_AMBIENT_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
+        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), ambient shl 24)
+        canvas.drawRoundRect(panelRect, radius, radius, bg)
+        val key = if (full) OverlayStyle.SHADOW_KEY_ALPHA else (OverlayStyle.SHADOW_KEY_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
+        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), key shl 24)
+        canvas.drawRoundRect(panelRect, radius, radius, bg)
+        bg.clearShadowLayer()
+        if (fillAlpha != FILL_AS_IS) bg.alpha = 255
+    }
+
+    /** The cells' selection circle and glyphs, at full size in this view's coordinates. */
+    private fun drawCells(canvas: Canvas, panel: MoreKeysPanel) {
+        val m = theme.metrics
+        val dx = choicesDx
+        val dy = choicesDy
         text.typeface = theme.keyLabelFace
         val unit = m.glyph(1f / 3f)
         val glyphDy = m.glyph(OverlayStyle.CHOICE_GLYPH_DY_DP)
@@ -1547,8 +1699,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             text.textSize = choiceTextSize * scale
             canvas.drawText(s, cx, cy + choiceCap * scale / 2f + glyphDy, text)
         }
-        canvas.restoreToCount(saved)
-        return popping
     }
 
     private companion object {
@@ -1561,6 +1711,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         const val PREVIEW_SHADOW_FAR_ALPHA = 31
         /** Gboard showed at most four bubbles at once; past that the oldest released one goes. */
         const val MAX_PREVIEWS = 4
+        /** [drawPanelShadows] leaves the fill's alpha as the key colour has it. */
+        const val FILL_AS_IS = -1
+        /** Extra room around the shadow's reach in the pop-in layers, for rounding and the blur's tail. */
+        const val POP_LAYER_SLACK_PX = 2
+        /** Pop-in frames traced in debuggable builds (a 120 Hz pop-in has eight). */
+        const val POP_TRACE_FRAMES = 16
         /**
          * The enlarged comma: [KeyGlyphs.Glyph.COMMA] at this size against the key's (Gboard's selected
          * comma in the period panel is 13 x 18 px of ink, its top 14 px below the cell centre), and its
