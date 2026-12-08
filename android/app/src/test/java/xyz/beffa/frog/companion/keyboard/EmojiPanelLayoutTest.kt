@@ -143,6 +143,25 @@ class EmojiPanelLayoutTest {
         inkTops.forEachIndexed { row, y -> assertEquals(y, EmojiPanelLayout.rowTop(sectionTop, row, 3f) + 21f, 0.5f) }
     }
 
+    @Test fun rowsFollowTheirSectionWhereverItSits() {
+        // emoji__gboard__dark from r00-r02 opens with a one-row Recently used section, so Smileys starts
+        // 212 px lower (section top 1487). Cell by cell, every glyph keeps the ink offset it has in the
+        // first section (r05, top 1275): the plain faces 21-113 px under their row's top, the glyphs
+        // Gboard's font draws differently their own (rolling on the floor 27-109, the tongue faces
+        // 18-116). Rows are placed by the section's top and a whole-pixel pitch only, never per row.
+        val first = 1275f
+        val second = first + (EmojiPanelLayout.SECTION_HEIGHT_DP + EmojiPanelLayout.ROW_HEIGHT_DP) * 3f
+        assertEquals(1487f, second, 0.01f)
+        val firstInk = listOf(1373f, 1508f, 1643f, 1778f)
+        val secondInk = listOf(1585f, 1720f, 1855f, 1990f)
+        for (row in firstInk.indices) {
+            assertEquals("first section row $row", firstInk[row], EmojiPanelLayout.rowTop(first, row, 3f) + 21f, 0.01f)
+            assertEquals("second section row $row", secondInk[row], EmojiPanelLayout.rowTop(second, row, 3f) + 21f, 0.01f)
+            // Both bands end 113 px under the row's top (93 px glyphs), as in either capture.
+            assertEquals(secondInk[row] + 92f, EmojiPanelLayout.rowTop(second, row, 3f) + 113f, 0.01f)
+        }
+    }
+
     @Test fun sectionLabelTracksToGboardsWidth() {
         // "SMILEYS AND EMOTIONS" at 12 sp (36 px): Frog's ink ran x 38-540 at 0.102 em, Gboard's 37-529.
         val steps = "SMILEYS AND EMOTIONS".length - 1

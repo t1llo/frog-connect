@@ -284,6 +284,14 @@ class EmojiUsage(private val keep: Int = 120) {
     fun encode(): String = stats.entries.joinToString("\n") { "${it.key}\t${it.value.count}\t${it.value.lastTick}" }
 
     companion object {
+        /**
+         * Whether picks in the field being typed in go into Recently used (and the search ranking).
+         * Not in incognito fields ([noPersonalizedLearning], IME_FLAG_NO_PERSONALIZED_LEARNING) nor
+         * in password fields, which must leave no trace, as Gboard's incognito mode.
+         */
+        fun keepsRecents(password: Boolean, noPersonalizedLearning: Boolean): Boolean =
+            !password && !noPersonalizedLearning
+
         /** Reads [encode]'s format; falls back to the old space-separated recent list (newest first). */
         fun decode(raw: String?, legacyRecent: List<String> = emptyList(), keep: Int = 120): EmojiUsage {
             val u = EmojiUsage(keep)

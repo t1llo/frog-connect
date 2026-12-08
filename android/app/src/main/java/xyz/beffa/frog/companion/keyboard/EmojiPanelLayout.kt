@@ -345,6 +345,20 @@ object EmojiSearchLayout {
      * (914.5 - 92.5) / 6 = 137.0, not 137.5.
      */
     const val RESULT_PITCH_DP = 137f / 3f
+    /**
+     * Result rows are drawn 160.5 px apart from the card's top, not the 159 px of [RESULT_ROW_DP] that
+     * the card leaves them: on both captures the same cat faces sit 1-2 px lower in Gboard's second row
+     * than in a 159 px grid (ink 1267-1357 against 1265-1355), and the first row's yarn ball half a pixel
+     * lower (centre 1153.5 against 1153). Centres at 80.25 and 240.75 px fit both within half a pixel.
+     */
+    const val RESULT_ROW_PITCH_DP = 160.5f / 3f
+    /**
+     * Gboard centres the column its strip's end edge cuts on that edge, so exactly half of it peeks
+     * out: at 360 dp the eighth column's crying cat and caterpillar start 4-5 px right of a plain
+     * 137 px step (x 1006 and 1013 against 1001 and 1009), while the first seven keep the step. The
+     * columns from the cut one on move right by that gap, which never exceeds this.
+     */
+    const val MAX_PEEK_GAP_DP = 2f
     const val RESULTS_DP = RESULT_ROWS * RESULT_ROW_DP
     const val DIVIDER_DP = 1f
     const val FIELD_DP = 36f
@@ -409,24 +423,74 @@ object EmojiSearchLayout {
 
     fun columns(count: Int, rows: Int = RESULT_ROWS) = (count + rows - 1) / rows
 
+    /**
+     * The strip's columns for a strip [stripWidth] px wide: [RESULT_PITCH_DP] apart, and from the
+     * column the strip's end edge cuts ([peekColumn]) on, [peekGap] px further right so that column is
+     * centred on the edge ([MAX_PEEK_GAP_DP] at most). A strip not measured yet (0) has no gap.
+     */
+    class Columns(density: Float, stripWidth: Int) {
+        val pitch = RESULT_PITCH_DP * density
+        val peekColumn: Int
+        val peekGap: Float
+
+        init {
+            val shown = if (stripWidth > 0) stripWidth / pitch else 0f
+            val cut = kotlin.math.floor(shown).toInt()
+            val gap = (shown - cut - 0.5f) * pitch
+            peekColumn = if (stripWidth > 0 && gap > 0f) cut else Int.MAX_VALUE
+            peekGap = if (peekColumn == Int.MAX_VALUE) 0f else minOf(gap, MAX_PEEK_GAP_DP * density)
+        }
+
+        /** Left edge of column [col]. */
+        fun left(col: Int) = col * pitch + if (col >= peekColumn) peekGap else 0f
+        fun centerX(col: Int) = left(col) + pitch / 2f
+
+        /** Width of [count] columns. */
+        fun width(count: Int) = if (count <= 0) 0f else left(count - 1) + pitch
+
+        /** The column under [x] (the gap belongs to the column before it), or -1 left of the strip. */
+        fun columnAt(x: Float): Int {
+            if (x < 0f) return -1
+            val plain = (x / pitch).toInt()
+            if (plain < peekColumn) return plain
+            return maxOf(peekColumn - 1, ((x - peekGap) / pitch).toInt())
+        }
+
+        companion object {
+            /** No peek gap: every column [RESULT_PITCH_DP] apart. */
+            fun plain(density: Float) = Columns(density, 0)
+        }
+    }
+
     /** Centre of result [index] in the results strip (x from the card's left edge, y from the card's top). */
-    fun resultCenterX(index: Int, density: Float, rows: Int = RESULT_ROWS) =
-        (resultColumn(index, rows) + 0.5f) * RESULT_PITCH_DP * density
+    fun resultCenterX(index: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)) =
+        columns.centerX(resultColumn(index, rows))
     fun resultCenterY(index: Int, density: Float, rows: Int = RESULT_ROWS) =
-        (resultRow(index, rows) + 0.5f) * RESULT_ROW_DP * density
+        (resultRow(index, rows) + 0.5f) * RESULT_ROW_PITCH_DP * density
+
+    /**
+     * Top and bottom of result [index]'s row band: the rows [resultAt] hit-tests, so a pressed highlight
+     * covers exactly what a tap there picks. The last row ends with the results ([resultsDp]), 157.5 px
+     * under the first row's 160.5 at density 3, and never runs past the strip into the divider.
+     */
+    fun resultTop(index: Int, density: Float, rows: Int = RESULT_ROWS) =
+        resultRow(index, rows) * RESULT_ROW_PITCH_DP * density
+    fun resultBottom(index: Int, density: Float, rows: Int = RESULT_ROWS) =
+        minOf((resultRow(index, rows) + 1) * RESULT_ROW_PITCH_DP, resultsDp(rows)) * density
 
     /** Width of the scrolling strip for [count] results. */
-    fun contentWidth(count: Int, density: Float, rows: Int = RESULT_ROWS) = columns(count, rows) * RESULT_PITCH_DP * density
+    fun contentWidth(count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)) =
+        columns.width(columns(count, rows))
 
     /** Result columns a strip [stripWidth] px wide shows, a partly shown one included (8 at 360 dp). */
     fun visibleColumns(stripWidth: Int, density: Float): Int =
         max(1, kotlin.math.ceil(stripWidth / (RESULT_PITCH_DP * density) - 0.01f).toInt())
 
     /** The result under ([x], [y]) in the strip's coordinates, or -1. */
-    fun resultAt(x: Float, y: Float, count: Int, density: Float, rows: Int = RESULT_ROWS): Int {
+    fun resultAt(x: Float, y: Float, count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)): Int {
         if (x < 0f || y < 0f || y >= resultsDp(rows) * density) return -1
-        val col = (x / (RESULT_PITCH_DP * density)).toInt()
-        val row = (y / (RESULT_ROW_DP * density)).toInt().coerceAtMost(rows - 1)
+        val col = columns.columnAt(x)
+        val row = (y / (RESULT_ROW_PITCH_DP * density)).toInt().coerceAtMost(rows - 1)
         val i = col * rows + row
         return if (i < count) i else -1
     }

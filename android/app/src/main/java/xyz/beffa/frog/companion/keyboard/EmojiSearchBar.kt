@@ -58,6 +58,9 @@ class EmojiSearchBar(
     private var fit = EmojiSearchLayout.Fit.FULL
     /** Result columns the strip shows at once ([EmojiSearch.gridOrder] reads its rows a page at a time). */
     private var pageColumns = EmojiSearch.GRID_PAGE_COLUMNS
+    private var stripWidth = 0
+    /** The strip's column positions, with Gboard's half-peeking last column; set while measuring. */
+    private var columns = EmojiSearchLayout.Columns.plain(theme.density)
 
     /** The best match, which the search key inserts; null when nothing shows. */
     val topResult: String? get() = ranked.firstOrNull()
@@ -118,10 +121,16 @@ class EmojiSearchBar(
         applyFit(EmojiSearchLayout.fit(room, density))
         if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             val strip = MeasureSpec.getSize(widthMeasureSpec) - 2 * round(cardLeft).toInt()
-            val columns = EmojiSearchLayout.visibleColumns(strip, density)
-            if (columns != pageColumns) {
-                pageColumns = columns
+            val shown = EmojiSearchLayout.visibleColumns(strip, density)
+            if (shown != pageColumns) {
+                pageColumns = shown
                 results = gridOrder()
+                resultsView.forceLayout()
+                resultsView.invalidate()
+            }
+            if (strip != stripWidth) {
+                stripWidth = strip
+                columns = EmojiSearchLayout.Columns(density, strip)
                 resultsView.forceLayout()
                 resultsView.invalidate()
             }
@@ -190,14 +199,13 @@ class EmojiSearchBar(
         }
         private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pressedTone }
         private val pitch = dp(EmojiSearchLayout.RESULT_PITCH_DP)
-        private val rowH = dp(EmojiSearchLayout.RESULT_ROW_DP)
         private var pressed = -1
         private var downX = 0f
         private var downY = 0f
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val w = round(EmojiSearchLayout.contentWidth(results.size, density, fit.rows)).toInt()
+            val w = round(EmojiSearchLayout.contentWidth(results.size, density, fit.rows, columns)).toInt()
             setMeasuredDimension(max(w, (parent as? View)?.width ?: 0), MeasureSpec.getSize(heightMeasureSpec))
         }
 
@@ -209,11 +217,12 @@ class EmojiSearchBar(
             val dy = baseline(emojiPaint, 0f)
             val rows = fit.rows
             for (i in results.indices) {
-                val cx = EmojiSearchLayout.resultCenterX(i, density, rows)
+                val cx = EmojiSearchLayout.resultCenterX(i, density, rows, columns)
                 val cy = EmojiSearchLayout.resultCenterY(i, density, rows)
                 if (i == pressed) {
                     canvas.drawRoundRect(
-                        cx - pitch / 2f, cy - rowH / 2f, cx + pitch / 2f, cy + rowH / 2f,
+                        cx - pitch / 2f, EmojiSearchLayout.resultTop(i, density, rows),
+                        cx + pitch / 2f, EmojiSearchLayout.resultBottom(i, density, rows),
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }
@@ -221,7 +230,7 @@ class EmojiSearchBar(
             }
         }
 
-        private fun indexAt(x: Float, y: Float) = EmojiSearchLayout.resultAt(x, y, results.size, density, fit.rows)
+        private fun indexAt(x: Float, y: Float) = EmojiSearchLayout.resultAt(x, y, results.size, density, fit.rows, columns)
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {

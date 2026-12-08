@@ -257,6 +257,15 @@ class EmojiCatalogTest {
         assertEquals(listOf("😀", "🐸"), EmojiUsage.decode(null, listOf("😀", "🐸")).recent(5))
     }
 
+    @Test fun incognitoAndPasswordFieldsKeepNoRecents() {
+        // Hex's and Gboard's incognito: picks there leave Recently used (and search ranking) as it was.
+        assertTrue(EmojiUsage.keepsRecents(password = false, noPersonalizedLearning = false))
+        assertFalse(EmojiUsage.keepsRecents(password = false, noPersonalizedLearning = true))
+        assertFalse(EmojiUsage.keepsRecents(password = true, noPersonalizedLearning = false))
+        assertFalse(EmojiUsage.keepsRecents(password = true, noPersonalizedLearning = true))
+        // What the panel and the search then store (or not) is EmojiRecentsTest's.
+    }
+
     @Test fun usageForgetsTheOldestBeyondItsLimit() {
         val u = EmojiUsage(keep = 3)
         listOf("a", "b", "c", "d").forEach(u::record)
