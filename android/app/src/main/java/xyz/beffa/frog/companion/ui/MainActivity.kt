@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         } else {
             MainRoute.launch(openTheme = intent?.getBooleanExtra(EXTRA_OPEN_THEME, false) == true)
         }
-        rootOpensSettings = intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true
+        rootOpensSettings = intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true || LanguageSettingsLink.opens(intent)
         rootGeneration = savedInstanceState?.getInt(STATE_ROOT_GENERATION) ?: 0
         setContent { FrogTheme { MainContent() } }
     }
@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         restoreAppOnStop = false
-        val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
+        val openSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) || LanguageSettingsLink.opens(intent)
         val before = route
         route = before.onNewIntent(openTheme = intent.getBooleanExtra(EXTRA_OPEN_THEME, false), openSettings = openSettings)
         if (openSettings && !route.theme) {

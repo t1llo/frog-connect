@@ -9,4 +9,18 @@
     <string name="shortcut_send_long">Send clipboard to Mac</string>
     <string name="keyboard_label">Frog Keyboard</string>
     <string name="keyboard_subtype">Frog Keyboard</string>
+    <!-- Frog Keyboard's subtypes in the system "Change keyboard" dialog: each language by its own name, then its key layout. -->
+    <string name="subtype_en_us" translatable="false">English (US)</string>
+    <string name="subtype_es_us" translatable="false">Español (EE.UU.)</string>
+    <string name="subtype_es_es" translatable="false">Español (España)</string>
+    <string name="subtype_de_de" translatable="false">Deutsch (Deutschland)</string>
+    <string name="subtype_fr_fr" translatable="false">Français (France)</string>
+    <string name="subtype_it_it" translatable="false">Italiano (Italia)</string>
+    <string name="subtype_pt_br" translatable="false">Português (Brasil)</string>
+    <string name="subtype_nl_nl" translatable="false">Nederlands (Nederland)</string>
+    <string name="subtype_layout_qwerty" translatable="false">QWERTY</string>
+    <string name="subtype_layout_qwertz" translatable="false">QWERTZ</string>
+    <string name="subtype_layout_qwertz_umlaut" translatable="false">QWERTZ (ÄÖÜ)</string>
+    <string name="subtype_layout_azerty" translatable="false">AZERTY</string>
+    <string name="subtype_layout_qwerty_es" translatable="false">QWERTY (Ñ)</string>
 </resources>

@@ -1,9 +1,16 @@
 package xyz.beffa.frog.companion.ui
 
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +18,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,10 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import xyz.beffa.frog.companion.R
 import xyz.beffa.frog.companion.keyboard.FrogKeyboard
+import xyz.beffa.frog.companion.keyboard.FrogKeyboardService
 import xyz.beffa.frog.companion.keyboard.KeyLayout
 import xyz.beffa.frog.companion.keyboard.KeyboardHeight
 import xyz.beffa.frog.companion.keyboard.KeyboardLift
 import xyz.beffa.frog.companion.keyboard.KeyboardPrefs
+import xyz.beffa.frog.companion.keyboard.LanguageSubtypes
 import xyz.beffa.frog.companion.keyboard.SkinTone
 import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
 
@@ -113,6 +125,36 @@ fun KeyboardCard(
     }
 }
 
+/**
+ * The "Language settings" button of the system's "Change keyboard" dialog (android:languageSettingsActivity
+ * in res/xml/method.xml): an alias of [MainActivity], which then opens Settings with the keyboard's
+ * languages ready to edit.
+ */
+object LanguageSettingsLink {
+    const val ALIAS = "xyz.beffa.frog.companion.ui.LanguageSettings"
+
+    fun opens(intent: Intent?): Boolean = intent?.component?.className == ALIAS
+}
+
+/**
+ * Tells the system which of Frog Keyboard's languages are on, for its "Change keyboard" dialog
+ * (Android 14+). The keyboard does the same whenever it shows, and also makes the primary language
+ * the current one there; this keeps the dialog right in between.
+ */
+private fun syncSystemLanguages(context: Context, prefs: KeyboardPrefs) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    val imm = context.getSystemService(InputMethodManager::class.java) ?: return
+    val ids = LanguageSubtypes.enabled(prefs.suggestionLanguages, prefs::layoutFor, java.util.Locale.getDefault().country).map { it.id }
+    val imeId = ComponentName(context, FrogKeyboardService::class.java).flattenToShortString()
+    runCatching { imm.setExplicitlyEnabledInputMethodSubtypes(imeId, ids.toIntArray()) }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 /** "English · QWERTY, Español · QWERTY (Ñ)": each language with its own key layout, the primary one first. */
 private fun languagesCaption(languages: List<SuggestionLanguage>, layoutFor: (SuggestionLanguage) -> KeyLayout): String =
     languages.joinToString(", ") { "${it.label} · ${layoutFor(it).label}" }
@@ -135,8 +177,12 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
     // Each language's key layout, read again whenever one is picked.
     var layouts by remember { mutableStateOf(SuggestionLanguage.entries.associateWith(prefs::layoutFor)) }
     val themeStyle = remember { prefs.themeStyle }
-    var editingLanguages by remember { mutableStateOf(false) }
+    // Opened from the system dialog's "Language settings": the languages, ready to edit, in view.
+    val fromLanguageSettings = remember { LanguageSettingsLink.opens(context.findActivity()?.intent) }
+    var editingLanguages by remember { mutableStateOf(fromLanguageSettings) }
     var editingLayoutOf by remember { mutableStateOf<SuggestionLanguage?>(null) }
+    val languagesRow = remember { BringIntoViewRequester() }
+    if (fromLanguageSettings) LaunchedEffect(Unit) { languagesRow.bringIntoView() }
     val frog = frogColors
 
     FrogSection("Frog Keyboard", footer = "You can also switch layout, languages and theme right from the keyboard toolbar.") {
@@ -159,6 +205,7 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
         row {
             FrogRow(
                 "Languages",
+                modifier = Modifier.bringIntoViewRequester(languagesRow),
                 caption = languagesCaption(suggestionLanguages) { layouts.getValue(it) },
             ) {
                 FrogButton(if (editingLanguages) "Done" else "Edit", {
@@ -185,6 +232,7 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
                             suggestionLanguages = next
                             prefs.suggestionLanguages = next
                             if (lang !in next && editingLayoutOf == lang) editingLayoutOf = null
+                            syncSystemLanguages(context, prefs)
                         },
                     )
                 }
@@ -209,6 +257,7 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
                                     FrogButton("Use", {
                                         prefs.setLayoutFor(lang, choice)
                                         layouts = SuggestionLanguage.entries.associateWith(prefs::layoutFor)
+                                        syncSystemLanguages(context, prefs)
                                     }, size = FrogButtonSize.Compact)
                                 }
                             }
