@@ -1,0 +1,83 @@
+{
+  "_comment" : "Frog Companion protocol v1 shared test vectors. All byte strings are lowercase hex. Both the Mac (Swift) and the Android (Kotlin) test suites must reproduce every value. Header JSON key order differs between the two encoders (Swift sorts keys, Kotlin keeps insertion order); decoders must accept either, so the transcript uses each side's own order.",
+  "constants" : {
+    "bleAdvertisedLocalName" : "Frog",
+    "bleMaxChunk" : 512,
+    "bleRxUUID" : "F0C00002-2A32-4AC4-AF29-8824B655BF6F",
+    "bleServiceUUID" : "F0C00001-2A32-4AC4-AF29-8824B655BF6F",
+    "bleTxUUID" : "F0C00003-2A32-4AC4-AF29-8824B655BF6F",
+    "bonjourTXTKey" : "id",
+    "bonjourType" : "_frogcompanion._tcp",
+    "defaultTCPPort" : 47321,
+    "handshakeLength" : 52,
+    "infoC2S" : "frog-companion/v1/c2s",
+    "infoS2C" : "frog-companion/v1/s2c",
+    "magic" : "46524731",
+    "maxClipBluetooth" : 1048576,
+    "maxClipTCP" : 209715200,
+    "maxSealedLength" : 268436480,
+    "minSealedLength" : 16,
+    "nonceLength" : 32,
+    "pairingScheme" : "frog://pair?",
+    "pairingVersion" : "1",
+    "pingIntervalBluetoothSeconds" : 25,
+    "pingIntervalTCPSeconds" : 15,
+    "platformAndroid" : "android",
+    "platformMac" : "macos",
+    "receiveTimeoutSeconds" : 60,
+    "rememberedClipIDs" : 64,
+    "secretLength" : 32,
+    "tagLength" : 16
+  },
+  "gcm" : {
+    "nonceForCounter0102030405060708" : "000000000102030405060708",
+    "zeroKeyCounter0EmptyPlaintextSealed" : "530f8afbc74536b9a963b4f1c4cb738b",
+    "zeroKeyCounter0SixteenZeroBytesSealed" : "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"
+  },
+  "keys" : {
+    "c2sKey" : "5355498ae5f203661e50e4e064acb33cbbeb43f4851f39e2dc2d2ed5668984b5",
+    "clientNonce" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "s2cKey" : "8055a20a0dfd55bffdc36ad3d33186134b5e86d31f725fa423f05d4305ac5567",
+    "secret" : "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "serverNonce" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "pairingURL" : {
+    "base64urlInput" : "fbffbf00",
+    "base64urlOutput" : "-_-_AA",
+    "hosts" : [
+      "192.0.2.10",
+      "198.51.100.7"
+    ],
+    "macID" : "00000000-0000-4000-8000-000000000001",
+    "macName" : "Test’s Mac",
+    "port" : 47321,
+    "reservedName" : "A&B=C?D#E+F/G",
+    "reservedNameEncoded" : "A%26B%3DC%3FD%23E%2BF%2FG",
+    "secret" : "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "string" : "frog://pair?v=1&id=00000000-0000-4000-8000-000000000001&n=Test%E2%80%99s%20Mac&k=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA&p=47321&h=192.0.2.10,198.51.100.7"
+  },
+  "ping" : {
+    "frameC2SCounter0" : "00000023a19c5320891251aad8d438e524d9aac75ab0589cb4e3edcf9857dc1e616bce7fa29458",
+    "plaintext" : "0000000f7b2274797065223a2270696e67227d",
+    "sealedC2SCounter0" : "a19c5320891251aad8d438e524d9aac75ab0589cb4e3edcf9857dc1e616bce7fa29458"
+  },
+  "transcript" : {
+    "_comment" : "One TCP or Bluetooth stream, in wire order, with secret/nonces from keys. The server's nonce is injected (0xbb * 32) for the test.",
+    "clientHandshake" : "46524731000000000000400080000000000000c1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "clientID" : "00000000-0000-4000-8000-0000000000c1",
+    "macAckFrameS2C1" : "0000004e0c33d846e14faa1d86cb1415e964e07a59f3cfc301d88ec9710daccb5c6ccf6a62380dee7816a2bea311da54b4e1c3b2ba6b363af37889982068f5a93a595076c9f059a0817f41f99a63b3528722",
+    "macAckPlaintext" : "0000003a7b226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030303032222c2274797065223a2261636b227d",
+    "macFileClipFrameS2C2" : "00000099bceaf2ba01f837d45f0619eaff2365ef0ca22cabe77e67f8cfef62c8a4650a4c12767239d4f083118aa5a60bd8b8d15eec52de33cc3f870566a12ecc5c1f68437a5da579986de3eb21810643e0fd8bff468b820e66aba11e322562293c3affd5dd9a9e8e3abaa34abad98cf34cf477b36288370685b84e44f2882147a33e7fd7a2e512f872f10d300e99917739fe55637ddb5e51f4e98dfcdf",
+    "macFileClipPlaintext" : "000000827b226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030303033222c226b696e64223a2266696c65222c226d696d65223a226170706c69636174696f6e2f706466222c226e616d65223a225265706f72742051332e706466222c2273697a65223a332c2274797065223a22636c6970227d010203",
+    "macHelloFrameS2C0" : "000000559c1cc4d9146a3db41fe870de1c5cb539eb772c512b2a6b6ac760de66e07b46856bbaa0b85ac5d066fda33490fa16cebb9ef0a2570077e16dc91dd26ef482bb89c01066cb01ea3421930c5e67375a939befe22134f0",
+    "macHelloPlaintext" : "000000417b226e616d65223a2254657374204d6163222c22706c6174666f726d223a226d61636f73222c2274797065223a2268656c6c6f222c2276657273696f6e223a317d",
+    "macID" : "00000000-0000-4000-8000-000000000001",
+    "phoneHelloFrameC2S0" : "00000059a19c536a891251aad8d438e524c1a6c551fd07781c17f07f8d71b3d71e70eed2869b16e32e62ff51c1ccb7d319916faad045721e8894f8942411baa39e6056de6542d0d877c96438390d90848c9fd2761a9a35f74c16ae0e95",
+    "phoneHelloPlaintext" : "000000457b2274797065223a2268656c6c6f222c226e616d65223a22546573742070686f6e65222c22706c6174666f726d223a22616e64726f6964222c2276657273696f6e223a317d",
+    "phoneTextClipBody" : "68c3a96c6c6f20e29c93",
+    "phoneTextClipFrameC2S1" : "00000085440234b154d1116a66164ee27c6d2e800b6fefb1151ba40f1c1b0074a52b9661a87346876f8b7e9ff2ad8aafb2be0e7783699d2f077d6dde981f74240b208709274e10e1b0bc5c73d31b9826601056619555d5f20451bc4d903f8d5303e6100b4e36aa0acfdaf27caf73bfd4d14823b5e4f3cc245ce77c7ace475778ea6090ea5f796cfdd4",
+    "phoneTextClipPlaintext" : "000000677b2274797065223a22636c6970222c226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030303032222c226b696e64223a2274657874222c226d696d65223a22746578742f706c61696e222c2273697a65223a31307d68c3a96c6c6f20e29c93",
+    "serverHandshake" : "4652473100000000000040008000000000000001bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "version" : 1
+}
