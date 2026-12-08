@@ -1,0 +1,6 @@
+#include "Project.xcconfig"
+
+SWIFT_COMPILATION_MODE = wholemodule
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+
+#include? "Local.xcconfig"

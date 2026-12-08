@@ -1,0 +1,12 @@
+// The Frog Connect app target.
+PRODUCT_NAME = Frog Connect
+PRODUCT_MODULE_NAME = FrogConnect
+PRODUCT_BUNDLE_IDENTIFIER = xyz.beffa.frog.connect
+INFOPLIST_FILE = Config/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+CODE_SIGN_ENTITLEMENTS = Config/FrogConnect.entitlements
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
+COMBINE_HIDPI_IMAGES = YES
+SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+SWIFT_APPROACHABLE_CONCURRENCY = YES

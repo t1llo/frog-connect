@@ -1,0 +1,8 @@
+#include "App.xcconfig"
+
+// A separate ID keeps development builds out of the installed app's container, Keychain items,
+// privacy permissions and login item.
+PRODUCT_BUNDLE_IDENTIFIER = xyz.beffa.frog.connect.debug
+APP_DISPLAY_NAME = Frog Connect Dev
+
+#include? "Local.xcconfig"

@@ -1,0 +1,6 @@
+// Copy this file to Local.xcconfig (git ignores it) to sign with your own identity.
+// Without it, builds are ad-hoc signed ("-") and run on this Mac only.
+//
+// CODE_SIGN_IDENTITY = Developer ID Application
+// DEVELOPMENT_TEAM = ABCDE12345
+// OTHER_CODE_SIGN_FLAGS = --timestamp
