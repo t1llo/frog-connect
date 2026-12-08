@@ -23,11 +23,10 @@ class MacPageModelTest {
     @Test fun pairedPageHasTheClipboardsSections() {
         val p = page(clips = listOf(mac("a", 2), mac("b", 1)))
         assertEquals(
-            listOf(MacPageModel.Section.STATUS, MacPageModel.Section.SEND, MacPageModel.Section.FROM_MAC, MacPageModel.Section.TIPS),
+            listOf(MacPageModel.Section.SEND, MacPageModel.Section.FROM_MAC, MacPageModel.Section.TIPS),
             MacPageModel.sections(p),
         )
-        // Every section is labelled like the clipboard's "RECENT" and "TIPS".
-        assertEquals("MY MAC · CONNECTED", MacPageModel.label(MacPageModel.Section.STATUS, p))
+        // Every section has one label, like the clipboard's "RECENT", "PINNED" and "TIPS".
         assertEquals("SEND TO MAC", MacPageModel.label(MacPageModel.Section.SEND, p))
         assertEquals("FROM YOUR MAC", MacPageModel.label(MacPageModel.Section.FROM_MAC, p))
         assertEquals("TIPS", MacPageModel.label(MacPageModel.Section.TIPS, p))
@@ -35,9 +34,8 @@ class MacPageModelTest {
     }
 
     @Test fun withoutMacClipsTheTipsFollowTheSendTile() {
-        val p = page(connected = false, name = null)
-        assertEquals(listOf(MacPageModel.Section.STATUS, MacPageModel.Section.SEND, MacPageModel.Section.TIPS), MacPageModel.sections(p))
-        assertEquals("YOUR MAC · NOT CONNECTED", MacPageModel.label(MacPageModel.Section.STATUS, p))
+        val p = page(name = null)
+        assertEquals(listOf(MacPageModel.Section.SEND, MacPageModel.Section.TIPS), MacPageModel.sections(p))
         assertEquals("Mac", MacPageModel.title(p))
         // The tips say where Mac clips come from and what the header switch does, in its state.
         val tips = MacPageModel.tips(p)
@@ -45,6 +43,33 @@ class MacPageModelTest {
         assertTrue(tips[0].text.startsWith("What you copy is sent"))
         assertTrue(MacPageModel.tips(page(sendCopies = false))[0].text.startsWith("Turn on the switch"))
         assertTrue(tips[1].text.startsWith("Copy something on your Mac"))
+    }
+
+    @Test fun theConnectionShowsOnlyWhenItNeedsAction() {
+        // Connected: the green Mac button says so; the page has no status line or connection tip.
+        val on = page(connected = true)
+        assertTrue(!MacPageModel.showsConnection(on))
+        val onLabels = MacPageModel.layout(on).filterIsInstance<MacPageModel.Block.Label>().map { it.text }
+        assertEquals(listOf("SEND TO MAC", "TIPS"), onLabels)
+        assertTrue(onLabels.none { it.contains("CONNECTED") })
+        assertTrue(MacPageModel.tips(on).none { it.text.contains("not connected") })
+        // Paired but not connected: still one label per section, and the first tip names the Mac.
+        val off = page(connected = false)
+        assertTrue(MacPageModel.showsConnection(off))
+        assertEquals(onLabels, MacPageModel.layout(off).filterIsInstance<MacPageModel.Block.Label>().map { it.text })
+        val tips = MacPageModel.tips(off)
+        assertEquals(listOf(ClipPanelModel.TipIcon.MAC, ClipPanelModel.TipIcon.TOGGLE, ClipPanelModel.TipIcon.MAC), tips.map { it.icon })
+        assertTrue(tips[0].text.startsWith("My Mac is not connected"))
+        assertTrue(MacPageModel.tips(page(connected = false, name = " ")).first().text.startsWith("Your Mac is not connected"))
+        // Not paired: the pill asks for pairing.
+        assertTrue(MacPageModel.showsConnection(page(paired = false)))
+    }
+
+    @Test fun sendToMacTakesTheRecentLabelsPlace() {
+        // The first label is the page's only one above the send tile, at the clipboard's "RECENT" baseline.
+        val blocks = MacPageModel.layout(page(connected = false))
+        assertEquals(MacPageModel.Block.Label("SEND TO MAC", ClipPanelModel.LABEL_FIRST_BASELINE_DP), blocks[0])
+        assertTrue(blocks[1] is MacPageModel.Block.Grid)
     }
 
     @Test fun unpairedPageIsThePillAndOneTip() {
@@ -74,8 +99,7 @@ class MacPageModelTest {
         val next = ClipPanelModel.LABEL_NEXT_BASELINE_DP
         assertEquals(
             listOf(
-                MacPageModel.Block.Label("MY MAC · CONNECTED", first),
-                MacPageModel.Block.Label("SEND TO MAC", next),
+                MacPageModel.Block.Label("SEND TO MAC", first),
                 MacPageModel.Block.Grid(listOf(MacPageModel.Tile.Send("Call Anna back", MacPageModel.Tap.Send))),
                 MacPageModel.Block.Label("FROM YOUR MAC", next),
                 MacPageModel.Block.Grid(clips.map { MacPageModel.Tile.Clip(it) }),
@@ -86,7 +110,7 @@ class MacPageModelTest {
         )
         // No pill on a paired page; every tile sits in a grid, the clipboard's two columns.
         assertTrue(blocks.none { it == MacPageModel.Block.PairPill })
-        val fromMac = blocks[4] as MacPageModel.Block.Grid
+        val fromMac = blocks[3] as MacPageModel.Block.Grid
         val h = ClipPanelModel.cardHeightDp(1, ClipPanelModel.CLIP_FIRST_BASELINE_DP).toInt()
         val n = fromMac.tiles.size
         val columns = IntArray(n)
@@ -95,7 +119,7 @@ class MacPageModelTest {
         assertEquals(listOf(0, 1, 0), columns.toList())
         // Nothing to send: the send tile says so and has no tap.
         val empty = MacPageModel.layout(page(clip = null))
-        assertEquals(MacPageModel.Block.Grid(listOf(MacPageModel.Tile.Send(MacPageModel.NO_CLIP_TEXT, null))), empty[2])
+        assertEquals(MacPageModel.Block.Grid(listOf(MacPageModel.Tile.Send(MacPageModel.NO_CLIP_TEXT, null))), empty[1])
         // Without Mac clips there is no FROM YOUR MAC label or grid.
         assertTrue(empty.none { it is MacPageModel.Block.Label && it.text == "FROM YOUR MAC" })
     }
