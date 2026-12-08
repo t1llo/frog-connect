@@ -5,8 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Spanned
 import android.util.Log
+import androidx.emoji2.text.DefaultEmojiCompatConfig
 import androidx.emoji2.text.EmojiCompat
 import androidx.emoji2.text.EmojiSpan
 import androidx.emoji2.text.TypefaceEmojiRasterizer
@@ -20,8 +22,8 @@ import java.util.concurrent.Executor
  * The font comes from androidx.emoji2's default config: a downloadable font from the phone's font
  * provider (Google Play services), so nothing is bundled. EmojiCompat loads it on its own background
  * thread. Once it has loaded and the emoji catalog is in, every catalog emoji is matched once on
- * [EmojiData]'s worker thread ([warm]); drawing then only looks the string up in an immutable map,
- * so [draw] allocates nothing and costs one hash lookup per emoji.
+ * [EmojiData]'s worker thread ([match], ordered by [EmojiFontGate]); drawing then only looks the
+ * string up in an immutable map, so [drawCentered] allocates nothing and costs one hash lookup.
  *
  * Until then, or when there is no font provider, the font fails to load or [ENABLED] is false,
  * every emoji is drawn with the system font exactly as before. Both fonts are Noto Color Emoji with
@@ -34,78 +36,96 @@ internal object EmojiFont {
 
     private const val TAG = "FrogEmojiFont"
 
+    /** How long after a failed load (no network, the font not downloaded yet) the next try waits. */
+    private const val RETRY_AFTER_MS = 30_000L
+
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** Emoji string -> its glyph in the EmojiCompat font. Replaced whole, never changed in place. */
     @Volatile private var glyphs: Map<String, TypefaceEmojiRasterizer> = emptyMap()
 
-    // Main thread only.
-    private var started = false
-    private var executor: Executor? = null
-    private val listeners = ArrayList<() -> Unit>()
+    private val gate = EmojiFontGate<EmojiCatalog>(RETRY_AFTER_MS)
+    @Volatile private var executor: Executor? = null
 
-    /** Set on the main thread when EmojiCompat has loaded its font. */
-    @Volatile private var fontReady = false
-    @Volatile private var warmed = false
+    // Main thread only.
+    private val listeners = ArrayList<() -> Unit>()
 
     /** Whether emoji are drawn with the EmojiCompat font now. */
     val active: Boolean get() = glyphs.isNotEmpty()
 
+    private val loaded = object : EmojiCompat.InitCallback() {
+        override fun onInitialized() {
+            val cat = gate.onFontReady() ?: return
+            executor?.execute { match(cat) }
+        }
+
+        override fun onFailed(throwable: Throwable?) {
+            gate.onFailed(SystemClock.elapsedRealtime())
+            Log.i(TAG, "emoji font not loaded, keeping the system emoji font for now", throwable)
+        }
+    }
+
     /**
-     * Starts loading the font (once per process). Call it on the main thread when the keyboard comes
-     * up; it returns at once. [worker] matches the catalog once both are in.
+     * Starts loading the font. Call it on the main thread whenever the keyboard comes up; it returns
+     * at once, and does nothing once the font is in or while a load runs. A failed load is tried
+     * again on a later call, at most every [RETRY_AFTER_MS]. [worker] matches the catalog once both
+     * are in.
      */
     fun start(context: Context, worker: Executor) {
-        if (!ENABLED || started) return
-        started = true
+        if (!ENABLED) return
         executor = worker
+        if (!gate.shouldLoad(SystemClock.elapsedRealtime())) return
         val app = context.applicationContext
         worker.execute {
             // Configuring reads the package manager (finding the font provider): kept off the UI thread.
             val compat = try {
-                // androidx.startup's EmojiCompatInitializer (pulled in by Compose) usually configured it
-                // already, but it only loads once an activity resumes, which an IME may never do.
-                if (EmojiCompat.isConfigured()) EmojiCompat.get() else EmojiCompat.init(app)
+                configured(app)
             } catch (t: Throwable) {
                 Log.w(TAG, "EmojiCompat unavailable, keeping the system emoji font", t)
                 null
-            } ?: return@execute
-            main.post { watch(compat) }
+            }
+            if (compat == null) gate.onFailed(SystemClock.elapsedRealtime()) else main.post { watch(compat) }
         }
     }
 
-    private fun watch(compat: EmojiCompat) {
-        compat.registerInitCallback(object : EmojiCompat.InitCallback() {
-            override fun onInitialized() {
-                fontReady = true
-                val cat = EmojiData.catalogOrNull() ?: return
-                executor?.execute { warm(cat) }
-            }
+    /**
+     * The process's EmojiCompat. androidx.startup's EmojiCompatInitializer (pulled in by Compose)
+     * usually configured it already, with the manual load strategy; otherwise it is configured here
+     * the same way, so a failed load can be started again with [EmojiCompat.load]. Null without a
+     * font provider.
+     */
+    private fun configured(app: Context): EmojiCompat? {
+        if (EmojiCompat.isConfigured()) return EmojiCompat.get()
+        val config = DefaultEmojiCompatConfig.create(app) ?: return null
+        config.setMetadataLoadStrategy(EmojiCompat.LOAD_STRATEGY_MANUAL)
+        return EmojiCompat.init(config)
+    }
 
-            override fun onFailed(throwable: Throwable?) {
-                Log.i(TAG, "emoji font not loaded, keeping the system emoji font", throwable)
-            }
-        })
-        if (compat.loadState == EmojiCompat.LOAD_STATE_DEFAULT) {
-            // The startup initializer's manual strategy: load now. A config that loads by itself throws.
+    private fun watch(compat: EmojiCompat) {
+        val state = compat.loadState
+        if (state == EmojiCompat.LOAD_STATE_DEFAULT || state == EmojiCompat.LOAD_STATE_FAILED) {
+            // Manual strategy: (re)load now. The startup initializer only loads once an activity
+            // resumes, which an IME may never do. A config that loads by itself throws; its result stands.
             try {
                 compat.load()
             } catch (_: IllegalStateException) {
             }
         }
+        // After load(), so a finished earlier failure is not reported for this attempt. EmojiCompat
+        // drops its callbacks after each result, so this registers once per attempt.
+        compat.registerInitCallback(loaded)
     }
 
     /** Called on the worker once the catalog has loaded. */
     fun onCatalog(catalog: EmojiCatalog) {
-        if (fontReady) warm(catalog)
+        if (!ENABLED) return
+        gate.onCatalog(catalog)?.let(::match)
     }
 
-    /** Matches every catalog emoji against the EmojiCompat font. Worker thread only. */
-    private fun warm(catalog: EmojiCatalog) {
-        if (warmed) return
+    /** Matches every catalog emoji against the EmojiCompat font, once. Worker thread only. */
+    private fun match(catalog: EmojiCatalog) {
         val compat = runCatching { EmojiCompat.get() }.getOrNull() ?: return
         if (compat.loadState != EmojiCompat.LOAD_STATE_SUCCEEDED) return
-        warmed = true
         val all = catalog.allEmoji()
         val out = HashMap<String, TypefaceEmojiRasterizer>(all.size * 4 / 3 + 1)
         for (e in all) {
