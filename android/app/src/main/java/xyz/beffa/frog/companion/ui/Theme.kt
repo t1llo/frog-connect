@@ -64,7 +64,7 @@ fun <T> motionSpec(reduced: Boolean, durationMs: Int = MOTION_MS): FiniteAnimati
 // Shape and size -----------------------------------------------------------------------------------
 
 /**
- * Frog's radii (docs/design.md). Corners nest: a shape inside another has the outer radius minus the
+ * Frog's radii. Corners nest: a shape inside another has the outer radius minus the
  * gap between them. Buttons, segments, switches and search fields are capsules.
  */
 object FrogRadius {
@@ -135,7 +135,7 @@ object FrogType {
 // Colour -------------------------------------------------------------------------------------------
 
 /**
- * Frog's colour roles (DesignSystem.swift), from its default theme, Minimal. Cards, controls, fills
+ * Frog's colour roles, from the Frog app's default theme, Minimal. Cards, controls, fills
  * and lines are thin layers of the ink colour over the canvas, so nothing needs a border.
  */
 @Immutable

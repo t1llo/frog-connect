@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Frog's canvas (docs/design.md, theme "Minimal", light). -->
+    <!-- Frog's canvas (FrogColors.canvas in ui/Theme.kt, light). -->
     <color name="window_background">#FFFFFFFF</color>
     <color name="launcher_background">#FF4E895B</color>
     <!-- Frog Keyboard: password-manager suggestion chips. -->

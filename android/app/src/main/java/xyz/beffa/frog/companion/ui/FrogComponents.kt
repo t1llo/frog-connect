@@ -74,7 +74,7 @@ import androidx.compose.ui.window.Dialog
 import xyz.beffa.frog.companion.R
 
 /*
- * Frog's components on a phone, after native/FrogApp/Views/DesignSystem.swift and Views/Design: one
+ * Frog's components on a phone, after the Frog Mac app's design system: one
  * button, one switch, one segmented control, cards that are a thin layer of ink, and a line only
  * between two rows of a section card. Screens never invent their own.
  */
