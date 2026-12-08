@@ -178,8 +178,8 @@ object EmojiPanelLayout {
     /**
      * Gboard's rows are a whole 135 px apart at density 3, not 135.67: on emoji__gboard the plain faces'
      * ink tops sit at y 1373, 1508, 1643, 1778, 1913 and 2048 (21 px under each row's top). The odd row
-     * that looks 1-3 px off (rolling on the floor, the tongue faces, melting face, hearts) is that
-     * glyph's own drawing in Gboard's bundled emoji font, not the row.
+     * that looks 1-4 px off (rolling on the floor, the tongue faces, melting face, hearts) is that
+     * glyph centred by its own bounds, not the row (see [EmojiFont.drawInCell]).
      */
     const val ROW_HEIGHT_DP = 45f
     /**

@@ -204,6 +204,7 @@ class EmojiSearchBar(
                 val h = r.height().toFloat()
                 if (h in 60f..160f) dp(32f) * 100f / h else dp(32f) / 1.17f
             }
+            EmojiFont.registerSize(textSize)
         }
         private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = theme.keyFace
@@ -239,7 +240,7 @@ class EmojiSearchBar(
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }
-                EmojiFont.drawCentered(canvas, results[i], cx, cy + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, results[i], cx, cy + dy, emojiPaint)
             }
         }
 

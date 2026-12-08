@@ -608,6 +608,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = emojiTextSize(glyphPx)
+            EmojiFont.registerSize(textSize)
         }
         private val emoticonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -730,7 +731,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                             canvas.drawText(sec.items[i], cx, baseline(emoticonPaint, cy), emoticonPaint)
                             emoticonPaint.textSize = base
                         } else {
-                            EmojiFont.drawCentered(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
+                            EmojiFont.drawInCell(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
                             if (sec.cells?.get(i)?.hasVariants == true) {
                                 canvas.save()
                                 canvas.translate(
@@ -931,6 +932,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = fullTextSize
+            EmojiFont.registerSize(textSize)
         }
         private var downInside = -1
 
@@ -1113,7 +1115,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                EmojiFont.drawCentered(canvas, items[i], r.centerX(), r.centerY() + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, items[i], r.centerX(), r.centerY() + dy, emojiPaint)
             }
         }
     }

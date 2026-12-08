@@ -82,6 +82,8 @@ object EmojiData {
                     // The strip's smiley faces load with the catalog, so they are there whenever it is.
                     stripFaces = StripEmoji.Faces.parse(readAsset(app, "kw_en.txt").orEmpty())
                     catalog = it
+                    // Queued behind this load, so the catalog and its callbacks are not held up.
+                    worker.execute { EmojiFont.measure(it) }
                     EmojiFont.onCatalog(it)
                 }
                 if (key != null && (searchKey != key || search == null)) {
