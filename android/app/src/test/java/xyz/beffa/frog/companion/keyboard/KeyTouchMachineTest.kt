@@ -1079,6 +1079,27 @@ class KeyTouchMachineTest {
         assertFalse(events.any { it.startsWith("cursor:") || it.startsWith("trackpad") })
     }
 
+    @Test fun aQuickFlickThatEndsPastTheBarsEndStillTypesASpace() {
+        // From near the bar's right edge onto '.' and 40 dp beyond the face, lifted at 150 ms.
+        val bar = board.find("SPACE")
+        val y = (bar.faceTop + bar.faceBottom) / 2f
+        machine.down(0, bar.faceRight - 4f, y, 0)
+        move(0, bar.faceRight + 20f, y, 60)
+        move(0, bar.faceRight + 40f, y, 120)
+        machine.up(0, bar.faceRight + 40f, y, 150)
+        assertEquals(" ", typed.toString())
+        assertFalse(events.any { it.startsWith("cursor:") || it.startsWith("trackpad") })
+    }
+
+    @Test fun aFingerThatLeavesTheBarUpwardsTypesNoSpace() {
+        val bar = board.find("SPACE")
+        val (x, _) = center("SPACE")
+        down(0, "SPACE", 0)
+        move(0, x, bar.faceTop - 40f, 80)
+        machine.up(0, x, bar.faceTop - 40f, 150)
+        assertEquals("", typed.toString())
+    }
+
     @Test fun aFlickLiftedAfter180msWithoutAnotherMoveStillTypesASpace() {
         // The lift itself never starts a drag: only a move does.
         down(0, "SPACE", 0)

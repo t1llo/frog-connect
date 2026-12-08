@@ -424,7 +424,8 @@ class KeyTouchMachine<S : Any>(
     /**
      * Space: a sideways drag of [TouchConfig.trackpadStart] that starts [TouchConfig.TRACKPAD_MIN_MS] or
      * more after touch-down becomes the cursor trackpad; before that (and on the lift itself) the press
-     * stays a space, however far it drifted. The cursor then follows the finger from where it went down.
+     * stays a space, however far it drifted sideways (only a vertical exit of [TouchConfig.spaceSlideOff]
+     * cancels it). The cursor then follows the finger from where it went down.
      */
     private fun moveSpace(p: Pointer<S>, x: Float, y: Float, time: Long, lifting: Boolean) {
         val dx = x - p.downX
@@ -452,7 +453,9 @@ class KeyTouchMachine<S : Any>(
                     out.trackpad(true)
                 }
             } else {
-                if (!p.longPressed) slideOff(p, x, y, config.spaceSlideOff)
+                // Only leaving the bar upwards or downwards cancels the space: sideways travel is the
+                // trackpad's, so a quick flick that ends past the bar's end still types its space.
+                if (!p.longPressed) slideOff(p, board.faceCenterX(p.slot), y, config.spaceSlideOff)
                 return
             }
         }
