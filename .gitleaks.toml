@@ -1,0 +1,15 @@
+# gitleaks: the default rules, plus the one known false positive. Used by the Secret scan workflow and by
+# `gitleaks git .` or `gitleaks dir .` run from the repository root.
+[extend]
+useDefault = true
+
+# Public test vectors, not secrets: the HKDF keys derived from the fixed secret 01 02 ... 20 and the
+# nonces aa... and bb... in protocol/test-vectors.json (protocol/README.md, section 3). Both test suites
+# check them. Allowed by file and key name rather than by commit, so a scan of a checkout and a scan of
+# the history agree, and the entry still holds when the lines move.
+[[allowlists]]
+description = "public protocol test vectors"
+condition = "AND"
+paths = ['''^protocol/test-vectors\.json$''']
+regexTarget = "line"
+regexes = ['''"(c2sKey|s2cKey)"\s*:''']
