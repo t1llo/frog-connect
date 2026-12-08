@@ -3,7 +3,7 @@ public import ConnectCore
 public import Foundation
 import os
 
-/// The byte stream with the one phone subscribed to tx.
+/// The byte stream with one central subscribed to tx.
 ///
 /// `@unchecked Sendable`: its mutable state (closed flag, last byte time, outgoing bytes) sits behind a
 /// lock; the peripheral it pumps through is an actor.
@@ -51,7 +51,7 @@ public final class BLEPipe: BytePipe, @unchecked Sendable {
         peripheral.schedulePump()
     }
 
-    /// Drops what was not sent yet, as when Bluetooth goes off or another phone subscribes.
+    /// Drops what was not sent yet, as when Bluetooth goes off or the same phone subscribes again.
     func abandon() {
         state.withLock { $0.outgoing.removeAll() }
         close()
@@ -81,7 +81,14 @@ public final class BLEPipe: BytePipe, @unchecked Sendable {
 /// The Mac as a Bluetooth LE peripheral with the Frog Companion service: the phone writes rx, the Mac
 /// notifies tx. The manager, and with it the Bluetooth permission prompt, exists only while the
 /// transports run. Its queue is this actor's executor; the delegate enters it with `onQueue`.
+///
+/// Each subscribed central gets its own pipe and its own session. Any device in range can subscribe, so a
+/// newcomer never replaces another central's pipe: a stranger's session ends at its handshake, and the
+/// paired phone's session goes on. Only the same central subscribing again replaces its own pipe.
 public actor BluetoothPeripheral: QueueActor {
+    /// Centrals served at once; more are ignored until one leaves.
+    static let maxCentrals = 4
+
     public enum Event: Sendable {
         case availability(BluetoothAvailability)
         case pipe(BLEPipe)
@@ -95,7 +102,7 @@ public actor BluetoothPeripheral: QueueActor {
     private var proxy: PeripheralDelegate?
     private var txCharacteristic: CBMutableCharacteristic?
     private var serviceAdded = false
-    private var current: (pipe: BLEPipe, central: CBCentral)?
+    private var subscribed: [UUID: (pipe: BLEPipe, central: CBCentral)] = [:]
     private var availability = BluetoothAvailability.unknown
     private static let log = Logger(subsystem: "frog-connect", category: "bluetooth")
 
@@ -115,8 +122,7 @@ public actor BluetoothPeripheral: QueueActor {
     }
 
     public func stop() {
-        current?.pipe.abandon()
-        current = nil
+        abandonAll()
         if let manager {
             if manager.isAdvertising { manager.stopAdvertising() }
             manager.removeAllServices()
@@ -135,17 +141,24 @@ public actor BluetoothPeripheral: QueueActor {
         }
     }
 
-    /// Sends as many chunks as the stack takes; `peripheralManagerIsReady` resumes it.
+    /// Sends as many chunks as the stack takes, for every central; `peripheralManagerIsReady` resumes it.
     private func pump() {
-        guard let (pipe, central) = current else { return }
         if let manager, let tx = txCharacteristic {
-            let chunkSize = min(CompanionProtocol.maxBluetoothChunk, max(20, central.maximumUpdateValueLength))
-            while let chunk = pipe.peekOutgoing(max: chunkSize) {
-                guard manager.updateValue(chunk, for: tx, onSubscribedCentrals: [central]) else { return }
-                pipe.consumeOutgoing(chunk.count)
+            sending: for (pipe, central) in subscribed.values {
+                let chunkSize = min(CompanionProtocol.maxBluetoothChunk, max(20, central.maximumUpdateValueLength))
+                while let chunk = pipe.peekOutgoing(max: chunkSize) {
+                    // The stack's queue is full for everyone; the ready callback pumps again.
+                    guard manager.updateValue(chunk, for: tx, onSubscribedCentrals: [central]) else { break sending }
+                    pipe.consumeOutgoing(chunk.count)
+                }
             }
         }
-        if pipe.isClosed, pipe.isDrained || txCharacteristic == nil { current = nil }
+        subscribed = subscribed.filter { !($0.value.pipe.isClosed && ($0.value.pipe.isDrained || txCharacteristic == nil)) }
+    }
+
+    private func abandonAll() {
+        for (pipe, _) in subscribed.values { pipe.abandon() }
+        subscribed = [:]
     }
 
     private func setUpService() {
@@ -172,8 +185,7 @@ public actor BluetoothPeripheral: QueueActor {
     }
 
     private func resetAfterPowerLoss() {
-        current?.pipe.abandon()
-        current = nil
+        abandonAll()
         serviceAdded = false
         txCharacteristic = nil
     }
@@ -202,26 +214,33 @@ public actor BluetoothPeripheral: QueueActor {
 
     fileprivate func didSubscribe(_ peripheral: CBPeripheralManager, central: CBCentral, characteristic: CBCharacteristic) {
         guard characteristic.uuid == txUUID else { return }
-        // A new subscription resets the stream; one phone at a time.
-        current?.pipe.abandon()
+        // The same central subscribing again starts its stream over; another central gets a pipe of its own.
+        if let old = subscribed.removeValue(forKey: central.identifier) {
+            old.pipe.abandon()
+        } else {
+            pump()
+            guard subscribed.count < Self.maxCentrals else {
+                Self.log.info("Ignoring a Bluetooth subscription: too many centrals at once")
+                return
+            }
+        }
         peripheral.setDesiredConnectionLatency(.low, for: central)
         let pipe = BLEPipe(peripheral: self)
-        current = (pipe, central)
+        subscribed[central.identifier] = (pipe, central)
         onEvent(.pipe(pipe))
     }
 
     fileprivate func didUnsubscribe(central: CBCentral, characteristic: CBCharacteristic) {
-        guard characteristic.uuid == txUUID, let (pipe, subscribed) = current, subscribed.identifier == central.identifier else { return }
+        guard characteristic.uuid == txUUID, let (pipe, _) = subscribed.removeValue(forKey: central.identifier) else { return }
         pipe.abandon()
-        current = nil
     }
 
     fileprivate func didReceiveWrite(_ peripheral: CBPeripheralManager, requests: [CBATTRequest]) {
         guard let first = requests.first else { return }
-        // Only the subscribed phone may write, only to rx, and only from offset 0.
-        let subscribed = current?.central.identifier
-        let valid = requests.allSatisfy { $0.characteristic.uuid == rxUUID && $0.offset == 0 && $0.central.identifier == subscribed }
-        guard valid, let pipe = current?.pipe, !pipe.isClosed else {
+        // Only a subscribed central may write, only to rx, only from offset 0, and all of one batch from one central.
+        let writer = first.central.identifier
+        let valid = requests.allSatisfy { $0.characteristic.uuid == rxUUID && $0.offset == 0 && $0.central.identifier == writer }
+        guard valid, let pipe = subscribed[writer]?.pipe, !pipe.isClosed else {
             peripheral.respond(to: first, withResult: .writeNotPermitted)
             return
         }
