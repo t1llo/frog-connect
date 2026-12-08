@@ -410,15 +410,17 @@ class StripModeRulesTest {
      * A suggestion engine as the strip uses it, that answers only when told to ([answer]) and fails the
      * test if anything awaits it: the strip's rebuild runs on the main thread and must never block.
      */
-    private class SlowEngine {
+    /** Words that come only when [answer] is called; the strip's rebuild sees it only as a [StripModeRules.WordSource]. */
+    private class SlowEngine : StripModeRules.WordSource<String, String> {
         private val answers = HashMap<String, String>()
         private val asked = ArrayList<Pair<String, (String) -> Unit>>()
-        fun latest(q: String): String? = answers[q]
-        fun request(q: String, onAnswer: (String) -> Unit) {
-            asked += q to onAnswer
+        val requests = ArrayList<String>()
+        override fun latest(query: String): String? = answers[query]
+        override fun answers(answer: String, query: String) = answer == "$query-words"
+        override fun request(query: String, onAnswer: (String) -> Unit) {
+            requests += query
+            asked += query to onAnswer
         }
-        @Suppress("unused")
-        fun await(q: String): String? = throw AssertionError("the strip awaited words for '$q' on the main thread")
         fun answer() {
             val pending = ArrayList(asked)
             asked.clear()
@@ -437,8 +439,7 @@ class StripModeRulesTest {
         val frames = ArrayList<StripMode>()
         var showing = mode(text, StripModeRules.State(chip = Strip.ChipKind.UNDO))
         fun rebuild(arrived: String? = null) {
-            val words = StripModeRules.planWords("w", typed = true, showing = showing, settling = false) { q -> arrived ?: engine.latest(q) }
-            if (words == StripModeRules.Words.Hold || words == StripModeRules.Words.Pending) engine.request("w") { rebuild(it) }
+            val words = StripModeRules.wordsFor("w", typed = true, showing = showing, settling = false, gaveUp = false, arrived = arrived, source = engine) { rebuild(it) }
             // Held: nothing applied, the strip shows what it showed.
             if (words != StripModeRules.Words.Hold) {
                 // 'w' ended the Undo; the clip on offer waits behind the words.
@@ -448,8 +449,50 @@ class StripModeRulesTest {
         }
         rebuild()
         assertEquals(listOf(StripMode.UNDO), frames)
+        assertEquals(listOf("w"), engine.requests)
         engine.answer()
         assertEquals(listOf(StripMode.UNDO, StripMode.SUGGESTIONS), frames)
+        // Ready: nothing more is asked.
+        assertEquals(listOf("w"), engine.requests)
+    }
+
+    @Test fun wordsForAsksOnlyWhenTheWordsAreNotIn() {
+        val engine = SlowEngine()
+        fun run(query: String?, arrived: String? = null) =
+            StripModeRules.wordsFor(query, typed = true, showing = StripMode.SUGGESTIONS, settling = false, gaveUp = false, arrived = arrived, source = engine) {}
+        assertEquals(StripModeRules.Words.None, run(null))
+        assertEquals(StripModeRules.Words.Pending, run("a"))
+        assertEquals(listOf("a"), engine.requests)
+        // An answer that arrived for another question is not used.
+        assertEquals(StripModeRules.Words.Pending, run("b", arrived = "a-words"))
+        assertEquals(StripModeRules.Words.Ready("b-words"), run("b", arrived = "b-words"))
+        assertEquals(listOf("a", "b"), engine.requests)
+    }
+
+    @Test fun theStripsRebuildHasNoPathThatWaitsForWords() {
+        // The rebuild gets its words only through StripModeRules.wordsFor and its WordSource, which has no
+        // way to wait; this guards against a wait coming back into rebuildStrip or the code around it.
+        val src = java.io.File("src/main/java/xyz/beffa/frog/companion/keyboard/FrogKeyboardService.kt").readText()
+        fun body(start: String): String {
+            val i = src.indexOf(start)
+            assertTrue("$start not found", i >= 0)
+            var depth = 0
+            val from = src.indexOf('{', i)
+            var j = from
+            while (true) {
+                when (src[j]) {
+                    '{' -> depth++
+                    '}' -> if (--depth == 0) return src.substring(from, j + 1)
+                }
+                j++
+            }
+        }
+        val wait = Regex("\\bawait\\w*\\(")
+        for (part in listOf("private fun rebuildStrip(", "private val stripWords = object", "private fun onStripAnswer(", "private val wordsCap = Runnable")) {
+            assertFalse("$part waits for words", wait.containsMatchIn(body(part)))
+        }
+        assertTrue(body("private fun rebuildStrip(").contains("StripModeRules.wordsFor("))
+        assertFalse(src.contains("WORDS_WAIT_MS"))
     }
 
     @Test fun nextWordsArePendingWhileTheStripKeepsItsWords() {

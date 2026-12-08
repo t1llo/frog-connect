@@ -150,6 +150,44 @@ object StripModeRules {
         }
     }
 
+    /**
+     * Where the strip's words come from: an answer already in ([latest]) or one asked for and delivered
+     * later ([request]). It has no way to wait for one, so a rebuild built on it ([wordsFor]) never blocks
+     * the main thread.
+     */
+    interface WordSource<Q : Any, A : Any> {
+        /** The newest answer, when it answers [query]. */
+        fun latest(query: Q): A?
+
+        /** Whether [answer] (one just delivered) answers [query]. */
+        fun answers(answer: A, query: Q): Boolean
+
+        /** Computes [query] off the main thread; [onAnswer] runs when it is in. */
+        fun request(query: Q, onAnswer: (A) -> Unit)
+    }
+
+    /**
+     * The words step of a strip rebuild: [planWords] for [query] with the answer that just [arrived] or
+     * the [source]'s latest, and, when they are not in ([Words.Pending], [Words.Hold]), a request whose
+     * answer goes to [onAnswer]. Only [source] is used, so nothing here waits.
+     */
+    fun <Q : Any, A : Any> wordsFor(
+        query: Q?,
+        typed: Boolean,
+        showing: StripMode,
+        settling: Boolean,
+        gaveUp: Boolean,
+        arrived: A?,
+        source: WordSource<Q, A>,
+        onAnswer: (A) -> Unit,
+    ): Words<A> {
+        val words = planWords(query, typed, showing, settling, gaveUp) { q ->
+            arrived?.takeIf { source.answers(it, q) } ?: source.latest(q)
+        }
+        if (query != null && (words == Words.Pending || words == Words.Hold)) source.request(query, onAnswer)
+        return words
+    }
+
     /** Text password fields (plain, visible and web): Gboard puts a 1-0 number row in the strip. */
     fun isPassword(inputType: Int): Boolean {
         if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false

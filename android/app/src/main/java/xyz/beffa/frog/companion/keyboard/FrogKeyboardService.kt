@@ -354,6 +354,8 @@ class FrogKeyboardService :
         keyboard.overlay = overlay
         keyboard.glide.listener = this
         keys = keyboard
+        // A hold for words belonged to the old strip.
+        endWordsHold()
         strip = stripView
         emojiSearchBar = searchBar
         clipPanel = clips
@@ -590,6 +592,7 @@ class FrogKeyboardService :
         clipChip.onFieldStart(restarting, fieldKey, SystemClock.elapsedRealtime())
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
+        endWordsHold()
         demoLink = KeyboardDemo.status(this)
         // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
         if (demoLink == null) clipChip.onDemoEnded(SystemClock.elapsedRealtime())
@@ -701,6 +704,7 @@ class FrogKeyboardService :
         showAutofill(emptyList())
         clipChip.endDeleteRun()
         clipChip.onFieldClosed()
+        endWordsHold()
         // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
         // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
@@ -2054,29 +2058,24 @@ class FrogKeyboardService :
         stripQuery = query
         // Never a wait here: words already in show in this frame; a first letter after a chip, Undo or the
         // toolbar keeps that state until its words come, so the strip goes from it to them in one frame.
-        val words = StripModeRules.planWords(
+        val words = StripModeRules.wordsFor(
             query = query,
             typed = query?.typed?.isNotEmpty() == true,
             showing = showing,
             settling = settling,
             gaveUp = wordsGaveUp,
-            ready = { q -> arrived?.takeIf { it.query == q } ?: suggestionEngine.latest(q) },
-        )
-        if (query != null && (words == StripModeRules.Words.Pending || words == StripModeRules.Words.Hold)) {
-            suggestionEngine.request(query) { if (it.query == stripQuery) onStripAnswer(it) }
-        }
+            arrived = arrived,
+            source = stripWords,
+        ) { if (it.query == stripQuery) onStripAnswer(it) }
         if (words == StripModeRules.Words.Hold) {
             // Kept until these words are in; a cursor drag's hold has its own cap ([stripSettle]).
             if (!settling && !wordsHeld) {
                 wordsHeld = true
-                s.postDelayed(wordsCap, StripModeRules.SETTLE_MS)
+                mainHandler.postDelayed(wordsCap, StripModeRules.SETTLE_MS)
             }
             return
         }
-        if (wordsHeld) {
-            wordsHeld = false
-            s.removeCallbacks(wordsCap)
-        }
+        if (wordsHeld) endWordsHold()
         refreshToolbar(s, chip)
         updatePadStrip()
         when {
@@ -2095,10 +2094,28 @@ class FrogKeyboardService :
     private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
         if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
+    /** The strip's words, without a way to wait for them ([StripModeRules.WordSource]). */
+    private val stripWords = object : StripModeRules.WordSource<SuggestionEngine.Query, SuggestionEngine.Answer> {
+        override fun latest(query: SuggestionEngine.Query) = suggestionEngine.latest(query)
+        override fun answers(answer: SuggestionEngine.Answer, query: SuggestionEngine.Query) = answer.query == query
+        override fun request(query: SuggestionEngine.Query, onAnswer: (SuggestionEngine.Answer) -> Unit) {
+            suggestionEngine.request(query, onAnswer)
+        }
+    }
+
     /** The strip keeps what it shows for words not computed yet ([rebuildStrip]); [wordsCap] ends that. */
     private var wordsHeld = false
     /** Set while [wordsCap]'s rebuild applies the new state without the words. */
     private var wordsGaveUp = false
+
+    /**
+     * Ends a hold for words ([wordsHeld]) and its cap. The cap runs on [mainHandler], not on the strip view,
+     * so a strip replaced or detached mid-hold ([onCreateInputView]) never strands it.
+     */
+    private fun endWordsHold() {
+        wordsHeld = false
+        mainHandler.removeCallbacks(wordsCap)
+    }
 
     /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */
     private val wordsCap = Runnable {
