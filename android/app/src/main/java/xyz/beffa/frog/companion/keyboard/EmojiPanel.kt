@@ -449,6 +449,21 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             textScaleX = EmojiGlyphs.regularWidth(EmojiGlyphs.SEARCH_HINT_WIDTH)
             color = theme.hintInk
         }
+        /** "Emoji" fitted to Gboard's letters ([EmojiPanelLayout.TitleFit]) when the bundled face draws it. */
+        private val fitTitle = EmojiGlyphs.bundledMedium
+        private val fitUnit = titlePaint.textSize / EmojiPanelLayout.TitleFit.SIZE_PX
+        private val titleE = Path().apply {
+            val r = EmojiPanelLayout.TitleFit.E_RECTS
+            for (i in r.indices step 4) addRect(r[i], r[i + 1], r[i + 2], r[i + 3], Path.Direction.CW)
+        }
+        private val titleM = Paint(titlePaint).apply {
+            textScaleX = titlePaint.textScaleX * EmojiPanelLayout.TitleFit.M_SCALE
+            style = Paint.Style.FILL_AND_STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = EmojiPanelLayout.TitleFit.M_STROKE * fitUnit
+        }
+        /** Where "oȷı" starts: the font's advance for "Em", as in the plain title. */
+        private val titleRestX = titlePaint.measureText("Em")
         private val pill = RectF()
         private val pillH = dp(34f)
         private var geo = EmojiPanelLayout.header(theme.density, theme.metrics.scale, 0f)
@@ -498,7 +513,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             canvas.drawCircle(backCx, cy, pillH / 2f, paint)
             EmojiGlyphs.drawBack(canvas, backCx, cy, glyphUnit, theme.ink, iconPaint)
             // Title
-            canvas.drawText(title, geo.titleX, baseline(titlePaint, cy), titlePaint)
+            val titleBase = baseline(titlePaint, cy)
+            if (fitTitle && mode == Mode.EMOJI) drawFittedTitle(canvas, geo.titleX, titleBase)
+            else canvas.drawText(title, geo.titleX, titleBase, titlePaint)
             if (mode != Mode.EMOJI) return
             // Search pill
             pill.top = cy - pillH / 2f
@@ -524,6 +541,20 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 val fg = if (i == selected) onTabSelected else iconColor
                 icons.drawTab(canvas, i, cx, cy, dp(18f), fg, bg)
             }
+        }
+
+        /** "Emoji" letter by letter, see [EmojiPanelLayout.TitleFit]. */
+        private fun drawFittedTitle(canvas: Canvas, x: Float, base: Float) {
+            val u = fitUnit
+            canvas.drawText(TITLE_M, x + EmojiPanelLayout.TitleFit.M_X * u, base, titleM)
+            canvas.drawText(TITLE_REST, x + titleRestX, base, titlePaint)
+            canvas.save()
+            canvas.translate(x, base)
+            canvas.scale(u, u)
+            canvas.drawPath(titleE, titlePaint)
+            canvas.drawCircle(EmojiPanelLayout.TitleFit.J_DOT_X, EmojiPanelLayout.TitleFit.DOT_Y, EmojiPanelLayout.TitleFit.DOT_RADIUS, titlePaint)
+            canvas.drawCircle(EmojiPanelLayout.TitleFit.I_DOT_X, EmojiPanelLayout.TitleFit.DOT_Y, EmojiPanelLayout.TitleFit.DOT_RADIUS, titlePaint)
+            canvas.restore()
         }
 
         private fun targetAt(x: Float): Int = when {
@@ -1377,6 +1408,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
     }
 
     private companion object {
+        const val TITLE_M = "m"
+        /** o, dotless j and dotless i: their dots are drawn as Gboard's ([EmojiPanelLayout.TitleFit]). */
+        const val TITLE_REST = "o\u0237\u0131"
         const val TABS = 10
         const val NONE = -1
         const val BACK = -2
@@ -1409,6 +1443,9 @@ internal object EmojiGlyphs {
 
     /** [bundled] when labels fall back to the bundled medium face, else 1. */
     fun mediumWidth(bundled: Float) = if (systemMedium) 1f else bundled
+
+    /** Whether titles fall back to the bundled medium face (and so take [EmojiPanelLayout.TitleFit]). */
+    val bundledMedium: Boolean get() = !systemMedium
 
     private const val STROKE = 6f
 

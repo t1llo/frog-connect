@@ -82,6 +82,53 @@ object EmojiPanelLayout {
     }
 
     /**
+     * The title "Emoji" as Gboard draws it, for the bundled medium face (Frog Sans Medium at 0.96 x
+     * width), whose 'E' is 3 px narrower, 'm' 2 px wider and i/j dots 1.3 px lower and smaller than
+     * Gboard's Google Sans Text. Measured on emoji__gboard (light and dark averaged, so the text gamma of
+     * each theme cancels) at a 60 px title (20 sp at 3x), from the drawing origin ([TITLE_X_DP]) and
+     * baseline, in px at that size (so everything scales with the title's text size):
+     *
+     * - E is four rectangles (Google Sans' E has square ends): a 6.5 px stem from x 5.12 and three 6.24 px
+     *   bars reaching x 32.36 (top, bottom) and 30.49 (middle): ink x 167-194, cap top 1186.
+     * - m is the font's m narrowed to [M_SCALE] and emboldened by [M_STROKE] (its stems stay Gboard's
+     *   6.4 px while the letter is 43.4 px wide): ink x 202-245.
+     * - "oȷı" follows at the font's advance for "Em", unchanged (o, the stems and j's tail match).
+     * - The dots are circles of radius [DOT_RADIUS] centred [DOT_Y] above the baseline: top at y 1182.
+     *
+     * Predicted against Gboard (light/dark): every letter's ink box within 0 px, cap top 1182, ink
+     * 1.001 / 0.983 of Gboard's (was 0.964).
+     */
+    object TitleFit {
+        const val SIZE_PX = 60f
+        const val STEM_LEFT = 5.12f
+        const val STEM_RIGHT = 11.62f
+        const val CAP_TOP = -42.95f
+        const val BAR_HEIGHT = 6.24f
+        const val TOP_BAR_RIGHT = 32.36f
+        const val MIDDLE_BAR_TOP = -25.40f
+        const val MIDDLE_BAR_RIGHT = 30.49f
+        const val BOTTOM_BAR_RIGHT = 32.36f
+
+        /** The m's drawing origin, its width relative to the title's, and the stroke that keeps its stems. */
+        const val M_X = 36.90f
+        const val M_SCALE = 0.9305f
+        const val M_STROKE = 0.548f
+
+        const val J_DOT_X = 131.57f
+        const val I_DOT_X = 146.56f
+        const val DOT_Y = -42.49f
+        const val DOT_RADIUS = 4.37f
+
+        /** The E's rectangles as left, top, right, bottom quadruples (px at [SIZE_PX], baseline at 0). */
+        val E_RECTS = floatArrayOf(
+            STEM_LEFT, CAP_TOP, STEM_RIGHT, 0f,
+            STEM_RIGHT, CAP_TOP, TOP_BAR_RIGHT, CAP_TOP + BAR_HEIGHT,
+            STEM_RIGHT, MIDDLE_BAR_TOP, MIDDLE_BAR_RIGHT, MIDDLE_BAR_TOP + BAR_HEIGHT,
+            STEM_RIGHT, -BAR_HEIGHT, BOTTOM_BAR_RIGHT, 0f,
+        )
+    }
+
+    /**
      * Whether a tab circle centred at [cx] with [radius] shows whole in a header scrolled to [scrollX]
      * and [width] wide. Gboard leaves the row where it is while the selected tab does.
      */
