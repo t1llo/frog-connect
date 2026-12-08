@@ -22,13 +22,10 @@ class TouchConfig(
     }
 
     /**
-     * When the event at [eventTime] is being handled: the [clock]'s time, never before the event. The
-     * input pipeline hands a touch over some ms after its event time, and Gboard times its held Delete
-     * from when it handles things: the first repeat [REPEAT_START_MS] after the touch-down was handled
-     * (AOSP LatinIME arms it with Handler.sendMessageDelayed as it handles the down), each next one
-     * [REPEAT_INTERVAL_MS] after the previous one's delete was done (Gboard's 51.0 ms cadence). Timed
-     * from the event and from before the delete's work, Frog's held Delete ran one character ahead of
-     * Gboard's by the end of a 4 s hold (r07c rec_delete_hold, both themes).
+     * When the event at [eventTime] is being handled: the [clock]'s time, never before the event. The input
+     * pipeline hands a touch over some ms after its event time; LatinIME (and Gboard) arm a held Delete's
+     * first repeat as they handle the touch-down (Handler.sendMessageDelayed, [REPEAT_START_MS]), so Frog
+     * counts it from here too, not from the event ([nextRepeatAt] for the repeats after it).
      */
     fun handledAt(eventTime: Long): Long {
         val c = clock ?: return eventTime
@@ -89,12 +86,31 @@ class TouchConfig(
          * A held Delete deletes its first character after this hold, then one every [REPEAT_INTERVAL_MS]
          * for as long as it is held (LatinIME 400/50). Gboard 15.1, rec_delete_hold (r04b): pressed at
          * 1.297 s, first character gone at 1.734 s, then 71 characters by 5.279 s (49.9 ms each), never
-         * a whole word. Both are counted from when the keyboard handled things ([handledAt]): in r07c
-         * Gboard's repeats came 51.0 ms apart (65 intervals in 3.316 s), Frog's 50.56 ms when timed from
-         * the timer's start, so Frog's 4 s hold took one character more.
+         * a whole word. The first is counted from when the keyboard handled the touch-down ([handledAt]), the
+         * rest as [nextRepeatAt] says.
          */
         const val REPEAT_START_MS = 400L
         const val REPEAT_INTERVAL_MS = 50L
+
+        /**
+         * What each of Gboard's repeats lags its 50 ms on a device, measured: in r07c rec_delete_hold its
+         * repeats came 51.0 ms apart (65 intervals in 3.316 s, both themes) and its 4.0 s hold stopped at
+         * "The quick brown |", 71 characters. LatinIME re-arms the repeat timer as it handles a repeat, before
+         * that repeat's delete (PointerTracker.onKeyRepeat), so its period is 50 ms plus the main looper's
+         * lateness; Gboard's was 1.0 ms there, Frog's own 0.56 ms (50.56 ms apart, 72 characters, one more).
+         */
+        const val REPEAT_LAG_MS = 1L
+
+        /**
+         * When a held Delete repeats next, its repeat due at [due] handled at [handledAt]: LatinIME's 50 ms
+         * from the handling, but never sooner than Gboard's measured period ([REPEAT_LAG_MS]) after [due].
+         * So the cadence (51 ms) and where a hold stops do not hang on how late Frog's own timer runs or how
+         * long its delete takes (a 4.0 s hold: 71 characters for any lift from 3.972 to 4.020 s after the
+         * down), and a timer held up longer (a busy main thread) delays the chain as LatinIME's is delayed,
+         * never firing repeats back to back to catch up.
+         */
+        fun nextRepeatAt(due: Long, handledAt: Long): Long =
+            maxOf(due + REPEAT_INTERVAL_MS + REPEAT_LAG_MS, handledAt + REPEAT_INTERVAL_MS)
         /**
          * Unused by the keys: a held Delete never speeds up to whole words ([TouchRules.deletesWord] is
          * always false). Kept for the emoji panel's Delete, which still asks.

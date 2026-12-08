@@ -115,8 +115,8 @@ class KeyHapticCountTest {
         val delete = board.x(KeyType.DELETE)
         val downAt = now
         machine.down(0, delete, RowKeys.Y, downAt)
-        // Ten repeats: at 400 ms, then every 50 ms.
-        advanceTo(downAt + TouchConfig.REPEAT_START_MS + 9 * TouchConfig.REPEAT_INTERVAL_MS)
+        // Ten repeats: at 400 ms, then every 51 ms.
+        advanceTo(downAt + TouchConfig.REPEAT_START_MS + 9 * (TouchConfig.REPEAT_INTERVAL_MS + TouchConfig.REPEAT_LAG_MS))
         machine.up(0, delete, RowKeys.Y, now)
         val feedbackAndDeletes = out.events.filter { it == "feedback:DELETE" || it == "deleteFeedback" || it.startsWith("delete:") }
         val expected = mutableListOf("feedback:DELETE")
