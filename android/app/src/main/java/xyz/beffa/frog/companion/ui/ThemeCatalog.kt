@@ -278,9 +278,10 @@ object ThemeCardSpec {
 /**
  * The Theme page's scrollbar, after Gboard's (1080 x 2412 px capture, 3 px per dp): a 4 dp thumb flush
  * with the right edge and no track, in the page's label tone over its background (#96969F light,
- * #45474D dark). It runs from 88 dp under the scrolling area's top (y = 588 px, under the large title)
- * to its bottom. Android's timing: shown on open for 1.2 s (4 x the 300 ms fade delay), shown while the
- * page moves, and faded out over 250 ms once it has been still for 300 ms. Sizes are in px.
+ * #414249 dark, as captured). It runs from 88 dp under the scrolling area's top (y = 588 px, under the
+ * large title) to its bottom. Android's timing, from the first frame the person sees: shown on open for
+ * [INITIAL_MS], shown while the page moves, and faded out over 250 ms once it has been still for
+ * 300 ms. Sizes are in px.
  */
 object ThemeScrollbar {
     const val WIDTH_DP = 4f
@@ -291,12 +292,23 @@ object ThemeScrollbar {
      * the thumb takes the shorter of the two and still runs the whole track.
      */
     const val MAX_FRACTION = 944f / 1824f
-    const val INITIAL_MS = 1200L
+    /**
+     * The hold on open. Android's is 1.2 s (4 x the 300 ms fade delay) from when the page's window shows,
+     * and Gboard's page, slower to come up, still has its thumb whole about 2.1-2.3 s after the palette tap
+     * (its dark thumb is just fading then). Frog's page is up 0.3-0.6 s after the tap, so it holds 2.2 s
+     * to be still whole at that moment.
+     */
+    const val INITIAL_MS = 2200L
+    /**
+     * The longest the open waits for the page's window to show (gain focus) before starting the hold
+     * anyway, so a window that never gets focus (another app focused in split screen) still fades.
+     */
+    const val SHOW_WAIT_MS = 1000L
     const val DELAY_MS = 300L
     const val FADE_MS = 250
     /** The thumb's colour: this share of the way from the page's background to its label tone. */
     const val LIGHT_MIX = 0.52f
-    const val DARK_MIX = 0.235f
+    const val DARK_MIX = 0.21f
 
     /**
      * The thumb's length in a [viewport] px tall showing [content] px: its share of the track, at most
@@ -320,23 +332,27 @@ object ThemeScrollbar {
 
     /**
      * When the thumb shows, Android's scrollbar timing as a clock-driven state machine (times in ms on
-     * one monotonic clock): [open] shows it for [INITIAL_MS]; [update] with the page's scroll offset
+     * one monotonic clock): until [open] it shows (the page is drawn but not yet in sight); [open], at
+     * the first frame the person sees, shows it for [INITIAL_MS]; [update] with the page's scroll offset
      * keeps it while the page moves and, once it stops, holds it [DELAY_MS] more; then it fades out
      * over [FADE_MS]. A report with the offset unchanged and the page still (the first one after open)
      * leaves the timing as it was.
      */
     class Fade {
-        private var fadeStart = Long.MIN_VALUE
+        private var opened = false
+        private var fadeStart = 0L
         private var moving = false
         private var lastScroll = 0
 
         fun open(now: Long, scroll: Int) {
+            opened = true
             moving = false
             lastScroll = scroll
             fadeStart = now + INITIAL_MS
         }
 
         fun update(now: Long, scroll: Int, moving: Boolean) {
+            if (!opened) open(now, scroll)
             val moved = scroll != lastScroll
             lastScroll = scroll
             if (moving) {
@@ -349,7 +365,7 @@ object ThemeScrollbar {
 
         /** The thumb's opacity at [now]: 1 while shown, falling to 0 over the fade. */
         fun alpha(now: Long): Float {
-            if (moving || now <= fadeStart) return 1f
+            if (!opened || moving || now <= fadeStart) return 1f
             return (1f - (now - fadeStart).toFloat() / FADE_MS).coerceIn(0f, 1f)
         }
 
@@ -358,7 +374,7 @@ object ThemeScrollbar {
          * the next [update]), [NEXT_FRAME] while fading, or the ms until the fade starts.
          */
         fun next(now: Long): Long = when {
-            moving -> SETTLED
+            !opened || moving -> SETTLED
             now < fadeStart -> fadeStart - now
             now < fadeStart + FADE_MS -> NEXT_FRAME
             else -> SETTLED
