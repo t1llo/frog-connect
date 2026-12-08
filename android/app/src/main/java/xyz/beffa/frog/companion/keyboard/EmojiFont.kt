@@ -47,6 +47,10 @@ internal object EmojiFont {
      * but the person climbing), while the downloaded font (loaded in about 0.5 s, 3796 of 3796 emoji
      * matched in about 0.2 s on the worker) draws a newer melting face, loudly crying face and many
      * people than Gboard does.
+     *
+     * Placement ([drawInCell]) is measured on the system font only: a glyph drawn from the downloaded
+     * font is drawn on the shared baseline, unmoved. Measure its bounds in that font before relying on
+     * it being centred as Gboard centres it.
      */
     const val ENABLED = false
 
@@ -270,10 +274,15 @@ internal object EmojiFont {
     /**
      * Draws [emoji] in a grid, search or popup cell as Gboard does: centred on [cx], and moved from
      * [baseline] (where [REFERENCE] sits) so its bounds are centred as [REFERENCE]'s. A text size no
-     * view registered (a popup shrunk to fit) scales the nearest registered size's placement.
+     * view registered (a popup shrunk to fit) scales the nearest registered size's placement. A glyph
+     * from the downloaded font is not moved: the placement was measured on the system font's bounds.
      * Allocation-free.
      */
     fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint) {
+        if (glyphs.containsKey(emoji)) {
+            drawCentered(canvas, emoji, cx, baseline, paint)
+            return
+        }
         val size = paint.textSize
         var best: Placement? = null
         for (p in placements) {
