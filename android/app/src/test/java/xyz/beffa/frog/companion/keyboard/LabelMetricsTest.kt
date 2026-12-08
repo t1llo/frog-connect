@@ -297,13 +297,34 @@ class LabelMetricsTest {
 
     @Test
     fun cornerHintOneSitsFurthestIn() {
-        // Gboard's "1" ends 2.75 px short of the other hints' flush-right ink, its "2" and "5" a little.
+        // Gboard's "1" ends 2.75 px short of the other hints' flush-right ink, "5" and "7" a little;
+        // "3", "4" and "6" reach a pixel past it (r06 rest_text, every hint's box within a pixel).
         assertEquals(-2.75f, KeyLabels.hintDx("1"), 0f)
         for (h in listOf("2", "3", "4", "5", "6", "7", "8", "9", "0", "é")) {
             val dx = KeyLabels.hintDx(h)
-            assert(dx > KeyLabels.hintDx("1") && dx <= 0f) { "$h: $dx" }
+            assert(dx > KeyLabels.hintDx("1") && dx <= 1f) { "$h: $dx" }
         }
+        for (h in listOf("3", "4", "6")) assertEquals(h, 1f, KeyLabels.hintDx(h), 0f)
         assertEquals(0f, KeyLabels.hintDx("0"), 0f)
+    }
+
+    @Test
+    fun cornerHintsTakeGboardsTabularWidths() {
+        // r06 rest_text: the bundled face's 1, 4, 7 and 8 were a pixel or two wider than Gboard's
+        // (its 4 17 px against 16, its 7 16 against 14); narrowed, the outline restores their ink.
+        assertEquals(0.93f, KeyLabels.hintScaleX("4", fittedFace = true), 0f)
+        assertEquals(0.9f, KeyLabels.hintScaleX("7", fittedFace = true), 0f)
+        for (h in listOf("2", "3", "5", "6", "9", "0")) {
+            assertEquals(h, 1f, KeyLabels.hintScaleX(h, fittedFace = true), 0f)
+            assertEquals(h, 0f, KeyLabels.hintStroke(h, fittedFace = true), 0f)
+        }
+        for (h in listOf("1", "4", "7", "8")) {
+            assert(KeyLabels.hintScaleX(h, fittedFace = true) in 0.85f..0.99f) { h }
+            assert(KeyLabels.hintStroke(h, fittedFace = true) in 0.1f..0.4f) { h }
+            // Gboard's own face draws its own figures.
+            assertEquals(h, 1f, KeyLabels.hintScaleX(h, fittedFace = false), 0f)
+            assertEquals(h, 0f, KeyLabels.hintStroke(h, fittedFace = false), 0f)
+        }
     }
 
     @Test

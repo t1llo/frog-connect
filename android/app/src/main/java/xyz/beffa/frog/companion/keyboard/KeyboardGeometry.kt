@@ -260,12 +260,41 @@ object KeyLabels {
 
     /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
-     * its "1", "2" and "5" end short of where the other digits' ink does.
+     * its "1", "5" and "7" end short of where the other digits' ink does, its "3", "4" and "6" a pixel
+     * past it (r06 rest_text, with [hintScaleX]).
      */
     fun hintDx(hint: String): Float = when (hint) {
         "1" -> -2.75f
-        "2" -> -1f
+        "2" -> 0f
+        "3", "4", "6" -> 1f
         "5" -> -1.5f
+        "7" -> -1f
+        else -> 0f
+    }
+
+    /**
+     * How much narrower (or wider) a corner hint is drawn than the bundled face's digit: Gboard's hint
+     * figures are tabular, its 1, 4, 7 and 8 narrower than the face's (r06 rest_text, both
+     * themes). Gboard's own face ([fittedFace] false) needs none.
+     */
+    fun hintScaleX(hint: String, fittedFace: Boolean): Float = if (!fittedFace) 1f else when (hint) {
+        "1" -> 0.92f
+        "4" -> 0.93f
+        "7" -> 0.9f
+        "8" -> 0.95f
+        else -> 1f
+    }
+
+    /**
+     * An outline (reference px) for the hints the bundled face draws lighter than Gboard's: its 8 had
+     * 0.97x the ink, and the narrowed 1, 4 and 7 lose some ([hintScaleX]). All ten are within a pixel
+     * of Gboard's box and 3% of its ink after these (r06 rest_text, both themes).
+     */
+    fun hintStroke(hint: String, fittedFace: Boolean): Float = if (!fittedFace) 0f else when (hint) {
+        "1" -> 0.27f
+        "4" -> 0.17f
+        "7" -> 0.2f
+        "8" -> 0.3f
         else -> 0f
     }
 

@@ -395,7 +395,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 // Gboard's own offsets), measured at 1000 px: whole-pixel bounds at hint size were a pixel off.
                 ratioPaint.typeface = theme.keyLabelMediumFace
                 ratioPaint.getTextBounds(hint, 0, hint.length, textBounds)
-                val flush = (ratioPaint.measureText(hint) - textBounds.right) * hintScale
+                // Right-aligned, a narrowed hint keeps its right edge: the gap scales with it.
+                val flush = (ratioPaint.measureText(hint) - textBounds.right) * hintScale * KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)
                 ratioPaint.typeface = theme.keyLabelFace
                 flush + KeyLabels.hintDx(hint) * text.glyphUnit
             } ?: 0f
@@ -694,6 +695,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             hintPaint.alpha = alpha
             hintPaint.typeface = theme.keyLabelMediumFace
             hintPaint.textSize = text.hintSize
+            hintPaint.textScaleX = KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)
+            val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted) * unit
+            hintPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            hintPaint.strokeWidth = stroke
             canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx, slot.face.top + 11f * unit + text.hintCap, hintPaint)
         }
     }
