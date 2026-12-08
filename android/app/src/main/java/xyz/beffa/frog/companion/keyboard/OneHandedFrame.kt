@@ -207,12 +207,13 @@ class OneHandedFrame(
         /**
          * Frog's own glyphs, sized to Gboard's ink at 1080 px: expand 48 x 49 (four corner arrows),
          * the switch-side chevron 26 x 44 with a 5.7 px stroke, resize 60 x 49 (a frame with two
-         * inner corners). Built once in reference px around the circle centre.
+         * inner corners), the expand and resize strokes a quarter px heavier than their edges alone
+         * gave, for Gboard's ink (they inked 4 % less). Built once in reference px around the circle centre.
          */
         private object Glyphs {
             private const val CHEVRON_STROKE = 5.66f
-            private const val SHAFT_STROKE = 5.7f
-            private const val FRAME_STROKE = 5.2f
+            private const val SHAFT_STROKE = 5.95f
+            private const val FRAME_STROKE = 5.45f
 
             /** Expand: an L bracket in each corner, plus its diagonal shaft toward the centre. */
             private val expandFill = Path()
@@ -229,13 +230,13 @@ class OneHandedFrame(
             init {
                 for (sx in intArrayOf(-1, 1)) {
                     for (sy in intArrayOf(-1, 1)) {
-                        bracket(expandFill, sx.toFloat(), sy.toFloat(), 24.2f, 24.6f, 7.5f, 8.3f, 5.3f)
+                        bracket(expandFill, sx.toFloat(), sy.toFloat(), 24.2f, 24.6f, 7.5f, 8.3f, 5.55f)
                         expandShafts.moveTo(sx * 21.5f, sy * 21.5f)
                         expandShafts.lineTo(sx * 9.75f, sy * 9.75f)
                     }
                 }
-                bracket(corners, -1f, -1f, 20.3f, 13.8f, 5.5f, 0f, 5.6f)
-                bracket(corners, 1f, 1f, 20.3f, 13.8f, 5.5f, 0f, 5.6f)
+                bracket(corners, -1f, -1f, 20.3f, 13.8f, 5.5f, 0f, 5.85f)
+                bracket(corners, 1f, 1f, 20.3f, 13.8f, 5.5f, 0f, 5.85f)
             }
 
             /**
