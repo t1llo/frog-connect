@@ -104,8 +104,10 @@ class WordPredictorTest {
         assertEquals("to", auto("tk", TextRules.typingContext("I want ")))
         assertEquals("is", auto("ks", TextRules.typingContext("it ")))
         assertEquals("The", auto("Rhe", TypingContext.START))
-        // "yes" or "eggs" at a field start: neither is clearly likelier, so the letters stay.
-        assertNull(auto("ges", TypingContext.START))
+        // "yes" or "eggs" mid-sentence: neither is clearly likelier, so the letters stay. A message often starts
+        // with "yes" (1.7% of sentence starts, "eggs" far rarer), so there it is.
+        assertNull(auto("ges", TypingContext.NONE))
+        assertEquals("yes", auto("ges", TypingContext.START))
         // Words, however likely a word next to them would be.
         for ((word, before) in listOf("if" to "the sound ", "us" to "did ", "be" to "I want ", "or" to "it ", "ok" to "")) {
             assertNull(word, auto(word, TextRules.typingContext(before)))
@@ -935,6 +937,31 @@ class WordPredictorTest {
         val strip = typingStrip("th")
         assertEquals("the", strip.words[1])
         assertNull(strip.emoji)
+    }
+
+    /**
+     * Sentence-start completions follow how sentences start, each kind of text in the dictionary's corpora
+     * weighing the same (tools/build_dictionaries.py start_mixture), not the unigram. typing_partial, "th" at
+     * a field start: Gboard shows th / the / that's; "that's" starts 0.5% of Tatoeba's sentences, 1.5% of the
+     * dialogs' turns and 2.8% of Frog's messages, "they" 1.9%, 0.2% and none.
+     *
+     * rec_accent_cursor, "é" (and "e") at a field start: Gboard shows eat / everything. The corpora start
+     * sentences with neither as often as with "enjoy" (messages 0.21%), "everyone" (Tatoeba 0.17%), "excellent"
+     * (dialogs 0.18%) or "even" (Tatoeba 0.10%): the strip shows two of those, the accented letter folded to e.
+     */
+    @Test fun sentenceStartCompletionsFollowHowSentencesStart() {
+        assertEquals(TextRules.StripSlots(listOf("th", "the", "that's")), typingStrip("th", TypingContext.START))
+        val lex = Dictionaries.lexicon("en")
+        val starts = lex.followers(Lexicon.SENTENCE_START)!!
+        val startsWithE = (0 until starts.count).sortedBy { starts.cost(it) }.map { lex.display(starts.word(it)) }
+            .filter { it.startsWith("e") }.take(4)
+        val e = typingStrip("e", TypingContext.START)
+        assertEquals(listOf("é") + e.words.drop(1), typingStrip("é", TypingContext.START).words)
+        assertTrue("${e.words} of $startsWithE", startsWithE.containsAll(e.words.drop(1)))
+        // The other captured scenes at a field start keep Gboard's words.
+        assertEquals(TextRules.StripSlots(listOf("helo", "hello", "help"), 1), typingStrip("helo", TypingContext.START))
+        assertEquals(listOf("cat", "", "catch"), typingStrip("cat", TypingContext.START).words)
+        assertEquals(TextRules.StripSlots(listOf("pizza", "", "Pizza"), -1, "\uD83C\uDF55"), typingStrip("pizza", committed("I love ")))
     }
 
     /** After a committed word Gboard never shows an emoji: "hello " -> my / I / how. */

@@ -20,6 +20,20 @@ class DictionaryTest {
         }
     }
 
+    /**
+     * English lists its 255 likeliest sentence starts, mixed from each kind of text it is built from
+     * (build_dictionaries.py start_mixture): a message starts "That's ..." more often than "They ...".
+     */
+    @Test fun englishListsHowMessagesStart() {
+        val en = Dictionaries.lexicon("en")
+        val starts = en.followers(Lexicon.SENTENCE_START)!!
+        assertEquals(255, starts.count)
+        fun cost(word: String) = starts.costOf(en.find(word))
+        assertTrue(cost("that's") < cost("they"))
+        assertTrue(cost("i") < cost("the"))
+        assertFalse(cost("everything").isNaN())
+    }
+
     @Test fun loadsWellUnderTheBudget() {
         val bytes = File(Dictionaries.path("en")).readBytes()
         repeat(3) { Lexicon.read(bytes) } // warm up the JIT, as a running keyboard would be

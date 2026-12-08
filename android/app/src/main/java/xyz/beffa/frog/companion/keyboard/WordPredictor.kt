@@ -120,6 +120,8 @@ class WordPredictor(
     private val contextBigrams = arrayOfNulls<Lexicon.Followers>(lexicons.size)
     private val contextTrigrams = arrayOfNulls<Lexicon.Followers>(lexicons.size)
     private val contextQuads = arrayOfNulls<Lexicon.Followers>(lexicons.size)
+    /** [contextBigrams] holds a version 2 dictionary's sentence starts ([Lexicon.SENTENCE_START]): see [languageModel]. */
+    private val contextIsStart = BooleanArray(lexicons.size)
 
     private val locale: Locale = SuggestionLanguage.byId(lexicons.firstOrNull()?.language.orEmpty())?.locale ?: Locale.ROOT
 
@@ -554,11 +556,12 @@ class WordPredictor(
     /** Offers the longer words under [node] as completions of a typed word that ends here. */
     private fun scanCompletions(lex: Lexicon, node: Int, d: Int, end: Int, prefixCost: Float) {
         val autoAllowed = typedLen >= AUTO_COMPLETION_MIN
+        val apostrophe = lex.codeOf('\'')
         var w = lex.nodeStart[node]
         while (w < end) {
             val rest = lex.keyLength(w) - d
             if (rest > 0) {
-                val channel = prefixCost + COMPLETION_PER_CHAR * rest
+                val channel = prefixCost + COMPLETION_PER_CHAR * lettersAfter(lex, w, d, rest, apostrophe)
                 val prelim = langPrior - lex.cost(w) - channel
                 if (prelim > collector.threshold) {
                     val auto = if (autoAllowed) prefixCost + AUTO_COMPLETION_BASE + AUTO_COMPLETION_PER_CHAR * rest else NO_AUTO
@@ -567,6 +570,17 @@ class WordPredictor(
             }
             w++
         }
+    }
+
+    /**
+     * The [rest] key chars of word [w] after the first [d], not counting apostrophes ([apostrophe] is the code
+     * of "'"): nobody types one, so "that's" is three letters on from "th", like "thats" ([COMPLETION_PER_CHAR]).
+     */
+    private fun lettersAfter(lex: Lexicon, w: Int, d: Int, rest: Int, apostrophe: Int): Int {
+        if (apostrophe == 0) return rest
+        var letters = rest
+        for (i in d until d + rest) if (lex.keyCode(w, i) == apostrophe) letters--
+        return letters
     }
 
     /** The context's likely next words that fit what was typed ("how are y" -> "you"). */
@@ -654,7 +668,9 @@ class WordPredictor(
             }
             val rest = key.length - d
             if (rest > 0 && cur[n] <= completionPrefixMax) {
-                completion = minOf(completion, cur[n] + COMPLETION_PER_CHAR * rest)
+                var letters = rest
+                for (i in d until key.length) if (key[i] == '\'') letters--
+                completion = minOf(completion, cur[n] + COMPLETION_PER_CHAR * letters)
                 if (n >= AUTO_COMPLETION_MIN) completionAuto = minOf(completionAuto, cur[n] + AUTO_COMPLETION_BASE + AUTO_COMPLETION_PER_CHAR * rest)
             }
         }
@@ -705,6 +721,10 @@ class WordPredictor(
         val tri = trigrams?.let { costOf(it, w) }?.let { exp(-it) } ?: 0f
         val p = when {
             trigrams != null -> 0.25f * uni + 0.35f * bi + 0.4f * tri
+            // How sentences start, which a version 2 dictionary lists for its commonest 255 first words, as a
+            // mixture of kinds of text that already includes the unigram: it alone ranks the words it lists
+            // ("th" -> the, that's, before "that", which is far commoner mid-sentence), the unigram the rest.
+            contextIsStart[lx] -> maxOf(bi, START_UNLISTED * uni)
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni
         }
@@ -777,6 +797,7 @@ class WordPredictor(
                 context.sentenceStart -> lex.followers(Lexicon.SENTENCE_START)
                 else -> null
             }
+            contextIsStart[lx] = prev < 0 && context.sentenceStart && lex.version >= 2
             contextTrigrams[lx] = if (prev >= 0 && prev2 != -1) lex.followers(prev2, prev) else null
             contextQuads[lx] = if (prev >= 0 && prev2 >= 0 && prev3 != -1) lex.followers(prev3, prev2, prev) else null
         }
@@ -1161,6 +1182,12 @@ class WordPredictor(
         private const val RARE_CAPITAL_COST = 13f
 
         private const val USER_PAIR_WEIGHT = 0.5f
+
+        /**
+         * The share of its unigram a word a version 2 dictionary does not list among its sentence starts keeps
+         * there: the weight the unigram has in the bigram mix ([languageModel]).
+         */
+        private const val START_UNLISTED = 0.4f
 
         /** Typed letters up to which a learned pair at most doubles a word's probability ([withPair]). */
         private const val PAIR_CAPPED_PREFIX = 2
