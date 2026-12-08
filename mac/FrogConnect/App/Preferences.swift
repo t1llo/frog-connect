@@ -46,7 +46,7 @@ enum AppPaths {
         return base.appendingPathComponent("Frog Connect", isDirectory: true)
     }
 
-    static var bundleID: String { Bundle.main.bundleIdentifier ?? "xyz.beffa.frog.connect" }
+    static var bundleID: String { Bundle.main.bundleIdentifier ?? "frog-connect" }
 
     /// The project's home, for Settings → About.
     static let repository = URL(string: "https://github.com/t1llo/frog-connect")!

@@ -1,6 +1,6 @@
 // Hosted unit tests for the app's AppKit parts. Everything else is tested in the Swift package.
 PRODUCT_NAME = FrogConnectTests
-PRODUCT_BUNDLE_IDENTIFIER = xyz.beffa.frog.connect.tests
+PRODUCT_BUNDLE_IDENTIFIER = $(FROG_CONNECT_BUNDLE_ID).tests
 GENERATE_INFOPLIST_FILE = YES
 TEST_HOST = $(BUILT_PRODUCTS_DIR)/Frog Connect.app/Contents/MacOS/Frog Connect
 BUNDLE_LOADER = $(TEST_HOST)

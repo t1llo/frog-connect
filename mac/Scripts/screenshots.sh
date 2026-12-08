@@ -9,12 +9,13 @@ repo_root="$(cd .. && pwd)"
 out="${1:-$repo_root/docs/screenshots}"
 derived="${DERIVED_DATA:-$repo_root/build/DerivedData}"
 app="$derived/Build/Products/Debug/Frog Connect.app"
-bundle_id="xyz.beffa.frog.connect.debug"
-# The sandboxed app writes into its own temporary folder when it cannot reach $out.
-container_out="$HOME/Library/Containers/$bundle_id/Data/tmp/FrogConnectDemoExport"
 
 xcodebuild -project FrogConnect.xcodeproj -scheme "Frog Connect" -configuration Debug \
   -derivedDataPath "$derived" build CODE_SIGN_IDENTITY=- -quiet
+
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+# The sandboxed app writes into its own temporary folder when it cannot reach $out.
+container_out="$HOME/Library/Containers/$bundle_id/Data/tmp/FrogConnectDemoExport"
 
 mkdir -p "$out"
 rm -rf "$container_out"

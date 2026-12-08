@@ -4,3 +4,6 @@
 // CODE_SIGN_IDENTITY = Developer ID Application
 // DEVELOPMENT_TEAM = ABCDE12345
 // OTHER_CODE_SIGN_FLAGS = --timestamp
+//
+// Your own bundle ID (Debug builds add ".debug"):
+// FROG_CONNECT_BUNDLE_ID = com.example.frog-connect

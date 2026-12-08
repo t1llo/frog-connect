@@ -1,7 +1,7 @@
 // The Frog Connect app target.
 PRODUCT_NAME = Frog Connect
 PRODUCT_MODULE_NAME = FrogConnect
-PRODUCT_BUNDLE_IDENTIFIER = xyz.beffa.frog.connect
+PRODUCT_BUNDLE_IDENTIFIER = $(FROG_CONNECT_BUNDLE_ID)
 INFOPLIST_FILE = Config/Info.plist
 GENERATE_INFOPLIST_FILE = NO
 CODE_SIGN_ENTITLEMENTS = Config/FrogConnect.entitlements
