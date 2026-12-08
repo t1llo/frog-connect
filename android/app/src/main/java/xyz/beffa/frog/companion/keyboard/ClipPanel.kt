@@ -129,7 +129,8 @@ object ClipPanelModel {
     /**
      * The panel's scroll thumb, as Gboard's clipboard: none at rest (opening or a refresh of the tiles
      * never shows it), only once a finger drags the list past [slop] px, and through the fling after.
-     * The next touch or opening puts it back to rest; a tap never wakes it.
+     * The next touch, opening, or the list coming to rest ([settled]) puts it back to rest; a tap never
+     * wakes it.
      */
     class ThumbGate(private val slop: Float) {
         private var downY = 0f
@@ -155,6 +156,14 @@ object ClipPanelModel {
 
         fun touchUp() {
             down = false
+        }
+
+        /**
+         * The list has stopped (the fling is over), or its window or the panel was shown again: later
+         * wake-ups (a refresh, a visibility change) are refused again. A finger still down keeps it.
+         */
+        fun settled() {
+            if (!down) allows = false
         }
     }
 
@@ -637,13 +646,51 @@ class ClipPanel(
      * scrollTo and through a fling; only a finger's drag (and its fling) lets it show.
      */
     private inner class GatedScroll : ScrollView(context) {
+        // The list is at rest once it has not moved for a scroll delay after the last finger.
+        private val settle = Runnable { thumbGate.settled() }
+        private val settleDelay = android.view.ViewConfiguration.getScrollDefaultDelay().toLong()
+
+        private fun settleLater() {
+            removeCallbacks(settle)
+            postDelayed(settle, settleDelay)
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> thumbGate.touchDown(ev.y)
                 MotionEvent.ACTION_MOVE -> thumbGate.touchMove(ev.y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> thumbGate.touchUp()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    thumbGate.touchUp()
+                    settleLater()
+                }
             }
             return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            if (thumbGate.allows) settleLater()
+        }
+
+        // Shown again (the panel, the keyboard's window, or attached): View wakes the thumb; refuse it.
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            if (visibility == VISIBLE) thumbGate.settled()
+            super.onVisibilityChanged(changedView, visibility)
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            if (visibility == VISIBLE) thumbGate.settled()
+            super.onWindowVisibilityChanged(visibility)
+        }
+
+        override fun onAttachedToWindow() {
+            thumbGate.settled()
+            super.onAttachedToWindow()
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(settle)
+            super.onDetachedFromWindow()
         }
 
         override fun awakenScrollBars(startDelay: Int, invalidate: Boolean): Boolean =

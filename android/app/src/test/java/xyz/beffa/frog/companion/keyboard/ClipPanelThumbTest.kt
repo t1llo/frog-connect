@@ -36,6 +36,30 @@ class ClipPanelThumbTest {
         assertFalse(gate.allows)
     }
 
+    @Test fun aFlingThatEndedLeavesNoThumbForALaterRefresh() {
+        // Drag, lift, the fling runs out: a Mac clip arriving then (a re-render, ScrollView clamping)
+        // or the keyboard's window shown again must not show the thumb at rest.
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(600f)
+        gate.touchMove(400f)
+        gate.touchUp()
+        assertTrue("during the fling", gate.allows)
+        gate.settled()
+        assertFalse(gate.allows)
+    }
+
+    @Test fun settlingWhileAFingerIsDownKeepsTheThumb() {
+        // A drag that pauses longer than the settle delay is still a drag.
+        val gate = ClipPanelModel.ThumbGate(slop)
+        gate.touchDown(600f)
+        gate.touchMove(400f)
+        gate.settled()
+        assertTrue(gate.allows)
+        gate.touchUp()
+        gate.settled()
+        assertFalse(gate.allows)
+    }
+
     @Test fun aTapNeverWakesIt() {
         val gate = ClipPanelModel.ThumbGate(slop)
         gate.touchDown(700f)

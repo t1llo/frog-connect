@@ -331,8 +331,9 @@ class QuickPanel(
             macPage = it
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
-        panel.visibility = VISIBLE
+        // The page first (it puts the thumb to rest), then shown, so the shown wake-up sees it at rest.
         panel.showMac(page, resetScroll)
+        panel.visibility = VISIBLE
     }
 
     private fun sectionTitle(title: String, caption: String?, topDp: Float = 2f): View = LinearLayout(context).apply {
