@@ -71,6 +71,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
     )
 
     private val prefs = KeyboardPrefs(context)
+    private val recents = EmojiRecents(prefs)
     private var mode = Mode.EMOJI
     private var sections: Array<Section> = emptyArray()
     private var catalog: EmojiCatalog? = null
@@ -245,7 +246,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
      * Whether picks go into Recently used: false in incognito and password fields
      * ([EmojiUsage.keepsRecents]). A variant picked from the popup still becomes the emoji's choice.
      */
-    var keepRecents = true
+    var keepRecents: Boolean
+        get() = recents.keep
+        set(v) { recents.keep = v }
 
     /** Shows the emoji tab from the top: recently used first (when there are any), else smileys. */
     fun open() {
@@ -395,15 +398,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
      */
     private fun commit(text: String, cell: EmojiCatalog.Cell?, fromPopup: Boolean = false) {
         if (mode == Mode.EMOTICON) {
-            if (keepRecents) {
-                prefs.recentEmoticons = (listOf(text) + prefs.recentEmoticons.filter { it != text }).take(EMOTICON_RECENTS)
-            }
-        } else {
-            if (keepRecents) prefs.recordEmoji(text)
-            if (cell != null && choices.recordCommit(cell, text, fromPopup)) {
-                prefs.saveEmojiChoices(choices)
-                updateCellDisplay(cell, text)
-            }
+            recents.emoticon(text)
+        } else if (recents.gridEmoji(text, cell, fromPopup, choices) && cell != null) {
+            updateCellDisplay(cell, text)
         }
         listener.onEmoji(text)
     }
@@ -1373,7 +1370,6 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         const val BACK = -2
         const val SEARCH = -3
         const val RECENT_ROWS = 3
-        const val EMOTICON_RECENTS = 12
         const val LONG_PRESS_MS = 300L
     }
 }

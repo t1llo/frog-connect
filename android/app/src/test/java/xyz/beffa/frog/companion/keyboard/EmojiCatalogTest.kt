@@ -263,12 +263,7 @@ class EmojiCatalogTest {
         assertFalse(EmojiUsage.keepsRecents(password = false, noPersonalizedLearning = true))
         assertFalse(EmojiUsage.keepsRecents(password = true, noPersonalizedLearning = false))
         assertFalse(EmojiUsage.keepsRecents(password = true, noPersonalizedLearning = true))
-        val u = EmojiUsage()
-        u.record("🐸")
-        for (incognito in listOf(true, false)) {
-            if (EmojiUsage.keepsRecents(password = false, noPersonalizedLearning = incognito)) u.record("🔥")
-            assertEquals(if (incognito) listOf("🐸") else listOf("🔥", "🐸"), u.recent(5))
-        }
+        // What the panel and the search then store (or not) is EmojiRecentsTest's.
     }
 
     @Test fun usageForgetsTheOldestBeyondItsLimit() {
