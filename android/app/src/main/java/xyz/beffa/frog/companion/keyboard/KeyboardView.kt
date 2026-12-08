@@ -753,7 +753,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * choices. A lower-case letter without choices (no dots) and with a descender is centred by its
      * ink instead ([OverlayStyle.previewBaseline]), so "g" sits as high as "h" does. Numpads show none.
      */
-    private fun showPreviewFor(pointerId: Int, slot: Slot) {
+    private fun showPreviewFor(pointerId: Int, slot: Slot, newTouch: Boolean = false) {
         val o = overlay ?: return
         if (layout.padStyle) return
         val shifted = shift != ShiftState.OFF
@@ -786,7 +786,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         }
         val dx = OverlayStyle.previewGlyphDx(labelInkDx, PREVIEW_SCALE)
         val keyId = slot.row * PREVIEW_KEY_ROW_STRIDE + slot.col
-        o.showPreview(pointerId, faceInOverlay(slot), label, KeyOverlay.PreviewStyle(size, baseline, dots, centreInk, dx), keyId)
+        o.showPreview(pointerId, faceInOverlay(slot), label, KeyOverlay.PreviewStyle(size, baseline, dots, centreInk, dx), keyId, newTouch)
     }
 
     /** A character as typed now: upper case while Shift is on, preserving ß in popups cleanly. */
@@ -836,7 +836,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /** Turns the touch machine's decisions into listener calls, previews and haptics. */
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
-        override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
+        override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
+        override fun slidePreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = false)
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
         }
@@ -926,9 +927,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     // vsync: a slide, trackpad drag or glide never runs a frame behind the finger. The
                     // framework honours this on ACTION_DOWN only, for the whole gesture.
                     requestUnbufferedDispatch(event)
-                    // A new gesture: any pointer still tracked lost its UP.
+                    // A new gesture: any pointer still tracked lost its UP; its bubble lingers as a lifted one.
                     glide.cancel()
-                    if (machine.pointerCount > 0) machine.cancelAll()
+                    if (machine.pointerCount > 0) machine.cancelAll(lingerPreviews = true)
                     pointerDown(event, 0)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1335,15 +1336,23 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * free to rise above the keyboard's top edge, shifted sideways only to stay on screen
      * ([OverlayStyle.PREVIEW_RISE_DP]). Bubbles of keys already let go keep lingering; [keyId] (any
      * stable number per key) lets a key pressed again while its bubble lingers take that bubble back
-     * instead of stacking a second one.
+     * instead of stacking a second one. A key down ([newTouch]) never moves an earlier touch's bubble
+     * still held under the same pointer id; a slide (the default) moves the finger's own bubble.
      */
-    fun showPreview(pointerId: Int, key: RectF, label: String, style: PreviewStyle? = null, keyId: Int = PreviewTiming.Pool.NO_KEY) {
+    fun showPreview(
+        pointerId: Int,
+        key: RectF,
+        label: String,
+        style: PreviewStyle? = null,
+        keyId: Int = PreviewTiming.Pool.NO_KEY,
+        newTouch: Boolean = false,
+    ) {
         val now = SystemClock.uptimeMillis()
         val m = theme.metrics
         val d = m.glyph(OverlayStyle.PREVIEW_DIAMETER_DP)
         val cx = OverlayStyle.previewCentreX(key.centerX(), d, width.toFloat())
         val cy = key.centerY() - m.glyph(OverlayStyle.PREVIEW_RISE_DP)
-        val e = previews[pool.show(pointerId, now, keyId)]
+        val e = previews[pool.show(pointerId, now, keyId, newTouch)]
         e.rect.set(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f)
         e.label = label
         e.style = style

@@ -243,10 +243,52 @@ class PreviewTimingTest {
         assertEquals(-1, pool.release(3, 20L, linger = true))
     }
 
+    @Test fun aNewTouchNeverTakesOverAnEarlierTouchsBubble() {
+        val linger = PreviewTiming.LINGER_MS
+        // The lift reached the pool first ("o" up and "r" down in one frame, pointer id 0 both times).
+        var pool = PreviewTiming.Pool(4)
+        val o = pool.show(0, 0L, keyId = 'o'.code, newTouch = true)
+        pool.release(0, 40L, linger = true)
+        val r = pool.show(0, 40L, keyId = 'r'.code, newTouch = true)
+        assertTrue(o != r)
+        assertEquals(2, pool.visibleCount(40L))
+        assertTrue(pool.isVisible(o, 40L + linger - 1))
+        assertFalse(pool.isVisible(o, 40L + linger))
+        assertTrue(pool.isVisible(r, 40L + linger))
+        // The lift never reached it (lost, or the down came first): the older bubble lingers from the down.
+        pool = PreviewTiming.Pool(4)
+        val o2 = pool.show(0, 0L, keyId = 'o'.code, newTouch = true)
+        val r2 = pool.show(0, 40L, keyId = 'r'.code, newTouch = true)
+        assertTrue(o2 != r2)
+        assertTrue(pool.isVisible(o2, 40L + linger - 1))
+        assertFalse(pool.isVisible(o2, 40L + linger))
+        // The new touch's own lift releases its own bubble, not the older one.
+        assertEquals(r2, pool.release(0, 60L, linger = true))
+        assertTrue(pool.isVisible(r2, 60L + linger - 1))
+        assertFalse(pool.isVisible(r2, 60L + linger))
+    }
+
+    @Test fun overlappingTouchesEachLingerOnTheirOwn() {
+        val pool = PreviewTiming.Pool(4)
+        val a = pool.show(0, 0L, keyId = 1, newTouch = true)
+        val b = pool.show(1, 20L, keyId = 2, newTouch = true)
+        val c = pool.show(2, 40L, keyId = 3, newTouch = true)
+        pool.release(0, 50L, linger = true)
+        pool.release(1, 60L, linger = true)
+        pool.release(2, 70L, linger = true)
+        assertEquals(3, pool.visibleCount(70L))
+        val linger = PreviewTiming.LINGER_MS
+        assertFalse(pool.isVisible(a, 50L + linger))
+        assertTrue(pool.isVisible(b, 50L + linger))
+        assertFalse(pool.isVisible(b, 60L + linger))
+        assertTrue(pool.isVisible(c, 60L + linger))
+        assertFalse(pool.isVisible(c, 70L + linger))
+    }
+
     @Test fun aSlidingFingerMovesItsOwnBubble() {
         val pool = PreviewTiming.Pool(8)
-        val first = pool.show(0, 0L)
-        assertEquals(first, pool.show(0, 50L))
+        val first = pool.show(0, 0L, keyId = 1, newTouch = true)
+        assertEquals(first, pool.show(0, 50L, keyId = 2))
         assertEquals(1, pool.visibleCount(51L))
     }
 

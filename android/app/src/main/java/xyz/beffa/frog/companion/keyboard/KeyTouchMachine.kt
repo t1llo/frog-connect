@@ -22,7 +22,10 @@ enum class TouchHaptic { TICK, LONG_PRESS }
 /** Everything a touch sequence makes the keyboard do, in the order it must happen. */
 interface TouchOutput<S : Any> {
     fun press(slot: S, down: Boolean)
+    /** A finger went down on [slot]: its bubble is a new one, never an earlier touch's ([PreviewTiming.Pool.show]). */
     fun showPreview(pointer: Int, slot: S)
+    /** A held finger slid onto [slot]: its bubble moves along. */
+    fun slidePreview(pointer: Int, slot: S) = showPreview(pointer, slot)
     fun hidePreview(pointer: Int, linger: Boolean)
     /** Haptic and sound for a key going down. */
     fun keyDownFeedback(kind: KeyFeedback)
@@ -193,7 +196,8 @@ class KeyTouchMachine<S : Any>(
     fun down(id: Int, x: Float, y: Float, time: Long) {
         find(id)?.let { stale ->
             // Same guard as cancel(): a pointer that already acted (or was ignored) must not be undone.
-            if (!stale.ignored && !stale.released) abandon(stale)
+            // Its lift was lost, so its bubble lingers as a lifted one would instead of being cut.
+            if (!stale.ignored && !stale.released) abandon(stale, lingerPreview = true)
             free(stale)
         }
         if (active.size >= MAX_POINTERS) return
@@ -317,11 +321,15 @@ class KeyTouchMachine<S : Any>(
         free(p)
     }
 
-    /** Ends every pointer without typing (gesture cancelled, layout replaced, keyboard hidden). */
-    fun cancelAll() {
+    /**
+     * Ends every pointer without typing (gesture cancelled, layout replaced, keyboard hidden). With
+     * [lingerPreviews] (a new gesture began while fingers were still tracked: their lifts were lost)
+     * their bubbles linger as lifted ones do instead of going at once.
+     */
+    fun cancelAll(lingerPreviews: Boolean = false) {
         for (i in 0 until active.size) {
             val p = active[i]
-            if (!p.ignored && !p.released) abandon(p)
+            if (!p.ignored && !p.released) abandon(p, lingerPreviews)
         }
         while (active.isNotEmpty()) free(active[active.lastIndex])
         clearShiftTap()
@@ -411,7 +419,7 @@ class KeyTouchMachine<S : Any>(
         out.press(p.slot, false)
         p.slot = next
         out.press(next, true)
-        out.showPreview(p.id, next)
+        out.slidePreview(p.id, next)
         scheduleLongPress(p, time)
     }
 
@@ -688,8 +696,8 @@ class KeyTouchMachine<S : Any>(
         }
     }
 
-    /** Ends a pointer without typing anything. */
-    private fun abandon(p: Pointer<S>) {
+    /** Ends a pointer without typing anything; its bubble goes at once, or with [lingerPreview] lingers. */
+    private fun abandon(p: Pointer<S>, lingerPreview: Boolean = false) {
         p.released = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE
@@ -700,7 +708,7 @@ class KeyTouchMachine<S : Any>(
                     moreKeysOwner = null
                     out.hideMoreKeys()
                 } else {
-                    out.hidePreview(p.id, linger = false)
+                    out.hidePreview(p.id, linger = lingerPreview)
                 }
                 if (p.slid) endModifierSlide(p, 0L)
             }

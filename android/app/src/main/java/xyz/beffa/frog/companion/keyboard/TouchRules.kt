@@ -215,13 +215,23 @@ object PreviewTiming {
         private var nextSerial = 1L
 
         /**
-         * A finger's bubble shows for [keyId] (key down, or the finger slid onto another key) at [now],
-         * and the index to draw into is returned. The finger's own held bubble moves along; a key whose
-         * bubble still lingers gets that bubble back; otherwise a free index is used, and with none left
-         * the oldest released bubble (or, with every bubble held, the oldest one) is taken over.
+         * A finger's bubble shows for [keyId] at [now], and the index to draw into is returned: on a key
+         * down ([newTouch]) or as the finger slides onto another key. A sliding finger's own held bubble
+         * moves along; a key whose bubble still lingers gets that bubble back; otherwise a free index is
+         * used, and with none left the oldest released bubble (or, with every bubble held, the oldest
+         * one) is taken over.
+         *
+         * A new touch never takes over another touch's bubble: a bubble still held under the same
+         * pointer id belongs to an earlier touch whose lift never reached the pool (a lost or late up
+         * in a fast burst, where Android reuses pointer id 0 for every tap), so it lingers from [now] as
+         * a lifted bubble would, and the new key gets a bubble of its own.
          */
-        fun show(pointerId: Int, now: Long, keyId: Int = NO_KEY): Int {
+        fun show(pointerId: Int, now: Long, keyId: Int = NO_KEY, newTouch: Boolean = false): Int {
             var slot = held(pointerId)
+            if (newTouch && slot >= 0) {
+                releasedAt[slot] = now.coerceAtLeast(1L)
+                slot = -1
+            }
             if (keyId != NO_KEY) {
                 val lingering = lingering(keyId, now)
                 if (lingering >= 0) {

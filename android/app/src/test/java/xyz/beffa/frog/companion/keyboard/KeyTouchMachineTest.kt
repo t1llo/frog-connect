@@ -90,12 +90,30 @@ class KeyTouchMachineTest {
     private val pressed = HashSet<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
 
+    /** The overlay's bubble bookkeeping, driven as the view drives it, at the test's [clock]. */
+    private val bubbles = PreviewTiming.Pool(4)
+    private val bubbleKey = arrayOfNulls<String>(4)
+    private var clock = 0L
+
+    /** The keys whose bubbles are on screen at [now], sorted. */
+    private fun bubblesAt(now: Long): String =
+        (0 until bubbles.capacity).filter { bubbles.isVisible(it, now) }.map { bubbleKey[it]!! }.sorted().joinToString("")
+
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) {
             if (down) pressed += slot.toString() else pressed -= slot.toString()
         }
-        override fun showPreview(pointer: Int, slot: Slot) { events += "preview:$slot" }
-        override fun hidePreview(pointer: Int, linger: Boolean) = Unit
+        override fun showPreview(pointer: Int, slot: Slot) {
+            events += "preview:$slot"
+            bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = true)] = slot.toString()
+        }
+        override fun slidePreview(pointer: Int, slot: Slot) {
+            events += "preview:$slot"
+            bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = false)] = slot.toString()
+        }
+        override fun hidePreview(pointer: Int, linger: Boolean) {
+            bubbles.release(pointer, clock, linger)
+        }
         override fun keyDownFeedback(kind: KeyFeedback) { events += "feedback:$kind" }
         override fun haptic(kind: TouchHaptic) { events += "haptic:$kind" }
         override fun commitKey(slot: Slot) = type(slot.key.text)
@@ -164,17 +182,25 @@ class KeyTouchMachineTest {
     private fun down(id: Int, key: String, t: Long) {
         val p = center(key)
         downAt[id] = p
+        clock = t
         machine.down(id, p.first, p.second, t)
     }
 
     /** Lifts the finger where it went down (the layout may have changed under it). */
     private fun lift(id: Int, t: Long) {
         val (x, y) = downAt.getValue(id)
+        clock = t
         machine.up(id, x, y, t)
     }
 
-    private fun up(id: Int, key: String, t: Long) = center(key).let { (x, y) -> machine.up(id, x, y, t) }
-    private fun move(id: Int, x: Float, y: Float, t: Long) = machine.move(id, x, y, t)
+    private fun up(id: Int, key: String, t: Long) = center(key).let { (x, y) ->
+        clock = t
+        machine.up(id, x, y, t)
+    }
+    private fun move(id: Int, x: Float, y: Float, t: Long) {
+        clock = t
+        machine.move(id, x, y, t)
+    }
     private fun tap(key: String, t: Long, id: Int = 0) {
         down(id, key, t)
         lift(id, t + 60)
@@ -188,6 +214,79 @@ class KeyTouchMachineTest {
     }
 
     private fun cursorTotal() = events.filter { it.startsWith("cursor:") }.sumOf { it.removePrefix("cursor:").toInt() }
+
+    // region preview bubbles in a fast burst
+
+    @Test fun anUpAndTheNextDownInOneFrameKeepBothBubbles() {
+        // r07c rec_typing "world": "o" lifted and "r" went down in one 13 ms frame, both under pointer
+        // id 0 (Android reuses it for every tap); the "o" bubble must linger its own time, not be cut.
+        val linger = PreviewTiming.LINGER_MS
+        down(0, "w", 0)
+        up(0, "w", 50)
+        down(0, "o", 70)
+        up(0, "o", 110)
+        down(0, "r", 110)
+        assertEquals("orw", bubblesAt(110))
+        assertEquals("or", bubblesAt(50 + linger))
+        assertEquals("or", bubblesAt(110 + linger - 1))
+        assertEquals("r", bubblesAt(110 + linger))
+        up(0, "r", 150)
+        assertEquals("wor", typed.toString())
+        assertEquals("r", bubblesAt(150 + linger - 1))
+        assertEquals("", bubblesAt(150 + linger))
+    }
+
+    @Test fun aDownWhoseLiftWasLostLetsTheOldBubbleLinger() {
+        // The "o" lift never arrives: the next down under the same pointer id drops the "o" touch
+        // without typing it, but its bubble lingers as a lifted one would.
+        val linger = PreviewTiming.LINGER_MS
+        down(0, "o", 0)
+        down(0, "r", 40)
+        assertEquals("or", bubblesAt(40))
+        assertEquals("or", bubblesAt(40 + linger - 1))
+        assertEquals("r", bubblesAt(40 + linger))
+        up(0, "r", 200)
+        assertEquals("r", typed.toString())
+        // The same through a new gesture (ACTION_DOWN while the machine still tracks a finger).
+        down(0, "o", 400)
+        clock = 440
+        machine.cancelAll(lingerPreviews = true)
+        down(0, "r", 440)
+        assertEquals("or", bubblesAt(440 + linger - 1))
+        assertEquals("r", bubblesAt(440 + linger))
+    }
+
+    @Test fun rolledOverBubblesEachLingerOnTheirOwn() {
+        val linger = PreviewTiming.LINGER_MS
+        down(0, "o", 0)
+        down(1, "r", 30)
+        up(0, "o", 60)
+        up(1, "r", 90)
+        assertEquals("or", typed.toString())
+        assertEquals("or", bubblesAt(60 + linger - 1))
+        assertEquals("r", bubblesAt(60 + linger))
+        assertEquals("r", bubblesAt(90 + linger - 1))
+        assertEquals("", bubblesAt(90 + linger))
+        // A typed-by-rollover finger (the newer one lifts first) lingers from its own typing.
+        down(0, "a", 1_000)
+        down(1, "b", 1_030)
+        up(1, "b", 1_060)
+        assertEquals("ab", bubblesAt(1_060 + linger - 1))
+        up(0, "a", 1_200)
+        assertEquals("", bubblesAt(1_060 + linger))
+    }
+
+    @Test fun aSlideStillMovesTheBubble() {
+        down(0, "o", 0)
+        val (ix, iy) = center("i")
+        move(0, ix, iy, 30)
+        assertEquals("i", bubblesAt(30))
+        up(0, "i", 60)
+        assertEquals("i", typed.toString())
+        assertEquals("i", bubblesAt(60 + PreviewTiming.LINGER_MS - 1))
+    }
+
+    // endregion
 
     // region rollover
 
