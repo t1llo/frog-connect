@@ -138,8 +138,10 @@ object MacPageModel {
     /**
      * The space added above the "TIPS" label so the panel's bottom edge never slices a line of tip
      * text: none while every card either ends [margin] above the edge or has its text wholly below
-     * it; otherwise enough that the edge falls [fold] under the first cards' top, the icon row
-     * showing and the text under the fold, as Gboard's tips sit at the fold of its clipboard.
+     * it; otherwise the least space that puts the edge [fold] under the top of the highest card that
+     * does neither, its icon showing and its text under the fold, as Gboard's tips sit at the fold of
+     * its clipboard. Cards above it keep their place if they still fit; one that the push brings to
+     * the edge in turn sets the space instead.
      *
      * [viewport] is the list's height; [cardsTop] the tip cards' top in the list without the space;
      * [tops] and [heights] each card's top under [cardsTop] and height ([count] of them); [textTop]
@@ -156,13 +158,21 @@ object MacPageModel {
         fold: Int,
     ): Int {
         if (viewport <= 0) return 0
-        for (i in 0 until count) {
-            val top = cardsTop + tops[i]
-            val fits = top + heights[i] <= viewport - margin
-            val below = top + textTop >= viewport
-            if (!fits && !below) return maxOf(0, viewport - fold - cardsTop)
+        var gap = 0
+        // Each pass pushes to the fold of the highest card still cut; that card's text is then under
+        // the edge for good (the space only grows), so at most [count] passes.
+        repeat(count + 1) {
+            var need = gap
+            for (i in 0 until count) {
+                val top = cardsTop + gap + tops[i]
+                val fits = top + heights[i] <= viewport - margin
+                val below = top + textTop >= viewport
+                if (!fits && !below) need = maxOf(need, viewport - fold - cardsTop - tops[i])
+            }
+            if (need <= gap) return gap
+            gap = need
         }
-        return 0
+        return gap
     }
 
     /** One piece of the page, top to bottom ([layout]); [ClipPanel] turns each into its own view. */

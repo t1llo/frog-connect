@@ -234,8 +234,8 @@ class MacPageModelTest {
     }
 
     @Test fun tipsThatWouldBeSlicedGoUnderTheFold() {
-        // Two-line tips end 11 px above the edge: less than the 12 dp margin, so the edge moves to just
-        // under their icons (114 px under the cards' top), as Gboard's tips sit at its fold.
+        // Two-line tips miss the 12 dp margin, so the edge moves to just under their icons (114 px under
+        // the cards' top), as Gboard's tips sit at its fold.
         assertEquals(570 - 114 - 284, gap(284, 0 to 238, 0 to 302))
         // A two-line send tile (cards 348 px down) cuts even one-line tips.
         assertEquals(570 - 114 - 348, gap(348, 0 to 238, 0 to 238))
@@ -251,6 +251,30 @@ class MacPageModelTest {
         assertEquals(0, gap(500, 0 to 302))
         assertEquals(0, gap(284, viewport = 0))
         assertEquals(0, gap(284))
+    }
+
+    @Test fun aLowerCardThatWouldBeSlicedMovesOnlyItselfToTheFold() {
+        // A taller list (number row on, a taller Resize setting): the first row fits with room to spare,
+        // the third card (262 px into the grid) would be cut through its text. Only it goes to the fold:
+        // the space puts the edge 114 px under its own top, not under the first row's.
+        val gap = gap(284, 0 to 238, 0 to 238, 262 to 238, viewport = 735)
+        assertEquals(735 - 114 - (284 + 262), gap)
+        // The first row is still whole with its margin; the third card's text is under the edge.
+        assertTrue(284 + gap + 238 <= 735 - 36)
+        assertTrue(284 + gap + 262 + 140 >= 735)
+        // And nothing is cut any more with that space.
+        assertEquals(0, gap(284 + gap, 0 to 238, 0 to 238, 262 to 238, viewport = 735))
+        // Taller still, the third card fits with its margin too: nothing moves.
+        assertEquals(0, gap(284, 0 to 238, 0 to 238, 262 to 238, viewport = 820))
+    }
+
+    @Test fun aPushThatBringsAHigherCardToTheEdgeTakesThatCardsFold() {
+        // A tall first-row card (four lines, 430 px) ends just inside the margin; the third card, 262 px
+        // into the grid under the short one, would be cut. Pushing to the third card's fold would bring
+        // the tall card to the edge mid-text, so the space is the tall card's fold instead.
+        val gap = gap(284, 0 to 430, 0 to 238, 262 to 238, viewport = 750)
+        assertEquals(750 - 114 - 284, gap)
+        assertEquals(0, gap(284 + gap, 0 to 430, 0 to 238, 262 to 238, viewport = 750))
     }
 
     @Test fun thePairTipFitsUnderThePill() {
