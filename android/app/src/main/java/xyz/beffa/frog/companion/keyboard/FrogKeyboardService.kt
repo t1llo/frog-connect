@@ -2006,10 +2006,10 @@ class FrogKeyboardService :
 
     /**
      * Rebuilds the strip in one go, so it goes from one kind of content to the next in a single frame
-     * (Gboard's recordings show nothing in between): chip, tools and words are applied together. Words
-     * not computed yet are waited for briefly when the strip would otherwise show a frame of another
-     * state ([StripModeRules.waitsForWords]); after a cursor drag the held content stays until they are
-     * in ([arrived]) or [stripSettle] gives up on them.
+     * (Gboard's recordings show nothing in between): chip, tools and words are applied together. It never
+     * waits for words: when the strip would otherwise show a frame of another state
+     * ([StripModeRules.waitsForWords]), or after a cursor drag, it keeps what it shows until they are in
+     * ([arrived], [onStripAnswer]) or [wordsCap] / [stripSettle] gives up on them.
      */
     private fun rebuildStrip(arrived: SuggestionEngine.Answer? = null) {
         val s = strip ?: return
@@ -2040,20 +2040,31 @@ class FrogKeyboardService :
             else -> null
         }
         stripQuery = query
-        // A first letter after a chip, Undo or the toolbar shows its words in this frame, not that state.
+        // Never a wait here: words already in show in this frame; a first letter after a chip, Undo or the
+        // toolbar keeps that state until its words come, so the strip goes from it to them in one frame.
         val words = StripModeRules.planWords(
             query = query,
             typed = query?.typed?.isNotEmpty() == true,
             showing = showing,
             settling = settling,
+            gaveUp = wordsGaveUp,
             ready = { q -> arrived?.takeIf { it.query == q } ?: suggestionEngine.latest(q) },
-            await = { q -> suggestionEngine.await(q, StripModeRules.WORDS_WAIT_MS) },
         )
         if (query != null && (words == StripModeRules.Words.Pending || words == StripModeRules.Words.Hold)) {
             suggestionEngine.request(query) { if (it.query == stripQuery) onStripAnswer(it) }
         }
-        // After a cursor drag the strip keeps the drag's content until these words are in.
-        if (words == StripModeRules.Words.Hold) return
+        if (words == StripModeRules.Words.Hold) {
+            // Kept until these words are in; a cursor drag's hold has its own cap ([stripSettle]).
+            if (!settling && !wordsHeld) {
+                wordsHeld = true
+                s.postDelayed(wordsCap, StripModeRules.SETTLE_MS)
+            }
+            return
+        }
+        if (wordsHeld) {
+            wordsHeld = false
+            s.removeCallbacks(wordsCap)
+        }
         refreshToolbar(s, chip)
         updatePadStrip()
         when {
@@ -2072,9 +2083,30 @@ class FrogKeyboardService :
     private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
         if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
-    /** Words for the strip came in: shown now, or after a cursor drag they finish the rebuild that waited. */
+    /** The strip keeps what it shows for words not computed yet ([rebuildStrip]); [wordsCap] ends that. */
+    private var wordsHeld = false
+    /** Set while [wordsCap]'s rebuild applies the new state without the words. */
+    private var wordsGaveUp = false
+
+    /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */
+    private val wordsCap = Runnable {
+        if (!wordsHeld) return@Runnable
+        wordsGaveUp = true
+        try {
+            refreshStripNow()
+        } finally {
+            wordsGaveUp = false
+            // Also when that rebuild found the strip frozen by a drag: the drag's own rebuild follows.
+            wordsHeld = false
+        }
+    }
+
+    /**
+     * Words for the strip came in: shown now, or, when the strip kept another state for them (a first
+     * letter over a chip or the toolbar, a cursor drag), they finish the rebuild that kept it.
+     */
     private fun onStripAnswer(answer: SuggestionEngine.Answer) {
-        if (strip?.hold == StripHold.SETTLING) rebuildStrip(answer) else showAnswer(answer)
+        if (strip?.hold == StripHold.SETTLING || wordsHeld) rebuildStrip(answer) else showAnswer(answer)
     }
 
     /** The strip's new content is applied: a cursor drag's hold ends in this same frame. */

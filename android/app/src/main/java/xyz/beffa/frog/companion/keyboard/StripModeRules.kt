@@ -30,17 +30,12 @@ enum class StripHold { LIVE, FROZEN, SETTLING }
  */
 object StripModeRules {
     /**
-     * Longest the strip keeps a cursor drag's content after the lift while the new position's words
-     * are computed; then it shows the new state without them. Gboard switches in one frame.
+     * Longest the strip keeps what it shows while words it needs are computed: a cursor drag's content
+     * after the lift, or a chip, Undo or the toolbar while the first letter's words come; then it shows
+     * the new state without them (they follow when ready). Gboard switches in one frame, its words 0 to
+     * 126 ms after the letter (r06, r07, r07c), so nothing waits on purpose and nothing blocks.
      */
     const val SETTLE_MS = 150L
-
-    /**
-     * Longest a rebuild waits for the words of the word being typed when the strip shows something
-     * else (a chip, Undo or the toolbar), so the first letter never shows a frame of that state. The
-     * rebuild runs on the frame after the key's edit, so the wait never delays the edit itself.
-     */
-    const val WORDS_WAIT_MS = 12L
 
     /** The field as far as the strip cares: its [inputType] (EditorInfo.inputType). */
     data class FieldInfo(val inputType: Int) {
@@ -97,9 +92,11 @@ object StripModeRules {
         mode != StripMode.PANEL_HEADER && mode != StripMode.AUTOFILL && mode != StripMode.EMPTY
 
     /**
-     * Whether a rebuild waits up to [WORDS_WAIT_MS] for words not computed yet: only for a word being
-     * [typed] while the strip [showing] is something its words replace. Suggestions already showing stay
-     * until the new ones come, and words never cover a panel header or a password manager's logins.
+     * Whether a rebuild keeps the strip as it is while words not computed yet come ([Words.Hold]): only
+     * for a word being [typed] while the strip [showing] is something its words replace, so the first
+     * letter never shows a frame of another state (Undo, then the toolbar, then words). Suggestions
+     * already showing stay until the new ones come anyway, and words never cover a panel header or a
+     * password manager's logins.
      */
     fun waitsForWords(typed: Boolean, showing: StripMode): Boolean = typed && when (showing) {
         StripMode.CHIP, StripMode.UNDO, StripMode.NUMBER_ROW, StripMode.TOOLBAR, StripMode.EMPTY -> true
@@ -114,35 +111,41 @@ object StripModeRules {
         /** The words are in: apply them with the rest of the new state, in this frame. */
         data class Ready<A>(val answer: A) : Words<A>()
 
-        /** Not in yet: ask for them and apply the rest of the new state now; they follow when they arrive. */
+        /**
+         * Not in yet: ask for them and apply the rest of the new state now; they follow when they arrive.
+         * The strip keeps the words it shows until then (never an empty strip).
+         */
         object Pending : Words<Nothing>()
 
         /**
-         * Not in yet while a cursor drag settles: ask for them and keep the drag's held content, so the
-         * strip goes from it to the new state in one frame when they arrive (or [SETTLE_MS] gives up).
+         * Not in yet while a cursor drag settles, or for a word typed over a state its words replace: ask
+         * for them and keep what the strip shows, so it goes from that to the new state in one frame when
+         * they arrive (or [SETTLE_MS] gives up on them).
          */
         object Hold : Words<Nothing>()
     }
 
     /**
-     * The words part of a rebuild, decided in one place: for [query] (null when the state has none), an
-     * answer that is [ready] (arrived, or computed before) is used at once; otherwise a word being
-     * [typed] over a state its words replace ([waitsForWords]) [await]s them briefly. Still missing,
-     * they are [Words.Pending], or [Words.Hold] while a cursor drag is [settling].
+     * The words part of a rebuild, decided in one place and never waiting: for [query] (null when the
+     * state has none), an answer that is [ready] (arrived, or computed before) is used at once. Missing,
+     * they are [Words.Hold] while a cursor drag is [settling] or for a word being [typed] over a state its
+     * words replace ([waitsForWords]), unless the hold already [gaveUp] after [SETTLE_MS]; otherwise
+     * [Words.Pending]. Either way the caller asks for them and they follow when they arrive.
      */
     inline fun <Q : Any, A : Any> planWords(
         query: Q?,
         typed: Boolean,
         showing: StripMode,
         settling: Boolean,
+        gaveUp: Boolean = false,
         ready: (Q) -> A?,
-        await: (Q) -> A?,
     ): Words<A> {
         if (query == null) return Words.None
-        val answer = ready(query) ?: if (waitsForWords(typed, showing)) await(query) else null
+        val answer = ready(query)
         return when {
             answer != null -> Words.Ready(answer)
             settling -> Words.Hold
+            !gaveUp && waitsForWords(typed, showing) -> Words.Hold
             else -> Words.Pending
         }
     }
