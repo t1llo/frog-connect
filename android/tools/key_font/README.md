@@ -113,7 +113,8 @@ entry's scales only set its proportions (fitted by IoU against r04's symbols pag
 | \` | | 90 | y 1.04, up 46 |
 | \| | 370 | | y 0.92, up 93 |
 | • | 460 | 78 | y 0.96 |
-| √ % | | 98 | |
+| √ | | 98 | y 0.994, down 3 |
+| % | | 98 | |
 | £ | 400 | | |
 | ÷ | 340 | | y 1.08, down 76 |
 | × | 320 | 98 | y 0.96, down 83 |
@@ -163,10 +164,20 @@ dark, before -> predicted):
 | ! | wght 380 -> 365 | 1.033 / 1.034 | 1.004 / 1.005 | same |
 | \| | wght 360 -> 370 | 0.99 / 0.968 | 1.014 / 0.991 | same |
 | O (shift, caps lock) | wght 380 -> 370 | 1.031 / 1.028 | 1.019 / 1.016 | same |
-| √ | wdth 94 -> 98 | 0.987 / 0.992 | 1.000 / 1.005 | 45 -> 46.3 px wide (Gboard 47) |
+| √ | wdth 94 -> 98, y 0.994, down 3 | 0.987 / 0.992 | 0.999 / 0.999 | 45x61 -> 46x60 light, 46x61 -> 47x61 dark (Gboard 47x59 / 47x61) |
 
 "/" stays: it is 1.035 too heavy on the symbols page but 0.969 too light on the URL bottom row,
 where it is drawn at 0.8x.
+
+Gboard's √ is 59 px tall in light and 61 in dark: the same outline, whose top and bottom rows carry
+about a fifth of a pixel of ink, which counts in dark (light on dark renders heavier) but falls under
+the 60-level threshold in light. Frog's top row carried half a pixel and its bottom a third, so it
+measured 61 in both. Scaled 0.994 and moved 3 units down, its top row thins under the threshold in
+light (60 px, top edge 1 px high, bottom exact) while dark stays 61 (exact); at 0.99 light reaches 59
+but dark drops to 59, 2 px short. The ink ratios and boxes above were checked on a platform render
+(Robolectric native graphics, API 35), not only predicted; `fit_key_font.py check` mispredicts √ by
+2 px on the r8-base fonts as well (47.2 px wide against the 45 its own capture shows), so it did not
+decide this one.
 
 ### Letterforms: no OFL alternates
 
