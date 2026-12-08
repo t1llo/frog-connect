@@ -660,7 +660,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 drawVectorDigit(canvas, digit, cx, cy)
             } else {
                 val dy = if (lower || layout.padStyle) 0f else KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
+                val clip = KeyLabels.tailClip(label, theme.keyLabelsFitted)
+                if (clip != null) {
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, baseline + dy + clip * unit * scale)
+                }
                 canvas.drawText(label, cx + inkDx, baseline + dy, labelPaint)
+                if (clip != null) canvas.restore()
             }
         } else {
             // Phone pad: digit left of centre ("1" too), its letters right of it in the hint colour (the

@@ -300,8 +300,11 @@ object KeyLabels {
         "y" -> -0.5f
         "f" -> -0.75f
         "j" -> -1.25f
-        "G" -> 2.5f
-        "C" -> 1.75f
+        // Capitals re-measured on the r06 shift and capslock captures, both themes (G and C had sat
+        // 2.5 and 1.5 px right of Gboard's, J a pixel left).
+        "G" -> 0f
+        "C" -> 0.25f
+        "J" -> 0.75f
         "V" -> 1.5f
         "R" -> 1f
         "H", "N", "Ñ" -> 0.75f
@@ -309,6 +312,15 @@ object KeyLabels {
         "T" -> -0.5f
         else -> 0f
     }
+
+    /**
+     * How far below the baseline (reference px) a capital's ink is cut, or null for no cut: the
+     * bundled face's Q tail reaches 2 px lower than Gboard's (r06 shift: Gboard's ink ends 2.7 px
+     * below the baseline). Only for the bundled face ([fittedFace]).
+     */
+    fun tailClip(label: String, fittedFace: Boolean): Float? = if (fittedFace && label == "Q") Q_TAIL_CLIP else null
+
+    const val Q_TAIL_CLIP = 3.5f
 
     /**
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and

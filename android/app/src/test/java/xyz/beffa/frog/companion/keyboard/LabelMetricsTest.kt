@@ -333,19 +333,32 @@ class LabelMetricsTest {
     }
 
     /**
-     * Rendered against r04's rest_text and shift (both themes), every letter's ink centre lands within
-     * a pixel of Gboard's once these shifts are added: r and k were 1.4-1.7 px left, G 2.6, C 1.7.
+     * Rendered against r04's rest_text (both themes), every letter's ink centre lands within a pixel
+     * of Gboard's once these shifts are added: r and k were 1.4-1.7 px left. The capitals were
+     * re-measured on r06's shift and capslock: G had sat 2.5 px right of Gboard's, C 1.5 px, J a pixel left.
      */
     @Test
     fun lettersShiftToGboardsInkCentres() {
         assertEquals(1.5f, KeyLabels.letterGlyphDx("r"), 0f)
         assertEquals(1.5f, KeyLabels.letterGlyphDx("k"), 0f)
-        assertEquals(2.5f, KeyLabels.letterGlyphDx("G"), 0f)
+        assertEquals(0f, KeyLabels.letterGlyphDx("G"), 0f)
+        assertEquals(0.25f, KeyLabels.letterGlyphDx("C"), 0f)
+        assertEquals(0.75f, KeyLabels.letterGlyphDx("J"), 0f)
         assertEquals(-1.25f, KeyLabels.letterGlyphDx("j"), 0f)
         // Symmetric glyphs and everything unmeasured stay ink-centred.
         for (s in listOf("o", "w", "m", "O", "@", "1", "")) assertEquals(s, 0f, KeyLabels.letterGlyphDx(s), 0f)
         // Never more than Gboard's largest measured offset.
         for (c in ('a'..'z') + ('A'..'Z')) assert(kotlin.math.abs(KeyLabels.letterGlyphDx(c.toString())) <= 2.5f)
+    }
+
+    @Test
+    fun onlyTheBundledFacesQTailIsCut() {
+        // r06 shift: the bundled face's Q tail reached 2 px below Gboard's, whose ink ends 2.7 px
+        // under the baseline; cut 3.5 px under it, the Q's box matches in both themes.
+        assertEquals(KeyLabels.Q_TAIL_CLIP, KeyLabels.tailClip("Q", fittedFace = true))
+        assert(KeyLabels.Q_TAIL_CLIP in 2.7f..4f)
+        assertEquals(null, KeyLabels.tailClip("Q", fittedFace = false))
+        for (s in listOf("q", "G", "O", "J", "Y")) assertEquals(s, null, KeyLabels.tailClip(s, fittedFace = true))
     }
 
     /**
