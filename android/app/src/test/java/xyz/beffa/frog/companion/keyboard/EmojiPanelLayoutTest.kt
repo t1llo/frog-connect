@@ -143,6 +143,20 @@ class EmojiPanelLayoutTest {
         inkTops.forEachIndexed { row, y -> assertEquals(y, EmojiPanelLayout.rowTop(sectionTop, row, 3f) + 21f, 0.5f) }
     }
 
+    @Test fun sharedGlyphsLandOnGboardsInkBandsRowByRow() {
+        // emoji__gboard and emoji__frog (Smileys, both themes), cell by cell: every emoji both fonts draw
+        // alike has the same 93 px ink band in both, row by row. The rows' overall bands differ by
+        // +3/0/-1/+3/0 px only through glyphs Gboard's own emoji font draws differently (rolling on the
+        // floor, melting face, the tongue faces 3 px higher), not through the row placement.
+        val sectionTop = 1275f
+        val bands = listOf(1373f to 1465f, 1508f to 1600f, 1643f to 1735f, 1778f to 1870f, 1913f to 2005f)
+        bands.forEachIndexed { row, (top, bottom) ->
+            val rowTop = EmojiPanelLayout.rowTop(sectionTop, row, 3f)
+            assertEquals("row $row top", top, rowTop + 21f, 0.5f)
+            assertEquals("row $row bottom", bottom, rowTop + 135f - 22f, 0.5f)
+        }
+    }
+
     @Test fun sectionLabelTracksToGboardsWidth() {
         // "SMILEYS AND EMOTIONS" at 12 sp (36 px): Frog's ink ran x 38-540 at 0.102 em, Gboard's 37-529.
         val steps = "SMILEYS AND EMOTIONS".length - 1
