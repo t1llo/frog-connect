@@ -1,0 +1,4 @@
+# Public test vectors, not secrets: the HKDF keys derived from the fixed secret 01 02 ... 20 and the nonces
+# aa... and bb... in protocol/test-vectors.json (protocol/README.md, section 3). Both test suites check them.
+6bcd3926cbf421a9140cc1883b95c60d465d152c:protocol/test-vectors.json:generic-api-key:38
+6bcd3926cbf421a9140cc1883b95c60d465d152c:protocol/test-vectors.json:generic-api-key:40
