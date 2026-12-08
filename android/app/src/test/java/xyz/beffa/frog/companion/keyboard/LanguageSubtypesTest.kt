@@ -172,7 +172,7 @@ class LanguageSubtypesTest {
         assertTrue(s.onChanged(8, now = SubtypeSwitches.QUIET_MS))
     }
 
-    /** method.xml declares exactly [LanguageSubtypes.all] after Frog's plain subtype, with labels from strings.xml. */
+    /** method.xml declares exactly [LanguageSubtypes.all] after Frog's plain subtype, with labels from strings.xml that match [LanguageSubtypes.Spec.displayName]. */
     @Test fun methodXmlDeclaresEverySubtype() {
         val android = "http://schemas.android.com/apk/res/android"
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
@@ -201,7 +201,8 @@ class LanguageSubtypesTest {
             assertEquals("true", attr("isAsciiCapable"))
             assertEquals("@string/subtype_${spec.locale.lowercase()}", attr("label"))
             assertEquals(spec.layout.label, label(attr("layoutLabel")))
-            assertTrue(label(attr("label")).isNotBlank())
+            // Frog's own "Change keyboard" dialog titles its rows as the system labels the subtypes.
+            assertEquals(label(attr("label")), spec.displayName)
         }
     }
 

@@ -1,9 +1,11 @@
 package xyz.beffa.frog.companion.keyboard
 
 /**
- * Frog Keyboard's languages as Android input-method subtypes, so the system's "Change keyboard" dialog
- * (what holding space opens with two or more languages, as on Gboard) lists them the way it lists
- * Gboard's: "English (US) / QWERTY", "Español (EE.UU.) / QWERTY (Ñ)".
+ * Frog Keyboard's languages as Android input-method subtypes, so other keyboards' switchers (Gboard's
+ * "Change keyboard" dialog lists them as "English (US) / Frog Keyboard"), the system's picker and its
+ * settings know them, and the system's current subtype follows Frog's primary language. Frog's own
+ * dialog ([ChangeKeyboardModel]) titles its rows the same way: "English (US) / QWERTY",
+ * "Español (EE.UU.) / QWERTY (Ñ)".
  *
  * res/xml/method.xml declares one subtype per (locale, layout) pair in [all], each with the stable
  * [Spec.id] as its android:subtypeId (so also its hash code). Frog's prefs stay the source of truth:
@@ -21,21 +23,30 @@ object LanguageSubtypes {
 
         /** android:imeSubtypeExtraValue, LatinIME's convention. */
         val extraValue: String get() = "$LAYOUT_SET${layout.id},AsciiCapable"
+
+        /** Its label, the language by its own name ("Español (EE.UU.)"); [layout]'s label is its layout label. */
+        val displayName: String get() = displayName(locale)
     }
 
-    /** The locales Frog declares, with a stable code each (part of [Spec.id]; never renumber one). */
-    private class DeclaredLocale(val language: SuggestionLanguage, val locale: String, val code: Int)
+    /**
+     * The locales Frog declares, with a stable code each (part of [Spec.id]; never renumber one) and the
+     * name the subtype's label (res/values/strings.xml) gives it.
+     */
+    private class DeclaredLocale(val language: SuggestionLanguage, val locale: String, val code: Int, val displayName: String)
 
     private val locales = listOf(
-        DeclaredLocale(SuggestionLanguage.EN, "en_US", 1),
-        DeclaredLocale(SuggestionLanguage.ES, "es_US", 2),
-        DeclaredLocale(SuggestionLanguage.ES, "es_ES", 3),
-        DeclaredLocale(SuggestionLanguage.DE, "de_DE", 4),
-        DeclaredLocale(SuggestionLanguage.FR, "fr_FR", 5),
-        DeclaredLocale(SuggestionLanguage.IT, "it_IT", 6),
-        DeclaredLocale(SuggestionLanguage.PT, "pt_BR", 7),
-        DeclaredLocale(SuggestionLanguage.NL, "nl_NL", 8),
+        DeclaredLocale(SuggestionLanguage.EN, "en_US", 1, "English (US)"),
+        DeclaredLocale(SuggestionLanguage.ES, "es_US", 2, "Español (EE.UU.)"),
+        DeclaredLocale(SuggestionLanguage.ES, "es_ES", 3, "Español (España)"),
+        DeclaredLocale(SuggestionLanguage.DE, "de_DE", 4, "Deutsch (Deutschland)"),
+        DeclaredLocale(SuggestionLanguage.FR, "fr_FR", 5, "Français (France)"),
+        DeclaredLocale(SuggestionLanguage.IT, "it_IT", 6, "Italiano (Italia)"),
+        DeclaredLocale(SuggestionLanguage.PT, "pt_BR", 7, "Português (Brasil)"),
+        DeclaredLocale(SuggestionLanguage.NL, "nl_NL", 8, "Nederlands (Nederland)"),
     )
+
+    /** The name a "Change keyboard" dialog gives [locale] ("es_US" is "Español (EE.UU.)"), as its subtype's label does. */
+    fun displayName(locale: String): String = locales.first { it.locale == locale }.displayName
 
     /** A stable code per layout (part of [Spec.id]; never renumber one). */
     private fun layoutCode(layout: KeyLayout): Int = when (layout) {
