@@ -44,6 +44,9 @@ object KeyGlyphs {
         /** The second symbols page's ∆, which the key font lacks (the fallback face's is 8 px wider than Gboard's). */
         DELTA,
 
+        /** The second symbols page's €: the key font's is a wider C with longer bars than Gboard's. */
+        EURO,
+
         /** Icons of the comma key's shortcut panel. */
         GEAR, ONE_HANDED,
 
@@ -55,6 +58,12 @@ object KeyGlyphs {
 
         /** The same digits on the number and phone pads, fitted there (Gboard's pad digits are 1.3x). */
         PAD_DIGIT_2, PAD_DIGIT_6, PAD_DIGIT_7, PAD_DIGIT_9,
+
+        /** The symbols pages' number-pad key: "1 2" over "3 4", drawn as an icon like Gboard's (relative to the key centre). */
+        NUMBER_KEY,
+
+        /** The symbols page's "=\<" key label: two bars, a slanted bar and a chevron (relative to the key centre). */
+        MORE_SYMBOLS_LABEL,
     }
 
     /** Gboard's outline icon weight: 2 dp. */
@@ -63,31 +72,24 @@ object KeyGlyphs {
     /** [Glyph.EMOJI_HINT]: the emoji key's smiley at this size (Gboard's 14.6 px ring radius to its 26.96). */
     private const val EMOJI_HINT_SCALE = 14.6f / 26.96f
 
-    /**
-     * Adds a closed polygon through [points] (x, y pairs) whose corners are rounded: each corner is
-     * cut [radii] units back along both of its edges and joined by a quadratic through the corner.
-     */
-    private fun Path.roundedPolygon(points: FloatArray, radii: FloatArray) {
-        val n = points.size / 2
-        for (i in 0 until n) {
-            val cx = points[2 * i]
-            val cy = points[2 * i + 1]
-            val p = (i + n - 1) % n
-            val q = (i + 1) % n
-            val r = radii[i]
-            val (ax, ay) = towards(cx, cy, points[2 * p], points[2 * p + 1], r)
-            val (bx, by) = towards(cx, cy, points[2 * q], points[2 * q + 1], r)
-            if (i == 0) moveTo(ax, ay) else lineTo(ax, ay)
-            quadTo(cx, cy, bx, by)
-        }
-        close()
+    /** Adds [FittedGlyphs.roundedPolygon]: a closed polygon through [points] whose corners are cut [radii] units back. */
+    private fun Path.roundedPolygon(points: FloatArray, radii: FloatArray) = FittedGlyphs.roundedPolygon(PathSink(this), points, radii)
+
+    /** Builds [FittedGlyphs]' shapes into a [Path] (once, when the glyphs are first used). */
+    private class PathSink(val path: Path) : GlyphSink {
+        override fun moveTo(x: Float, y: Float) = path.moveTo(x, y)
+        override fun lineTo(x: Float, y: Float) = path.lineTo(x, y)
+        override fun quadTo(cx: Float, cy: Float, x: Float, y: Float) = path.quadTo(cx, cy, x, y)
+        override fun arcTo(left: Float, top: Float, right: Float, bottom: Float, start: Float, sweep: Float, forceMoveTo: Boolean) =
+            path.arcTo(RectF(left, top, right, bottom), start, sweep, forceMoveTo)
+        override fun close() = path.close()
     }
 
-    /** The point [d] units from ([x], [y]) towards ([tx], [ty]). */
-    private fun towards(x: Float, y: Float, tx: Float, ty: Float, d: Float): Pair<Float, Float> {
-        val len = kotlin.math.hypot(tx - x, ty - y)
-        return (x + (tx - x) / len * d) to (y + (ty - y) / len * d)
-    }
+    /** A [FittedGlyphs.Part] built once: its path, stroke width and whether it is filled. */
+    private class IconPart(val path: Path, val stroke: Float, val filled: Boolean)
+
+    private fun partsOf(parts: List<FittedGlyphs.Part>): Array<IconPart> =
+        Array(parts.size) { i -> parts[i].let { IconPart(Path().also { p -> it.draw(PathSink(p)) }, it.stroke, it.filled) } }
 
     /** A slanted, slightly tapering stroke: Gboard's comma, 14 px tall, its top 15.4 px below the key centre. */
     private val comma = Path().apply {
@@ -167,6 +169,10 @@ object KeyGlyphs {
         VectorDigits.shapeOf(g)?.let { digitPath(it, VectorDigits.scaleOf(g)) }
     }
 
+    /** [Glyph.NUMBER_KEY] and [Glyph.MORE_SYMBOLS_LABEL]: Gboard's icons fitted as [FittedGlyphs]. */
+    private val numberKey = partsOf(FittedGlyphs.NUMBER_KEY)
+    private val moreSymbolsLabel = partsOf(FittedGlyphs.MORE_SYMBOLS_LABEL)
+
     /** A bar over a straight left leg and a right leg whose foot flares right: Gboard's π is 44 x 38 px of ink. */
     private val pi = Path().apply {
         addRect(-21.1f, -16.7f, 22.3f, -11.5f, Path.Direction.CW)
@@ -180,6 +186,9 @@ object KeyGlyphs {
         quadTo(7.85f, 18.5f, 7.85f, 12.6f)
         close()
     }
+
+    /** [Glyph.EURO]: Gboard's €, fitted as [FittedGlyphs.EURO] (box exact, ink within 0.3% in both themes on r06 symbols2). */
+    private val euro = partsOf(FittedGlyphs.EURO)
 
     /**
      * A triangle outline with a flat, slightly rounded top and rounded feet (filled, even-odd): Gboard's
@@ -219,29 +228,15 @@ object KeyGlyphs {
     private val phone = RectF(-22f, -28f, 22f, 28f)
     private val sideKeyboard = RectF(-4f, 4f, 16f, 20f)
 
-    private val shiftOutline = Path().apply {
-        moveTo(0f, -30f)
-        lineTo(31f, 3.5f); lineTo(16.5f, 3.5f); lineTo(16.5f, 29f)
-        lineTo(-16.5f, 29f); lineTo(-16.5f, 3.5f); lineTo(-31f, 3.5f)
-        close()
-    }
-
-    // Filled arrows are drawn with a round stroke around the fill, so corners come out soft. Shift on:
-    // 64 x 58 px of ink (4.2 unit stroke).
-    private val shiftFilled = Path().apply {
-        moveTo(0f, -26.93f)
-        lineTo(30.26f, 2.72f); lineTo(14.84f, 2.72f); lineTo(14.84f, 27.2f)
-        lineTo(-14.84f, 27.2f); lineTo(-14.84f, 2.72f); lineTo(-30.26f, 2.72f)
-        close()
-    }
-
-    private val capsArrow = Path().apply {
-        moveTo(0f, -32f)
-        lineTo(29.75f, -2f); lineTo(15f, -2f); lineTo(15f, 20f)
-        lineTo(-15f, 20f); lineTo(-15f, -2f); lineTo(-29.75f, -2f)
-        close()
-    }
-    private val capsBar = RectF(-17f, 31f, 17f, 39f)
+    /**
+     * Gboard's Shift, Shift on and Caps lock ([FittedGlyphs.SHIFT_POINTS] and the rest): rounded outer
+     * corners with sharp inner ones, fitted to Gboard 15.1's coverage (r06 rest_text, shift and
+     * capslock, both themes: box exact, ink within 1.1%).
+     */
+    private val shiftOutline = Path().apply { roundedPolygon(FittedGlyphs.SHIFT_POINTS, FittedGlyphs.SHIFT_RADII) }
+    private val shiftFilled = Path().apply { roundedPolygon(FittedGlyphs.SHIFT_ON_POINTS, FittedGlyphs.SHIFT_ON_RADII) }
+    private val capsArrow = Path().apply { roundedPolygon(FittedGlyphs.CAPS_POINTS, FittedGlyphs.CAPS_RADII) }
+    private val capsBar = FittedGlyphs.CAPS_BAR.let { RectF(it[0], it[1], it[2], it[3]) }
 
     /**
      * Gboard's backspace outline: a chevron point with round joins (it reaches further left than the
@@ -359,18 +354,21 @@ object KeyGlyphs {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = STROKE
         when (glyph) {
-            Glyph.SHIFT -> canvas.drawPath(shiftOutline, paint)
+            Glyph.SHIFT -> {
+                paint.strokeWidth = FittedGlyphs.SHIFT_STROKE
+                canvas.drawPath(shiftOutline, paint)
+            }
             Glyph.SHIFT_ON -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = 4.18f
+                paint.strokeWidth = FittedGlyphs.SHIFT_ON_STROKE
                 canvas.drawPath(shiftFilled, paint)
             }
             Glyph.SHIFT_LOCKED -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = 4f
+                paint.strokeWidth = FittedGlyphs.CAPS_STROKE
                 canvas.drawPath(capsArrow, paint)
                 paint.style = Paint.Style.FILL
-                canvas.drawRoundRect(capsBar, 3.5f, 3.5f, paint)
+                canvas.drawRoundRect(capsBar, FittedGlyphs.CAPS_BAR_RADIUS, FittedGlyphs.CAPS_BAR_RADIUS, paint)
             }
             Glyph.DELETE -> {
                 paint.strokeWidth = DELETE_STROKE
@@ -460,6 +458,7 @@ object KeyGlyphs {
             Glyph.DELTA -> {
                 drawFilled(canvas, delta, paint, heavier)
             }
+            Glyph.EURO -> drawParts(canvas, euro, paint, heavier)
             Glyph.DIGIT_2, Glyph.DIGIT_6, Glyph.DIGIT_7, Glyph.DIGIT_9,
             Glyph.PAD_DIGIT_2, Glyph.PAD_DIGIT_6, Glyph.PAD_DIGIT_7, Glyph.PAD_DIGIT_9 -> {
                 // One stroked path (ring, arc or bar plus stem), so a faded key blends its ink once.
@@ -467,6 +466,8 @@ object KeyGlyphs {
                 paint.strokeWidth = VectorDigits.stroke(glyph) + heavier
                 digitPaths[glyph.ordinal]?.let { canvas.drawPath(it, paint) }
             }
+            Glyph.NUMBER_KEY -> drawParts(canvas, numberKey, paint, heavier)
+            Glyph.MORE_SYMBOLS_LABEL -> drawParts(canvas, moreSymbolsLabel, paint, heavier)
             Glyph.GEAR -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
                 paint.strokeWidth = 2f
@@ -481,6 +482,24 @@ object KeyGlyphs {
         }
         canvas.restore()
         paint.style = Paint.Style.FILL
+    }
+
+    /**
+     * Draws an icon's [parts]: stroked ones [heavier] wider with butt ends and mitred corners, filled
+     * ones outlined [heavier] wide ([drawFilled]).
+     */
+    private fun drawParts(canvas: Canvas, parts: Array<IconPart>, paint: Paint, heavier: Float) {
+        for (part in parts) {
+            if (part.filled) {
+                drawFilled(canvas, part.path, paint, heavier)
+            } else {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.BUTT
+                paint.strokeJoin = Paint.Join.MITER
+                paint.strokeWidth = part.stroke + heavier
+                canvas.drawPath(part.path, paint)
+            }
+        }
     }
 
     /**

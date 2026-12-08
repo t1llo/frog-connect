@@ -316,12 +316,14 @@ class LayoutsTest {
         assertEquals("", SuggestionLanguage.spaceLabel(listOf(en)))
     }
 
-    /** Light is a hair smaller and dark outlined, so each theme's ink lands within 3% of Gboard's. */
+    /**
+     * Both themes outlined, dark a little more, so each lands within a pixel of Gboard's 125 px width
+     * and 3% of its ink (r06 lang_rest: 126 px, 1.01x light and 1.02x dark).
+     */
     @Test fun theSpaceLabelsWeightIsFittedPerTheme() {
-        assertEquals(0.992f, KeyLabels.spaceLabelScale(dark = false), 0f)
-        assertEquals(1f, KeyLabels.spaceLabelScale(dark = true), 0f)
-        assertEquals(0f, KeyLabels.spaceLabelStroke(dark = false), 0f)
+        assertEquals(0.1f, KeyLabels.spaceLabelStroke(dark = false), 0f)
         assertEquals(0.15f, KeyLabels.spaceLabelStroke(dark = true), 0f)
+        assertEquals(0.0125f, KeyLabels.SPACE_LABEL_SPACING, 0f)
     }
 
     @Test fun theCommaShowsAnEmojiHintWhereTheGlobeTookTheEmojiKey() {

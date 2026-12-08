@@ -245,27 +245,53 @@ object KeyLabels {
 
     /**
      * The two-language space label ("EN • ES") in Frog Key Sans: letter spacing (em) that lands its ink
-     * box on Gboard's (530-654 x 2172-2201 at 1080 px), then a size scale and an outline (reference px)
-     * per theme. Gboard's dark label carries 0.86x the ink of its light one, more than its contrast
-     * gives (0.77x); Frog's thin 13 dp text renders closer to the contrast, about +3.5% over Gboard's
-     * ink in light and -3.5% under it in dark at one weight. A 0.8% smaller light label and a 0.15 px
-     * dark outline put both within about 1% of Gboard's 208k / 178k (calibrated on Frog's r05 letters
-     * and old space label). Gboard's own face (a Pixel's Google Sans Text) takes none of this.
+     * box on Gboard's (530-654 x 2172-2201 at 1080 px), then an outline (reference px) per theme. Gboard's dark label carries 0.85x the ink of its light one (208k / 178k on r05, 213k /
+     * 181k on r06). On r06 the earlier 0.8% smaller, unoutlined light label came out 3 px narrow with
+     * 0.96x Gboard's ink; at full size with a 0.1 px outline it is 126 px wide with 1.01x, and the dark
+     * one (0.15 px) 126 px with 1.02x. Gboard's own face (a Pixel's Google Sans Text) takes none of this.
      */
     const val SPACE_LABEL_SPACING = 0.0125f
 
-    fun spaceLabelScale(dark: Boolean): Float = if (dark) 1f else 0.992f
-
-    fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0f
+    fun spaceLabelStroke(dark: Boolean): Float = if (dark) 0.15f else 0.1f
 
     /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
-     * its "1", "2" and "5" end short of where the other digits' ink does.
+     * its "1", "5" and "7" end short of where the other digits' ink does, its "3", "4" and "6" a pixel
+     * past it (r06 rest_text, with [hintScaleX]).
      */
     fun hintDx(hint: String): Float = when (hint) {
         "1" -> -2.75f
-        "2" -> -1f
+        "2" -> 0f
+        "3", "4", "6" -> 1f
         "5" -> -1.5f
+        "7" -> -1f
+        else -> 0f
+    }
+
+    /**
+     * How much narrower (or wider) a corner hint is drawn than the bundled face's digit: Gboard's hint
+     * figures are tabular, its 1, 4, 7 and 8 narrower than the face's (r06 rest_text, both
+     * themes). Gboard's own face ([fittedFace] false) needs none.
+     */
+    fun hintScaleX(hint: String, fittedFace: Boolean): Float = if (!fittedFace) 1f else when (hint) {
+        "1" -> 0.92f
+        "4" -> 0.93f
+        "7" -> 0.9f
+        "8" -> 0.95f
+        else -> 1f
+    }
+
+    /**
+     * An outline (reference px) for the hints the bundled face draws lighter than Gboard's: its 8 had
+     * 0.97x the ink and its 3 0.97-0.985x, and the narrowed 1, 4 and 7 lose some ([hintScaleX]). All ten are within a pixel
+     * of Gboard's box and 3% of its ink after these (r06 rest_text, both themes).
+     */
+    fun hintStroke(hint: String, fittedFace: Boolean): Float = if (!fittedFace) 0f else when (hint) {
+        "1" -> 0.27f
+        "3" -> 0.1f
+        "4" -> 0.17f
+        "7" -> 0.2f
+        "8" -> 0.3f
         else -> 0f
     }
 
@@ -300,8 +326,11 @@ object KeyLabels {
         "y" -> -0.5f
         "f" -> -0.75f
         "j" -> -1.25f
-        "G" -> 2.5f
-        "C" -> 1.75f
+        // Capitals re-measured on the r06 shift and capslock captures, both themes (G and C had sat
+        // 2.5 and 1.5 px right of Gboard's, J a pixel left).
+        "G" -> 0f
+        "C" -> 0.25f
+        "J" -> 0.75f
         "V" -> 1.5f
         "R" -> 1f
         "H", "N", "Ñ" -> 0.75f
@@ -309,6 +338,15 @@ object KeyLabels {
         "T" -> -0.5f
         else -> 0f
     }
+
+    /**
+     * How far below the baseline (reference px) a capital's ink is cut, or null for no cut: the
+     * bundled face's Q tail reaches 2 px lower than Gboard's (r06 shift: Gboard's ink ends 2.7 px
+     * below the baseline). Only for the bundled face ([fittedFace]).
+     */
+    fun tailClip(label: String, fittedFace: Boolean): Float? = if (fittedFace && label == "Q") Q_TAIL_CLIP else null
+
+    const val Q_TAIL_CLIP = 3.5f
 
     /**
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and
@@ -397,6 +435,8 @@ object KeyLabels {
         KeyGlyphs.Glyph.SEMICOLON -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.PI -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.DELTA -> if (dark) 0.2f else 0f
+        KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL -> if (dark) 0.1f else 0f
+        KeyGlyphs.Glyph.EURO -> if (dark) 0.25f else 0f
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
@@ -546,8 +586,12 @@ object KeyLabels {
     const val FLOATING_FUNCTION_GLYPH_SCALE = 0.6f
     const val ONE_HANDED_FUNCTION_GLYPH_SCALE = 0.87f
 
-    /** ?123 in the third row of symbols page 2: Gboard's is 96 px wide and heavier (ink 1.18x the bottom row's). */
-    val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f)
+    /**
+     * ?123 in the third row of symbols page 2: Gboard's is 97 x 35 px and heavier (ink 1.18x the bottom
+     * row's), in light as in dark, where the bundled face renders lighter on a light key (r06: 0.97x
+     * of Gboard's ink in light at the dark outline).
+     */
+    val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f, lightStroke = 1.15f)
 
     /** ABC on the bottom row: Gboard's is 88 x 34 px on the #C0C6DC key (drawn 88 x 34), a little heavier than the face. */
     val LETTERS_KEY = LabelBox(89f, 34.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
@@ -574,7 +618,14 @@ enum class KeyArea { DOCKED, ONE_HANDED, FLOATING }
  * the key centre; [stroke] outlines the glyphs (reference pixels wide) for labels Gboard draws
  * heavier than the face.
  */
-class LabelBox(val width: Float, val height: Float, val stroke: Float = 0f, val dx: Float = 0f, val dy: Float = 0f)
+class LabelBox(
+    val width: Float, val height: Float, val stroke: Float = 0f, val dx: Float = 0f, val dy: Float = 0f,
+    val lightStroke: Float = stroke,
+) {
+    /** This box with the outline the theme draws it with: [lightStroke] on a light keyboard, [stroke] on a dark one. */
+    fun forTheme(dark: Boolean): LabelBox =
+        if (dark || lightStroke == stroke) this else LabelBox(width, height, lightStroke, dx, dy)
+}
 
 /**
  * How to draw a label so its ink fills a [LabelBox]: [textSize] gives the height, [letterSpacing] (em)

@@ -123,3 +123,150 @@ object VectorDigits {
     /** The stroke width [glyph] is drawn with, in reference px (the pads' scaled). */
     fun stroke(glyph: KeyGlyphs.Glyph): Float = (shapeOf(glyph)?.stroke ?: 0f) * scaleOf(glyph)
 }
+
+/** Where [FittedGlyphs] draw: an android.graphics.Path in [KeyGlyphs], an ink-extent sampler in tests. */
+interface GlyphSink {
+    fun moveTo(x: Float, y: Float)
+    fun lineTo(x: Float, y: Float)
+    fun quadTo(cx: Float, cy: Float, x: Float, y: Float)
+
+    /** As Path.arcTo: the ellipse inside [left]..[bottom], from [start] degrees through [sweep] (clockwise, y down). */
+    fun arcTo(left: Float, top: Float, right: Float, bottom: Float, start: Float, sweep: Float, forceMoveTo: Boolean)
+    fun close()
+}
+
+/**
+ * Function-key glyphs and labels Gboard draws as icons, as Frog's own primitives: Shift in its three
+ * states, the symbols pages' "1 2 / 3 4" key and "=\<" label, and the €. Each was fitted by coordinate
+ * descent to Gboard 15.1's coverage on the r06 captures (rest_text, shift, capslock, symbols,
+ * symbols2; light and dark), a handful of lines, arcs and corners fitted to the ink, not a tracing of
+ * any outline. Coordinates are reference pixels from the key's centre (3 = 1 dp at 360 dp, y down);
+ * the stroke widths are in the same units. Pure geometry, drawn by [KeyGlyphs].
+ */
+object FittedGlyphs {
+    /**
+     * A closed polygon through [points] (x, y pairs) whose corners are rounded: each corner is cut
+     * [radii] units back along both of its edges and joined by a quadratic through the corner.
+     */
+    fun roundedPolygon(sink: GlyphSink, points: FloatArray, radii: FloatArray) {
+        val n = points.size / 2
+        for (i in 0 until n) {
+            val cx = points[2 * i]
+            val cy = points[2 * i + 1]
+            val p = (i + n - 1) % n
+            val q = (i + 1) % n
+            val r = radii[i]
+            val a = towards(cx, cy, points[2 * p], points[2 * p + 1], r)
+            val b = towards(cx, cy, points[2 * q], points[2 * q + 1], r)
+            if (i == 0) sink.moveTo(a[0], a[1]) else sink.lineTo(a[0], a[1])
+            sink.quadTo(cx, cy, b[0], b[1])
+        }
+        sink.close()
+    }
+
+    private fun towards(x: Float, y: Float, tx: Float, ty: Float, d: Float): FloatArray {
+        val len = kotlin.math.hypot(tx - x, ty - y)
+        return floatArrayOf(x + (tx - x) / len * d, y + (ty - y) / len * d)
+    }
+
+    /**
+     * Shift: an outline whose wing tips and foot are rounded and whose inner corners and point stay
+     * sharp, [SHIFT_STROKE] wide with round joins. Gboard's is 68 x 65 px of ink.
+     */
+    val SHIFT_POINTS = floatArrayOf(0f, -28.9f, 33.65f, 4.3f, 16.05f, 4.3f, 16.05f, 28.35f, -16.05f, 28.35f, -16.05f, 4.3f, -33.65f, 4.3f)
+    val SHIFT_RADII = floatArrayOf(0.11f, 7.41f, 0f, 3.51f, 3.51f, 0f, 7.41f)
+    const val SHIFT_STROKE = 6.2f
+
+    /** Shift on: the arrow filled and outlined [SHIFT_ON_STROKE] wide with round joins. Gboard's: 64 x 60 px. */
+    val SHIFT_ON_POINTS = floatArrayOf(0f, -27.43f, 29.96f, 2.62f, 14.84f, 2.62f, 14.84f, 27.3f, -14.84f, 27.3f, -14.84f, 2.62f, -29.96f, 2.62f)
+    val SHIFT_ON_RADII = floatArrayOf(0.76f, 0.26f, 0f, 2.21f, 2.21f, 0f, 0.26f)
+    const val SHIFT_ON_STROKE = 4.08f
+
+    /** Caps lock: a filled arrow outlined [CAPS_STROKE] wide (Gboard's: 64 x 57 px) over a bar. */
+    val CAPS_POINTS = floatArrayOf(0f, -31.75f, 30.2f, -1.85f, 14.9f, -1.85f, 14.9f, 21f, -14.9f, 21f, -14.9f, -1.85f, -30.2f, -1.85f)
+    val CAPS_RADII = floatArrayOf(1.16f, 0.26f, 0.51f, 2.51f, 2.51f, 0.51f, 0.26f)
+    const val CAPS_STROKE = 4f
+
+    /** The caps-lock bar (left, top, right, bottom) with [CAPS_BAR_RADIUS] corners: Gboard's is 35 x 8 px, its ink 0.87x Frog's old one. */
+    val CAPS_BAR = floatArrayOf(-16.75f, 31.5f, 17.15f, 38.5f)
+    const val CAPS_BAR_RADIUS = 2.9f
+
+    /** One stroked part of an icon: its shape, its width and whether it is filled as well (butt ends, mitred corners). */
+    class Part(val stroke: Float, val filled: Boolean = false, val draw: (GlyphSink) -> Unit)
+
+    /**
+     * The "1 2 / 3 4" key: four stroked digits with Gboard's heavier verticals and lighter bars. Gboard's
+     * digits are 14 x 30, 21 x 30, 20 x 29 and 22 x 29 px of ink.
+     */
+    val NUMBER_KEY: List<Part> = listOf(
+        // 1: a flag up to the top of a stem.
+        Part(5.35f) { s ->
+            s.moveTo(-23.3f, -27.25f); s.lineTo(-13f, -30.25f); s.lineTo(-13f, -5.25f)
+        },
+        // 2: an elliptical hook and a curved diagonal down to the foot...
+        Part(5f) { s ->
+            s.arcTo(15.9f - 7f, -24.25f - 7.5f, 15.9f + 7f, -24.25f + 7.5f, 184.7f, 390.35f - 184.7f, true)
+            s.quadTo(13.15f, -12f, 8.85f, -7.65f)
+        },
+        // ...and a lighter bar from under the diagonal's outer edge.
+        Part(4f) { s ->
+            s.moveTo(8.85f - 5f / 2f, -7.15f); s.lineTo(26.15f, -7.15f)
+        },
+        // 3: a small upper bowl and a larger lower one meeting at a short middle bar, straight terminals.
+        Part(4.7f) { s ->
+            val a = Math.toRadians(201.25)
+            s.moveTo(-23.4f, 10.3f)
+            s.lineTo((-15f + 6.75f * cos(a)).toFloat(), (13.45f + 5.6f * sin(a)).toFloat())
+            s.arcTo(-15f - 6.75f, 13.45f - 5.6f, -15f + 6.75f, 13.45f + 5.6f, 201.25f, 450f - 201.25f, false)
+            s.lineTo(-18.65f, 13.45f + 5.6f)
+            s.moveTo(-18.65f, 25.65f - 6.15f)
+            s.lineTo(-15.15f, 25.65f - 6.15f)
+            s.arcTo(-15.15f - 7.2f, 25.65f - 6.15f, -15.15f + 7.2f, 25.65f + 6.15f, 270f, 524.5f - 270f, false)
+            s.lineTo(-22f, 25.6f)
+        },
+        // 4: a bar and a diagonal up to the stem's top...
+        Part(4.5f) { s ->
+            s.moveTo(25.65f, 25.4f); s.lineTo(6.85f, 25.4f); s.lineTo(18.15f, 7.65f)
+        },
+        // ...and the stem, a little heavier.
+        Part(4.7f) { s ->
+            s.moveTo(19.1f, 7.65f); s.lineTo(19.1f, 35f)
+        },
+    )
+
+    /**
+     * "=\<", whose "=" and "<" Gboard sets higher against the "\" than the key font does: two bars
+     * (25 x 18 px of ink), a slanted bar with level ends (22 x 38) and a chevron with a flat point and
+     * upright ends (23 x 25), filled.
+     */
+    val MORE_SYMBOLS_LABEL: List<Part> = listOf(
+        Part(5.3f) { s ->
+            s.moveTo(-35.7f, -4.5f); s.lineTo(-11.75f, -4.5f)
+            s.moveTo(-35.7f, 6.5f); s.lineTo(-11.75f, 6.5f)
+        },
+        Part(0f, filled = true) { s ->
+            s.moveTo(-7.3f, -17.65f); s.lineTo(-1f, -17.65f); s.lineTo(13.55f, 19.15f); s.lineTo(7.25f, 19.15f)
+            s.close()
+            val my = 1.6f
+            s.moveTo(36.75f, my - 12.35f)
+            s.lineTo(14.6f, my - 2.75f)
+            s.lineTo(14.6f, my + 2.75f)
+            s.lineTo(36.75f, my + 12.35f)
+            s.lineTo(36.75f, my + 12.35f - 6.95f)
+            s.lineTo(21.85f, my)
+            s.lineTo(36.75f, my - 12.35f + 6.95f)
+            s.close()
+        },
+    )
+
+    /** €: an open elliptical arc and two lighter bars reaching past its left side, 44 x 53 px of ink. */
+    val EURO: List<Part> = listOf(
+        Part(5.65f) { s ->
+            s.arcTo(6.25f - 19.2f, -0.1f - 23.4f, 6.25f + 19.2f, -0.1f + 23.4f, -46.65f, -316.45f + 46.65f, true)
+        },
+        Part(4.65f) { s ->
+            s.moveTo(-21.4f, -6.5f); s.lineTo(8f, -6.5f)
+            s.moveTo(-21.4f, 6f); s.lineTo(8f, 6f)
+        },
+    )
+}

@@ -289,7 +289,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     pad && slot.key.type == KeyType.TO_MORE_SYMBOLS -> fitLabel(label, regular, KeyLabels.PAD_SYMBOLS_KEY, unit)
                     pad -> null
                     else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, ownModeKey = ownModeKey, area = keyArea)
-                        ?.let { fitLabel(label, medium, it, unit) }
+                        ?.let { fitLabel(label, medium, it.forTheme(theme.dark), unit) }
                 }
             }
         }
@@ -398,7 +398,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 // Gboard's own offsets), measured at 1000 px: whole-pixel bounds at hint size were a pixel off.
                 ratioPaint.typeface = theme.keyLabelMediumFace
                 ratioPaint.getTextBounds(hint, 0, hint.length, textBounds)
-                val flush = (ratioPaint.measureText(hint) - textBounds.right) * hintScale
+                // Right-aligned, a narrowed hint keeps its right edge: the gap scales with it.
+                val flush = (ratioPaint.measureText(hint) - textBounds.right) * hintScale * KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)
                 ratioPaint.typeface = theme.keyLabelFace
                 flush + KeyLabels.hintDx(hint) * text.glyphUnit
             } ?: 0f
@@ -502,7 +503,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, cy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
             KeyType.EMOJI -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI, cx, cy - 0.5f * unit, unit, theme.ink, iconPaint)
             KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, text.glyphUnit, theme.ink, iconPaint)
-            KeyType.TO_NUMBERS -> {
+            KeyType.TO_NUMBERS -> if (theme.keyLabelsFitted) {
+                // Gboard draws this key as an icon of four digits; the bundled face's read as text.
+                KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.NUMBER_KEY, cx, cy, text.glyphUnit, theme.ink, iconPaint)
+            } else {
                 // Gboard's medium digits, spaced apart, fitted line by line ([KeyLabels.NUM_KEY_TOP]).
                 labelPaint.color = theme.ink
                 labelPaint.typeface = theme.keyLabelMediumFace
@@ -534,7 +538,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     val fitted = theme.keyLabelsFitted
                     labelPaint.color = theme.ink
                     labelPaint.typeface = theme.keyLabelFace
-                    labelPaint.textSize = text.spaceSize * if (fitted) KeyLabels.spaceLabelScale(theme.dark) else 1f
+                    labelPaint.textSize = text.spaceSize
                     labelPaint.letterSpacing = if (fitted) KeyLabels.SPACE_LABEL_SPACING else 0f
                     val stroke = if (fitted) KeyLabels.spaceLabelStroke(theme.dark) * unit else 0f
                     if (stroke > 0f) {
@@ -558,7 +562,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 // The phone pad's "* #" key uses regular symbols at near-digit size.
                 labelPaint.typeface = if (layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS) theme.keyLabelFace else theme.keyLabelMediumFace
                 val fit = labelFitOf(slot)
-                if (fit != null) {
+                if (key.type == KeyType.TO_MORE_SYMBOLS && slot.label == "=\\<" && theme.keyLabelsFitted) {
+                    // Gboard sets "=" and "<" higher against "\" than the bundled face does: drawn as a fitted icon.
+                    val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
+                    KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
+                } else if (fit != null) {
                     drawFitted(canvas, slot.label, fit, cx, cy)
                 } else {
                     labelPaint.textSize = text.modSize
@@ -630,6 +638,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.PI, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PI, theme.dark))
             return
         }
+        if (label == "€" && !layout.padStyle && theme.keyLabelsFitted) {
+            // The key font's € is a wider C with longer bars than Gboard's.
+            KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EURO, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EURO, theme.dark))
+            return
+        }
         if (label == "∆") {
             // Not in the key font either; the fallback face's is 8 px wider than Gboard's.
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELTA, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.DELTA, theme.dark))
@@ -656,7 +669,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 drawVectorDigit(canvas, digit, cx, cy)
             } else {
                 val dy = if (lower || layout.padStyle) 0f else KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
+                val clip = KeyLabels.tailClip(label, theme.keyLabelsFitted)
+                if (clip != null) {
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, baseline + dy + clip * unit * scale)
+                }
                 canvas.drawText(label, cx + inkDx, baseline + dy, labelPaint)
+                if (clip != null) canvas.restore()
             }
         } else {
             // Phone pad: digit left of centre ("1" too), its letters right of it in the hint colour (the
@@ -684,6 +703,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             hintPaint.alpha = alpha
             hintPaint.typeface = theme.keyLabelMediumFace
             hintPaint.textSize = text.hintSize
+            hintPaint.textScaleX = KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)
+            val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted) * unit
+            hintPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            hintPaint.strokeWidth = stroke
             canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx, slot.face.top + 11f * unit + text.hintCap, hintPaint)
         }
     }
