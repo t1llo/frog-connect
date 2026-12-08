@@ -155,6 +155,50 @@ class FeaturesMenuLayoutTest {
         assertTrue(FeaturesMenuLayout.tipBelow(0f, h, gap))
     }
 
+    @Test fun dockedGridKeepsGboardsMeasurements() {
+        // Docked and one-handed the grid is as measured: Gboard's Floating tile (4th) centred at x 918,
+        // its first row's cards 47.3 dp tall from 30 dp under the 52 dp bar (centre y 1830).
+        assertEquals(1f, FeaturesMenuLayout.gridScale(floating = false, controlScale = 1f), 0f)
+        assertEquals(1f, FeaturesMenuLayout.gridScale(floating = false, controlScale = OneHandedGeometry.STRIP_CONTROL_SCALE), 0f)
+        val grid = FeaturesMenuLayout.grid(1080f, density, 1f)
+        assertEquals(917.5f, grid.centerX(3), 1f)
+        assertEquals(1080f - FeaturesMenuLayout.GRID_PAD_RIGHT_DP * density, grid.left(3) + grid.cardWidth, 0.01f)
+        val firstRowCentre = keyboardTop + KeyboardGeometry.STRIP_DP * density + grid.top + grid.rowTop(0) + grid.cardHeight / 2f
+        assertEquals(1830f, firstRowCentre, 2.5f)
+        // The second row starts one 72.7 dp pitch down, back at the left column.
+        assertEquals(grid.left(0), grid.left(4), 0f)
+        assertEquals(72.7f * density, grid.rowTop(4), 0.01f)
+    }
+
+    @Test fun floatingGridFollowsTheCardsWidthAndScale() {
+        // The floating card (743 px, 13 px insets: a 717 px menu) shrinks the docked grid by its bar's
+        // control scale, 80 / 102: four columns still span the card, edge to edge at the scaled pads.
+        val scale = FeaturesMenuLayout.gridScale(floating = true, controlScale = FloatingGeometry.BAR_CONTROL_SCALE)
+        assertEquals(80f / 102f, scale, 1e-6f)
+        val unit = FloatingGeometry.unit(density, 360f)
+        val cardWidth = (FloatingGeometry.WIDTH_FRACTION * 1080f).toInt()
+        val width = FloatingGeometry.contentWidth(cardWidth, unit).toFloat()
+        assertEquals(717f, width, 1f)
+        val grid = FeaturesMenuLayout.grid(width, density, scale)
+        val docked = FeaturesMenuLayout.grid(1080f, density, 1f)
+        assertEquals(docked.padLeft * scale, grid.padLeft, 0.01f)
+        assertEquals(docked.gap * scale, grid.gap, 0.01f)
+        assertEquals(docked.cardHeight * scale, grid.cardHeight, 0.01f)
+        assertEquals(docked.rowPitch * scale, grid.rowPitch, 0.01f)
+        assertEquals(docked.top * scale, grid.top, 0.01f)
+        assertEquals(width - FeaturesMenuLayout.GRID_PAD_RIGHT_DP * density * scale, grid.left(3) + grid.cardWidth, 0.01f)
+        // The card is narrower than 0.78 of the screen, so its cards come out squarer: 144 x 111 px
+        // (225 x 142 docked).
+        assertEquals(144f, grid.cardWidth, 1f)
+        assertEquals(111.2f, grid.cardHeight, 0.5f)
+        // Every tile lies inside the card's menu, and the first row sits under the card's 141 px bar.
+        for (i in 0 until FeaturesMenuLayout.COLUMNS) {
+            assertTrue(grid.left(i) >= 0f && grid.left(i) + grid.cardWidth <= width)
+        }
+        val bar = FloatingGeometry.BAR_HEIGHT_REF * unit
+        assertEquals(267f, bar + grid.top + grid.cardHeight / 2f, 1f)
+    }
+
     @Test fun theGridNeverOffersTheMac() {
         assertFalse(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT))
         for (tool in ToolbarTool.entries.filter { it.pinnable }) {

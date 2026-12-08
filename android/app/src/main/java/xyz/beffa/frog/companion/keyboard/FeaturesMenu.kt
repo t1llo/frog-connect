@@ -92,6 +92,8 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val controlScale get() = theme.stripControlScale
     private val leftAnchorX get() = theme.dp(FeaturesMenuLayout.LEFT_ANCHOR_DP) * controlScale
     private val rightAnchorX get() = width - theme.dp(FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP) * controlScale
+    // The grid and the row's tiles: docked and one-handed as measured, floating scaled with the card's bar.
+    private val gridScale get() = FeaturesMenuLayout.gridScale(theme.floating, controlScale)
     private var contentHeight = 0f
     private var gridTop = 0f
     private var hintBaseline = 0f
@@ -204,46 +206,42 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         if (w <= 0) return
         // Top row: the bar's 7-slot pitch, each tool on a 46 x 32 dp tile (Gboard's 139 x 96 px),
         // centred on the bar's own content row so nothing moves when the menu opens.
+        // Floating, the row's tiles shrink with the card's bar ([gridScale]).
         val pitch = (rightAnchorX - leftAnchorX) / (ToolbarConfig.SLOTS + 1)
-        val tileW = min(theme.dp(FeaturesMenuLayout.TOP_TILE_WIDTH_DP), pitch - theme.dp(6f))
-        val tileH = theme.dp(FeaturesMenuLayout.TOP_TILE_HEIGHT_DP)
+        val tileW = min(theme.dp(FeaturesMenuLayout.TOP_TILE_WIDTH_DP) * gridScale, pitch - theme.dp(6f) * gridScale)
+        val tileH = theme.dp(FeaturesMenuLayout.TOP_TILE_HEIGHT_DP) * gridScale
         val cy = rowCenterY
         for (i in 0 until ToolbarConfig.SLOTS) {
             val cx = FeaturesMenuLayout.slotCenterX(i, leftAnchorX, rightAnchorX)
             topRects[i].set(cx - tileW / 2f, cy - tileH / 2f, cx + tileW / 2f, cy + tileH / 2f)
         }
-        // Grid: Gboard's 4 columns of 75 x 47 dp cards, 10 dp apart, 73 dp row pitch.
+        // Grid: Gboard's 4 columns of 75 x 47 dp cards, 10 dp apart, 73 dp row pitch ([FeaturesMenuLayout.grid]).
         tiles = FeaturesMenuLayout.gridTools(config)
-        val padL = theme.dp(12.33f)
-        val padR = theme.dp(16.67f)
-        val gap = theme.dp(10.33f)
-        val cardW = (w - padL - padR - gap * (COLUMNS - 1)) / COLUMNS
-        val cardH = theme.dp(47.3f)
-        val pitchY = theme.dp(72.7f)
+        val s = gridScale
+        val grid = FeaturesMenuLayout.grid(w.toFloat(), theme.density, s)
+        val cardW = grid.cardWidth
         // Gboard's hint and labels are smaller than the bar's text: 12 and 11 sp (caps 25.7 and
         // 23.5 px at 480 dpi). The hint is medium weight, placed by its cap height, as measured.
         hintPaint.typeface = theme.keyMediumFace
-        hintPaint.textSize = theme.sp(FeaturesMenuLayout.HINT_SP)
+        hintPaint.textSize = theme.sp(FeaturesMenuLayout.HINT_SP) * s
         hintPaint.letterSpacing = FeaturesMenuLayout.HINT_LETTER_SPACING
         hintPaint.getTextBounds(CAP_PROBE, 0, CAP_PROBE.length, capBounds)
-        hintBaseline = stripH + theme.dp(FeaturesMenuLayout.HINT_CAP_CENTER_DP) + capBounds.height() / 2f
-        val top = stripH + theme.dp(30f)
+        hintBaseline = stripH + theme.dp(FeaturesMenuLayout.HINT_CAP_CENTER_DP) * s + capBounds.height() / 2f
+        val top = stripH + grid.top
         gridTop = top
         labelPaint.typeface = theme.keyFace
-        labelPaint.textSize = theme.sp(FeaturesMenuLayout.LABEL_SP)
+        labelPaint.textSize = theme.sp(FeaturesMenuLayout.LABEL_SP) * s
         tileRects = Array(tiles.size) { i ->
-            val col = i % COLUMNS
-            val row = i / COLUMNS
-            val l = padL + col * (cardW + gap)
-            val t = top + row * pitchY
-            RectF(l, t, l + cardW, t + cardH)
+            RectF(grid.left(i), top + grid.rowTop(i), grid.left(i) + cardW, top + grid.rowTop(i) + grid.cardHeight)
         }
+        val gap = grid.gap
+        val pitchY = grid.rowPitch
         tileLabels = Array(tiles.size) { i ->
             TextUtils.ellipsize(tiles[i].label, labelPaint, cardW + gap * 0.8f, TextUtils.TruncateAt.END).toString()
         }
         tileLabelWidths = FloatArray(tiles.size) { i -> labelPaint.measureText(tileLabels[i]) }
-        val rows = (tiles.size + COLUMNS - 1) / COLUMNS
-        contentHeight = top + rows * pitchY + theme.dp(4f)
+        val rows = (tiles.size + FeaturesMenuLayout.COLUMNS - 1) / FeaturesMenuLayout.COLUMNS
+        contentHeight = top + rows * pitchY + theme.dp(4f) * s
         scroll = scroll.coerceIn(0f, maxScroll())
         // The tip's text and body.
         tipPaint.typeface = theme.keyFace
@@ -278,7 +276,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 (pressed as? Target.Top)?.slot == i -> theme.pressedKey
                 else -> theme.key
             }
-            val rad = theme.dp(8f)
+            val rad = theme.dp(8f) * gridScale
             canvas.drawRoundRect(r, rad, rad, paint)
             if (hovered) {
                 paint.style = Paint.Style.STROKE
@@ -288,7 +286,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 paint.style = Paint.Style.FILL
             }
             val faded = dragging == tool || !tool.availableIn(field)
-            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(22.4f), tint(faded), iconPaint)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(22.4f) * gridScale, tint(faded), iconPaint)
         }
 
         // Gboard's glow around the slot the tip points at: half-strength tip colour, from 2 dp
@@ -325,15 +323,15 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
 
         for (i in tiles.indices) {
             val r = tileRects[i]
-            if (r.bottom + theme.dp(24f) < stripH + scroll || r.top > height + scroll) continue
+            if (r.bottom + theme.dp(24f) * gridScale < stripH + scroll || r.top > height + scroll) continue
             val tool = tiles[i]
             paint.color = if ((pressed as? Target.Tile)?.index == i && dragging == null) theme.pressedKey else theme.key
-            val rad = theme.dp(10f)
+            val rad = theme.dp(10f) * gridScale
             canvas.drawRoundRect(r, rad, rad, paint)
             val faded = dragging == tool || !tool.availableIn(field)
-            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(20f), tint(faded), iconPaint)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(20f) * gridScale, tint(faded), iconPaint)
             labelPaint.color = tint(faded)
-            canvas.drawText(tileLabels[i], r.centerX() - tileLabelWidths[i] / 2f, r.bottom + theme.dp(14.7f), labelPaint)
+            canvas.drawText(tileLabels[i], r.centerX() - tileLabelWidths[i] / 2f, r.bottom + theme.dp(14.7f) * gridScale, labelPaint)
         }
         canvas.restore()
 
@@ -342,7 +340,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         // first row of tiles.
         val max = maxScroll()
         if (max > 0f) {
-            val trackTop = gridTop - theme.dp(3.33f)
+            val trackTop = gridTop - theme.dp(3.33f) * gridScale
             val trackH = height - trackTop
             val visible = (height - stripH) / (contentHeight - stripH)
             val thumbH = max(theme.dp(32f), trackH * visible.coerceIn(0f, 1f))
@@ -363,7 +361,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             canvas.drawRoundRect(tmp, theme.dp(9f), theme.dp(9f), paint)
             paint.color = theme.key
             canvas.drawRoundRect(ghost, theme.dp(9f), theme.dp(9f), paint)
-            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(dragging, floatingOn), dragX, dragY, theme.dp(22.4f), theme.ink, iconPaint)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(dragging, floatingOn), dragX, dragY, theme.dp(22.4f) * gridScale, theme.ink, iconPaint)
         }
     }
 
@@ -415,7 +413,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         for (i in tileRects.indices) {
             val r = tileRects[i]
             // The card and its label below it are one target.
-            if (x >= r.left && x <= r.right && cy >= r.top && cy <= r.bottom + theme.dp(22f)) return Target.Tile(i)
+            if (x >= r.left && x <= r.right && cy >= r.top && cy <= r.bottom + theme.dp(22f) * gridScale) return Target.Tile(i)
         }
         return null
     }
@@ -568,7 +566,6 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     // endregion
 
     private companion object {
-        const val COLUMNS = 4
         const val HINT = "Hold and drag to customize"
         const val CAP_PROBE = "H"
 
@@ -678,6 +675,47 @@ object FeaturesMenuLayout {
     /** Left edge of a [bodyWidth] tip centred on [anchorX], kept [margin] inside a [width] wide menu. */
     fun tipLeft(anchorX: Float, bodyWidth: Float, width: Float, margin: Float): Float =
         (anchorX - bodyWidth / 2f).coerceIn(margin, max(margin, width - margin - bodyWidth))
+
+    /** The grid's columns, as on Gboard. */
+    const val COLUMNS = 4
+
+    /**
+     * The grid's measurements on Gboard's docked menu (dp): 12.33 / 16.67 dp side padding, 10.33 dp
+     * between columns, 47.3 dp tall cards at a 72.7 dp row pitch, the first row 30 dp under the bar.
+     */
+    const val GRID_PAD_LEFT_DP = 12.33f
+    const val GRID_PAD_RIGHT_DP = 16.67f
+    const val GRID_GAP_DP = 10.33f
+    const val GRID_CARD_HEIGHT_DP = 47.3f
+    const val GRID_ROW_PITCH_DP = 72.7f
+    const val GRID_TOP_DP = 30f
+
+    /**
+     * What the grid, its labels and the row's tiles are scaled by: 1 docked and one-handed (as
+     * measured), and floating the card's bar scale ([FloatingGeometry.BAR_CONTROL_SCALE]), so the
+     * menu reads as the docked one shrunk into the card rather than docked tiles squeezed into it.
+     */
+    fun gridScale(floating: Boolean, controlScale: Float): Float = if (floating) controlScale else 1f
+
+    /** The grid's geometry in px for a menu [width] px wide at [density] px per dp, scaled by [scale]. */
+    class Grid(val padLeft: Float, val gap: Float, val cardWidth: Float, val cardHeight: Float, val rowPitch: Float, val top: Float) {
+        /** Left edge of tile [index] (row by row, [COLUMNS] to a row). */
+        fun left(index: Int): Float = padLeft + (index % COLUMNS) * (cardWidth + gap)
+
+        /** Top of tile [index] below [top]'s origin (the grid's first row is at [top]). */
+        fun rowTop(index: Int): Float = (index / COLUMNS) * rowPitch
+
+        fun centerX(index: Int): Float = left(index) + cardWidth / 2f
+    }
+
+    fun grid(width: Float, density: Float, scale: Float): Grid {
+        val d = density * scale
+        val padL = GRID_PAD_LEFT_DP * d
+        val padR = GRID_PAD_RIGHT_DP * d
+        val gap = GRID_GAP_DP * d
+        val cardW = ((width - padL - padR - gap * (COLUMNS - 1)) / COLUMNS).coerceAtLeast(0f)
+        return Grid(padL, gap, cardW, GRID_CARD_HEIGHT_DP * d, GRID_ROW_PITCH_DP * d, GRID_TOP_DP * d)
+    }
 
     /** The grid: every menu tool not in the bar. The Mac has its own button, never a tile. */
     fun gridTools(config: ToolbarConfig): List<ToolbarTool> = config.menuTiles
