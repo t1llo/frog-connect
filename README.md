@@ -6,7 +6,7 @@ or Bluetooth LE. No accounts, no servers.
 ![Frog Connect with a connected phone](docs/screenshots/connected-light.png)
 
 - `mac/`: Frog Connect for Mac, a small menu bar app (this README).
-- `android/`: Frog Companion and Frog Keyboard for Android (moving in later).
+- `android/`: Frog Companion and Frog Keyboard for Android ([its README](android/README.md)).
 - `protocol/`: the wire protocol both sides speak, with [shared test vectors](protocol/test-vectors.json).
 
 ## What it does
@@ -49,7 +49,7 @@ Frog Connect replaces Phone in the Frog app. Don't use both at once: they would 
 Prefer a fresh start? In Frog → Phone, click **Unpair** while your phone is connected (this removes the
 Mac from the phone too), turn Phone off, then **Pair a Phone…** in Frog Connect.
 
-Frog Companion on Android may still say "Frog" in places. On your Mac, that's now Frog Connect.
+Older versions of Frog Companion on Android may still say "Frog" in places. On your Mac, that's now Frog Connect.
 
 If both run anyway, Frog Connect shows a warning in its window and menu, and never changes the other app.
 
@@ -104,6 +104,17 @@ so they never touch an installed copy.
 shows made-up states with nothing listening and nothing stored. `mac/Scripts/screenshots.sh` renders them
 all; every screenshot here comes from it, never from a real pairing code.
 
+**Android.** Frog Companion builds with Gradle (JDK 17 or later and the Android SDK; see
+[android/README.md](android/README.md)):
+
+```bash
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+Both test suites check [`protocol/test-vectors.json`](protocol/test-vectors.json): `swift test` in `mac/` and
+`ProtocolVectorsTest` in `android/`.
+
 **Before publishing**, run `scripts/check-public.sh`. It fails on home-folder paths, email addresses,
 signing teams, real IP addresses, key-shaped strings, the words in an untracked `scripts/.denylist`, and
 attribution lines in commit messages.
@@ -118,6 +129,7 @@ mac/
   FrogConnect/                App/ Platform/ Views/ Demo/ Resources/
   FrogConnectTests/           hosted tests for the AppKit parts
   Scripts/                    make-icon.swift, screenshots.sh
+android/                      Frog Companion and Frog Keyboard (Kotlin, Gradle)
 protocol/                     the protocol spec and the shared test vectors
 scripts/check-public.sh       the public-repository gate
 ```

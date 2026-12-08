@@ -1,9 +1,9 @@
 # Frog Companion protocol, version 1
 
 Frog Connect (the Mac app in `mac/`) moves clipboard items and files between a Mac and the Frog Companion
-app on paired Android phones. The Mac is always the **server**; the phone is always the **client**. The
-same byte stream runs over two transports: TCP on a shared Wi-Fi network, and a Bluetooth LE GATT pipe
-when there is no shared network.
+app (in `android/`) on paired Android phones. The Mac is always the **server**; the phone is always the
+**client**. The same byte stream runs over two transports: TCP on a shared Wi-Fi network, and a Bluetooth
+LE GATT pipe when there is no shared network.
 
 This protocol was first spoken by the Phone feature of the Frog app. Frog Connect speaks it byte for
 byte, so a phone paired with either one works unchanged.
