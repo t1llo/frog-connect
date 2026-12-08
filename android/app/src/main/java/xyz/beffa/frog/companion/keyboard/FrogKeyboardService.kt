@@ -1218,6 +1218,24 @@ class FrogKeyboardService :
         tryRecomposeWordBeforeCursor(before)
     }
 
+    /**
+     * A suggestion picked where a held Delete stopped right after a word ([Strip.spaceBeforePick]): the
+     * space after the word goes in first, in one batch with the pick, so "brown" and "bag" give "brown bag ".
+     */
+    override fun onSpaceBeforePick(pick: () -> Unit) {
+        val ic = currentInputConnection
+        if (ic == null || !heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord)) {
+            pick()
+            return
+        }
+        heldDeleteWord.clear()
+        ic.beginBatchEdit()
+        ic.commitText(" ", 1)
+        beforeCursor.committed(" ")
+        pick()
+        ic.endBatchEdit()
+    }
+
     /** Takes up the word at the end of [before] (the text before the cursor) as the word being typed. */
     private fun tryRecomposeWordBeforeCursor(before: CharSequence) {
         if (suggestionsOff || composing.isNotEmpty() || selStart != selEnd || selStart <= 0) return
