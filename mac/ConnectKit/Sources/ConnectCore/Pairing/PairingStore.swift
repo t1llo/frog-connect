@@ -1,0 +1,219 @@
+public import Foundation
+import os
+
+public struct PairedPhone: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var pairedAt: Date
+
+    public init(id: UUID, name: String, pairedAt: Date) {
+        self.id = id; self.name = name; self.pairedAt = pairedAt
+    }
+}
+
+public struct PairingSnapshot: Sendable, Equatable {
+    public var macID: UUID
+    public var phones: [PairedPhone]
+    /// Whether the Mac ID is on disk yet. It is written when the first pairing code is shown.
+    public var macIDPersisted: Bool
+
+    public init(macID: UUID, phones: [PairedPhone], macIDPersisted: Bool) {
+        self.macID = macID; self.phones = phones; self.macIDPersisted = macIDPersisted
+    }
+}
+
+/// The secrets a session may try for a client, read synchronously by every connection. Holds the
+/// stored secret of each paired phone and the pending pairing secret with its expiry.
+public final class PairingRegistry: Sendable {
+    private struct State {
+        var secrets: [UUID: Data] = [:]
+        var pending: Data?
+        var pendingExpiresAt = Date.distantPast
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    public init() {}
+
+    /// The stored secret first, then the pending one while it is valid. Empty for a stranger.
+    public func candidates(for clientID: UUID, now: Date) -> [SecretCandidate] {
+        state.withLock { state in
+            var list: [SecretCandidate] = []
+            if let stored = state.secrets[clientID] { list.append(SecretCandidate(secret: stored, isPending: false)) }
+            if let pending = state.pending, now < state.pendingExpiresAt, pending != state.secrets[clientID] {
+                list.append(SecretCandidate(secret: pending, isPending: true))
+            }
+            return list
+        }
+    }
+
+    public func setPending(_ secret: Data?, expiresAt: Date?) {
+        state.withLock {
+            $0.pending = secret
+            $0.pendingExpiresAt = secret == nil ? .distantPast : (expiresAt ?? .distantPast)
+        }
+    }
+
+    public var hasPending: Bool { state.withLock { $0.pending != nil } }
+
+    func setSecret(_ secret: Data?, for id: UUID) {
+        state.withLock { $0.secrets[id] = secret }
+    }
+
+    func replaceSecrets(_ secrets: [UUID: Data]) {
+        state.withLock { $0.secrets = secrets }
+    }
+}
+
+/// Paired phones and this Mac's device ID. Names and IDs live in `pairings.json` (mode 0600); secrets
+/// live in the `SecretStore`, never in the file. All file and Keychain work runs on this actor, away
+/// from the main thread, where a Keychain prompt cannot hold up the interface.
+public actor PairingStore {
+    public static let fileName = "pairings.json"
+    public static let fileVersion = 1
+    static let maximumFileSize = 1_048_576
+
+    private struct Stored: Codable {
+        var version: Int?
+        var macID: UUID
+        var phones: [PairedPhone]
+    }
+
+    public nonisolated let fileURL: URL
+    public nonisolated let registry: PairingRegistry
+    private let secrets: any SecretStore
+    private var macID = UUID()
+    private var phones: [PairedPhone] = []
+    private var persisted = false
+    private static let log = Logger(subsystem: "frog-connect", category: "pairing")
+
+    public init(fileURL: URL, secrets: any SecretStore, registry: PairingRegistry) {
+        self.fileURL = fileURL
+        self.secrets = secrets
+        self.registry = registry
+    }
+
+    public static func defaultFile(in directory: URL) -> URL {
+        directory.appendingPathComponent(fileName)
+    }
+
+    private var snapshot: PairingSnapshot { PairingSnapshot(macID: macID, phones: phones, macIDPersisted: persisted) }
+
+    /// Reads the file and every phone's secret into the registry. A missing file is a fresh install; a
+    /// damaged one is moved aside (never deleted) and Frog Connect starts unpaired.
+    public func load() -> PairingSnapshot {
+        do {
+            if let data = try PrivateFile.read(fileURL, maximumBytes: Self.maximumFileSize) {
+                let stored = try Self.decoder.decode(Stored.self, from: data)
+                macID = stored.macID
+                phones = stored.phones
+                persisted = true
+            }
+        } catch {
+            Self.log.error("Pairings file unusable, moved aside: \(String(describing: error), privacy: .public)")
+            let aside = fileURL.deletingLastPathComponent().appendingPathComponent("pairings-damaged-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: fileURL, to: aside)
+        }
+        var loaded: [UUID: Data] = [:]
+        for phone in phones {
+            do {
+                if let secret = try secrets.read(phoneID: phone.id) { loaded[phone.id] = secret }
+            } catch {
+                Self.log.error("A pairing key could not be read: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        registry.replaceSecrets(loaded)
+        return snapshot
+    }
+
+    /// Writes the Mac ID before a pairing code shows it, so the phone and the file always agree.
+    public func ensureMacIDPersisted() throws -> PairingSnapshot {
+        if !persisted { try persist() }
+        return snapshot
+    }
+
+    /// Stores a newly paired phone; a known ID gets its new name and secret.
+    public func save(id: UUID, name: String, secret: Data, at date: Date) throws -> PairingSnapshot {
+        try secrets.save(secret, phoneID: id)
+        registry.setSecret(secret, for: id)
+        if let index = phones.firstIndex(where: { $0.id == id }) {
+            phones[index].name = name
+        } else {
+            phones.append(PairedPhone(id: id, name: name, pairedAt: date))
+        }
+        try persist()
+        return snapshot
+    }
+
+    /// The phone's own name, from its hello on each connect. Nil when nothing changed.
+    public func rename(_ id: UUID, to name: String) -> PairingSnapshot? {
+        guard !name.isEmpty, let index = phones.firstIndex(where: { $0.id == id }), phones[index].name != name else { return nil }
+        phones[index].name = name
+        try? persist()
+        return snapshot
+    }
+
+    public func remove(_ id: UUID) throws -> PairingSnapshot {
+        do { try secrets.delete(phoneID: id) } catch {
+            Self.log.error("A pairing key could not be deleted: \(error.localizedDescription, privacy: .public)")
+        }
+        registry.setSecret(nil, for: id)
+        phones.removeAll { $0.id == id }
+        try persist()
+        return snapshot
+    }
+
+    /// Takes over another app's pairings: its Mac ID, phones and secrets. All or nothing: on any failure the
+    /// new Keychain items are deleted again and this store is left as it was.
+    public func adopt(macID newID: UUID, phones newPhones: [PairedPhone], secrets newSecrets: [UUID: Data]) throws -> PairingSnapshot {
+        guard phones.isEmpty else { throw AdoptError.alreadyPaired }
+        guard !newPhones.isEmpty, newPhones.allSatisfy({ newSecrets[$0.id]?.count == CompanionProtocol.secretLength }) else {
+            throw AdoptError.nothingToAdopt
+        }
+        var written: [UUID] = []
+        let previous = (macID, phones, persisted)
+        do {
+            for phone in newPhones {
+                try secrets.save(newSecrets[phone.id]!, phoneID: phone.id)
+                written.append(phone.id)
+            }
+            macID = newID
+            phones = newPhones
+            try persist()
+        } catch {
+            for id in written { try? secrets.delete(phoneID: id) }
+            (macID, phones, persisted) = previous
+            throw error
+        }
+        var loaded: [UUID: Data] = [:]
+        for phone in newPhones { loaded[phone.id] = newSecrets[phone.id] }
+        registry.replaceSecrets(loaded)
+        return snapshot
+    }
+
+    public enum AdoptError: Error, Equatable, LocalizedError {
+        case alreadyPaired
+        case nothingToAdopt
+
+        public var errorDescription: String? {
+            switch self {
+            case .alreadyPaired: "Frog Connect already has a paired phone."
+            case .nothingToAdopt: "No paired phone with a readable key was found."
+            }
+        }
+    }
+
+    private func persist() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try PrivateFile.write(try encoder.encode(Stored(version: Self.fileVersion, macID: macID, phones: phones)), to: fileURL)
+        persisted = true
+    }
+
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+}
