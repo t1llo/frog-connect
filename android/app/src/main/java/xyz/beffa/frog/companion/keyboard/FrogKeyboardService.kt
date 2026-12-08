@@ -102,6 +102,9 @@ class FrogKeyboardService :
     private var resizePanel: ResizePanel? = null
     private var oneHandedFrame: OneHandedFrame? = null
     private var changeKeyboard: ChangeKeyboardDialog? = null
+    /** The other enabled keyboards, read off the main thread each time the keyboard shows ([prefetchOtherKeyboards]). */
+    @Volatile private var otherKeyboardsCache: List<ChangeKeyboardModel.OtherIme>? = null
+    private var otherKeyboardsJob: kotlinx.coroutines.Job? = null
     private val textEditState = TextEditState()
 
     /** Emoji search's state: whether it runs, the field's Enter look it replaces, which keys show. */
@@ -432,6 +435,7 @@ class FrogKeyboardService :
         endResize()
         applySystemBarsAppearance()
         applyImeNavButtons()
+        prefetchOtherKeyboards()
     }
 
     private fun applySystemBarsAppearance() {
@@ -1486,7 +1490,8 @@ class FrogKeyboardService :
         if (!languageCardOnSpace()) return
         keys?.cancelAll()
         val rows = ChangeKeyboardModel.rows(
-            suggestionLanguages, prefs::layoutFor, primaryLanguage, java.util.Locale.getDefault().country, otherKeyboards(), imeId,
+            suggestionLanguages, prefs::layoutFor, primaryLanguage, java.util.Locale.getDefault().country,
+            otherKeyboardsCache ?: otherKeyboards(), imeId,
         )
         // An attached dialog names its parent by that window's own token (a view's in it, as AOSP's
         // keyboard does); the keyboard window's layout token is the last resort.
@@ -1498,8 +1503,21 @@ class FrogKeyboardService :
     }
 
     /**
+     * Reads [otherKeyboards] off the main thread whenever the keyboard shows, so a long-press opens the
+     * dialog without the binder calls and other apps' resource loads on the frame of its haptic. A
+     * keyboard enabled meanwhile is in Settings, so the keyboard shows again before the next hold.
+     */
+    private fun prefetchOtherKeyboards() {
+        otherKeyboardsJob?.cancel()
+        otherKeyboardsJob = scope.launch {
+            otherKeyboardsCache = withContext(Dispatchers.Default) { otherKeyboards() }
+        }
+    }
+
+    /**
      * The other enabled keyboards with their enabled subtypes, in the system's order, for the dialog's
-     * rows after Frog's languages. Read when the dialog opens (a long-press, never per keystroke).
+     * rows after Frog's languages. Read in the background as the keyboard shows; on the long-press
+     * itself only if that read has not finished yet.
      */
     private fun otherKeyboards(): List<ChangeKeyboardModel.OtherIme> {
         val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return emptyList()
