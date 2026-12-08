@@ -323,8 +323,10 @@ class GlideLiveTest {
             if (shown.lastOrNull() == word) endsOnIt++
         }
         println("rare words: the live word ends on the typed one in $endsOnIt of $typedRight")
-        // 225 of 246 before word beginnings came to the live word (r6): they must not cost any.
-        assertTrue("$endsOnIt of $typedRight", endsOnIt >= typedRight * 0.914f)
+        // Before word beginnings came to the live word (r6) it was 227 of 257 on this sample (225 of 246
+        // on the dictionary before round 6's vocabulary changes, which reshuffle the sample): they must
+        // not cost any.
+        assertTrue("$endsOnIt of $typedRight", endsOnIt >= typedRight * 0.883f)
     }
 
     private fun c(word: String, score: Float, fit: Float) = GestureDecoder.Candidate(word, score, prior = score - fit, fit = fit)
