@@ -44,3 +44,51 @@ class LatencyRingTest {
         assertEquals(400, ring.max())
     }
 }
+
+/** [KeyLatencyRecorder]: which commits count as a key's, and when it logs. */
+class KeyLatencyRecorderTest {
+    private var now = 0L
+    private val logs = ArrayList<String>()
+    private val recorder = KeyLatencyRecorder({ now }, logEvery = 3) { logs += it.summary() }
+
+    private fun key(upToCommitMicros: Long) {
+        recorder.keyUp()
+        now += upToCommitMicros * 1_000
+        recorder.committed()
+        recorder.keyUpDone()
+    }
+
+    @Test fun aCommitInsideTheTouchUpCountsOnce() {
+        recorder.keyUp()
+        now += 2_000_000
+        recorder.committed()
+        recorder.committed()
+        recorder.keyUpDone()
+        recorder.flush()
+        assertEquals(listOf("keys=1 of 1 p50=2.0ms p95=2.0ms max=2.0ms"), logs)
+    }
+
+    /** Shift or a Delete tap commits nothing; a strip pick seconds later is not measured from it. */
+    @Test fun aCommitAfterTheTouchUpWasHandledIsNotAKeys() {
+        recorder.keyUp()
+        recorder.keyUpDone()
+        now += 3_000_000_000
+        recorder.committed()
+        recorder.flush()
+        assertEquals(emptyList<String>(), logs)
+    }
+
+    @Test fun logsEveryFewKeysAndOnceAtTheEnd() {
+        key(1_000)
+        key(2_000)
+        assertEquals(0, logs.size)
+        key(3_000)
+        assertEquals(listOf("keys=3 of 3 p50=2.0ms p95=3.0ms max=3.0ms"), logs)
+        recorder.flush()
+        assertEquals(1, logs.size)
+        key(4_000)
+        recorder.flush()
+        recorder.flush()
+        assertEquals(2, logs.size)
+    }
+}

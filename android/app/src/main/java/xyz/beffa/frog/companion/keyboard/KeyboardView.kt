@@ -984,6 +984,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         // typing its key, one that typed nothing was handed back (onGlideReverted) and lifts as a key.
         if (glide.isGlidingPointer(id)) machine.flushOlderThanGlide(id, time)
         if (glide.up(id, x, y, time)) machine.glideTyped(id) else machine.up(id, x, y, time)
+        KeyLatencyTrace.keyUpDone()
     }
 
     private fun afterDispatch() {

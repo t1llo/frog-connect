@@ -8,62 +8,96 @@ import java.util.Arrays
  * Debug builds only: how long a key takes from its touch-up being handled to its text being committed,
  * logged under the tag [TAG] as p50/p95/max over the last [LatencyRing.CAPACITY] keys, every [LOG_EVERY]
  * keys and when the keyboard closes. Gboard parity target: p95 ≤ 4 ms, max ≤ 8 ms on the lead's device
- * (`adb logcat -s FrogLatency`).
- *
- * The view stamps [keyUp] at the top of its pointer-up handling; [committed] after the text is in the
- * field (a letter, a mark or a Space) measures from that stamp and spends it, so one touch-up counts once.
- * A key going down ([keyDown]) drops a stamp no commit used (Shift, Delete, a glide that typed nothing).
+ * (`adb logcat -s FrogLatency`). The bookkeeping is [KeyLatencyRecorder]'s.
  *
  * Every call is a no-op in release builds ([BuildConfig.DEBUG] is a constant there, so R8 drops the
- * bodies). In debug builds nothing is allocated per key: the ring is two int arrays made on the first
- * key, and only the log line every [LOG_EVERY] keys builds a string. Main thread only.
+ * bodies). In debug builds nothing is allocated per key, and only the log line every [LOG_EVERY] keys
+ * builds a string. Main thread only.
  */
 object KeyLatencyTrace {
     const val TAG = "FrogLatency"
     const val LOG_EVERY = 25
 
-    private var ring: LatencyRing? = null
-    private var upAt = NO_STAMP
+    private var recorder: KeyLatencyRecorder? = null
 
-    /** [LatencyRing.added] at the last log line, so closing the keyboard twice logs once. */
-    private var logged = 0L
+    private fun recorder(): KeyLatencyRecorder =
+        recorder ?: KeyLatencyRecorder({ System.nanoTime() }, LOG_EVERY) { Log.d(TAG, it.summary()) }.also { recorder = it }
 
     /** The view began handling a touch-up. */
     fun keyUp() {
         if (!BuildConfig.DEBUG) return
-        upAt = System.nanoTime()
+        recorder().keyUp()
     }
 
-    /** A key went down: a stamp no commit used is stale from here on. */
+    /** The view finished handling a touch-up: a commit after this is not that key's. */
+    fun keyUpDone() {
+        if (!BuildConfig.DEBUG) return
+        recorder?.keyUpDone()
+    }
+
+    /** A key went down. */
     fun keyDown() {
         if (!BuildConfig.DEBUG) return
-        upAt = NO_STAMP
+        recorder?.keyUpDone()
     }
 
-    /** The text of the key whose touch-up was stamped is now committed. */
+    /** The text of the key whose touch-up is being handled is now committed. */
     fun committed() {
         if (!BuildConfig.DEBUG) return
-        val at = upAt
-        if (at == NO_STAMP) return
-        upAt = NO_STAMP
-        val r = ring ?: LatencyRing().also { ring = it }
-        r.add(((System.nanoTime() - at) / 1_000L).toInt())
-        if (r.added - logged >= LOG_EVERY) log(r)
+        recorder?.committed()
     }
 
     /** The keyboard closed: logs what was measured since the last log. */
     fun flush() {
         if (!BuildConfig.DEBUG) return
-        val r = ring ?: return
-        if (r.added != logged) log(r)
+        recorder?.flush()
+    }
+}
+
+/**
+ * The bookkeeping of [KeyLatencyTrace], pure: [keyUp] stamps the start of a touch-up's handling, [committed]
+ * measures from that stamp and spends it (one touch-up counts once), and [keyUpDone] drops it when the
+ * touch-up's handling ends, so text committed later by anything else (a strip pick, a late correction, a
+ * clip) is never measured from a key that committed nothing (Shift, a Delete tap, the end of a cursor drag).
+ * [log] gets the ring every [logEvery] samples and at [flush]. Allocates nothing per key.
+ */
+class KeyLatencyRecorder(private val clock: NanoClock, private val logEvery: Int, private val log: (LatencyRing) -> Unit) {
+    /** Nanoseconds, allocation-free. */
+    fun interface NanoClock {
+        fun nanos(): Long
     }
 
-    private fun log(r: LatencyRing) {
-        logged = r.added
-        Log.d(TAG, r.summary())
+    private val ring = LatencyRing()
+    private var upAt = NO_STAMP
+
+    /** [LatencyRing.added] at the last log, so closing the keyboard twice logs once. */
+    private var logged = 0L
+
+    fun keyUp() {
+        upAt = clock.nanos()
     }
 
-    private const val NO_STAMP = Long.MIN_VALUE
+    fun keyUpDone() {
+        upAt = NO_STAMP
+    }
+
+    fun committed() {
+        val at = upAt
+        if (at == NO_STAMP) return
+        upAt = NO_STAMP
+        ring.add(((clock.nanos() - at) / 1_000L).toInt())
+        if (ring.added - logged >= logEvery) flush()
+    }
+
+    fun flush() {
+        if (ring.added == logged) return
+        logged = ring.added
+        log(ring)
+    }
+
+    private companion object {
+        const val NO_STAMP = Long.MIN_VALUE
+    }
 }
 
 /**
