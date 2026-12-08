@@ -316,6 +316,14 @@ class LayoutsTest {
         assertEquals("", SuggestionLanguage.spaceLabel(listOf(en)))
     }
 
+    /** Light is a hair smaller and dark outlined, so each theme's ink lands within 3% of Gboard's. */
+    @Test fun theSpaceLabelsWeightIsFittedPerTheme() {
+        assertEquals(0.992f, KeyLabels.spaceLabelScale(dark = false), 0f)
+        assertEquals(1f, KeyLabels.spaceLabelScale(dark = true), 0f)
+        assertEquals(0f, KeyLabels.spaceLabelStroke(dark = false), 0f)
+        assertEquals(0.15f, KeyLabels.spaceLabelStroke(dark = true), 0f)
+    }
+
     @Test fun theCommaShowsAnEmojiHintWhereTheGlobeTookTheEmojiKey() {
         val two = Layouts.letters(FieldKind.TEXT, numberRow = false, languages = listOf(en, es), showLanguageKey = true)
         val comma = bottom(two)[1]
