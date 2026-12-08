@@ -130,7 +130,7 @@ struct FileSaverTests {
         #expect(FileSaver.sanitized("  ") == "Phone file")
         #expect(FileSaver.sanitized(nil) == "Phone file")
         #expect(FileSaver.sanitized("...hidden") == "hidden")
-        #expect(FileSaver.sanitized(String(repeating: "x", count: 300)).count == 150)
+        #expect(FileSaver.sanitized(String(repeating: "x", count: 300)).utf8.count == FileSaver.maxNameBytes)
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try FileSaver.save(Data([1]), suggestedName: "photo.jpg", in: folder)
@@ -140,6 +140,27 @@ struct FileSaverTests {
         #expect(second.lastPathComponent == "photo 2.jpg")
         #expect(third.lastPathComponent == "photo 3.jpg")
         #expect(try Data(contentsOf: first) == Data([1]))
+    }
+
+    @Test func controlAndFormatCharactersAreDropped() {
+        #expect(FileSaver.sanitized("invoice\u{202E}fdp.app") == "invoicefdp.app", "No right-to-left override")
+        #expect(FileSaver.sanitized("a\u{2066}b\u{200F}c\u{200B}.txt") == "abc.txt")
+        #expect(FileSaver.sanitized("line\none\ttab\0nul\u{7F}.txt") == "lineonetabnul.txt")
+        #expect(FileSaver.sanitized("\u{202E}") == "Phone file")
+    }
+
+    @Test func longNamesAreCutByBytesAndKeepTheirExtension() throws {
+        let name = String(repeating: "\u{1F438}", count: 120) + ".jpeg"
+        let cut = FileSaver.sanitized(name)
+        #expect(cut.utf8.count <= FileSaver.maxNameBytes)
+        #expect(cut.hasSuffix(".jpeg"))
+        #expect(cut.dropLast(5).allSatisfy { $0 == "\u{1F438}" }, "Cut between characters")
+        #expect(FileSaver.sanitized(String(repeating: "\u{E9}", count: 250)).utf8.count <= FileSaver.maxNameBytes)
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try FileSaver.save(Data([1]), suggestedName: name, in: folder)
+        let second = try FileSaver.save(Data([2]), suggestedName: name, in: folder)
+        #expect(second.lastPathComponent.hasSuffix(" 2.jpeg"), "The number still fits")
     }
 
     @Test func imageNames() {
