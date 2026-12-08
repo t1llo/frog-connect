@@ -66,7 +66,7 @@ class LabelMetricsTest {
 
     @Test
     fun narrowerTargetTightensTheSpacing() {
-        // ?123 is 86 px wide on the bottom row and 96 px on symbols page 2, at about the same height.
+        // ?123 is 90 px wide on the bottom row and 96 px on symbols page 2, at about the same height.
         val glyphs = listOf(
             Glyph(40f, -740f, 470f, 10f, 520f), Glyph(60f, -720f, 330f, 0f, 520f),
             Glyph(40f, -730f, 470f, 0f, 520f), Glyph(35f, -730f, 480f, 10f, 520f),
@@ -107,39 +107,87 @@ class LabelMetricsTest {
         assertNotNull(more)
         assertEquals(73f, more!!.width, 0f)
         assertEquals(37f, more.height, 0f)
-        // Gboard's bottom-row ?123 is 86 x 33 px on light and 90 x 34 on dark, on the same #C0C6DC key;
-        // symbols page 2's is 96 px (asked 1 px wider: hinted at key size it draws up to 1 px narrower).
-        val light = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true)!!
-        assertEquals(86f, light.width, 0f)
-        assertEquals(33f, light.height, 0f)
-        val dark = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, darkModeKey = true)!!
-        assertEquals(90.5f, dark.width, 0f)
-        assertEquals(34f, dark.height, 0f)
+        // Gboard 15.1's bottom-row ?123 is 90 x 34 px in both themes on its own mode key (#151B2C on
+        // #C0C6DC); themes that draw it on their function key keep the older 86 x 33. Symbols page 2's is
+        // 96 px (asked 1 px wider: hinted at key size it draws up to 1 px narrower).
+        val own = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true)!!
+        assertEquals(90.5f, own.width, 0f)
+        assertEquals(34f, own.height, 0f)
+        assertSame(own, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, ownModeKey = true))
+        val onFunction = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, ownModeKey = false)!!
+        assertEquals(86f, onFunction.width, 0f)
+        assertEquals(33f, onFunction.height, 0f)
         assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false)!!.width, 0f)
-        assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, darkModeKey = true)!!.width, 0f)
+        assertEquals(97f, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, ownModeKey = false)!!.width, 0f)
         // ABC is 88 x 34 in both themes: asked half a pixel taller, its outline adding to the face.
         val abc = KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true)!!
         assertEquals(34.5f, abc.height, 0f)
-        assertSame(abc, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, darkModeKey = true))
+        assertSame(abc, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, ownModeKey = false))
         // Labels Gboard has no measurement for keep the plain modifier size.
         assertNull(KeyLabels.modifierBox(KeyType.TO_LETTERS, "123", bottomRow = true))
         assertNull(KeyLabels.modifierBox(KeyType.TO_MORE_SYMBOLS, "*#", bottomRow = true))
     }
 
     @Test
-    fun onlyGboardsDarkModeKeyTakesTheLargerQuestionLabel() {
-        fun darkModeKey(style: KeyboardThemeStyle, dark: Boolean): Boolean {
+    fun onlyAModeKeyOfItsOwnTakesGboards15QuestionLabel() {
+        fun own(style: KeyboardThemeStyle, dark: Boolean): Boolean {
             val p = KeyboardPalettes.fixedPalette(style, dark)
-            return KeyLabels.darkModeKey(dark, p.modeKey, p.specialKey)
+            return KeyLabels.ownModeKey(p.modeKey, p.specialKey)
         }
-        // Clean (and Dynamic Color, which reads the same roles from the wallpaper) on dark.
-        assertTrue(darkModeKey(KeyboardThemeStyle.CLEAN, dark = true))
-        assertFalse(darkModeKey(KeyboardThemeStyle.CLEAN, dark = false))
-        // Every other dark theme draws ?123 on its function key, at the measured light size.
+        // Gboard 15.1 draws ?123 90 x 34 in both of Clean's themes (and Dynamic Color reads the same roles).
+        assertTrue(own(KeyboardThemeStyle.CLEAN, dark = true))
+        assertTrue(own(KeyboardThemeStyle.CLEAN, dark = false))
+        // Every other theme, light or dark, draws ?123 on its function key and keeps its measured box.
         val others = KeyboardThemeStyle.entries.filter { it != KeyboardThemeStyle.CLEAN && it != KeyboardThemeStyle.DYNAMIC && !it.isMine }
-        for (style in others) for (dark in listOf(false, true)) assertFalse(style.id, darkModeKey(style, dark))
-        val mine = KeyboardPalettes.customPalette(MyTheme(0xFF202124.toInt(), 0xFF3C4043.toInt(), 0xFF8AB4F8.toInt()))
-        assertFalse(KeyLabels.darkModeKey(true, mine.modeKey, mine.specialKey))
+        for (style in others) {
+            for (dark in listOfNotNull(style.fixedDark).ifEmpty { listOf(false, true) }) {
+                assertFalse("${style.id} dark=$dark", own(style, dark))
+            }
+        }
+        val mine = KeyboardPalettes.customPalette(MyTheme(0xFFF1F3F4.toInt(), 0xFFFFFFFF.toInt(), 0xFF1A73E8.toInt()))
+        assertFalse(KeyLabels.ownModeKey(mine.modeKey, mine.specialKey))
+    }
+
+    @Test
+    fun floatingAndOneHandedPageKeysHaveGboardsSizes() {
+        // Gboard's ?123 is 64 x 25 px on the floating card and 78 x 30 one-handed, in both themes: neither
+        // is the docked 90 x 34 at the letters' scale (0.7 floating gave 62 x 24, 0.92 one-handed 83 x 31).
+        val floating = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, area = KeyArea.FLOATING)!!
+        val oneHanded = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, area = KeyArea.ONE_HANDED)!!
+        assertSame(KeyLabels.FLOATING_SYMBOLS_KEY, floating)
+        assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY, oneHanded)
+        // In each area's own reference pixels: larger than the docked box floating, smaller one-handed.
+        assertTrue(floating.width * FloatingGeometry.LABEL_SCALE in 63f..65f)
+        assertTrue(oneHanded.width * OneHandedGeometry.LAYOUT_WIDTH_FRACTION in 77f..79f)
+        // ABC follows ?123 there; symbols page 2's third-row ?123 keeps its docked box.
+        assertSame(KeyLabels.FLOATING_LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = KeyArea.FLOATING))
+        assertSame(KeyLabels.ONE_HANDED_LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = KeyArea.ONE_HANDED))
+        assertSame(KeyLabels.SYMBOLS_KEY_ROW3, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = false, area = KeyArea.FLOATING))
+        // ?123 on a function key shrinks there too, in its docked proportion to Clean's (floating 61 x 24).
+        val floatingFn = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, ownModeKey = false, area = KeyArea.FLOATING)!!
+        val oneHandedFn = KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true, ownModeKey = false, area = KeyArea.ONE_HANDED)!!
+        assertSame(KeyLabels.FLOATING_SYMBOLS_KEY_ON_FUNCTION, floatingFn)
+        assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION, oneHandedFn)
+        assertEquals(86f / 90.5f, floatingFn.width / floating.width, 1e-5f)
+        assertEquals(33f / 34f, oneHandedFn.height / oneHanded.height, 1e-5f)
+        assertEquals(floating.dy, floatingFn.dy, 0f)
+    }
+
+    @Test
+    fun functionGlyphsShrinkMoreThanLettersOffTheDockedKeyboard() {
+        // Docked, Shift, Delete, emoji and Enter keep the letters' unit.
+        assertEquals(1f, KeyLabels.functionGlyphScale(KeyArea.DOCKED), 0f)
+        // Floating, Gboard draws them at 0.60 of docked (Shift 41 x 39 px of 68 x 65) and its letters at 0.70.
+        val floating = KeyLabels.functionGlyphScale(KeyArea.FLOATING) * FloatingGeometry.LABEL_SCALE
+        assertEquals(0.6f, floating, 1e-4f)
+        assertEquals(41f, 68f * floating, 1f)
+        assertEquals(39f, 65f * floating, 1f)
+        // One-handed at 0.87 (Shift 60 x 56, Delete 66 x 52), its letters at 330/360.
+        val oneHanded = KeyLabels.functionGlyphScale(KeyArea.ONE_HANDED) * OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+        assertEquals(0.87f, oneHanded, 1e-4f)
+        assertEquals(66f, 76f * oneHanded, 1f)
+        assertEquals(52f, 60f * oneHanded, 1f)
+        assertTrue(KeyLabels.functionGlyphScale(KeyArea.FLOATING) < 1f && KeyLabels.functionGlyphScale(KeyArea.ONE_HANDED) < 1f)
     }
 
     @Test

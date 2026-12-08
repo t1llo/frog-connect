@@ -20,10 +20,12 @@ data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int)
 
 /**
  * Gboard's key-area geometry, measured on Gboard at 360 dp (1080 x 2412 px at 480 dpi) and expressed
- * in dp at that width. Every length scales with the screen width ([KeyboardMetrics.scale]), so a
- * 1080 px wide phone gets the same pixels at 360 dp (density 3) and at 411 dp (density 2.625), as
- * Gboard does. Vertical lengths are additionally capped on short or landscape windows so the
- * keyboard never covers more than [KeyboardMetrics.maxBodyFraction] of the window.
+ * in dp at that width. Horizontal lengths scale with the screen width ([KeyboardMetrics.scale]). The
+ * docked keyboard's vertical lengths follow Gboard's row sizes for the screen ([KeyRows]: by smallest
+ * width, and in landscape) with a strip of a constant [STRIP_DP]; the one-handed keyboard shrinks the
+ * same rows by its own units ([KeyboardMetrics.forScreen]); the floating card keeps its own, which
+ * scale with the width. Vertical lengths are capped on
+ * short windows so the keyboard never covers more than [KeyboardMetrics.maxBodyFraction] of the window.
  *
  * Reference pixels at 1080 px: strip 156 tall, letter rows 121 tall with 30 px gaps (151.33 px
  * pitch), bottom row 4 px taller, 18 px below it; side margin 13 px, 14 px between keys; numpad keys
@@ -73,6 +75,12 @@ object KeyboardGeometry {
     /** Strip + key area may use at most this fraction of the window height. */
     const val MAX_BODY_FRACTION_PORTRAIT = 0.5f
     const val MAX_BODY_FRACTION_LANDSCAPE = 0.55f
+
+    /**
+     * The docked keyboard's cap in landscape, where Gboard's rows ([KeyRows.LANDSCAPE]) and strip take
+     * about 227 dp: two thirds of a 360 dp phone turned. Only a safety net for split screen.
+     */
+    const val MAX_BODY_FRACTION_LANDSCAPE_ROWS = 0.7f
 
     /** Physical row pitch factors of the user's keyboard-height preset (rows only, not the strip). */
     fun presetFactor(height: KeyboardHeight): Float = height.rowDp / KeyboardHeight.NORMAL.rowDp
@@ -436,26 +444,36 @@ object KeyLabels {
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
      * "123" or another script's letters keep the plain modifier size). [bottomRow]: the key sits on the
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
-     * [darkModeKey]: a dark theme with Gboard's own mode-key colours (see the function of that name),
-     * where Gboard's bottom-row ?123 is drawn larger.
+     * [ownModeKey]: ?123 sits on a mode key of its own (see [ownModeKey]), where Gboard 15.1 draws the
+     * bottom row's ?123 larger, in both its themes; [area]: the one-handed keyboard and the floating
+     * card draw the bottom row's page keys at sizes of their own.
      */
-    fun modifierBox(type: KeyType, label: String, bottomRow: Boolean, darkModeKey: Boolean = false): LabelBox? = when {
+    fun modifierBox(
+        type: KeyType, label: String, bottomRow: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED,
+    ): LabelBox? = when {
         type == KeyType.TO_SYMBOLS && label == "?123" -> when {
             !bottomRow -> SYMBOLS_KEY_ROW3
-            darkModeKey -> SYMBOLS_KEY_DARK
-            else -> SYMBOLS_KEY
+            area == KeyArea.FLOATING -> if (ownModeKey) FLOATING_SYMBOLS_KEY else FLOATING_SYMBOLS_KEY_ON_FUNCTION
+            area == KeyArea.ONE_HANDED -> if (ownModeKey) ONE_HANDED_SYMBOLS_KEY else ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION
+            ownModeKey -> SYMBOLS_KEY
+            else -> SYMBOLS_KEY_ON_FUNCTION
         }
-        type == KeyType.TO_LETTERS && label == "ABC" -> LETTERS_KEY
+        type == KeyType.TO_LETTERS && label == "ABC" -> when {
+            !bottomRow -> LETTERS_KEY
+            area == KeyArea.FLOATING -> FLOATING_LETTERS_KEY
+            area == KeyArea.ONE_HANDED -> ONE_HANDED_LETTERS_KEY
+            else -> LETTERS_KEY
+        }
         type == KeyType.TO_MORE_SYMBOLS && label == "=\\<" -> MORE_SYMBOLS_KEY
         else -> null
     }
 
     /**
-     * Whether ?123 takes [SYMBOLS_KEY_DARK]: a [dark] theme whose ?123 has a mode-key fill of its own
-     * ([modeKey] unlike [specialKey]: Clean and Dynamic Color, Gboard's #151B2C on #C0C6DC). Other dark
-     * themes draw ?123 in light ink on their function key, which keeps the measured light box.
+     * Whether ?123 takes [SYMBOLS_KEY]: the theme gives it a mode-key fill of its own ([modeKey] unlike
+     * [specialKey]: Clean and Dynamic Color, Gboard's #151B2C on #C0C6DC), in light and dark alike.
+     * Themes that draw ?123 on their function key keep their measured [SYMBOLS_KEY_ON_FUNCTION].
      */
-    fun darkModeKey(dark: Boolean, modeKey: Int, specialKey: Int): Boolean = dark && modeKey != specialKey
+    fun ownModeKey(modeKey: Int, specialKey: Int): Boolean = modeKey != specialKey
 
     /*
      * Boxes below are what the fitter is asked for. Where that differs from Gboard's measured ink, the
@@ -464,16 +482,69 @@ object KeyLabels {
      */
 
     /**
-     * ?123 on the bottom row: Gboard's is 86 x 33 px of ink (#151B2C on the #C0C6DC key), its centre
-     * 0.5 px right of and 1.5 px below the key centre's pixel; drawn 86 x 33, 2.5% more ink.
+     * ?123 on the bottom row: Gboard 15.1's is 90 x 34 px of ink (#151B2C on the #C0C6DC key) in both
+     * themes, its centre 0.5 px right of the key centre's pixel (r05: x 41-130, y 2169-2202); drawn
+     * 90 x 34 with the same ink.
      */
-    val SYMBOLS_KEY = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
+    val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
 
     /**
-     * ?123 on the bottom row on dark surfaces: on the same #C0C6DC key Gboard draws it 90 x 34 px
-     * (9% more ink than on light), one pixel higher; drawn 90 x 34 with the same ink.
+     * ?123 on a theme's function key (themes without a mode-key fill of their own, light or dark): the
+     * 86 x 33 px an older Gboard drew, half a pixel lower; no 15.1 capture of these themes moves it.
      */
-    val SYMBOLS_KEY_DARK = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
+    val SYMBOLS_KEY_ON_FUNCTION = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
+
+    /**
+     * The floating card's ?123: Gboard's is 64 x 25 px (0.71 of the docked box across, 0.74 down, a
+     * pixel higher), where the card's 0.7 scale ([FloatingGeometry.LABEL_SCALE]) of [SYMBOLS_KEY] draws
+     * 62 x 24; asked this much larger in the card's own reference pixels.
+     */
+    val FLOATING_SYMBOLS_KEY = LabelBox(92.5f, 35.5f, dx = -0.25f, dy = -1.75f)
+
+    /** The floating card's ABC: [LETTERS_KEY] grown like [FLOATING_SYMBOLS_KEY] (Gboard's was not captured floating). */
+    val FLOATING_LETTERS_KEY = LabelBox(92f, 36f, stroke = 0.3f, dx = -1f, dy = -2f)
+
+    /**
+     * The one-handed keyboard's ?123: Gboard's is 78 x 30 px (0.87 of the docked box), where the
+     * narrowed layout's letter scale (0.92, [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]) of [SYMBOLS_KEY]
+     * draws 83 x 31; asked in the narrowed layout's reference pixels.
+     */
+    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 33f, dx = -0.25f, dy = -1.25f)
+
+    /** The one-handed ABC: [LETTERS_KEY] shrunk like [ONE_HANDED_SYMBOLS_KEY] (Gboard's was not captured one-handed). */
+    val ONE_HANDED_LETTERS_KEY = LabelBox(83.5f, 32.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
+
+    /**
+     * ?123 on a function key floating and one-handed: each area's box in the proportion of
+     * [SYMBOLS_KEY_ON_FUNCTION] to [SYMBOLS_KEY] (only Clean's were captured there).
+     */
+    val FLOATING_SYMBOLS_KEY_ON_FUNCTION = onFunction(FLOATING_SYMBOLS_KEY)
+    val ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION = onFunction(ONE_HANDED_SYMBOLS_KEY)
+
+    private fun onFunction(box: LabelBox) = LabelBox(
+        box.width * SYMBOLS_KEY_ON_FUNCTION.width / SYMBOLS_KEY.width,
+        box.height * SYMBOLS_KEY_ON_FUNCTION.height / SYMBOLS_KEY.height,
+        box.stroke, box.dx, box.dy,
+    )
+
+    /**
+     * The function keys' vector glyphs (Shift, Delete, emoji, Enter, the pads' space) against the letters'
+     * scale; the globe, not measured off the docked keyboard, keeps the letters'.
+     * Docked they share it. On the floating card Gboard draws them at 0.60 of their docked size (Shift
+     * 41 x 39 px against 68 x 65, Delete 46 x 37 against 76 x 60, emoji 36 x 37 against 60 x 60, Enter
+     * 35 x 22 against 57 x 36) and its letters at [FloatingGeometry.LABEL_SCALE]; one-handed at 0.87
+     * (Shift 60 x 56, Delete 66 x 52, emoji 53 x 52, Enter 51 x 32) and its letters at
+     * [OneHandedGeometry.LAYOUT_WIDTH_FRACTION].
+     */
+    fun functionGlyphScale(area: KeyArea): Float = when (area) {
+        KeyArea.DOCKED -> 1f
+        KeyArea.ONE_HANDED -> ONE_HANDED_FUNCTION_GLYPH_SCALE / OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+        KeyArea.FLOATING -> FLOATING_FUNCTION_GLYPH_SCALE / FloatingGeometry.LABEL_SCALE
+    }
+
+    /** The floating card's and the one-handed keyboard's function glyphs, as a fraction of their docked size. */
+    const val FLOATING_FUNCTION_GLYPH_SCALE = 0.6f
+    const val ONE_HANDED_FUNCTION_GLYPH_SCALE = 0.87f
 
     /** ?123 in the third row of symbols page 2: Gboard's is 96 px wide and heavier (ink 1.18x the bottom row's). */
     val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f)
@@ -494,6 +565,9 @@ object KeyLabels {
     /** The phone pad's "* #" key: Gboard's is 75 x 41 px (drawn 76 x 40-42), a little heavier than the face. */
     val PAD_SYMBOLS_KEY = LabelBox(77f, 42f, stroke = 0.2f, dy = -0.5f)
 }
+
+/** Which keyboard the keys belong to: full width, one-handed ([OneHandedGeometry]) or the floating card ([FloatingGeometry]). */
+enum class KeyArea { DOCKED, ONE_HANDED, FLOATING }
 
 /**
  * A label's ink box to reach, in reference pixels: [width] x [height] with its centre [dx], [dy] from
@@ -654,6 +728,46 @@ object MoreKeysStyle {
     fun popInAlpha(elapsed: Long): Float = POP_IN_FROM_ALPHA + (1f - POP_IN_FROM_ALPHA) * popInProgress(elapsed)
 }
 
+/**
+ * One screen's key rows in dp: [faceDp] tall faces with [gapDp] between rows, and labels and glyphs
+ * sized as for a [labelFaceDp] tall face (see [KeyboardMetrics.labelScale]).
+ */
+data class RowSize(val faceDp: Float, val gapDp: Float, val labelFaceDp: Float = faceDp) {
+    val pitchDp: Float get() = faceDp + gapDp
+}
+
+/**
+ * Gboard 15.1's docked key rows by screen. Its keys and row pitch follow the screen's smallest width
+ * in three steps, not its height, density or font size, and are shorter in landscape; its strip stays
+ * [KeyboardGeometry.STRIP_DP] tall everywhere. The buckets other than 360-399 dp are the black-box
+ * measurements Hex published (https://github.com/anomalyco/hex, `KeyRows.kt`; Gboard 15.1 on 13
+ * screen sizes, MIT); 360-399 dp keeps Frog's own 360 dp measurement, which Hex's matches within 0.2 dp.
+ */
+object KeyRows {
+    /** At least 400 dp (a 411 dp Pixel): 47 dp keys every 58.9 dp. */
+    val WIDE = RowSize(faceDp = 47f, gapDp = 58.9f - 47f)
+
+    /** 360-399 dp: the reference geometry, measured at 360 dp (121.33 px keys at a 151.33 px pitch). */
+    val REFERENCE = RowSize(faceDp = KeyboardGeometry.KEY_FACE_DP, gapDp = KeyboardGeometry.KEY_GAP_DP)
+
+    /** Under 360 dp (a foldable's cover screen): 37.7 dp keys every 48 dp. */
+    val COMPACT = RowSize(faceDp = 37.7f, gapDp = 48f - 37.7f)
+
+    /** Landscape: 39 dp keys every 43 dp, labelled as for a 43.2 dp key (Gboard's capitals stay 17.5 dp). */
+    val LANDSCAPE = RowSize(faceDp = 39f, gapDp = 43f - 39f, labelFaceDp = 43.2f)
+
+    const val WIDE_MIN_DP = 400f
+    const val REFERENCE_MIN_DP = 360f
+
+    /** Gboard's rows on a screen [smallestWidthDp] wide at its narrowest, [landscape] or not. */
+    fun of(smallestWidthDp: Float, landscape: Boolean): RowSize = when {
+        landscape -> LANDSCAPE
+        smallestWidthDp >= WIDE_MIN_DP -> WIDE
+        smallestWidthDp >= REFERENCE_MIN_DP -> REFERENCE
+        else -> COMPACT
+    }
+}
+
 /** Vertical row metrics in px. */
 data class RowSpec(val topPad: Float, val face: Float, val gap: Float, val bottomExtra: Float, val bottomPad: Float) {
     val pitch: Float get() = face + gap
@@ -691,10 +805,31 @@ class KeyboardMetrics(
     val keyArea: KeyAreaSpec? = null,
     /** Whether the screen is landscape; the floating card passes its real screen's, its [heightDp] being scaled. */
     val landscape: Boolean = widthDp > heightDp,
+    /**
+     * Gboard's rows for this screen ([KeyRows.of]), with a strip of a constant [KeyboardGeometry.STRIP_DP];
+     * null (the floating card) scales the reference rows, the strip and the labels with the width like
+     * everything else.
+     */
+    val rows: RowSize? = null,
+    /**
+     * With [rows], the share of them this keyboard takes vertically: rows, strip and labels (the
+     * one-handed keyboard's [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]; 1 docked).
+     */
+    verticalScale: Float = 1f,
 ) {
     val scale: Float = widthDp.coerceIn(KeyboardGeometry.MIN_WIDTH_DP, KeyboardGeometry.MAX_WIDTH_DP) / KeyboardGeometry.REF_WIDTH_DP
-    val maxBodyFraction: Float =
-        if (landscape) KeyboardGeometry.MAX_BODY_FRACTION_LANDSCAPE else KeyboardGeometry.MAX_BODY_FRACTION_PORTRAIT
+    val maxBodyFraction: Float = when {
+        !landscape -> KeyboardGeometry.MAX_BODY_FRACTION_PORTRAIT
+        rows != null -> KeyboardGeometry.MAX_BODY_FRACTION_LANDSCAPE_ROWS
+        else -> KeyboardGeometry.MAX_BODY_FRACTION_LANDSCAPE
+    }
+
+    /** Vertical scales against the reference rows, before the height preset and the cap: rows, the gaps between them, the strip, labels, pads. */
+    private val rowBase: Float = rows?.let { it.faceDp / KeyboardGeometry.KEY_FACE_DP * verticalScale } ?: scale
+    private val gapFactor: Float = rows?.let { it.gapDp / (KeyboardGeometry.KEY_GAP_DP * (it.faceDp / KeyboardGeometry.KEY_FACE_DP)) } ?: 1f
+    private val stripBase: Float = if (rows != null) verticalScale else scale
+    private val labelBase: Float = rows?.let { it.labelFaceDp / KeyboardGeometry.KEY_FACE_DP * verticalScale } ?: scale
+    private val padBase: Float = rows?.let { it.pitchDp / KeyRows.REFERENCE.pitchDp * verticalScale } ?: scale
 
     /**
      * Shrink applied to everything vertical (strip, rows, labels) when strip + four letter rows would be
@@ -706,16 +841,23 @@ class KeyboardMetrics(
 
     init {
         val g = KeyboardGeometry
-        val rowsDp = (g.KEY_TOP_PAD_DP + 4 * (g.KEY_FACE_DP + g.KEY_GAP_DP) - g.KEY_GAP_DP + g.KEY_BOTTOM_EXTRA_DP + g.KEY_BOTTOM_PAD_DP)
-        val bodyDp = g.STRIP_DP * scale + rowsDp * scale * heightFactor
+        val gap = g.KEY_GAP_DP * gapFactor
+        val rowsDp = (g.KEY_TOP_PAD_DP + 4 * (g.KEY_FACE_DP + gap) - gap + g.KEY_BOTTOM_EXTRA_DP + g.KEY_BOTTOM_PAD_DP)
+        val bodyDp = g.STRIP_DP * stripBase + rowsDp * rowBase * heightFactor
         val maxDp = heightDp * maxBodyFraction
         capFactor = if (heightDp > 0f && bodyDp > maxDp) maxDp / bodyDp else 1f
-        rowScale = scale * heightFactor * capFactor
-        stripScale = scale * capFactor
+        rowScale = rowBase * heightFactor * capFactor
+        stripScale = stripBase * capFactor
     }
 
-    /** Scale for glyphs and labels: follows the width, shrinks with the cap, ignores the height preset. */
-    val labelScale: Float get() = scale * capFactor
+    /** Scale of the stand-alone pads' rows: they follow the letter rows' pitch. */
+    private val padScale: Float = padBase * heightFactor * capFactor
+
+    /**
+     * Scale for glyphs and labels: follows the rows' label height ([RowSize.labelFaceDp]; the width
+     * without [rows]), shrinks with the cap, ignores the height preset.
+     */
+    val labelScale: Float get() = labelBase * capFactor
 
     private fun px(dp: Float, s: Float) = dp * density * s
 
@@ -734,19 +876,50 @@ class KeyboardMetrics(
     val keyRows = RowSpec(
         topPad = px(KeyboardGeometry.KEY_TOP_PAD_DP, rowScale),
         face = px(KeyboardGeometry.KEY_FACE_DP, rowScale),
-        gap = px(KeyboardGeometry.KEY_GAP_DP, rowScale) * (keyArea?.rowGapFactor ?: 1f),
+        gap = px(KeyboardGeometry.KEY_GAP_DP, rowScale) * gapFactor * (keyArea?.rowGapFactor ?: 1f),
         bottomExtra = if (keyArea?.bottomRowExtra == false) 0f else px(KeyboardGeometry.KEY_BOTTOM_EXTRA_DP, rowScale),
         bottomPad = px(KeyboardGeometry.KEY_BOTTOM_PAD_DP, rowScale),
     )
 
     val padRows = RowSpec(
-        topPad = px(KeyboardGeometry.PAD_TOP_PAD_DP, rowScale),
-        face = px(KeyboardGeometry.PAD_FACE_DP, rowScale),
-        gap = px(KeyboardGeometry.PAD_GAP_DP, rowScale),
-        bottomExtra = px(KeyboardGeometry.PAD_BOTTOM_EXTRA_DP, rowScale),
-        bottomPad = px(KeyboardGeometry.PAD_BOTTOM_PAD_DP, rowScale),
+        topPad = px(KeyboardGeometry.PAD_TOP_PAD_DP, padScale),
+        face = px(KeyboardGeometry.PAD_FACE_DP, padScale),
+        gap = px(KeyboardGeometry.PAD_GAP_DP, padScale),
+        bottomExtra = px(KeyboardGeometry.PAD_BOTTOM_EXTRA_DP, padScale),
+        bottomPad = px(KeyboardGeometry.PAD_BOTTOM_PAD_DP, padScale),
     )
 
     /** dp scaled for key-area glyphs (Gboard keeps key text in dp, ignoring the system font scale). */
     fun glyph(dp: Float): Float = px(dp, labelScale)
+
+    companion object {
+        /**
+         * The docked keyboard's metrics on a screen as its configuration describes it ([KeyboardTheme]):
+         * Gboard's rows for its smallest width ([smallestWidthDp]; 0, unknown, falls back to the width)
+         * or for landscape (wider than tall). One-handed ([oneHandedWidthDp], the narrowed layout width)
+         * takes the same rows at [OneHandedGeometry.LAYOUT_WIDTH_FRACTION], keys a further
+         * [OneHandedGeometry.ROW_SCALE] shorter, as Gboard's one-handed keyboard is its docked one
+         * shrunk: a 0.917 bar and 0.866 rows on every screen.
+         */
+        fun forScreen(
+            density: Float,
+            screenWidthDp: Float,
+            screenHeightDp: Float,
+            smallestWidthDp: Float,
+            heightFactor: Float = 1f,
+            oneHandedWidthDp: Float? = null,
+        ): KeyboardMetrics {
+            val landscape = screenWidthDp > screenHeightDp
+            val oneHanded = oneHandedWidthDp != null
+            return KeyboardMetrics(
+                density = density,
+                widthDp = oneHandedWidthDp ?: screenWidthDp,
+                heightDp = screenHeightDp,
+                heightFactor = heightFactor * (if (oneHanded) OneHandedGeometry.ROW_SCALE else 1f),
+                landscape = landscape,
+                rows = KeyRows.of(smallestWidthDp.takeIf { it > 0f } ?: screenWidthDp, landscape),
+                verticalScale = if (oneHanded) OneHandedGeometry.LAYOUT_WIDTH_FRACTION else 1f,
+            )
+        }
+    }
 }
