@@ -197,6 +197,27 @@ class StripModeRulesTest {
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("abc12", null, held = true, lastDeleted = '3'))
     }
 
+    @Test fun aPickFromAFragmentsCompletionsReplacesWhatIsLeftOfTheWord() {
+        // "The quick bro|" held back from "brow": "bro" is still in the field, so a pick ("brown") must
+        // replace it ("The quick brown "), never go in after it ("The quick brobrown ").
+        val inWord = DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w') as DeleteSettle.Behind
+        assertEquals("bro", inWord.left)
+        assertEquals("The quick brown ", pickBehind("The quick bro", inWord, "brown"))
+        // The whole fragment went ("f" of "fox"): nothing is left, the pick goes in at the cursor.
+        val gone = DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = 'f') as DeleteSettle.Behind
+        assertEquals("", gone.left)
+        assertEquals("The quick brown for ", pickBehind("The quick brown ", gone, "for"))
+        // A word after an apostrophe: what is left still ends the text before the cursor.
+        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Behind
+        assertTrue("say 'he".endsWith(quoted.left))
+    }
+
+    /** What FrogKeyboardService.pickAfterHeldDelete and onPick leave before the cursor: [DeleteSettle.Behind.left] taken up and replaced. */
+    private fun pickBehind(before: String, behind: DeleteSettle.Behind, word: String): String {
+        assertTrue(before.endsWith(behind.left))
+        return before.substring(0, before.length - behind.left.length) + word + " "
+    }
+
     @Test fun aHeldDeleteThatStopsOnAWholeWordOrAfterASpaceKeepsTheR7Rules() {
         // Unknown where it stopped: as after a tap.
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("The quick brown", null, held = true))

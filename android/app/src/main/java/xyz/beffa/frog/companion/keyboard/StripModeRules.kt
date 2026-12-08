@@ -223,10 +223,14 @@ sealed interface DeleteSettle {
      * A held run whose last delete took a letter of a word ("The quick brown f" held back to
      * "The quick brown |"): the strip shows the completions of that word as it stood before the last
      * delete ([typed], "f") after the words before it ([context]), as Gboard's one-behind strip does.
-     * The fragment is not put back and nothing is composed; a pick goes in at the cursor with its space
-     * ([HeldDeleteWord.behindAt]).
+     * The fragment is not put back and nothing is composed. A pick replaces what is [left] of the word in
+     * the field ("The quick bro|" from "brow" picks "brown" as "The quick brown ") and goes in with its space
+     * ([HeldDeleteWord.behindAt]); when nothing is left ("f" gone) it goes in at the cursor.
      */
-    data class Behind(val typed: String, val context: TypingContext) : DeleteSettle
+    data class Behind(val typed: String, val context: TypingContext) : DeleteSettle {
+        /** What of the word is still in the field, right before the cursor: [typed] without the letter the last delete took. */
+        val left: String get() = typed.substring(0, typed.length - 1)
+    }
 
     /** An empty field, a sentence start ("Hi. "), mid-token ("me@") or inside a word: the strip is idle (chip or toolbar). */
     object Idle : DeleteSettle

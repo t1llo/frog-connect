@@ -1291,15 +1291,27 @@ class FrogKeyboardService :
 
     /**
      * A suggestion picked while the strip shows a held Delete's fragment completions ([DeleteSettle.Behind]):
-     * [onPick] puts it in at the cursor with its space, as a word after the words before the fragment;
-     * the fragment is gone from the field, so it replaces nothing. Unconfirmed against Gboard: no capture
-     * picks there (lead coverage L3).
+     * [onPick] puts it in with its space, as a word after the words before the fragment. What is left of
+     * the word in the field ([DeleteSettle.Behind.left], "bro" when the run stopped at "The quick bro|") is
+     * taken up as the word being typed first, so the pick replaces it ("The quick brown ", never
+     * "The quick brobrown "); when the run took the whole fragment ("f") it replaces nothing. Unconfirmed
+     * against Gboard: no capture picks there (lead coverage L3).
      */
     private fun pickAfterHeldDelete() {
         if (emojiSearchActive || composing.isNotEmpty()) return
         val behind = heldDeleteWord.behindAt(selStart, selEnd, composing = false) ?: return
         heldDeleteWord.clear()
         lastCommittedWord = behind.context
+        val left = behind.left
+        if (left.isEmpty() || selStart < left.length) return
+        val ic = currentInputConnection ?: return
+        val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(left.length, 0) ?: return
+        if (!before.endsWith(left) || !ic.setComposingRegion(selStart - left.length, selStart)) return
+        beforeCursor.recomposed(left.length)
+        composing.append(left)
+        composingContext = behind.context
+        composingAfterSpace = false
+        composingResumed = true
     }
 
     /**
