@@ -67,7 +67,7 @@ class FrogKeyboardService :
     TextEditPanel.Listener,
     ResizePanel.Listener,
     OneHandedFrame.Rail.Listener,
-    LanguagePopup.Listener {
+    ChangeKeyboardDialog.Listener {
 
     private lateinit var theme: KeyboardTheme
     private lateinit var prefs: KeyboardPrefs
@@ -101,7 +101,7 @@ class FrogKeyboardService :
     private var textEditPanel: TextEditPanel? = null
     private var resizePanel: ResizePanel? = null
     private var oneHandedFrame: OneHandedFrame? = null
-    private var languagePopup: LanguagePopup? = null
+    private var changeKeyboard: ChangeKeyboardDialog? = null
     private val textEditState = TextEditState()
 
     /** Emoji search's state: whether it runs, the field's Enter look it replaces, which keys show. */
@@ -326,7 +326,8 @@ class FrogKeyboardService :
         val resize = ResizePanel(this, theme, this).apply { visibility = View.GONE }
         val autofillRow = AutofillRow(this, theme)
         val overlay = KeyOverlay(this, theme)
-        val popup = LanguagePopup(this, theme, this)
+        // A rebuilt keyboard (a new theme, say) closes the dialog its predecessor opened.
+        changeKeyboard?.dismiss()
         keyboard.overlay = overlay
         keyboard.glide.listener = this
         keys = keyboard
@@ -341,7 +342,7 @@ class FrogKeyboardService :
         featuresMenu = menu
         textEditPanel = textEdit
         resizePanel = resize
-        languagePopup = popup
+        changeKeyboard = ChangeKeyboardDialog(this, this)
         autofillCount = 0
 
         val body = FrameLayout(this).apply {
@@ -369,11 +370,10 @@ class FrogKeyboardService :
             side = if (floating.enabled) OneHandedSide.OFF else toolbarPrefs.oneHanded
         }
         oneHandedFrame = frame
-        // The keyboard itself (the language popup covers only it, never the headroom band over the app).
+        // The keyboard itself, never the headroom band over the app.
         val panel = FrameLayout(this).apply {
             setBackgroundColor(theme.background)
             addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(popup, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         // Floating: the same keyboard on Gboard's rounded card, with the drag handle under it.
         val shown: View = if (floating.enabled) FloatingCard(this, theme, panel) else panel
@@ -528,11 +528,6 @@ class FrogKeyboardService :
         val plan = floatingInsets
         plan.reset(windowBottom)
         if (frame.cardBoundsInWindow(floatingBox)) plan.addTouchable(floatingBox[0], floatingBox[1], floatingBox[2], floatingBox[3])
-        val popup = languagePopup
-        if (popup != null && popup.showing && popup.isShown) {
-            popup.getLocationInWindow(floatingBox)
-            plan.addTouchable(floatingBox[0], floatingBox[1], floatingBox[0] + popup.width, floatingBox[1] + popup.height)
-        }
         outInsets.contentTopInsets = plan.contentTop
         outInsets.visibleTopInsets = plan.visibleTop
         outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
@@ -635,7 +630,7 @@ class FrogKeyboardService :
             else -> EnterLook.NEWLINE
         }
         applyKeyboardConfig(layoutName = "letters", enterLook = enterLook, shift = ShiftState.OFF)
-        languagePopup?.dismiss()
+        changeKeyboard?.dismiss()
         textEditState.reset()
         closePanel(animate = false)
         updateAutoShift()
@@ -673,7 +668,7 @@ class FrogKeyboardService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         keys?.cancelAll()
-        languagePopup?.dismiss()
+        changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
         autofillGeneration++
         showAutofill(emptyList())
@@ -1319,17 +1314,18 @@ class FrogKeyboardService :
     /** Frog's languages as system subtypes ([LanguageSubtypes]); tells Frog's own switches from a person's pick. */
     private val subtypeSwitches = SubtypeSwitches()
 
-    /** Android 14+ takes Frog's subtypes; below that, or once the system refused, Frog's own language card stands in. */
+    /** Android 14+ takes Frog's subtypes; below that, or once the system refused, Frog's languages live in its prefs alone. */
     private var systemSubtypes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
     private val imeId: String by lazy { android.content.ComponentName(this, FrogKeyboardService::class.java).flattenToShortString() }
 
     /**
-     * Mirrors Frog's languages into the system, which lists them in its "Change keyboard" dialog: the
-     * enabled subtypes are the enabled languages, each on its own layout, and with [makeCurrent] the
-     * primary language's subtype becomes the current one. Frog's prefs are the source of truth (also
-     * when they were written while the keyboard was stopped). IPC happens only when something changed.
-     * False when the system takes no subtypes from Frog (below Android 14, or it refused).
+     * Mirrors Frog's languages into the system, which lists them in its picker and other keyboards'
+     * switchers: the enabled subtypes are the enabled languages, each on its own layout, and with
+     * [makeCurrent] the primary language's subtype becomes the current one. Frog's prefs are the
+     * source of truth (also when they were written while the keyboard was stopped). IPC happens only
+     * when something changed. False when the system takes no subtypes from Frog (below Android 14,
+     * or it refused).
      */
     private fun syncSubtypes(makeCurrent: Boolean): Boolean {
         if (!systemSubtypes || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
@@ -1346,10 +1342,10 @@ class FrogKeyboardService :
             if (subtypeSwitches.switchTo(primary.id, now)) switchInputMethod(imeId, systemSubtype(primary))
             if (prefs.lastSubtypeId != primary.id) prefs.lastSubtypeId = primary.id
         } catch (e: RuntimeException) {
-            // A SecurityException, or a system without the call: Frog's own language card stands in.
+            // A SecurityException, or a system without the call: Frog's dialog still lists its languages.
             systemSubtypes = false
             subtypeSwitches.reset()
-            android.util.Log.w("FrogKeyboard", "IME subtypes unavailable; holding space keeps Frog's language card", e)
+            android.util.Log.w("FrogKeyboard", "IME subtypes unavailable; the system no longer follows Frog's languages", e)
             return false
         }
         return true
@@ -1477,19 +1473,47 @@ class FrogKeyboardService :
 
     /**
      * Long-press on space or the globe, only with 2+ languages (with one, Gboard's held space does
-     * nothing): the system's "Change keyboard" dialog, as on Gboard, listing Frog's languages with the
-     * current one checked. Below Android 14 Frog's own language card stands in. The touch machine
-     * already gave the one long-press haptic.
+     * nothing): Frog's own "Change keyboard" dialog, as Gboard opens its own ([ChangeKeyboardDialog]),
+     * listing Frog's languages with the primary one current, then the other enabled keyboards. The
+     * touch machine already gave the one long-press haptic; the held finger is let go of first, so it
+     * types nothing and drags no cursor under the dialog. Without a keyboard window to attach the
+     * dialog to, the system's picker stands in.
      */
     override fun onSpaceLongPress() {
         if (!languageCardOnSpace()) return
-        if (showSystemLanguagePicker()) return
-        languagePopup?.show(suggestionLanguages, primaryLanguage)
+        keys?.cancelAll()
+        val rows = ChangeKeyboardModel.rows(
+            suggestionLanguages, prefs::layoutFor, primaryLanguage, java.util.Locale.getDefault().country, otherKeyboards(), imeId,
+        )
+        // An attached dialog names its parent by that window's own token (a view's in it, as AOSP's
+        // keyboard does); the keyboard window's layout token is the last resort.
+        val ime = window?.window
+        val tokens = listOfNotNull(keys?.windowToken, ime?.peekDecorView()?.windowToken, ime?.attributes?.token).distinct()
+        if (tokens.any { changeKeyboard?.show(it, rows) == true }) return
+        if (!showSystemLanguagePicker()) FrogKeyboard.showPicker(this)
     }
 
     /**
-     * Opens the system dialog with the current language checked. The held finger is let go of first,
-     * so it types nothing and drags no cursor under the dialog. False when Frog's subtypes are unavailable.
+     * The other enabled keyboards with their enabled subtypes, in the system's order, for the dialog's
+     * rows after Frog's languages. Read when the dialog opens (a long-press, never per keystroke).
+     */
+    private fun otherKeyboards(): List<ChangeKeyboardModel.OtherIme> {
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java) ?: return emptyList()
+        return runCatching {
+            imm.enabledInputMethodList.filter { it.id != imeId }.map { imi ->
+                val app = imi.serviceInfo.applicationInfo
+                val subtypes = imm.getEnabledInputMethodSubtypeList(imi, true).map { subtype ->
+                    val name = runCatching { subtype.getDisplayName(this, imi.packageName, app).toString() }.getOrDefault("")
+                    ChangeKeyboardModel.OtherSubtype(name, subtype.hashCode(), subtype.isAuxiliary)
+                }
+                ChangeKeyboardModel.OtherIme(imi.id, runCatching { imi.loadLabel(packageManager).toString() }.getOrDefault(""), subtypes)
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    /**
+     * The fallback: the system's picker with the current language checked. False when Frog's
+     * subtypes are unavailable.
      */
     private fun showSystemLanguagePicker(): Boolean {
         if (!systemSubtypes) return false
@@ -1498,23 +1522,22 @@ class FrogKeyboardService :
         // it ignored): ask once, then make it the primary language's.
         subtypeSwitches.actual(runCatching { imm.currentInputMethodSubtype?.hashCode() }.getOrNull())
         if (!syncSubtypes(makeCurrent = true)) return false
-        keys?.cancelAll()
         subtypeSwitches.pickerOpening(SystemClock.uptimeMillis())
         imm.showInputMethodPicker()
         return true
     }
 
     /**
-     * Whether a held space may open the language card: 2+ languages (Gboard's rule) and not while emoji
-     * search owns the keys. The view asks on every touch-down, so a language toggled from the quick
-     * panel or an emoji search opened since is never stale, and a held space that would open nothing
-     * neither buzzes nor swallows its space.
+     * Whether a held space may open the "Change keyboard" dialog: 2+ languages (Gboard's rule) and not
+     * while emoji search owns the keys. The view asks on every touch-down, so a language toggled from
+     * the quick panel or an emoji search opened since is never stale, and a held space that would open
+     * nothing neither buzzes nor swallows its space.
      */
     private val languageCardOnSpace: () -> Boolean = { suggestionLanguages.size > 1 && !emojiSearchActive }
 
-    /** The held space was dragged sideways after its long-press: the cursor drag wins, Frog's card closes. */
+    /** The held space was dragged sideways after its long-press: the cursor drag wins, the dialog closes. */
     override fun onSpaceLongPressCancelled() {
-        languagePopup?.dismiss()
+        changeKeyboard?.dismiss()
     }
 
     /**
@@ -2381,17 +2404,41 @@ class FrogKeyboardService :
 
     // Language switcher (long-press space) ----------------------------------------------------------
 
-    override fun onPopupLanguage(language: SuggestionLanguage) {
-        languagePopup?.dismiss()
-        if (language != primaryLanguage) applyLanguages(listOf(language) + (suggestionLanguages - language))
+    /**
+     * A row of the "Change keyboard" dialog: one of Frog's languages becomes the primary one, on its
+     * layout, through [applyLanguages] (keys, lexicons and the system's subtype follow); another
+     * keyboard's row switches to it, on that subtype.
+     */
+    override fun onChangeKeyboard(target: ChangeKeyboardModel.Target) {
+        when (target) {
+            is ChangeKeyboardModel.Target.Language -> {
+                val layoutChanged = prefs.layoutFor(target.language) != target.layout
+                if (layoutChanged) prefs.setLayoutFor(target.language, target.layout)
+                val next = ChangeKeyboardModel.languagesAfter(suggestionLanguages, target)
+                if (next != null || layoutChanged) applyLanguages(next ?: suggestionLanguages)
+            }
+            is ChangeKeyboardModel.Target.OtherKeyboard -> switchToOtherKeyboard(target)
+        }
+    }
+
+    /** Switches to another enabled keyboard on the subtype picked, or to the system's picker if that fails. */
+    private fun switchToOtherKeyboard(target: ChangeKeyboardModel.Target.OtherKeyboard) {
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        val subtype = target.subtypeId?.let { id ->
+            runCatching {
+                val imi = imm?.enabledInputMethodList?.firstOrNull { it.id == target.imeId }
+                imi?.let { imm.getEnabledInputMethodSubtypeList(it, true).firstOrNull { s -> s.hashCode() == id } }
+            }.getOrNull()
+        }
+        val switched = runCatching {
+            if (subtype != null) switchInputMethod(target.imeId, subtype) else switchInputMethod(target.imeId)
+        }.isSuccess
+        if (!switched) FrogKeyboard.showPicker(this)
     }
 
     override fun onPopupLanguageSettings() {
-        languagePopup?.dismiss()
         openQuickPanel(QuickPanel.Mode.LANGUAGE)
     }
-
-    override fun onPopupDismissed() = Unit
 
     // Password-manager chips never cover an open panel; they come back when it closes.
     private fun syncAutofillVisibility() {
@@ -2627,7 +2674,7 @@ class FrogKeyboardService :
     }
 
     override fun onSwitchSystemKeyboard() {
-        languagePopup?.dismiss()
+        changeKeyboard?.dismiss()
         FrogKeyboard.showPicker(this)
     }
 
