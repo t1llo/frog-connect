@@ -122,12 +122,12 @@ class StripGeometryTest {
     /** Floating: a 743 px keyboard with 14.3 px key side pads (71.4 px key columns), controls at 80 / 102. */
     private val floating = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, controlScale = 80f / 102f)
 
-    // Advances of the labels in Frog Strip Sans Chip with the chip's letter spacing: "Call Anna b…" at the
-    // docked 44.7 px; "Call Anna …" at the one-handed size; "Call Ann…" and "Call Anna…" floating.
-    private val callAnnaB = 261.1f
-    private val callAnnaSpace = 220.5f
-    private val callAnn = 156.5f
-    private val callAnnaDot = 175.5f
+    // Advances of the labels in Frog Strip Sans Chip (res/font/strip_chip.ttf, with kerning): one-handed
+    // (42.07 px) and floating (35.06 px) without letter spacing, as the scaled chips draw them.
+    private val ohCallAnnaSpace = 214.7f
+    private val ohCallAnnaB = 238.9f
+    private val callAnn = 152.6f
+    private val callAnnaDot = 171.1f
 
     @Test fun oneHandedChipScalesWithTheControls() {
         // Gboard one-handed: a 342 x 89 px chip whose label reads "Call Anna …".
@@ -136,9 +136,10 @@ class StripGeometryTest {
         near(89f, oneHanded.chipBottom - oneHanded.chipTop, 1f)
         near(24f * OneHandedGeometry.STRIP_CONTROL_SCALE, oneHanded.chipRadius, 0.01f)
         val left = oneHanded.chipLeft(w)
-        val text = oneHanded.chipTextSize(44.7f) / 44.7f
         val avail = oneHanded.chipTextLimit(left + Math.round(w), fits = false) - oneHanded.chipTextX(left)
-        assertTrue("room $avail", avail >= callAnnaSpace + 3f && avail < callAnnaB * text - 3f)
+        // Room for "Call Anna …" but not "Call Anna b…", with at least 5 px either way.
+        assertTrue("room $avail", avail >= ohCallAnnaSpace + 5f && avail < ohCallAnnaB - 5f)
+        assertEquals(0f, oneHanded.chipLetterSpacing)
     }
 
     @Test fun floatingChipScalesWithTheControls() {
@@ -148,7 +149,25 @@ class StripGeometryTest {
         near(75f, floating.chipBottom - floating.chipTop, 1f)
         val left = floating.chipLeft(w)
         val avail = floating.chipTextLimit(left + Math.round(w), fits = false) - floating.chipTextX(left)
-        assertTrue("room $avail", avail >= callAnn + 3f && avail < callAnnaDot - 3f)
+        // Room for "Call Ann…" but not "Call Anna…", with at least 5 px either way.
+        assertTrue("room $avail", avail >= callAnn + 5f && avail < callAnnaDot - 5f)
+        // Without the docked letter spacing the label's ink is Gboard's 148-149 px (153 with it).
+        assertEquals(0f, floating.chipLetterSpacing)
+    }
+
+    @Test fun aCutLabelKeepsItsSpaceBeforeTheEllipsis() {
+        // Ten px per character, the ellipsis too.
+        val w: (String) -> Float = { it.length * 10f }
+        assertEquals("Call Anna back", StripGeometry.cutLabel("Call Anna back", 140f, w))
+        // One-handed Gboard: "Call Anna ..." keeps the space TextUtils.ellipsize trims.
+        assertEquals("Call Anna …", StripGeometry.cutLabel("Call Anna back", 110f, w))
+        assertEquals("Call Anna b…", StripGeometry.cutLabel("Call Anna back", 129f, w))
+        assertEquals("Call Ann…", StripGeometry.cutLabel("Call Anna back", 95f, w))
+        // Never half an emoji.
+        assertEquals("ab…", StripGeometry.cutLabel("ab\uD83D\uDE00cd", 40f, w))
+        // Only the ellipsis, or nothing at all.
+        assertEquals("…", StripGeometry.cutLabel("Call Anna back", 12f, w))
+        assertEquals("", StripGeometry.cutLabel("Call Anna back", 5f, w))
     }
 
     @Test fun dockedChipIsUnchanged() {
@@ -156,6 +175,9 @@ class StripGeometryTest {
         assertEquals(389, Math.round(w))
         assertEquals(345f, g.chipLeft(w))
         assertEquals(44.7f, g.chipTextSize(44.7f), 0f)
+        assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipLetterSpacing)
+        // The docked label room is unchanged: 389 - 84 - 32 px.
+        assertEquals(273f, g.chipTextLimit(734f, fits = false) - g.chipTextX(345f), 0.01f)
     }
 
     // The masked chip ----------------------------------------------------------------------------------------
@@ -236,6 +258,12 @@ class StripGeometryTest {
         near(56.8f, StripGeometry.suggestionTextSize(3f, s), 0.1f)
         // Emoji keep the size that drew Gboard's 48 px glyphs: 48/43 of the old 18.6 dp words.
         assertEquals(3f * 18.6f * s * 48f / 43f, StripGeometry.emojiTextSize(3f, s), 0.01f)
+        // The floating card scales its words and emoji with its controls, as its chip text (25 px caps for 32).
+        val k = 80f / 102f
+        val card = StripGeometry(743f, 120f, 3f, s, 51f, 14.3f, controlScale = k, textScale = k)
+        assertEquals(StripGeometry.suggestionTextSize(3f, s) * k, StripGeometry.suggestionTextSize(3f, s, card.textScale), 0.01f)
+        assertEquals(StripGeometry.emojiTextSize(3f, s) * k, StripGeometry.emojiTextSize(3f, s, card.textScale), 0.01f)
+        assertEquals(1f, g.textScale)
     }
 
     @Test fun hitTestFindsChipAndMacButton() {

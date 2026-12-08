@@ -299,6 +299,11 @@ class StripGeometry(
      * ([KeyboardTheme.stripControlScale]): one-handed, Gboard's 96 px circles instead of 102.
      */
     private val controlScale: Float = 1f,
+    /**
+     * Scale of the suggestion words and emoji: [KeyboardTheme.stripControlScale] on the floating card,
+     * which scales its strip text with its controls, as its chip text (25 px caps for the docked 32).
+     */
+    val textScale: Float = 1f,
 ) {
     private fun dp(v: Float) = v * density
 
@@ -326,6 +331,14 @@ class StripGeometry(
 
     /** The label's text size for [textSize], the unscaled [CHIP_TEXT_SP] in px. */
     fun chipTextSize(textSize: Float): Float = textSize * controlScale
+
+    /**
+     * The label's letter spacing: [CHIP_LETTER_SPACING] docked, where it takes the face to Gboard's
+     * "Call Anna b..." (253 px of ink). A scaled chip's label has none: Gboard's one-handed
+     * "Call Anna ..." (211 px) and floating "Call Ann..." (148 px) are the face's own advances at the
+     * scaled size, where the docked spacing drew 216 and 153.
+     */
+    val chipLetterSpacing: Float get() = if (controlScale < 1f) 0f else CHIP_LETTER_SPACING
 
     private val chipTextStart: Float get() = dp(CHIP_TEXT_DP) * controlScale
     private val chipTextEnd: Float get() = dp(CHIP_END_DP) * controlScale
@@ -359,10 +372,18 @@ class StripGeometry(
      * the edge: 273 px of the widest chip, between "Call Anna b…" (about 265 px at 14.9 sp with its
      * letter spacing) and "Call Anna ba…" (about 289 px), so a sub-pixel difference on a device cannot
      * move the cut. "Call Anna back" is cut to Gboard's "Call Anna b…", whose ink ends 50 px before the
-     * edge; one-handed to "Call Anna …" and floating to "Call Ann…", as Gboard's.
+     * edge. A scaled chip keeps [CHIP_SCALED_ELLIPSIS_END_DP] (scaled) instead, the middle of the room
+     * between Gboard's cut and the next longer one in both modes: one-handed "Call Anna …" (215 px of
+     * advance) but not "Call Anna b…" (239), floating "Call Ann…" (153) but not "Call Anna…" (171).
      */
-    fun chipTextLimit(chipRight: Float, fits: Boolean): Float =
-        chipRight - dp(if (fits) CHIP_END_DP else CHIP_ELLIPSIS_END_DP) * controlScale
+    fun chipTextLimit(chipRight: Float, fits: Boolean): Float {
+        val end = when {
+            fits -> CHIP_END_DP
+            controlScale < 1f -> CHIP_SCALED_ELLIPSIS_END_DP
+            else -> CHIP_ELLIPSIS_END_DP
+        }
+        return chipRight - dp(end) * controlScale
+    }
 
     // Masked chip: Gboard draws a password field's or a sensitive clip's label as one round dot per
     // character, 10.3 px across on an 18 px pitch, each centred in its 18 px (rest_password: 14 dots for
@@ -473,6 +494,8 @@ class StripGeometry(
         /** Room after a label that fits ("Undo": 225 px chip). */
         const val CHIP_END_DP = 12f
         const val CHIP_ELLIPSIS_END_DP = 32f / 3f
+        /** Room after a scaled chip's ellipsis, in dp before [controlScale] ([chipTextLimit]). */
+        const val CHIP_SCALED_ELLIPSIS_END_DP = 13f
         /** Narrowest chip ("Undo" and short clips are wider). */
         const val CHIP_MIN_DP = 64f
         /** The key column the widest chip is measured against: a 360 dp phone's, (360 - 2 x 2) / 10 dp. */
@@ -513,9 +536,34 @@ class StripGeometry(
          */
         const val EMOJI_TEXT_DP = 18.6f * 48f / 43f
 
-        fun suggestionTextSize(density: Float, widthScale: Float): Float = SUGGESTION_TEXT_DP * widthScale * density
+        /** Suggestion words in px; [scale] is the floating card's ([textScale]). */
+        fun suggestionTextSize(density: Float, widthScale: Float, scale: Float = 1f): Float =
+            SUGGESTION_TEXT_DP * widthScale * density * scale
 
-        fun emojiTextSize(density: Float, widthScale: Float): Float = EMOJI_TEXT_DP * widthScale * density
+        /** Emoji suggestions in px; [scale] is the floating card's ([textScale]). */
+        fun emojiTextSize(density: Float, widthScale: Float, scale: Float = 1f): Float = EMOJI_TEXT_DP * widthScale * density * scale
+
+        /** Gboard's ellipsis after a cut chip label. */
+        const val ELLIPSIS = "…"
+
+        /**
+         * A chip label cut to [avail] px as Gboard cuts it: the longest start of [text] that fits with
+         * [ELLIPSIS] after it, spaces kept (one-handed "Call Anna …", where TextUtils.ellipsize trims the
+         * space to "Call Anna…"), never half a surrogate pair. [text] whole when it fits; "" when not even
+         * the ellipsis does. [width] measures a string in px; it is called about log2(length) times.
+         */
+        fun cutLabel(text: String, avail: Float, width: (String) -> Float): String {
+            if (width(text) <= avail) return text
+            var lo = 0
+            var hi = text.length - 1
+            while (lo < hi) {
+                val mid = (lo + hi + 1) / 2
+                if (width(text.substring(0, mid) + ELLIPSIS) <= avail) lo = mid else hi = mid - 1
+            }
+            if (lo > 0 && Character.isHighSurrogate(text[lo - 1])) lo--
+            if (lo == 0 && width(ELLIPSIS) > avail) return ""
+            return text.substring(0, lo) + ELLIPSIS
+        }
 
         private val DIGITS = charArrayOf('1', '2', '3', '4', '5', '6', '7', '8', '9', '0')
     }
