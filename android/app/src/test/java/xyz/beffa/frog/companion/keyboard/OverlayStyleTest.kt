@@ -419,23 +419,23 @@ class OverlayStyleTest {
         }
     }
 
-    @Test fun aTypedChoiceClosesThePanelTheFrameAfterTheStripShowsItsWords() {
-        // Gboard 15.1 (r05 rec_accent_cursor, light): the frame at 2.297 s shows the panel over the new
-        // strip ("eat"), the next one, at 2.314 s, is without it.
+    @Test fun aTypedChoiceClosesThePanelTwoFramesAfterTheStripShowsItsWords() {
+        // Gboard 15.1 (r06 rec_accent_cursor): the panel is still up over the strip's new words and in
+        // the frame after, gone 54-56 ms after the field first changes (Frog with one frame: 18-30 ms).
         val t = CloseTimeline()
         t.frame()
         t.frame()
         t.liftOnChoice()
-        repeat(4) { t.frame() }
+        repeat(5) { t.frame() }
         val stripChanged = t.frames.indexOfFirst { it.first == "new" }
         val panelGone = t.frames.indexOfFirst { !it.second }
         assertEquals(2, stripChanged)
-        // The frame with the new words still shows the panel; the next one is without it.
+        // The frame with the new words and the next one still show the panel; the one after is without it.
         assertTrue(t.frames[stripChanged].second)
-        assertTrue(panelGone - stripChanged in 0..1)
-        assertEquals(stripChanged + 1, panelGone)
+        assertTrue(t.frames[stripChanged + 1].second)
+        assertEquals(stripChanged + 2, panelGone)
         assertTrue(t.frames.drop(panelGone).none { it.second })
-        assertEquals(1, OverlayStyle.CLOSE_LINGER_FRAMES)
+        assertEquals(2, OverlayStyle.CLOSE_LINGER_FRAMES)
     }
 
     @Test fun aClosingPanelCountsFramesAndCanBeReset() {
@@ -447,6 +447,7 @@ class OverlayStyleTest {
         assertTrue(close.isClosing)
         // A second close while closing changes nothing.
         close.choiceTyped()
+        assertTrue(close.frame())
         assertTrue(close.frame())
         assertFalse(close.frame())
         assertFalse(close.isClosing)

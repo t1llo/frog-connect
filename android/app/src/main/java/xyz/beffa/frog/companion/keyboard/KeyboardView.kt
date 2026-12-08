@@ -1185,9 +1185,9 @@ private class KeyText {
  * its own ([PreviewTiming.Pool]), so fast typing shows two or three solid bubbles at once, the newest
  * on top, as Gboard does. While a long-press panel is open nothing behind it is dimmed
  * ([OverlayStyle.DIM_BEHIND]); the panel itself is Gboard's: the key colour, a soft two-layer shadow,
- * rounded ends and a round selection in the Enter key's colours, popping in from its bottom centre
- * ([MoreKeysStyle]) and, once a choice is typed, staying for the one frame in which the strip
- * shows its new words and gone in the next ([PanelClose]); a panel left without typing closes at once.
+ * rounded ends and a round selection in the Enter key's colours, popping in from the pressed key's
+ * top centre ([MoreKeysStyle]) and, once a choice is typed, staying for the frame in which the strip
+ * shows its new words and the next, gone after ([PanelClose]); a panel left without typing closes at once.
  */
 @SuppressLint("ViewConstructor")
 class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(context) {
@@ -1238,7 +1238,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * [MoreKeysStyle.POP_IN_NOT_DRAWN] until then, so that frame is the pop-in's 0 ms.
      */
     private var choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
-    /** A typed choice closed the panel: it is drawn in the frame the strip updates in, gone in the next. */
+    /** A typed choice closed the panel: it is drawn in the frame the strip updates in and the next, then gone. */
     private val panelClose = PanelClose()
     private var choicesDx = 0f
     private var choicesDy = 0f
@@ -1341,9 +1341,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /**
-     * Closes the panel: at once, or with [linger] (its choice was just typed) after the next frame,
-     * which also shows the strip's refresh for the typed text ([PanelClose]); still drawn as it was
-     * meanwhile.
+     * Closes the panel: at once, or with [linger] (its choice was just typed) after the next two
+     * frames, the first of which also shows the strip's refresh for the typed text ([PanelClose]);
+     * still drawn as it was meanwhile.
      */
     fun hideChoices(linger: Boolean = false) {
         if (choicesPanel == null) return
