@@ -1,8 +1,6 @@
 package xyz.beffa.frog.companion.keyboard
 
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Timings and distances of touch typing, matched to Gboard (and AOSP LatinIME's config values where
@@ -142,13 +140,6 @@ object TouchRules {
         if (d < cfg.trackpadStart) return 0
         val n = ((d - cfg.trackpadStart) / cfg.cursorStep).toInt() + 1
         return if (dx < 0f) -n else n
-    }
-
-    /** A trackpad step of [delta] characters, kept inside the text: [roomBefore] / [roomAfter] characters around the cursor. */
-    fun clampCursorStep(delta: Int, roomBefore: Int, roomAfter: Int): Int = when {
-        delta > 0 -> min(delta, max(0, roomAfter))
-        delta < 0 -> max(delta, -max(0, roomBefore))
-        else -> 0
     }
 
     /** Whether a space at [now] follows the previous one at [lastSpaceAt] closely enough for "word. " (0 = none). */

@@ -30,14 +30,6 @@ class TouchRulesTest {
         assertEquals(0, TouchRules.swipeWords(14f, 1, cfg))
     }
 
-    @Test fun cursorStepsStayInsideTheText() {
-        assertEquals(3, TouchRules.clampCursorStep(3, roomBefore = 0, roomAfter = 10))
-        assertEquals(2, TouchRules.clampCursorStep(5, roomBefore = 0, roomAfter = 2))
-        assertEquals(0, TouchRules.clampCursorStep(1, roomBefore = 4, roomAfter = 0))
-        assertEquals(-4, TouchRules.clampCursorStep(-9, roomBefore = 4, roomAfter = 0))
-        assertEquals(0, TouchRules.clampCursorStep(-1, roomBefore = 0, roomAfter = 5))
-    }
-
     @Test fun aHeldDeleteNeverSpeedsUpToWords() {
         // Gboard (rec_delete_hold): one character every 50 ms for over 4 s of holding, never a word.
         for (repeat in 0..200) assertFalse(TouchRules.deletesWord(repeat))

@@ -142,8 +142,6 @@ class FrogKeyboardService :
     private val beforeCursor = BeforeCursorMirror()
     /** The text around the cursor as a trackpad drag began, read once ([onCursorDragStart]). */
     private val cursorTrack = CursorTrack()
-    /** Characters the current trackpad drag has moved the cursor from where it began (negative = left). */
-    private var cursorDragSteps = 0
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stripRefreshPosted = false
     private val stripRefresh = Runnable {
@@ -1239,7 +1237,6 @@ class FrogKeyboardService :
         // clusters) on each side of the cursor. The mirror spares the read before it when it holds all
         // of that text (or at least as much as a read would return).
         val ic = currentInputConnection
-        cursorDragSteps = 0
         if (ic == null) {
             cursorTrack.clear()
         } else {
@@ -1255,7 +1252,6 @@ class FrogKeyboardService :
 
     override fun onCursorDragEnd() {
         cursorTrack.clear()
-        cursorDragSteps = 0
         // Then the strip for the new cursor position, in one frame: rebuilt now, it keeps the drag's
         // content only while words it needs are computed, at most until stripSettle.
         val s = strip ?: return
@@ -1283,16 +1279,9 @@ class FrogKeyboardService :
             // Whole characters from where the drag began: left from the selection's start, right from
             // its end, never inside 👍🏽 or 👨‍👩‍👧. At either end of the text read the steps stop, so
             // turning back moves at once.
-            val clamped = TouchRules.clampCursorStep(
-                delta,
-                roomBefore = track.stopsLeft + cursorDragSteps,
-                roomAfter = track.stopsRight - cursorDragSteps,
-            )
-            if (clamped == 0) return
-            cursorDragSteps += clamped
-            val at = track.positionAt(cursorDragSteps)
-            val start = if (at < 0) track.originStart else at
-            val end = if (at < 0) track.originEnd else at
+            if (!track.move(delta)) return
+            val start = track.targetStart
+            val end = track.targetEnd
             if (ic.setSelection(start, end)) {
                 selStart = start
                 selEnd = end

@@ -148,6 +148,16 @@ class CursorTrack {
     var known = false
         private set
 
+    /** Characters the drag has moved from where it began (negative = left), kept inside the text read. */
+    var steps = 0
+        private set
+
+    /** The selection after the last [move] that returned true. */
+    var targetStart = -1
+        private set
+    var targetEnd = -1
+        private set
+
     /** Stops on the left of the origin within the text read. */
     val stopsLeft: Int get() = leftCount
 
@@ -170,11 +180,16 @@ class CursorTrack {
         leftCount = stopCount
         right = stopsForward(after, right)
         rightCount = stopCount
+        targetStart = selStart
+        targetEnd = selEnd
         known = true
     }
 
     fun clear() {
         known = false
+        steps = 0
+        targetStart = -1
+        targetEnd = -1
         leftCount = 0
         rightCount = 0
         originStart = -1
@@ -195,6 +210,24 @@ class CursorTrack {
             n > 0 -> originEnd + right[n - 1]
             else -> -1
         }
+    }
+
+    /**
+     * Moves the drag [delta] more characters. False when that changes nothing (the track is unknown, or
+     * the step would leave the text read): the cursor stays. Otherwise [targetStart]..[targetEnd] is
+     * where it goes: a collapsed cursor on a whole-character stop, or the original selection when the
+     * drag is back where it began. Steps past either end of the text are dropped rather than banked,
+     * so turning back moves at once.
+     */
+    fun move(delta: Int): Boolean {
+        if (!known) return false
+        val next = clamp(steps + delta)
+        if (next == steps) return false
+        steps = next
+        val at = positionAt(next)
+        targetStart = if (at < 0) originStart else at
+        targetEnd = if (at < 0) originEnd else at
+        return true
     }
 
     private var stopCount = 0

@@ -138,6 +138,55 @@ class GraphemesTest {
         assertEquals(selEnd + 1 + swiss.length, track.positionAt(2))
     }
 
+    @Test fun aDragThatOvershootsBothEndsTurnsBackAtOnceAndRestoresTheSelection() {
+        // The family selected; the drag runs past the right end, turns back, crosses where it began and
+        // runs past the left end: the same calls the service makes per trackpad step.
+        val selStart = "a${thumb}b".length
+        val selEnd = selStart + family.length
+        val track = CursorTrack()
+        track.start(before = text.substring(0, selStart), after = text.substring(selEnd), selStart = selStart, selEnd = selEnd)
+        val moves = ArrayList<Pair<Int, Int>>()
+        fun step(delta: Int): Boolean {
+            val moved = track.move(delta)
+            if (moved) moves += track.targetStart to track.targetEnd
+            return moved
+        }
+
+        assertTrue(step(1))
+        assertEquals(selEnd + 1 to selEnd + 1, moves.last())
+        // Overshoot: 3 stops on the right, the finger goes 6 further; only the first 2 move.
+        assertTrue(step(6))
+        assertEquals(text.length to text.length, moves.last())
+        assertEquals(3, track.steps)
+        assertFalse(step(1))
+        // Turning back moves at once, not after the overshoot is undone.
+        assertTrue(step(-1))
+        assertEquals(text.length - 1 to text.length - 1, moves.last())
+        // Back to where it began: the selection as it was, not a collapsed cursor.
+        assertTrue(step(-2))
+        assertEquals(selStart to selEnd, moves.last())
+        assertEquals(0, track.steps)
+        // Left from the selection's start, then past the left end.
+        assertTrue(step(-1))
+        assertEquals(selStart - 1 to selStart - 1, moves.last())
+        assertTrue(step(-9))
+        assertEquals(0 to 0, moves.last())
+        assertEquals(-3, track.steps)
+        assertFalse(step(-1))
+        assertTrue(step(1))
+        assertEquals("a".length to "a".length, moves.last())
+
+        for ((s, e) in moves) {
+            if (s == selStart && e == selEnd) continue
+            assertEquals(s, e)
+            assertTrue("$s is inside a character", s in stops)
+        }
+        // A cleared (or never started) track never moves: the caller falls back to arrow keys.
+        track.clear()
+        assertFalse(track.move(1))
+        assertEquals(0, track.steps)
+    }
+
     @Test fun lettersWithCombiningMarksAreOneStep() {
         val word = "cafe\u0301s"
         val track = CursorTrack()
