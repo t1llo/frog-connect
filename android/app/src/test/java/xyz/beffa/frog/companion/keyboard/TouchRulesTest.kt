@@ -52,8 +52,12 @@ class TouchRulesTest {
     }
 
     @Test fun doubleSpaceWindowIsGboards() {
-        assertTrue(TouchRules.isDoubleSpace(now = 10_000L + 1_099L, lastSpaceAt = 10_000L))
-        assertFalse(TouchRules.isDoubleSpace(now = 10_000L + 1_100L, lastSpaceAt = 10_000L))
+        // Gboard 15.1 (Hex): a 0.87 s gap gave a period, a 1.07 s gap did not.
+        assertEquals(1_000L, TouchConfig.DOUBLE_SPACE_MS)
+        assertTrue(TouchRules.isDoubleSpace(now = 10_000L + 870L, lastSpaceAt = 10_000L))
+        assertTrue(TouchRules.isDoubleSpace(now = 10_000L + 999L, lastSpaceAt = 10_000L))
+        assertFalse(TouchRules.isDoubleSpace(now = 10_000L + 1_000L, lastSpaceAt = 10_000L))
+        assertFalse(TouchRules.isDoubleSpace(now = 10_000L + 1_070L, lastSpaceAt = 10_000L))
         assertFalse(TouchRules.isDoubleSpace(now = 500L, lastSpaceAt = 0L))
         assertEquals("  ", TouchRules.DOUBLE_SPACE_REVERT)
     }

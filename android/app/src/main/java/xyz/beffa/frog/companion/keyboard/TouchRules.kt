@@ -76,8 +76,11 @@ class TouchConfig(
          * always false). Kept for the emoji panel's Delete, which still asks.
          */
         const val REPEAT_WORD_INTERVAL_MS = 180L
-        /** Two spaces this close together end the sentence (LatinIME config_double_space_period_timeout). */
-        const val DOUBLE_SPACE_MS = 1_100L
+        /**
+         * Two spaces this close together end the sentence. Gboard 15.1 (Hex's black-box test): a 0.87 s
+         * gap gave "word. ", a 1.07 s gap did not; 1 s sits inside that bracket (LatinIME's is 1.1 s).
+         */
+        const val DOUBLE_SPACE_MS = 1_000L
     }
 }
 
