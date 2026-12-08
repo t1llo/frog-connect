@@ -44,19 +44,19 @@ object OverlayStyle {
     const val CHOICE_GLYPH_DY_DP = -0.5f
 
     /**
-     * After a text choice is typed the panel stays this long, so the suggestion strip updates while it
-     * is still on screen, as on Gboard (its "e" panel went 44 ms after the frame that showed the lift).
-     * A shortcut choice (emoji, one-handed, settings) closes it at once.
-     * The key under it is back at full strength at once. Nothing types or hit-tests meanwhile.
+     * After a text choice is typed the panel stays for this many frames: the first frame after the lift,
+     * which is also the frame the suggestion strip is rebuilt in (its refresh runs as a frame callback
+     * of that same frame, [FrameCoalescer]), so the strip's new words show under the panel once and the
+     * panel is gone in the next frame. Gboard 15.1 (r05 rec_accent_cursor, light): the frame at 2.297 s
+     * shows the panel over the new strip ("eat"), the frame at 2.314 s is without it. A fixed time from
+     * the lift (the old 40 ms) let Frog's panel outlast its strip refresh by about 76 ms. A shortcut
+     * choice (emoji, one-handed, settings) and a panel left without a choice close at once. The key
+     * under it is back at full strength at once. Nothing types or hit-tests meanwhile.
      */
-    const val CLOSE_LINGER_MS = 40L
+    const val CLOSE_LINGER_FRAMES = 1
 
     /** No panel is closing. */
-    const val NOT_CLOSING = -1L
-
-    /** Whether a panel whose choice was typed at [closedAt] is still drawn at [now]. */
-    fun isLingering(closedAt: Long, now: Long): Boolean =
-        closedAt != NOT_CLOSING && now >= closedAt && now - closedAt < CLOSE_LINGER_MS
+    const val NOT_CLOSING = -1
 
     /**
      * The glyph colour of panel cell [i] while [selected] is the selection, from [ink] (the panel ink)
@@ -177,4 +177,41 @@ object OverlayStyle {
      */
     fun previewBaseline(baseline: Float, inkTop: Float, inkBottom: Float, textSize: Float, dy: Float): Float =
         if (inkBottom >= DESCENDER_MIN * textSize) inkCentredBaseline(inkTop, inkBottom, dy) else baseline
+}
+
+/**
+ * The close of a long-press panel whose text choice was typed, counted in drawn frames instead of
+ * time ([OverlayStyle.CLOSE_LINGER_FRAMES]): [choiceTyped] on the lift, then [frame] once per frame
+ * the overlay draws, which says whether the panel is in that frame. Allocation-free.
+ */
+class PanelClose {
+    /** Frames the closing panel is still drawn in, or [OverlayStyle.NOT_CLOSING]. */
+    var framesLeft = OverlayStyle.NOT_CLOSING
+        private set
+
+    val isClosing: Boolean get() = framesLeft != OverlayStyle.NOT_CLOSING
+
+    /** The panel's text choice was just typed: it stays for [OverlayStyle.CLOSE_LINGER_FRAMES] more frames. */
+    fun choiceTyped() {
+        if (!isClosing) framesLeft = OverlayStyle.CLOSE_LINGER_FRAMES
+    }
+
+    /**
+     * A frame is being drawn: true when the panel is in it. A closing panel is drawn in its remaining
+     * frames and false is returned once they are used up (the panel is then gone and [isClosing] ends).
+     */
+    fun frame(): Boolean {
+        if (!isClosing) return true
+        if (framesLeft == 0) {
+            framesLeft = OverlayStyle.NOT_CLOSING
+            return false
+        }
+        framesLeft--
+        return true
+    }
+
+    /** The panel went (closed at once, replaced, or the keyboard was reset). */
+    fun reset() {
+        framesLeft = OverlayStyle.NOT_CLOSING
+    }
 }
