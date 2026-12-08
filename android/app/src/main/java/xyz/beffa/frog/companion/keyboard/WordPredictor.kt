@@ -179,23 +179,17 @@ class WordPredictor(
             shown.add(TextRules.matchCase(c.display, typed, locale) to c.shownScore)
         }
         shown.sortByDescending { it.second }
-        // Like Gboard, a valid lower-case word also offers its capitalised form ("pizza" -> "Pizza"), unless
-        // it is a word the strip never offers. Only to fill a slot nothing better takes: it ranks below every
-        // common word that continues the typed one ("he" -> hey, help, he's; "world" -> worlds), as Gboard's
-        // strips never show "He" or "World" while such a word is there.
-        var capital: String? = null
-        if (valid.asTyped && typed.length > 1 && typed[0].isLowerCase() && candidates[key]?.hidden != true && !isRare(key)) {
-            var twinScore = (candidates[key]?.score ?: 0f) - CAPITAL_VARIANT
-            for (c in ranked) if (continuesCommonly(c, key)) twinScore = minOf(twinScore, c.shownScore - TWIN_BELOW)
-            capital = typed.replaceFirstChar { it.titlecase(locale) }
-            shown.add(capital to twinScore)
-            shown.sortByDescending { it.second }
-        }
         val suggestions = ArrayList<String>(MAX_SUGGESTIONS)
         if (auto != null) suggestions.add(auto)
         for ((word, _) in shown) {
             if (suggestions.size >= MAX_SUGGESTIONS) break
-            if (word != typed && word !in suggestions) suggestions.add(word)
+            // Like Gboard, no slot repeats the typed word or another slot in another case: a word typed right
+            // ("helo" kept) is never offered again capitalised ("Helo"). A word only its case is off for
+            // ("monday") keeps its casing ("Monday") as the correction. The one capital Gboard shows is the
+            // one beside the emoji ([besideEmoji]).
+            if (word == typed || (valid.asTyped && word.equals(typed, ignoreCase = true))) continue
+            if (suggestions.any { it.equals(word, ignoreCase = true) }) continue
+            suggestions.add(word)
         }
         // An entry in capitals ("WOR") is never the centre word for lower-case typing ("wor" -> "work").
         if (typed.count { it.isUpperCase() } < 2 && suggestions.isNotEmpty() && isAllCaps(suggestions[0])) {
@@ -206,32 +200,65 @@ class WordPredictor(
         // a pending correction ("helo"), nor for a word that is neither ("th").
         val emoji = if (valid.asTyped && auto == null) emojiFor(typed) else emptyList()
         // Also without a dictionary emoji: the strip may still find the word's smiley face ([StripEmoji]).
-        val beside = if (valid.asTyped && auto == null) besideEmoji(typed, key, suggestions, ranked.sortedByDescending { it.shownScore }, capital) else null
+        val beside = if (valid.asTyped && auto == null) besideEmoji(typed, key, ranked.sortedByDescending { it.shownScore }) else null
         return Result(typed, suggestions, auto, valid.asTyped, emoji, beside)
     }
 
     /**
      * [Result.besideEmoji], from the candidates [byShown] best first and under the strip's own rule: the
      * typed word's best common inflection or short extension ("worlds", "catch"), else its best common
-     * continuation, else the [capital] variant ("pizza | 🍕 | Pizza": "pizzas" is rare), else the best other
-     * word. The possessive ("world's") is the typed word again, like its capital, so it is passed over.
+     * continuation, else its capital when it is a word often written as a name ([offersCapital]: "pizza | 🍕 |
+     * Pizza", "pizzas" being rare), else its best rarer inflection ("ice | 🍦 | iced"), else the best other
+     * dictionary word ("hello | 🤗 | help": the dictionary lacks Gboard's "hellos"), never a word of the
+     * person's own no dictionary knows ("helo" kept as typed). The possessive ("world's") is the typed word
+     * again, like its capital, so it is passed over.
      */
-    private fun besideEmoji(typed: String, key: String, suggestions: List<String>, byShown: List<Candidate>, capital: String?): String? {
+    private fun besideEmoji(typed: String, key: String, byShown: List<Candidate>): String? {
         var continuation: Candidate? = null
+        var inflection: Candidate? = null
+        var other: Candidate? = null
         for (c in byShown) {
-            if (!continuesCommonly(c, key) || isPossessiveOf(c.key, key)) continue
-            if (c.key.length - key.length <= BESIDE_MAX_EXTRA) return TextRules.matchCase(c.display, typed, locale)
-            if (continuation == null) continuation = c
+            if (c.key == key || isPossessiveOf(c.key, key)) continue
+            if (continuesCommonly(c, key)) {
+                if (c.key.length - key.length <= BESIDE_MAX_EXTRA) return TextRules.matchCase(c.display, typed, locale)
+                if (continuation == null) continuation = c
+            } else if (continues(c, key) && c.key.length - key.length <= BESIDE_MAX_EXTRA) {
+                if (inflection == null) inflection = c
+            } else if (other == null && !c.own && !isAllCaps(c.display)) {
+                other = c
+            }
         }
-        continuation?.let { return TextRules.matchCase(it.display, typed, locale) }
-        if (capital != null) return capital
-        return suggestions.firstOrNull { !it.equals(typed, ignoreCase = true) } ?: suggestions.firstOrNull()
+        val pick = continuation ?: if (typed.length > 1 && typed[0].isLowerCase() && offersCapital(key)) {
+            return typed.replaceFirstChar { it.titlecase(locale) }
+        } else {
+            inflection ?: other ?: return null
+        }
+        return TextRules.matchCase(pick.display, typed, locale)
+    }
+
+    /**
+     * Whether the capital of the typed [key] is worth the slot beside the emoji, as Gboard's "Pizza" and never
+     * its "Hello": a word every dictionary that knows it finds rarer than [CAPITAL_TWIN_COST] ("pizza" 10.2)
+     * is often a name ("Pizza Hut"), while a commoner one ("hello" 8.5) is written with a capital almost only
+     * where a sentence starts. A rare word ([RARE_CAPITAL_COST], "hel") never is.
+     */
+    private fun offersCapital(key: String): Boolean {
+        var best = Float.MAX_VALUE
+        for (lex in lexicons) {
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) {
+                if (lex.isOffensive(w)) return false
+                best = minOf(best, lex.cost(w))
+            }
+        }
+        return best in CAPITAL_TWIN_COST..RARE_CAPITAL_COST
     }
 
     /**
      * [c] continues the typed [key] ("help" for "he"), or spells it with an apostrophe ("he'll" for "hell",
      * "we're" for "were"), and is a common word ([Candidate.common]) the strip may show for lower-case
-     * typing: a word the capitalised typed word must not push out of the strip. A name ("Iceland" for
+     * typing: a word the typed word's capital must not push out of the slot beside the emoji. A name ("Iceland" for
      * "ice", "Andrew" for "and") is neither a completion nor an inflection of the typed word, so it is not one.
      */
     private fun continuesCommonly(c: Candidate, key: String): Boolean {
@@ -239,6 +266,13 @@ class WordPredictor(
         if (c.key.length > key.length && startsWithFolded(c.key, key)) return true
         return '\'' in c.key && startsWithFolded(c.key.replace("'", ""), key)
     }
+
+    /**
+     * [c] is a lower-case word that continues the typed [key], however rare ("iced" for "ice"): what the slot
+     * beside the emoji shows when no common one does and the capital is not offered ([besideEmoji]).
+     */
+    private fun continues(c: Candidate, key: String): Boolean =
+        !c.hidden && c.display[0].isLowerCase() && c.key.length > key.length && startsWithFolded(c.key, key)
 
     /** "world's" for "world": the possessive (or "'s" contraction) of the typed word; both are keys. */
     private fun isPossessiveOf(word: String, key: String): Boolean =
@@ -555,6 +589,9 @@ class WordPredictor(
             if (word.count < 1 || wordKey.length + 2 < key.length) return@forEachWord
             if (wordKey[0] != first && !model.isNeighbour(model.indexOf(wordKey[0]), model.indexOf(first))) return@forEachWord
             if (candidates.containsKey(wordKey)) return@forEachWord
+            // A word kept as typed once ("helo" left in a field) is offered typed in full, never as the
+            // completion of a shorter word ("hel"), until it is typed in full again.
+            if (oneUse(word) && wordKey.length > key.length && history.isKept(wordKey)) return@forEachWord
             val (channel, auto) = channelTo(wordKey)
             if (channel > maxChannel) return@forEachWord
             // Words a dictionary knows are scored through it; this adds only the person's own words.
@@ -571,12 +608,15 @@ class WordPredictor(
                 c.channel = channel
                 // Used once, a word no dictionary knows is the person's at most by chance (a typo left in place,
                 // "helo"): never what Space commits instead of another word, and ranked as a rare word, so it
-                // does not complete "hel" before "hello" ([oneUse]).
+                // does not complete "hel" before "hello" ([oneUse]). Used more, it is as likely as a common
+                // dictionary word they used as often ([OWN_WORD_COST], [learnedBoost]), and likelier after the
+                // words they wrote it after.
                 val once = oneUse(word)
                 c.autoChannel = if (once) NO_AUTO else auto
-                c.lm = if (once) ONE_USE_LM else ln(personalProbability(wordKey))
+                c.lm = if (once) ONE_USE_LM else ln(withPair(exp(-OWN_WORD_COST) * learnedBoost(wordKey), wordKey))
                 c.score = c.lm - channel
                 c.common = word.count >= UserHistory.EXPLICIT
+                c.own = true
                 candidates[wordKey] = c
             }
         }
@@ -649,23 +689,14 @@ class WordPredictor(
         if (!c.common && (lex.cost(w) <= COMMON_COST || history.count(display) >= UserHistory.EXPLICIT)) c.common = true
     }
 
-    /** True when every dictionary that knows [key] finds it rarer than [RARE_CAPITAL_COST] ("hel"). */
-    private fun isRare(key: String): Boolean {
-        var rare = false
-        for (lex in lexicons) {
-            val first = lex.find(key)
-            if (first < 0) continue
-            for (w in first until lex.sameKeyEnd(first)) if (lex.cost(w) <= RARE_CAPITAL_COST) return false
-            rare = true
-        }
-        return rare
-    }
-
     /** A rare entry written with a capital ("Kim"): offered or used as a case fix only when a capital is typed. */
     private fun isRareCapital(lex: Lexicon, w: Int, display: String): Boolean =
         !lex.isLowerCase(w) && display[0].isUpperCase() && lex.cost(w) > RARE_CAPITAL_COST
 
-    /** P(word | context) for word [w] of lexicon [lx], mixed with the person's own use of it. */
+    /**
+     * P(word | context) for word [w] of lexicon [lx], raised by the person's own use of it ([learnedBoost]) and
+     * of it after the word before ([withPair]).
+     */
     private fun languageModel(lx: Int, w: Int, key: String): Float {
         val uni = exp(-lexicons[lx].cost(w))
         val bigrams = contextBigrams[lx]
@@ -677,7 +708,20 @@ class WordPredictor(
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni
         }
-        return p * languageShare[lx] + personalProbability(key)
+        return withPair(p * languageShare[lx] * learnedBoost(key), key)
+    }
+
+    /**
+     * [p], the probability of the person's word [key] here, raised by what they wrote after the word before
+     * ([pairProbability]). Past [PAIR_CAPPED_PREFIX] typed letters the pair adds its own probability: one
+     * "teh world" makes "teh wor" complete "world" first. On one or two typed letters it at most doubles [p],
+     * as on Gboard, which predicts "world" after "teh " from one
+     * "teh world" yet completes "teh w" with what / with: a pair used once never pushes a far likelier word
+     * out of the strip. Next-word predictions learn pairs fully ([historyMix]).
+     */
+    private fun withPair(p: Float, key: String): Float {
+        val pair = pairProbability(key)
+        return p + if (typedLen <= PAIR_CAPPED_PREFIX) minOf(pair, p) else pair
     }
 
     private fun costOf(list: Lexicon.Followers, w: Int): Float? {
@@ -686,16 +730,30 @@ class WordPredictor(
         return null
     }
 
-    private fun personalProbability(key: String): Float {
-        var p = 0f
-        val count = history.word(key)?.count ?: 0
-        if (count > 0) p += USER_WEIGHT * count / (history.total + USER_SMOOTHING)
-        val prev = contextKey?.previous
-        if (prev != null) {
-            val pair = history.pairCount(prev, key)
-            if (pair > 0) p += USER_PAIR_WEIGHT * pair / (history.followerTotal(prev) + 2f)
+    /**
+     * How many times likelier than the dictionaries say a word is for this person: doubled by each use after
+     * the first, up to [LEARNED_BOOST_USES] uses (1, 2, 4, 8, 16, 32), then in proportion to the uses (50 uses:
+     * 267x), so a word written all the time (a name, a term of their trade) keeps rising until it completes
+     * its first letters. Gboard's learning, as its strips show it after the capture's scenes: a word used twice
+     * ("hello" glided and typed) does not yet complete "hel" or "he" before the dictionary's words for the
+     * context (hell, help), used four or five times it does ("how" for "h", "hello" for "he"). It scales the
+     * word's probability in its context, so a learned word never jumps a far likelier word there: used twice,
+     * not one 2x likelier.
+     */
+    private fun learnedBoost(key: String): Float {
+        val uses = history.word(key)?.count ?: 0
+        return when {
+            uses <= 1 -> 1f
+            uses <= LEARNED_BOOST_USES -> (1 shl (uses - 1)).toFloat()
+            else -> (1 shl (LEARNED_BOOST_USES - 1)).toFloat() * uses / LEARNED_BOOST_USES
         }
-        return p
+    }
+
+    /** P(person's word [key] | the word before), from what they wrote after it: learned after one use. */
+    private fun pairProbability(key: String): Float {
+        val prev = contextKey?.previous ?: return 0f
+        val pair = history.pairCount(prev, key)
+        return if (pair > 0) USER_PAIR_WEIGHT * pair / (history.followerTotal(prev) + 2f) else 0f
     }
 
     private fun resolveContext(context: TypingContext) {
@@ -918,6 +976,8 @@ class WordPredictor(
         var shownScore = 0f
         /** A common word ([COMMON_COST]) or one this person writes ([UserHistory.EXPLICIT]). */
         var common = false
+        /** A word of the person's own that no dictionary knows ("helo" kept as typed). */
+        var own = false
     }
 
     /** Keeps the [capacity] best (word, channel) pairs of one lexicon walk without allocating. */
@@ -1002,19 +1062,31 @@ class WordPredictor(
          */
         private const val ONE_USE_LM = -13f
 
-        /** How far a valid word's capitalised variant ranks below it ("pizza" -> "Pizza" in the centre). */
-        private const val CAPITAL_VARIANT = 0.7f
+        /**
+         * Unigram cost (-ln P) of a word only the person's history has, used at least twice, before its
+         * [learnedBoost]: the cost of the least common of the common dictionary words ([COMMON_COST]). Used
+         * twice ("helo" kept twice) it completes "hel" only after the dictionary's likely words; it is still a
+         * correction for a slip in it ("Tilo" -> "Tillo").
+         */
+        private const val OWN_WORD_COST = 11.5f
+
+        /** Uses up to which each one doubles how much likelier a word is for this person; past it, linear ([learnedBoost]). */
+        private const val LEARNED_BOOST_USES = 6
+
+        /**
+         * Unigram cost (-ln P) from which a word typed right offers its capital beside the emoji
+         * ([offersCapital]): fitted between Gboard's "hello | 🤗 | hellos" ("hello" 8.5, never "Hello") and
+         * "pizza | 🍕 | Pizza" ("pizza" 10.2). The 1,500 commonest English words fall below it.
+         */
+        private const val CAPITAL_TWIN_COST = 9.5f
 
         /**
          * Unigram cost (-ln P) up to which a word is common: about the 14,000 most frequent words of each
-         * language (en 13.9k, de 12.2k, fr 14.8k). A common word continuing the typed one outranks its
-         * capitalised variant. Fitted on Gboard's captured strips: "worlds" (10.7), "catch" (9.5), "hey"
-         * (8.0) and "he's" (11.3) beat "World", "Cat" and "He"; "pizzas" (12.3) does not beat "Pizza".
+         * language (en 13.9k, de 12.2k, fr 14.8k). A common word continuing the typed one takes the slot
+         * beside the emoji before its capital. Fitted on Gboard's captured strips: "worlds" (10.7) and "catch"
+         * (9.5) beat "World" and "Cat"; "pizzas" (12.3) does not beat "Pizza".
          */
         private const val COMMON_COST = 11.5f
-
-        /** How far the capitalised variant ranks below the last common word continuing the typed one. */
-        private const val TWIN_BELOW = 0.01f
 
         /**
          * Letters an inflection adds at most ("-s", "-ed", "-ing", "-ers"): right of the emoji Gboard shows
@@ -1088,9 +1160,10 @@ class WordPredictor(
          */
         private const val RARE_CAPITAL_COST = 13f
 
-        private const val USER_WEIGHT = 0.3f
-        private const val USER_SMOOTHING = 200f
         private const val USER_PAIR_WEIGHT = 0.5f
+
+        /** Typed letters up to which a learned pair at most doubles a word's probability ([withPair]). */
+        private const val PAIR_CAPPED_PREFIX = 2
         private const val LANGUAGE_RATE = 0.2f
 
         /** Common words scored as candidates in every context of a version 2 dictionary. */
