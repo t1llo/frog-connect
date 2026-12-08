@@ -2537,6 +2537,7 @@ class FrogKeyboardService :
         e.fixedHeight = base + EmojiPanelLayout.extraHeight(
             m.density, m.rowScale, base, m.maxBodyPx / m.maxBodyFraction, m.landscape,
         )
+        e.keepRecents = keepsEmojiRecents()
         e.open()
         k.visibility = View.INVISIBLE
         showPanelAnimated(e, animate)
@@ -2587,9 +2588,12 @@ class FrogKeyboardService :
     }
 
     override fun onPickSearchEmoji(emoji: String) {
-        emojiSearchUsage = prefs.recordEmoji(emoji)
+        if (keepsEmojiRecents()) emojiSearchUsage = prefs.recordEmoji(emoji)
         onEmoji(emoji)
     }
+
+    /** Emoji and emoticon picks leave no Recently used trace in incognito and password fields. */
+    private fun keepsEmojiRecents(): Boolean = EmojiUsage.keepsRecents(field == FieldKind.PASSWORD, noLearning)
 
     override fun onClearEmojiSearch() {
         emojiQuery.clear()

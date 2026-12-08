@@ -241,6 +241,12 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         if (!isVisible) popup.dismiss()
     }
 
+    /**
+     * Whether picks go into Recently used: false in incognito and password fields
+     * ([EmojiUsage.keepsRecents]). A variant picked from the popup still becomes the emoji's choice.
+     */
+    var keepRecents = true
+
     /** Shows the emoji tab from the top: recently used first (when there are any), else smileys. */
     fun open() {
         mode = Mode.EMOJI
@@ -389,9 +395,11 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
      */
     private fun commit(text: String, cell: EmojiCatalog.Cell?, fromPopup: Boolean = false) {
         if (mode == Mode.EMOTICON) {
-            prefs.recentEmoticons = (listOf(text) + prefs.recentEmoticons.filter { it != text }).take(EMOTICON_RECENTS)
+            if (keepRecents) {
+                prefs.recentEmoticons = (listOf(text) + prefs.recentEmoticons.filter { it != text }).take(EMOTICON_RECENTS)
+            }
         } else {
-            prefs.recordEmoji(text)
+            if (keepRecents) prefs.recordEmoji(text)
             if (cell != null && choices.recordCommit(cell, text, fromPopup)) {
                 prefs.saveEmojiChoices(choices)
                 updateCellDisplay(cell, text)
