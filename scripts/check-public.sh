@@ -26,8 +26,10 @@ if matches=$(search '/(Users|home)/[A-Za-z0-9._-]+' | grep -vE '/Users/Shared');
   report "home folder paths:"; echo "$matches" >&2
 fi
 
-if matches=$(search '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
-  | grep -vE '@(example\.(com|org|net)|github\.com)\b|@[0-9]x\.png|noreply@'); then
+# Each address on its own (file:line:address), so a line's other text can't hide one. Fine: the reserved
+# example domains, GitHub noreply addresses, @2x image names and Kotlin's labelled this (this@KeyboardView.x).
+if matches=$(files | xargs -0 grep -noIE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' 2>/dev/null \
+  | grep -vE '@(example\.(com|org|net)|github\.com)\b|@([A-Za-z0-9-]+\.)*example$|@[0-9]x\.png|noreply@|:this@[A-Z]'); then
   report "email addresses:"; echo "$matches" >&2
 fi
 
