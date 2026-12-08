@@ -301,6 +301,21 @@ public final class PhoneLink {
         updateTransports()
     }
 
+    // MARK: Move from Frog
+
+    /// Takes over the Frog app's pairings, so its phones reconnect without a new code: they know this Mac by
+    /// Frog's Mac ID and their secrets. Only while no phone is paired here; a code on screen is withdrawn.
+    public func adopt(_ legacy: LegacyFrogPairings, secrets: [UUID: Data]) async throws {
+        guard isLoaded, phones.isEmpty else { throw PairingStore.AdoptError.alreadyPaired }
+        if pairing.isActive { endPairing() }
+        let snapshot = try await pairingStore.adopt(macID: legacy.macID, phones: legacy.phones, secrets: secrets)
+        // Anything running still speaks for the old ID.
+        if transports != nil { stopTransports() }
+        apply(snapshot)
+        legacyMacID = legacy.macID
+        updateTransports()
+    }
+
     // MARK: Connections
 
     /// Takes a new connection from a transport, or from a test.
@@ -601,5 +616,11 @@ public enum LinkWork {
     @concurrent
     public static func currentAddresses() async -> [String] {
         InterfaceAddresses.current()
+    }
+
+    /// This Mac's name; the System Configuration lookup can take a moment.
+    @concurrent
+    public static func computerName() async -> String {
+        ComputerName.current()
     }
 }

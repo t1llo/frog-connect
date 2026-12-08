@@ -282,6 +282,26 @@ struct PhoneLinkTests {
         try await eventually { relaunched.state(of: phone.id) == .wifi }
     }
 
+    @Test func movingFromFrogKeepsThePhoneWithoutANewCode() async throws {
+        let fixture = LinkFixture()
+        await fixture.load()
+        let frogMacID = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+        let phoneID = UUID(uuidString: "00000000-0000-4000-8000-0000000000b1")!
+        let secret = Data(repeating: 9, count: CompanionProtocol.secretLength)
+        let legacy = LegacyFrogPairings(macID: frogMacID, phones: [PairedPhone(id: phoneID, name: "Test phone", pairedAt: fixture.clock.now)])
+        try await fixture.link.adopt(legacy, secrets: [phoneID: secret])
+        #expect(fixture.link.macID == frogMacID)
+        #expect(fixture.link.phones.map(\.id) == [phoneID])
+        #expect(try fixture.secrets.read(phoneID: phoneID) == secret)
+
+        let pipe = MemoryPipe()
+        fixture.link.accept(pipe)
+        try await TestPhone(MemoryWire(pipe), id: phoneID, secret: secret).connect(expectMacID: frogMacID)
+        try await eventually { fixture.link.state(of: phoneID) == .wifi }
+
+        await #expect(throws: PairingStore.AdoptError.alreadyPaired) { try await fixture.link.adopt(legacy, secrets: [phoneID: secret]) }
+    }
+
     @Test func demoAcceptsNothing() {
         let fixture = LinkFixture(environment: .demo)
         let pipe = MemoryPipe()
