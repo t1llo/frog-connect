@@ -1,6 +1,8 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GraphemesTest {
@@ -73,4 +75,97 @@ class GraphemesTest {
         assertEquals(2, Graphemes.lastLength(cut))
         assertEquals(1, Graphemes.lastLength("\uDC4D"))
     }
+
+    // region CursorTrack: the space-bar trackpad's whole-character steps
+
+    private val thumb = "👍🏽"
+    private val family = "👨‍👩‍👧"
+    private val swiss = "🇨🇭"
+    private val text = "a${thumb}b${family}c${swiss}d"
+
+    /** Every place the cursor may stop in [text]: between whole characters. */
+    private val stops = run {
+        val out = ArrayList<Int>()
+        var at = 0
+        out += at
+        for (unit in listOf("a", thumb, "b", family, "c", swiss, "d")) {
+            at += unit.length
+            out += at
+        }
+        out
+    }
+
+    @Test fun aDragLeftAcrossEmojiNeverLandsInsideThem() {
+        val track = CursorTrack()
+        track.start(before = text, after = "", selStart = text.length, selEnd = text.length)
+        assertTrue(track.known)
+        assertEquals(7, track.stopsLeft)
+        assertEquals(0, track.stopsRight)
+        val seen = (1..7).map { track.positionAt(-it) }
+        assertEquals(stops.reversed().drop(1), seen)
+        // Past the start it stays at the start.
+        assertEquals(0, track.positionAt(-20))
+        assertEquals(-7, track.clamp(-20))
+    }
+
+    @Test fun aDragRightAcrossEmojiNeverLandsInsideThem() {
+        val track = CursorTrack()
+        track.start(before = "", after = text, selStart = 0, selEnd = 0)
+        assertEquals(7, track.stopsRight)
+        assertEquals(stops.drop(1), (1..7).map { track.positionAt(it) })
+        assertEquals(text.length, track.positionAt(99))
+    }
+
+    @Test fun everyStepOfABackAndForthDragIsAWholeCharacterStop() {
+        // The cursor in the middle of the family: left from the selection's start, right from its end.
+        val selStart = "a${thumb}b".length
+        val selEnd = selStart + family.length
+        val track = CursorTrack()
+        track.start(before = text.substring(0, selStart), after = text.substring(selEnd), selStart = selStart, selEnd = selEnd)
+        for (steps in -10..10) {
+            val at = track.positionAt(steps)
+            if (steps == 0) {
+                // Back where the drag began: the selection as it was.
+                assertEquals(-1, at)
+                assertEquals(selStart, track.originStart)
+                assertEquals(selEnd, track.originEnd)
+            } else {
+                assertTrue("$steps -> $at", at in stops)
+            }
+        }
+        assertEquals("a".length, track.positionAt(-2))
+        assertEquals(selEnd + 1, track.positionAt(1))
+        assertEquals(selEnd + 1 + swiss.length, track.positionAt(2))
+    }
+
+    @Test fun lettersWithCombiningMarksAreOneStep() {
+        val word = "cafe\u0301s"
+        val track = CursorTrack()
+        track.start(before = word, after = "", selStart = word.length, selEnd = word.length)
+        assertEquals(listOf(word.length - 1, word.length - 3, 2, 1, 0), (1..5).map { track.positionAt(-it) })
+    }
+
+    @Test fun aReadCutInsideASurrogatePairAndUnknownTextFallBack() {
+        // getTextBeforeCursor cut 👍's high surrogate off: the lone low half is skipped, never a stop inside.
+        val cut = thumb.substring(1) + "x"
+        val track = CursorTrack()
+        track.start(before = cut, after = "", selStart = 40, selEnd = 40)
+        assertEquals(39, track.positionAt(-1))
+        // The next stop is before the skin tone or before the lone half, never between 🏽's halves (38).
+        assertTrue(track.positionAt(-2) in listOf(36, 37))
+        // No text read, or no cursor position: the caller uses arrow keys.
+        track.start(before = null, after = "abc", selStart = 3, selEnd = 3)
+        assertFalse(track.known)
+        track.start(before = "abc", after = "", selStart = -1, selEnd = -1)
+        assertFalse(track.known)
+    }
+
+    @Test fun lastLengthCanStopShortOfTheEnd() {
+        val s = "hi ${thumb}!"
+        assertEquals(thumb.length, Graphemes.lastLength(s, s.length - 1))
+        assertEquals(1, Graphemes.lastLength(s, 3))
+        assertEquals(0, Graphemes.lastLength(s, 0))
+    }
+
+    // endregion
 }
