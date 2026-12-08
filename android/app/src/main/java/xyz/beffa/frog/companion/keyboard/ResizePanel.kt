@@ -281,12 +281,12 @@ class ResizePanel(context: Context, private val theme: KeyboardTheme, private va
 
     /**
      * Frog's own glyphs, in Gboard reference px around their button's centre: a circular arrow for
-     * Reset (48 x 54 px of ink), four arrows for Move (58 x 58) and a check for Done (47 x 34).
+     * Reset (48 x 54 px of ink), four arrows for Move (58 x 58) and a check for Done (48 x 36, its ink within 3 % of Gboard's).
      */
     private object Glyphs {
         const val RESET_STROKE = 6f
         const val MOVE_STROKE = 6f
-        const val DONE_STROKE = 5.33f
+        const val DONE_STROKE = 6.1f
 
         val reset = Path().apply {
             // A ring with a gap at the bottom, centred a little low; its right half ends at the top
@@ -319,9 +319,9 @@ class ResizePanel(context: Context, private val theme: KeyboardTheme, private va
         }
 
         val done = Path().apply {
-            moveTo(-21f, -0.5f)
+            moveTo(-21.8f, -1.5f)
             lineTo(-6.5f, 13.5f)
-            lineTo(21.5f, -15f)
+            lineTo(22f, -17f)
         }
     }
 
