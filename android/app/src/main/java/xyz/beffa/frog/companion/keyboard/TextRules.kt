@@ -30,6 +30,9 @@ object TextRules {
     /** Punctuation that attaches to the word before it, swallowing a space the keyboard added. */
     fun attachesToWord(text: String): Boolean = text.length == 1 && text[0] in ".,!?;:)…"
 
+    // takesPickedSpace, movesPickedSpace and URL_JOINERS:
+    // Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License.
+
     /**
      * Whether [text], typed right after a picked word, takes the space the pick added: punctuation that
      * attaches to a word anywhere ("Hello" picked, then "," gives "Hello, "), and in an [exact] field (a URL)
@@ -156,6 +159,7 @@ object TextRules {
     private const val SENTENCE_END = ".!?…"
     /** Chars a word may follow without a space and still stand on its own. */
     private const val OPENERS = "([{\"'“‘«¿¡-–—"
+    // Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License.
     /** Marks that join the word before them in an address (Hex's joiners, measured on Gboard). */
     private const val URL_JOINERS = ".,!?;:)]}'-/\"»…’”"
 }

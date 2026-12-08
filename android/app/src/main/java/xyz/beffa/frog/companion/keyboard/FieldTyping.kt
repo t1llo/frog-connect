@@ -1,3 +1,4 @@
+// Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License.
 package xyz.beffa.frog.companion.keyboard
 
 import android.text.InputType
