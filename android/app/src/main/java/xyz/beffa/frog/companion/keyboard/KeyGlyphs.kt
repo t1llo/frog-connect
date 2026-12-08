@@ -219,29 +219,38 @@ object KeyGlyphs {
     private val phone = RectF(-22f, -28f, 22f, 28f)
     private val sideKeyboard = RectF(-4f, 4f, 16f, 20f)
 
+    /**
+     * Gboard's Shift: an outline whose outer corners are rounded (the wing tips more than the foot)
+     * and whose inner corners and point stay sharp, a 6.2 unit stroke with round joins: 68 x 65 px of
+     * ink. Each shift arrow below was fitted to Gboard 15.1's coverage (r06 rest_text, shift and
+     * capslock, both themes: box exact, ink within 1.1%).
+     */
     private val shiftOutline = Path().apply {
-        moveTo(0f, -30f)
-        lineTo(31f, 3.5f); lineTo(16.5f, 3.5f); lineTo(16.5f, 29f)
-        lineTo(-16.5f, 29f); lineTo(-16.5f, 3.5f); lineTo(-31f, 3.5f)
-        close()
+        roundedPolygon(
+            floatArrayOf(0f, -28.9f, 33.65f, 4.3f, 16.05f, 4.3f, 16.05f, 28.35f, -16.05f, 28.35f, -16.05f, 4.3f, -33.65f, 4.3f),
+            floatArrayOf(0.11f, 7.41f, 0f, 3.51f, 3.51f, 0f, 7.41f),
+        )
     }
+    private const val SHIFT_STROKE = 6.2f
 
-    // Filled arrows are drawn with a round stroke around the fill, so corners come out soft. Shift on:
-    // 64 x 58 px of ink (4.2 unit stroke).
+    /** Shift on: the arrow filled, its corners softened by a round 4.08 unit outline, 64 x 60 px of ink. */
     private val shiftFilled = Path().apply {
-        moveTo(0f, -26.93f)
-        lineTo(30.26f, 2.72f); lineTo(14.84f, 2.72f); lineTo(14.84f, 27.2f)
-        lineTo(-14.84f, 27.2f); lineTo(-14.84f, 2.72f); lineTo(-30.26f, 2.72f)
-        close()
+        roundedPolygon(
+            floatArrayOf(0f, -27.43f, 29.96f, 2.62f, 14.84f, 2.62f, 14.84f, 27.3f, -14.84f, 27.3f, -14.84f, 2.62f, -29.96f, 2.62f),
+            floatArrayOf(0.76f, 0.26f, 0f, 2.21f, 2.21f, 0f, 0.26f),
+        )
     }
+    private const val SHIFT_FILLED_STROKE = 4.08f
 
+    /** Caps lock: a filled arrow (64 x 57 px of ink, 4 unit round outline) over a 35 x 8 px bar. */
     private val capsArrow = Path().apply {
-        moveTo(0f, -32f)
-        lineTo(29.75f, -2f); lineTo(15f, -2f); lineTo(15f, 20f)
-        lineTo(-15f, 20f); lineTo(-15f, -2f); lineTo(-29.75f, -2f)
-        close()
+        roundedPolygon(
+            floatArrayOf(0f, -31.75f, 30.2f, -1.85f, 14.9f, -1.85f, 14.9f, 21f, -14.9f, 21f, -14.9f, -1.85f, -30.2f, -1.85f),
+            floatArrayOf(1.16f, 0.26f, 0.51f, 2.51f, 2.51f, 0.51f, 0.26f),
+        )
     }
-    private val capsBar = RectF(-17f, 31f, 17f, 39f)
+    private val capsBar = RectF(-16.75f, 31.5f, 17.15f, 38.5f)
+    private const val CAPS_BAR_RADIUS = 2.9f
 
     /**
      * Gboard's backspace outline: a chevron point with round joins (it reaches further left than the
@@ -359,10 +368,13 @@ object KeyGlyphs {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = STROKE
         when (glyph) {
-            Glyph.SHIFT -> canvas.drawPath(shiftOutline, paint)
+            Glyph.SHIFT -> {
+                paint.strokeWidth = SHIFT_STROKE
+                canvas.drawPath(shiftOutline, paint)
+            }
             Glyph.SHIFT_ON -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = 4.18f
+                paint.strokeWidth = SHIFT_FILLED_STROKE
                 canvas.drawPath(shiftFilled, paint)
             }
             Glyph.SHIFT_LOCKED -> {
@@ -370,7 +382,7 @@ object KeyGlyphs {
                 paint.strokeWidth = 4f
                 canvas.drawPath(capsArrow, paint)
                 paint.style = Paint.Style.FILL
-                canvas.drawRoundRect(capsBar, 3.5f, 3.5f, paint)
+                canvas.drawRoundRect(capsBar, CAPS_BAR_RADIUS, CAPS_BAR_RADIUS, paint)
             }
             Glyph.DELETE -> {
                 paint.strokeWidth = DELETE_STROKE
