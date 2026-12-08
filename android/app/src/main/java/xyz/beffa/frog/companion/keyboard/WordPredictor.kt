@@ -613,7 +613,7 @@ class WordPredictor(
                 // words they wrote it after.
                 val once = oneUse(word)
                 c.autoChannel = if (once) NO_AUTO else auto
-                c.lm = if (once) ONE_USE_LM else ln(exp(-OWN_WORD_COST) * learnedBoost(wordKey) + pairProbability(wordKey))
+                c.lm = if (once) ONE_USE_LM else ln(withPair(exp(-OWN_WORD_COST) * learnedBoost(wordKey), wordKey))
                 c.score = c.lm - channel
                 c.common = word.count >= UserHistory.EXPLICIT
                 c.own = true
@@ -695,7 +695,7 @@ class WordPredictor(
 
     /**
      * P(word | context) for word [w] of lexicon [lx], raised by the person's own use of it ([learnedBoost]) and
-     * of it after the word before ([pairProbability]).
+     * of it after the word before ([withPair]).
      */
     private fun languageModel(lx: Int, w: Int, key: String): Float {
         val uni = exp(-lexicons[lx].cost(w))
@@ -708,7 +708,20 @@ class WordPredictor(
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni
         }
-        return p * languageShare[lx] * learnedBoost(key) + pairProbability(key)
+        return withPair(p * languageShare[lx] * learnedBoost(key), key)
+    }
+
+    /**
+     * [p], the probability of the person's word [key] here, raised by what they wrote after the word before
+     * ([pairProbability]). Past [PAIR_CAPPED_PREFIX] typed letters the pair adds its own probability: one
+     * "teh world" makes "teh wor" complete "world" first. On one or two typed letters it at most doubles [p],
+     * as on Gboard, which predicts "world" after "teh " from one
+     * "teh world" yet completes "teh w" with what / with: a pair used once never pushes a far likelier word
+     * out of the strip. Next-word predictions learn pairs fully ([historyMix]).
+     */
+    private fun withPair(p: Float, key: String): Float {
+        val pair = pairProbability(key)
+        return p + if (typedLen <= PAIR_CAPPED_PREFIX) minOf(pair, p) else pair
     }
 
     private fun costOf(list: Lexicon.Followers, w: Int): Float? {
@@ -719,15 +732,21 @@ class WordPredictor(
 
     /**
      * How many times likelier than the dictionaries say a word is for this person: doubled by each use after
-     * the first, up to [LEARNED_BOOST_USES] uses (1, 2, 4, 8, 16, 32). Gboard's learning, as its strips show it
-     * after the capture's scenes: a word used twice ("hello" glided and typed) does not yet complete "hel" or
-     * "he" before the dictionary's words for the context (hell, help), used four or five times it does ("how"
-     * for "h", "hello" for "he"). It scales the word's probability in its context, so a learned word never
-     * jumps a far likelier word there: used twice, not one 2x likelier.
+     * the first, up to [LEARNED_BOOST_USES] uses (1, 2, 4, 8, 16, 32), then in proportion to the uses (50 uses:
+     * 267x), so a word written all the time (a name, a term of their trade) keeps rising until it completes
+     * its first letters. Gboard's learning, as its strips show it after the capture's scenes: a word used twice
+     * ("hello" glided and typed) does not yet complete "hel" or "he" before the dictionary's words for the
+     * context (hell, help), used four or five times it does ("how" for "h", "hello" for "he"). It scales the
+     * word's probability in its context, so a learned word never jumps a far likelier word there: used twice,
+     * not one 2x likelier.
      */
     private fun learnedBoost(key: String): Float {
         val uses = history.word(key)?.count ?: 0
-        return if (uses <= 1) 1f else (1 shl (minOf(uses, LEARNED_BOOST_USES) - 1)).toFloat()
+        return when {
+            uses <= 1 -> 1f
+            uses <= LEARNED_BOOST_USES -> (1 shl (uses - 1)).toFloat()
+            else -> (1 shl (LEARNED_BOOST_USES - 1)).toFloat() * uses / LEARNED_BOOST_USES
+        }
     }
 
     /** P(person's word [key] | the word before), from what they wrote after it: learned after one use. */
@@ -1051,7 +1070,7 @@ class WordPredictor(
          */
         private const val OWN_WORD_COST = 11.5f
 
-        /** Uses up to which each one doubles how much likelier a word is for this person ([learnedBoost]). */
+        /** Uses up to which each one doubles how much likelier a word is for this person; past it, linear ([learnedBoost]). */
         private const val LEARNED_BOOST_USES = 6
 
         /**
@@ -1142,6 +1161,9 @@ class WordPredictor(
         private const val RARE_CAPITAL_COST = 13f
 
         private const val USER_PAIR_WEIGHT = 0.5f
+
+        /** Typed letters up to which a learned pair at most doubles a word's probability ([withPair]). */
+        private const val PAIR_CAPPED_PREFIX = 2
         private const val LANGUAGE_RATE = 0.2f
 
         /** Common words scored as candidates in every context of a version 2 dictionary. */

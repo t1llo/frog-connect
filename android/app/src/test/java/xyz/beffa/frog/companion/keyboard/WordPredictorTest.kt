@@ -373,9 +373,9 @@ class WordPredictorTest {
                 assertTrue("$typed: ${strip.words}", strip.words.none { it.equals("helo", ignoreCase = true) })
             }
             assertEquals(StripSlotsOf("h", "how", "house"), stripOf(p, "h", context))
-            // "w" -> world, where Gboard shows what / with: Frog committed "the" where Gboard kept "teh", and
-            // "the world" is the dictionary's third "the w..." word (after way, whole), which four uses and one
-            // "the world" before (Gboard predicts "world" after "teh " from its own) put first, as "how" for "h".
+            // "w" -> world, where Gboard shows what / with after "teh ": Frog committed "the", and "the world" is
+            // the dictionary's own third "the w..." word (after way, whole), which four uses put first, as "how"
+            // for "h". The learned "the world" barely counts on one letter ([aLearnedPairDoesNotTakeOverOneLetter]).
             assertEquals("world", stripOf(p, "w", context).words[1])
         }
     }
@@ -398,6 +398,45 @@ class WordPredictorTest {
         // Used often, it is completed first: "he" -> hello.
         repeat(3) { history.learn("hello", null) }
         assertEquals("hello", p.suggest("he", TypingContext.NONE).suggestions.first())
+    }
+
+    /**
+     * rec_typing dark: Gboard, having written "teh world" once (and "world" four times), predicts "world" after
+     * "teh " but completes "teh w" with what / with, and "teh wor" with world. A pair used once at most doubles
+     * a word on one or two letters, and counts fully from three on and for the next word.
+     */
+    @Test fun aLearnedPairDoesNotTakeOverOneLetter() {
+        val history = UserHistory()
+        val p = english(history)
+        val fresh = english()
+        val teh = TypingContext("teh", "you", third = "are")
+        repeat(3) { history.learn("world", "hello") }
+        history.learn("teh", "you", 1, beforePrevious = "are")
+        history.keep("teh")
+        history.learn("world", "teh", 1, beforePrevious = "you")
+        assertEquals("world", p.predict(teh).first())
+        val w = p.suggest("w", teh).suggestions
+        assertEquals("$w", fresh.suggest("w", teh).suggestions.first(), w.first())
+        assertEquals("world", p.suggest("wor", teh).suggestions.first())
+        // Nor do the four uses alone, anywhere.
+        assertTrue(p.suggest("w", TypingContext.NONE).suggestions.first() != "world")
+    }
+
+    /**
+     * Past six uses learning keeps growing with use: a word of their own written 50 times ("tixel", a term of
+     * their trade) is the first completion of "ti", before "time", which six uses do not make it.
+     */
+    @Test fun aWordWrittenAllTheTimeCompletesItsFirstLetters() {
+        val history = UserHistory()
+        val p = english(history)
+        repeat(6) { history.learn("tixel", null) }
+        assertFalse(p.suggest("ti", TypingContext.NONE).suggestions.take(2).contains("tixel"))
+        repeat(44) { history.learn("tixel", null) }
+        val ti = p.suggest("ti", TypingContext.NONE)
+        // "ti" is still Space's "to"; the strip's first completion is theirs.
+        val completions = ti.suggestions.filter { it.startsWith("ti") }
+        assertEquals("$ti", "tixel", completions.first())
+        assertTrue("${ti.suggestions}", ti.suggestions.take(2).contains("tixel"))
     }
 
     /**
