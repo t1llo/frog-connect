@@ -1460,9 +1460,15 @@ internal object EmojiGlyphs {
         lineTo(24f, 0f)
     }
 
-    /** A magnifier with 52 px of ink: a ring and a handle cut square at 45 degrees. */
+    private const val MAGNIFIER_STROKE = 6.05f
+
+    /**
+     * A magnifier with 52 px of ink: a ring and a handle cut square at 45 degrees. Round 7: the ring
+     * 16.4 px and the stroke [MAGNIFIER_STROKE], fitted to emoji_search__gboard's field glyph (squared
+     * error 18.6 -> 10.6); the header pill's magnifier was 1.4-2.7% light the same way.
+     */
     private val magnifier = Path().apply {
-        addCircle(-6.75f, -6.75f, 16.2f, Path.Direction.CW)
+        addCircle(-6.75f, -6.75f, 16.4f, Path.Direction.CW)
         moveTo(4.7f, 4.7f)
         lineTo(24f, 24f)
     }
@@ -1499,11 +1505,16 @@ internal object EmojiGlyphs {
         op(handle, Path.Op.UNION)
     }
 
-    /** ✕ for the clear button: arms 4.2 px wide reaching 9.5 px out each way. */
+    /**
+     * ✕ for the clear button: arms 4.5 px wide reaching 9.75 px out each way, on a 22.4 px disc.
+     * Fitted to emoji_search__gboard (both themes): the ✕ was 7.5% light and the disc 0.6 px wide.
+     */
     private val cross = Path().apply {
-        moveTo(-9.5f, -9.5f); lineTo(9.5f, 9.5f)
-        moveTo(9.5f, -9.5f); lineTo(-9.5f, 9.5f)
+        moveTo(-9.75f, -9.75f); lineTo(9.75f, 9.75f)
+        moveTo(9.75f, -9.75f); lineTo(-9.75f, 9.75f)
     }
+    private const val CLEAR_RADIUS = 22.4f
+    private const val CROSS_STROKE = 4.5f
 
     private fun begin(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         canvas.save()
@@ -1529,6 +1540,7 @@ internal object EmojiGlyphs {
 
     fun drawMagnifier(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         begin(canvas, cx, cy, unit, color, paint)
+        paint.strokeWidth = MAGNIFIER_STROKE
         canvas.drawPath(magnifier, paint)
         end(canvas, paint)
     }
@@ -1540,13 +1552,13 @@ internal object EmojiGlyphs {
         end(canvas, paint)
     }
 
-    /** The search field's clear button: a 46 px disc in [color] with a ✕ cut out in [cut]. */
+    /** The search field's clear button: a 45 px disc in [color] with a ✕ cut out in [cut]. */
     fun drawClear(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, cut: Int, paint: Paint) {
         begin(canvas, cx, cy, unit, color, paint)
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(0f, 0f, 23f, paint)
+        canvas.drawCircle(0f, 0f, CLEAR_RADIUS, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 4.2f
+        paint.strokeWidth = CROSS_STROKE
         paint.color = cut
         canvas.drawPath(cross, paint)
         end(canvas, paint)
