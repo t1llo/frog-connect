@@ -1,6 +1,6 @@
 # Key label fonts
 
-`instance_key_font.py` builds the four fonts in `app/src/main/res/font/` from the Google Sans Flex
+`instance_key_font.py` builds the five fonts in `app/src/main/res/font/` from the Google Sans Flex
 variable font (google/fonts, `ofl/googlesansflex`, SIL Open Font License 1.1, no Reserved Font
 Name; licence in `app/src/main/assets/licenses/GoogleSansFlex-OFL.txt`).
 
@@ -19,12 +19,13 @@ files.
 | `key_label_medium.ttf` | Frog Key Sans Medium | 485 / 100 / 15, per-glyph adjustments | 111,568 bytes | ?123, ABC, =\\<, 12/34, corner hint digits |
 | `frog_sans_regular.ttf` | Frog Sans | 380 / 86 / 15 | 111,044 bytes | suggestion strip, panels, space bar |
 | `frog_sans_medium.ttf` | Frog Sans Medium | 485 / 100 / 15 | 110,968 bytes | the same, medium |
+| `frog_sans_book.ttf` | Frog Sans Book | 325 / 86 / 15 | 111,092 bytes | clipboard tile text, Theme page section titles (Gboard's are lighter than the regular) |
 
-ROND and slnt are 0 everywhere. All four keep 490 characters: Basic Latin, Latin-1, the Latin
+ROND and slnt are 0 everywhere. All five keep 490 characters: Basic Latin, Latin-1, the Latin
 Extended-A/B and Vietnamese letters the accent panels use, punctuation, currency,
 super/subscripts, fractions and the symbol pages' math signs. The variable font has no π, ✓, ∆ or
 ★: ★ comes from the system font, π, ✓ and ∆ are drawn as vectors (`KeyGlyphs.Glyph.PI`,
-`KeyGlyphs.Glyph.CHECK`, `KeyGlyphs.Glyph.DELTA`). All four are Modified Versions of Google Sans
+`KeyGlyphs.Glyph.CHECK`, `KeyGlyphs.Glyph.DELTA`). All five are Modified Versions of Google Sans
 Flex under the OFL, renamed so they are never mistaken for the original: their name tables keep the
 copyright, designer and licence entries, drop the Google Sans trademark notice and the Google
 manufacturer and vendor entries, and describe what each font was made from.

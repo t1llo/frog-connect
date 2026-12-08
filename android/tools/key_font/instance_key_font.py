@@ -7,7 +7,7 @@ VARIABLE_TTF is GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf from google/fonts (
 SIL Open Font License 1.1, no Reserved Font Name. Its SHA-256 is pinned below so a rebuild is
 byte-for-byte reproducible; pass --any-source to accept another release.
 
-Four fonts are written, each subset to the characters the keyboard draws (Latin, Latin-1, Latin
+Five fonts are written, each subset to the characters the keyboard draws (Latin, Latin-1, Latin
 Extended-A accents, punctuation, currency and the symbol pages):
 
   key_label_regular.ttf         Frog Key Sans: wght 380, wdth 86, opsz 15 with per-glyph adjustments
@@ -16,8 +16,10 @@ Extended-A accents, punctuation, currency and the symbol pages):
                                 ?123, ABC, =\\<, 12/34 and the corner hint digits
   frog_sans_regular.ttf         Frog Sans: static wght 380, wdth 86, opsz 15; strip and panels
   frog_sans_medium.ttf          Frog Sans Medium: static wght 485, wdth 100, opsz 15
+  frog_sans_book.ttf            Frog Sans Book: static wght 325, wdth 86, opsz 15; the clipboard's
+                                tile text and the Theme page's section titles, lighter like Gboard's
 
-All four are Modified Versions of Google Sans Flex under the OFL with names of their own (set_names):
+All five are Modified Versions of Google Sans Flex under the OFL with names of their own (set_names):
 no Google Sans name, trademark notice or Google manufacturer entry, and a description that says what
 they were made from. The copyright, designer and licence entries are kept.
 
@@ -50,6 +52,7 @@ INSTANCES = [
     # file name, family, style name, OS/2 weight class, axis location
     ('frog_sans_regular.ttf', 'Frog Sans', 'Regular', 400, dict(wght=380, wdth=86, opsz=15, ROND=0, slnt=0)),
     ('frog_sans_medium.ttf', 'Frog Sans', 'Medium', 500, dict(wght=485, wdth=100, opsz=15, ROND=0, slnt=0)),
+    ('frog_sans_book.ttf', 'Frog Sans', 'Book', 350, dict(wght=325, wdth=86, opsz=15, ROND=0, slnt=0)),
 ]
 
 # Points above this height (font units; the x-height is 1036) belong to ascenders and i/j dots.
