@@ -1,7 +1,6 @@
 package xyz.beffa.frog.companion.keyboard
 
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.abs
 
 /**
  * Timings and distances of touch typing, matched to Gboard (and AOSP LatinIME's config values where
@@ -30,10 +29,15 @@ class TouchConfig(
     /** Moving this far (Android's touch slop) before space's long-press fires cancels it. */
     val touchSlop = 8f * density
 
-    /** A horizontal drag this long on the space bar turns it into a cursor trackpad (about a third of a key). */
-    val trackpadStart = 12f * density
-    /** One character of cursor movement per this much travel. */
-    val cursorStep = 11f * density
+    /**
+     * A sideways drag this long on the space bar, once [TRACKPAD_MIN_MS] have passed since touch-down,
+     * turns it into a cursor trackpad and moves the cursor its first character; a lift before then
+     * types a space however far the finger drifted. Gboard 15.1, measured by Hex (about 45 px on a
+     * 2.625 density Pixel 8).
+     */
+    val trackpadStart = 17f * density
+    /** One more character of cursor movement per this much further travel (Gboard: about 33 px at 2.625). */
+    val cursorStep = 12.6f * density
 
     /** A leftward drag this long from Delete starts selecting words to delete. */
     val deleteSwipeStart = 18f * density
@@ -50,6 +54,11 @@ class TouchConfig(
         const val LONG_PRESS_MS = 300L
         /** Space's long-press (language card, 2+ languages only); the globe keeps [LONG_PRESS_MS]. */
         const val SPACE_LONG_PRESS_MS = 500L
+        /**
+         * The space bar becomes a cursor trackpad only this long after touch-down ([trackpadStart]): a
+         * quick flick that drifts sideways still types its space (Gboard 15.1, measured by Hex).
+         */
+        const val TRACKPAD_MIN_MS = 180L
         /** A second Shift press this soon after the first tap's release locks caps (ViewConfiguration double-tap timeout). */
         const val DOUBLE_TAP_SHIFT_MS = 300L
         /**
@@ -65,8 +74,11 @@ class TouchConfig(
          * always false). Kept for the emoji panel's Delete, which still asks.
          */
         const val REPEAT_WORD_INTERVAL_MS = 180L
-        /** Two spaces this close together end the sentence (LatinIME config_double_space_period_timeout). */
-        const val DOUBLE_SPACE_MS = 1_100L
+        /**
+         * Two spaces this close together end the sentence. Gboard 15.1 (Hex's black-box test): a 0.87 s
+         * gap gave "word. ", a 1.07 s gap did not; 1 s sits inside that bracket (LatinIME's is 1.1 s).
+         */
+        const val DOUBLE_SPACE_MS = 1_000L
     }
 }
 
@@ -118,11 +130,16 @@ object TouchRules {
         }
     }
 
-    /** A trackpad step of [delta] characters, kept inside the text: [roomBefore] / [roomAfter] characters around the cursor. */
-    fun clampCursorStep(delta: Int, roomBefore: Int, roomAfter: Int): Int = when {
-        delta > 0 -> min(delta, max(0, roomAfter))
-        delta < 0 -> max(delta, -max(0, roomBefore))
-        else -> 0
+    /**
+     * Characters the cursor moves for a trackpad drag [dx] px from where the finger went down (negative
+     * = left): none before [TouchConfig.trackpadStart], the first one there, then one more per
+     * [TouchConfig.cursorStep].
+     */
+    fun cursorSteps(dx: Float, cfg: TouchConfig): Int {
+        val d = abs(dx)
+        if (d < cfg.trackpadStart) return 0
+        val n = ((d - cfg.trackpadStart) / cfg.cursorStep).toInt() + 1
+        return if (dx < 0f) -n else n
     }
 
     /** Whether a space at [now] follows the previous one at [lastSpaceAt] closely enough for "word. " (0 = none). */
@@ -136,14 +153,16 @@ object TouchRules {
 /**
  * Key preview timing, as Gboard shows it (rec_typing, 30 fps): a 17 ms pop from 98% to full size;
  * after release the bubble stays fully opaque and full size for [LINGER_MS], then disappears in a
- * single frame. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
+ * single frame. [LINGER_MS] is fitted on screen, not on the clock: with 100 ms Frog's bubbles stayed
+ * a median 130 ms from their first frame to the first frame without them (r03, r04, r05, both
+ * themes), Gboard's 100 ms (r02, r03, r05), so 30 ms less brings Frog's on-screen time to Gboard's. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
  * once ("h", "e", "l" of "hello"; r03 showed e, h, l and o together), the newest on top; nothing ever
  * fades translucent over the keys. Every key is drawn normally again the moment it is let go
  * ([pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
-    const val LINGER_MS = 100L
+    const val LINGER_MS = 70L
 
     /** Gboard removes a released bubble in one frame: no fade, no shrink. */
     const val DISMISS_MS = 0L

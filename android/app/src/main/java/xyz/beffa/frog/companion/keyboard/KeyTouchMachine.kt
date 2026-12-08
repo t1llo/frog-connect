@@ -88,7 +88,8 @@ interface TouchOutput<S : Any> {
  *   lets go of the pressed look and deletes its first character at 400 ms, then one every 50 ms
  *   (never whole words), with nothing more on release; a swipe left before 400 ms selects words to
  *   delete, nothing gone until it ends.
- * - Space types on release; a horizontal drag turns it into a cursor trackpad. Its long-press (the
+ * - Space types on release; a sideways drag of 17 dp, from 180 ms after touch-down, turns it into a
+ *   cursor trackpad (a quicker flick still types its space). Its long-press (the
  *   language card) is armed only with 2+ languages, after 500 ms, and never steals a drag: moving
  *   past touch slop first cancels it, and a sideways drag after it fired closes the card and moves
  *   the cursor anyway.
@@ -107,6 +108,7 @@ class KeyTouchMachine<S : Any>(
         lateinit var slot: S
         var downX = 0f
         var downY = 0f
+        var downAt = 0L
         var lastX = 0f
         var lastY = 0f
         /** Went down while a long-press panel was open: types nothing. */
@@ -119,7 +121,8 @@ class KeyTouchMachine<S : Any>(
         var longPressed = false
         /** Space trackpad or Delete swipe in progress. */
         var dragging = false
-        var anchorX = 0f
+        /** Characters the space-bar trackpad has moved the cursor so far, from where the finger went down. */
+        var cursorSteps = 0
         var swipeWords = 0
         var slidOff = false
         var chord = CHORD_NONE
@@ -132,11 +135,12 @@ class KeyTouchMachine<S : Any>(
         /** Glide typing owns this finger: its moves and lift are the glide's, and rollover never types its key. */
         var gliding = false
 
-        fun reset(id: Int, slot: S, x: Float, y: Float) {
+        fun reset(id: Int, slot: S, x: Float, y: Float, time: Long) {
             this.id = id
             this.slot = slot
             downX = x
             downY = y
+            downAt = time
             lastX = x
             lastY = y
             ignored = false
@@ -146,7 +150,7 @@ class KeyTouchMachine<S : Any>(
             repeats = 0
             longPressed = false
             dragging = false
-            anchorX = x
+            cursorSteps = 0
             swipeWords = 0
             slidOff = false
             chord = CHORD_NONE
@@ -194,7 +198,7 @@ class KeyTouchMachine<S : Any>(
         }
         if (active.size >= MAX_POINTERS) return
         val slot = board.slotAt(x, y) ?: return
-        val p = obtain(id, slot, x, y)
+        val p = obtain(id, slot, x, y, time)
         if (moreKeysOwner != null) {
             // Gboard ignores other fingers while a long-press panel is open.
             p.ignored = true
@@ -237,7 +241,7 @@ class KeyTouchMachine<S : Any>(
     fun move(id: Int, x: Float, y: Float, time: Long) {
         val p = find(id) ?: return
         if (p.ignored || p.released || p.gliding) return
-        moveInternal(p, x, y, time)
+        moveInternal(p, x, y, time, lifting = false)
     }
 
     fun up(id: Int, x: Float, y: Float, time: Long) {
@@ -245,7 +249,7 @@ class KeyTouchMachine<S : Any>(
         if (p.released) {
             out.press(p.slot, false)
         } else if (!p.ignored) {
-            moveInternal(p, x, y, time)
+            moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
             release(p, time)
         }
@@ -366,7 +370,8 @@ class KeyTouchMachine<S : Any>(
 
     // region per-key behaviour
 
-    private fun moveInternal(p: Pointer<S>, x: Float, y: Float, time: Long) {
+    /** [lifting]: the finger's last position, read as it lifts (a space press no longer becomes a drag then). */
+    private fun moveInternal(p: Pointer<S>, x: Float, y: Float, time: Long, lifting: Boolean) {
         p.lastX = x
         p.lastY = y
         if (p === moreKeysOwner) {
@@ -376,7 +381,7 @@ class KeyTouchMachine<S : Any>(
         when (board.keyOf(p.slot).type) {
             KeyType.CHAR -> slideChar(p, x, y, time)
             KeyType.SHIFT, KeyType.TO_SYMBOLS -> if (p.chord != CHORD_NONE && !p.chordTyped) slideFromModifier(p, x, y, time)
-            KeyType.SPACE -> moveSpace(p, x, y)
+            KeyType.SPACE -> moveSpace(p, x, y, time, lifting)
             KeyType.DELETE -> moveDelete(p, x, time)
             KeyType.ENTER, KeyType.EMOJI, KeyType.LANGUAGE -> slideOff(p, x, y, config.actionSlideOff)
             KeyType.TO_LETTERS, KeyType.TO_MORE_SYMBOLS, KeyType.TO_NUMBERS -> Unit
@@ -416,14 +421,22 @@ class KeyTouchMachine<S : Any>(
         p.longPressAt = if (key.hint != null || key.more.isNotEmpty()) time + config.longPressMs else NO_DEADLINE
     }
 
-    private fun moveSpace(p: Pointer<S>, x: Float, y: Float) {
+    /**
+     * Space: a sideways drag of [TouchConfig.trackpadStart] that starts [TouchConfig.TRACKPAD_MIN_MS] or
+     * more after touch-down becomes the cursor trackpad; before that (and on the lift itself) the press
+     * stays a space, however far it drifted sideways (only a vertical exit of [TouchConfig.spaceSlideOff]
+     * cancels it). The cursor then follows the finger from where it went down.
+     */
+    private fun moveSpace(p: Pointer<S>, x: Float, y: Float, time: Long, lifting: Boolean) {
+        val dx = x - p.downX
         if (!p.dragging) {
-            val dx = x - p.downX
             val dy = y - p.downY
             // A finger that moves before the long-press fires is dragging, not holding.
             val slop = config.touchSlop
             if (p.longPressAt != NO_DEADLINE && dx * dx + dy * dy > slop * slop) p.longPressAt = NO_DEADLINE
-            if (abs(dx) > config.trackpadStart && abs(dx) > abs(dy)) {
+            val starts = !lifting && abs(dx) >= config.trackpadStart && abs(dx) > abs(dy) &&
+                time - p.downAt >= TouchConfig.TRACKPAD_MIN_MS
+            if (starts) {
                 if (p.longPressed) {
                     // The long-press fired, but a sideways drag still wins: close the card, move the cursor.
                     p.longPressed = false
@@ -440,15 +453,19 @@ class KeyTouchMachine<S : Any>(
                     out.trackpad(true)
                 }
             } else {
-                if (!p.longPressed) slideOff(p, x, y, config.spaceSlideOff)
+                // Only leaving the bar upwards or downwards cancels the space: sideways travel is the
+                // trackpad's, so a quick flick that ends past the bar's end still types its space.
+                if (!p.longPressed) slideOff(p, board.faceCenterX(p.slot), y, config.spaceSlideOff)
                 return
             }
         }
-        // The cursor follows the finger from where it went down, one character per step.
-        val steps = ((x - p.anchorX) / config.cursorStep).toInt()
-        if (steps != 0) {
-            p.anchorX += steps * config.cursorStep
-            out.cursor(steps)
+        // The cursor follows the finger from where it went down: the first character at trackpadStart,
+        // then one per cursorStep.
+        val steps = TouchRules.cursorSteps(dx, config)
+        if (steps != p.cursorSteps) {
+            val delta = steps - p.cursorSteps
+            p.cursorSteps = steps
+            out.cursor(delta)
         }
     }
 
@@ -727,9 +744,9 @@ class KeyTouchMachine<S : Any>(
         return null
     }
 
-    private fun obtain(id: Int, slot: S, x: Float, y: Float): Pointer<S> {
+    private fun obtain(id: Int, slot: S, x: Float, y: Float, time: Long): Pointer<S> {
         val p = if (pool.isEmpty()) Pointer() else pool.removeAt(pool.lastIndex)
-        p.reset(id, slot, x, y)
+        p.reset(id, slot, x, y, time)
         return p
     }
 

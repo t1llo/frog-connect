@@ -145,8 +145,8 @@ class FrogKeyboardService :
     private var tapDeleteCursor = -1
     /** The text before the cursor from the keyboard's own reads, so Delete can remove a whole emoji without a read. */
     private val beforeCursor = BeforeCursorMirror()
-    /** Characters after the cursor while the space bar is a trackpad, read once per drag; -1 = unknown. */
-    private var cursorRoomAfter = -1
+    /** The text around the cursor as a trackpad drag began, read once ([onCursorDragStart]). */
+    private val cursorTrack = CursorTrack()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stripRefreshPosted = false
     private val stripRefresh = Runnable {
@@ -1209,11 +1209,16 @@ class FrogKeyboardService :
         lastCommittedWord = null
         separatorAfterUncomposedWord(ic)
         if (composing.isNotEmpty()) finishWord(autocorrect = true, separator = "", endsOffer = true)
-        // Only "no action" types a newline; Previous, Next, Go… are performed (Previous used to type "\n").
-        if (EditorActions.entersNewline(enterAction)) {
-            sendKeyChar('\n')
-        } else {
-            ic.performEditorAction(enterAction)
+        // A labelled action, then the field's own (Previous, Next, Go…); a multi-line field gets "\n" as
+        // text, never an Enter key event an app could read as Send; anything else gets the key event.
+        val info = currentInputEditorInfo
+        val press = EditorActions.enter(info?.inputType ?: 0, info?.imeOptions ?: 0, info?.actionLabel, info?.actionId ?: 0) {
+            ic.performEditorAction(it)
+        }
+        when (press) {
+            EnterPress.LINE_BREAK -> ic.commitText("\n", 1)
+            EnterPress.KEY -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            EnterPress.ACTION -> Unit
         }
         // What the editor makes of Enter is its own: the next word reads its context.
         beforeCursor.clear()
@@ -1408,8 +1413,17 @@ class FrogKeyboardService :
     }
 
     override fun onCursorDragStart() {
-        // One read per trackpad drag instead of one per step: how far the cursor may still go right.
-        cursorRoomAfter = currentInputConnection?.getTextAfterCursor(CURSOR_LOOKAHEAD, 0)?.length ?: -1
+        // One read per side per trackpad drag instead of one per step: the whole characters (grapheme
+        // clusters) on each side of the cursor. The mirror spares the read before it when it holds all
+        // of that text (or at least as much as a read would return).
+        val ic = currentInputConnection
+        if (ic == null) {
+            cursorTrack.clear()
+        } else {
+            val mirrored = beforeCursor.at(selStart, selEnd)?.takeIf { it.length >= selStart || it.length >= CURSOR_LOOKAHEAD }
+            val before = mirrored ?: ic.getTextBeforeCursor(CURSOR_LOOKAHEAD, 0)
+            cursorTrack.start(before, ic.getTextAfterCursor(CURSOR_LOOKAHEAD, 0), selStart, selEnd)
+        }
         // Gboard keeps the strip's words for the whole drag: no rebuild, and a late answer is dropped.
         strip?.removeCallbacks(stripSettle)
         strip?.holdForCursorDrag()
@@ -1417,7 +1431,7 @@ class FrogKeyboardService :
     }
 
     override fun onCursorDragEnd() {
-        cursorRoomAfter = -1
+        cursorTrack.clear()
         // Then the strip for the new cursor position, in one frame: rebuilt now, it keeps the drag's
         // content only while words it needs are computed, at most until stripSettle.
         val s = strip ?: return
@@ -1440,22 +1454,23 @@ class FrogKeyboardService :
         correction = null
         doubleSpaceUndo = false
         autoSpace = false
-        if (selStart >= 0 && selEnd >= 0) {
-            val roomAfter = when {
-                delta <= 0 -> 0
-                cursorRoomAfter >= 0 -> cursorRoomAfter
-                else -> ic.getTextAfterCursor(delta, 0)?.length ?: 0
-            }
-            val clamped = TouchRules.clampCursorStep(delta, roomBefore = selEnd, roomAfter = roomAfter)
-            if (clamped == 0) return
-            val target = (selEnd + clamped).coerceAtLeast(0)
-            if (ic.setSelection(target, target)) {
-                selStart = target
-                selEnd = target
-                if (cursorRoomAfter >= 0) cursorRoomAfter -= clamped
+        val track = cursorTrack
+        if (track.known) {
+            // Whole characters from where the drag began: left from the selection's start, right from
+            // its end, never inside 👍🏽 or 👨‍👩‍👧. At either end of the text read the steps stop, so
+            // turning back moves at once.
+            if (!track.move(delta)) return
+            val start = track.targetStart
+            val end = track.targetEnd
+            if (ic.setSelection(start, end)) {
+                selStart = start
+                selEnd = end
                 return
             }
+            // The editor refused the position: arrow keys from here on.
+            track.clear()
         }
+        // Without the text (or a position) the editor moves by its own characters.
         val code = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         repeat(kotlin.math.abs(delta)) { sendDownUpKeyEvents(code) }
     }

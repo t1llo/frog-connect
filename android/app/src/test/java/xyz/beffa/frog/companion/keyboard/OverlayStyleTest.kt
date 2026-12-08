@@ -298,13 +298,80 @@ class OverlayStyleTest {
         assertEquals(-1.5f, ref.glyph(OverlayStyle.CHOICE_GLYPH_DY_DP), 0.01f)
     }
 
-    @Test fun aTypedChoiceKeepsThePanelForAMoment() {
-        // Gboard: the "e" panel went 44 ms after the frame that showed the lift, the strip updated under it.
-        assertTrue(OverlayStyle.isLingering(closedAt = 1_000L, now = 1_000L))
-        assertTrue(OverlayStyle.isLingering(closedAt = 1_000L, now = 1_000L + OverlayStyle.CLOSE_LINGER_MS - 1))
-        assertTrue(!OverlayStyle.isLingering(closedAt = 1_000L, now = 1_000L + OverlayStyle.CLOSE_LINGER_MS))
-        assertTrue(!OverlayStyle.isLingering(closedAt = OverlayStyle.NOT_CLOSING, now = 1_000L))
-        assertTrue(OverlayStyle.CLOSE_LINGER_MS in 30L..50L)
+    /**
+     * A fake frame clock for the long-press panel's close: frame callbacks posted before a frame run in
+     * it, in order (Choreographer's animation callbacks), then the overlay draws if it was invalidated
+     * or asked for the frame. Returns, per frame, whether the strip showed its new words and whether the
+     * panel was drawn.
+     */
+    private class CloseTimeline {
+        val panel = PanelClose()
+        var panelOpen = true
+        var overlayDirty = false
+        var stripWords = "old"
+        private val callbacks = ArrayList<() -> Unit>()
+        val strip: FrameCoalescer = FrameCoalescer(schedule = { callbacks += { strip.frame() } }, unschedule = {}, action = { stripWords = "new" })
+        val frames = ArrayList<Pair<String, Boolean>>()
+
+        /** The lift: the choice is typed (the service asks for the strip's refresh), then the panel closes. */
+        fun liftOnChoice() {
+            strip.request()
+            panel.choiceTyped()
+            overlayDirty = true
+        }
+
+        fun frame() {
+            val due = ArrayList(callbacks)
+            callbacks.clear()
+            for (c in due) c()
+            if (overlayDirty && panelOpen) {
+                overlayDirty = false
+                if (!panel.frame()) {
+                    panelOpen = false
+                } else if (panel.isClosing) {
+                    overlayDirty = true // postInvalidateOnAnimation: the next frame, the one it goes in
+                }
+            }
+            frames += stripWords to panelOpen
+        }
+    }
+
+    @Test fun aTypedChoiceClosesThePanelTheFrameAfterTheStripShowsItsWords() {
+        // Gboard 15.1 (r05 rec_accent_cursor, light): the frame at 2.297 s shows the panel over the new
+        // strip ("eat"), the next one, at 2.314 s, is without it.
+        val t = CloseTimeline()
+        t.frame()
+        t.frame()
+        t.liftOnChoice()
+        repeat(4) { t.frame() }
+        val stripChanged = t.frames.indexOfFirst { it.first == "new" }
+        val panelGone = t.frames.indexOfFirst { !it.second }
+        assertEquals(2, stripChanged)
+        // The frame with the new words still shows the panel; the next one is without it.
+        assertTrue(t.frames[stripChanged].second)
+        assertTrue(panelGone - stripChanged in 0..1)
+        assertEquals(stripChanged + 1, panelGone)
+        assertTrue(t.frames.drop(panelGone).none { it.second })
+        assertEquals(1, OverlayStyle.CLOSE_LINGER_FRAMES)
+    }
+
+    @Test fun aClosingPanelCountsFramesAndCanBeReset() {
+        val close = PanelClose()
+        // An open panel is in every frame.
+        assertTrue(close.frame())
+        assertTrue(close.frame())
+        close.choiceTyped()
+        assertTrue(close.isClosing)
+        // A second close while closing changes nothing.
+        close.choiceTyped()
+        assertTrue(close.frame())
+        assertFalse(close.frame())
+        assertFalse(close.isClosing)
+        // A new panel, or one closed at once, drops a pending close.
+        close.choiceTyped()
+        close.reset()
+        assertFalse(close.isClosing)
+        assertTrue(close.frame())
     }
 
     @Test fun previewLettersWithADescenderAreCentredByTheirInk() {

@@ -1,6 +1,8 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.text.InputType
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 
 /** One control of Gboard's Text editing panel. Ordinals index [TextEditLayout.cells] and enabled masks. */
 enum class TextEditAction(val repeats: Boolean = false) {
@@ -173,6 +175,20 @@ object TextEditLayout {
     private fun snap(v: Float): Float = kotlin.math.floor(v + 1e-3f)
 }
 
+/** What the Enter key did in a field ([EditorActions.enter]). */
+enum class EnterPress {
+    /** The editor ran an action: its labelled custom one, or the field's own (Go, Search, Send, Next…). */
+    ACTION,
+    /** A multi-line field: the keyboard commits "\n" as text. */
+    LINE_BREAK,
+    /** Anything else (a one-line field without an action, a TYPE_NULL terminal): the Enter key event. */
+    KEY,
+}
+
+// The order of EditorActions.enter follows Hex's EnterPress (android/app/src/main/java/ly/anoma/hex/keyboard/EnterPress.kt):
+// Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License
+// (see app/src/main/assets/licenses/hex-mit.txt).
+
 /** How the Enter key acts for an editor action: only "none"/"unspecified" types a newline. */
 object EditorActions {
     /**
@@ -180,6 +196,41 @@ object EditorActions {
      * Previous) is performed instead, also in multi-line fields, as Gboard does.
      */
     fun entersNewline(action: Int): Boolean =
-        action == android.view.inputmethod.EditorInfo.IME_ACTION_NONE ||
-            action == android.view.inputmethod.EditorInfo.IME_ACTION_UNSPECIFIED
+        action == EditorInfo.IME_ACTION_NONE ||
+            action == EditorInfo.IME_ACTION_UNSPECIFIED
+
+    /** The field's own Enter action from its [imeOptions]: none when it asks for no Enter action. */
+    fun fieldAction(imeOptions: Int): Int =
+        if (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) EditorInfo.IME_ACTION_NONE
+        else imeOptions and EditorInfo.IME_MASK_ACTION
+
+    /**
+     * Enter in a field of [inputType] and [imeOptions] whose editor offers [actionLabel] for [actionId]
+     * (EditorInfo.actionLabel / actionId); [perform] runs an editor action and says whether it ran.
+     * In this order:
+     * 1. the labelled custom action, unless the field asks for no Enter action;
+     * 2. the field's own action (Go, Search, Send, Next, Done, Previous);
+     * 3. a multi-line text field gets its line break as text ([EnterPress.LINE_BREAK]): Android marks
+     *    those fields IME_FLAG_NO_ENTER_ACTION, and an Enter key event there can mean Send in a chat
+     *    app or a web text area;
+     * 4. everything else gets the Enter key event ([EnterPress.KEY]): a one-line field without an
+     *    action may be waiting for it (a launcher's search box), and a TYPE_NULL editor (a terminal)
+     *    has no editable text.
+     */
+    inline fun enter(inputType: Int, imeOptions: Int, actionLabel: CharSequence?, actionId: Int, perform: (Int) -> Boolean): EnterPress {
+        if (actionLabel != null && imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 && perform(actionId)) {
+            return EnterPress.ACTION
+        }
+        val action = fieldAction(imeOptions)
+        if (!entersNewline(action) && perform(action)) return EnterPress.ACTION
+        return if (isMultiLine(inputType)) EnterPress.LINE_BREAK else EnterPress.KEY
+    }
+
+    /**
+     * A text field that holds more than one line: the app's own (MULTI_LINE) or only in the keyboard's
+     * full-screen editor (IME_MULTI_LINE). Every other class (number, phone, date, TYPE_NULL) holds one.
+     */
+    fun isMultiLine(inputType: Int): Boolean =
+        inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            inputType and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0
 }

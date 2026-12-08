@@ -1186,8 +1186,8 @@ private class KeyText {
  * on top, as Gboard does. While a long-press panel is open nothing behind it is dimmed
  * ([OverlayStyle.DIM_BEHIND]); the panel itself is Gboard's: the key colour, a soft two-layer shadow,
  * rounded ends and a round selection in the Enter key's colours, popping in from its bottom centre
- * ([MoreKeysStyle]) and, once a choice is typed, staying a moment while the strip updates
- * ([OverlayStyle.CLOSE_LINGER_MS]); a panel left without typing closes at once.
+ * ([MoreKeysStyle]) and, once a choice is typed, staying for the one frame in which the strip
+ * shows its new words and gone in the next ([PanelClose]); a panel left without typing closes at once.
  */
 @SuppressLint("ViewConstructor")
 class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(context) {
@@ -1238,8 +1238,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * [MoreKeysStyle.POP_IN_NOT_DRAWN] until then, so that frame is the pop-in's 0 ms.
      */
     private var choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
-    /** When a typed choice closed the panel, which is drawn until [OverlayStyle.isLingering] ends. */
-    private var choicesClosedAt = OverlayStyle.NOT_CLOSING
+    /** A typed choice closed the panel: it is drawn in the frame the strip updates in, gone in the next. */
+    private val panelClose = PanelClose()
     private var choicesDx = 0f
     private var choicesDy = 0f
     private var choices: List<String> = emptyList()
@@ -1301,7 +1301,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             )
         }
         // Typing on drops a panel still lingering after its choice was typed.
-        if (choicesClosedAt != OverlayStyle.NOT_CLOSING) dropChoices()
+        if (panelClose.isClosing) dropChoices()
         invalidate()
     }
 
@@ -1318,7 +1318,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         choiceKinds = Array(items.size) { Choice.shortcutOf(items[it]) }
         selected = panel.selected
         choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
-        choicesClosedAt = OverlayStyle.NOT_CLOSING
+        panelClose.reset()
         measureChoiceText()
         invalidate()
     }
@@ -1342,13 +1342,14 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /**
-     * Closes the panel: at once, or with [linger] (its choice was just typed) after
-     * [OverlayStyle.CLOSE_LINGER_MS], still drawn as it was meanwhile while the strip updates under it.
+     * Closes the panel: at once, or with [linger] (its choice was just typed) after the next frame,
+     * which also shows the strip's refresh for the typed text ([PanelClose]); still drawn as it was
+     * meanwhile.
      */
     fun hideChoices(linger: Boolean = false) {
         if (choicesPanel == null) return
-        if (linger && choicesClosedAt == OverlayStyle.NOT_CLOSING) {
-            choicesClosedAt = SystemClock.uptimeMillis()
+        if (linger && !panelClose.isClosing) {
+            panelClose.choiceTyped()
             invalidate()
         } else if (!linger) {
             dropChoices()
@@ -1359,7 +1360,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /** Forgets the panel; callers outside onDraw invalidate. */
     private fun dropChoices() {
         choicesPanel = null
-        choicesClosedAt = OverlayStyle.NOT_CLOSING
+        panelClose.reset()
         choices = emptyList()
         choiceKinds = emptyArray()
     }
@@ -1386,12 +1387,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         text.alpha = 255
 
         val panel = choicesPanel
-        if (panel != null && choicesClosedAt != OverlayStyle.NOT_CLOSING && !OverlayStyle.isLingering(choicesClosedAt, now)) {
+        if (panel != null && !panelClose.frame()) {
             dropChoices()
         } else if (panel != null) {
             if (drawChoices(canvas, panel, now)) needsNextFrame = true
-            // A closing panel keeps frames coming until the one in which it is gone.
-            if (choicesClosedAt != OverlayStyle.NOT_CLOSING) needsNextFrame = true
+            // A closing panel asks for the next frame, the one in which it is gone.
+            if (panelClose.isClosing) needsNextFrame = true
         }
         if (needsNextFrame) postInvalidateOnAnimation()
     }

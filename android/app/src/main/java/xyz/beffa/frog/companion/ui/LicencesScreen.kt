@@ -53,6 +53,11 @@ internal object OpenSourceLicences {
             "licenses/aosp-latinime.txt",
         ),
         LicenceNotice(
+            "Hex",
+            "Space-bar cursor steps, the Enter key's order and Gboard measurements · MIT License",
+            "licenses/hex-mit.txt",
+        ),
+        LicenceNotice(
             "Material Icons",
             "Icons on the app's screens · Apache License 2.0",
             "licenses/material-icons.txt",
