@@ -11,6 +11,12 @@ dist/
 .gradle/
 .kotlin/
 captures/
+*.xcresult
+*.hprof
+
+# Python tools (android/tools)
+__pycache__/
+*.pyc
 
 # Editor and IDE state
 xcuserdata/
