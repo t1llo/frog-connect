@@ -30,6 +30,20 @@ object TextRules {
     /** Punctuation that attaches to the word before it, swallowing a space the keyboard added. */
     fun attachesToWord(text: String): Boolean = text.length == 1 && text[0] in ".,!?;:)…"
 
+    // takesPickedSpace, movesPickedSpace and URL_JOINERS:
+    // Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License.
+
+    /**
+     * Whether [text], typed right after a picked word, takes the space the pick added: punctuation that
+     * attaches to a word anywhere ("Hello" picked, then "," gives "Hello, "), and in an [exact] field (a URL)
+     * any mark that joins it, "." and "/" above all ("github" picked, then "." gives "github.").
+     */
+    fun takesPickedSpace(text: String, exact: Boolean): Boolean =
+        attachesToWord(text) || (exact && text.length == 1 && text[0] in URL_JOINERS)
+
+    /** Whether [text], taking a picked word's space, puts it back after itself: not in an [exact] field. */
+    fun movesPickedSpace(text: String, exact: Boolean): Boolean = !exact && attachesToWord(text)
+
     /**
      * The words a new word follows, read from the text before it (without the word being typed):
      * "how are " gives previous "are" and "how". The field start, a new line or ". ", "! ", "? " start a
@@ -145,4 +159,7 @@ object TextRules {
     private const val SENTENCE_END = ".!?…"
     /** Chars a word may follow without a space and still stand on its own. */
     private const val OPENERS = "([{\"'“‘«¿¡-–—"
+    // Adapted from Hex (https://github.com/anomalyco/hex), Copyright (c) 2026 Christopher Langton, MIT License.
+    /** Marks that join the word before them in an address (Hex's joiners, measured on Gboard). */
+    private const val URL_JOINERS = ".,!?;:)]}'-/\"»…’”"
 }

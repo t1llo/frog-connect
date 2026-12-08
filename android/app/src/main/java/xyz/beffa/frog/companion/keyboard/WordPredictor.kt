@@ -311,6 +311,8 @@ class WordPredictor(
 
     private fun autoCorrection(typed: String, key: String, valid: Validity, ranked: List<Candidate>, context: TypingContext): String? {
         if (typed.any { it.isDigit() } || typed.count { it.isUpperCase() } >= 2) return null
+        // A word the person kept as typed ("helo" left in a field, a correction undone) stays, as on Gboard.
+        if (history.isKept(key)) return null
         // Forced corrections ("im" -> "I'm"), unless the person keeps the word, the context expects it
         // ("feel ill") or it is a word of a language they are typing in more ("i" in Italian).
         for (lx in lexicons.indices) {
@@ -329,20 +331,76 @@ class WordPredictor(
         // one is the best ("usa" -> "USA"), the word stays as typed rather than going to the next ("us").
         valid.caseCorrection?.let { return if (isAllCaps(it)) null else TextRules.matchCase(it, typed, locale) }
         if (typed.length > MAX_TYPED) return null
-        val limit = autoChannelLimit(typed.length)
         val floor = OOV_BASE - OOV_PER_CHAR * typed.length
-        var best: Candidate? = null
-        for (c in ranked) {
-            if (c.autoChannel > limit || c.blocked) continue
-            // "hel" is more likely the start of "hello" than "he'll": a short word gets an apostrophe only
-            // from the whitelist ("im" -> "I'm") or when the apostrophe is all it lacks ("ive" -> "I've").
-            if (typed.length <= SHORT_NO_APOSTROPHE && '\'' in c.key && '\'' !in key && c.key.replace("'", "") != key) continue
-            val s = c.lm - c.autoChannel
-            if (s >= floor && (best == null || s > best.lm - best.autoChannel)) best = c
+        val best = if (typed.length in 2..SHORT_WORD) {
+            shortCorrection(key, ranked, floor)
+        } else {
+            val limit = autoChannelLimit(typed.length)
+            var best: Candidate? = null
+            for (c in ranked) {
+                if (c.autoChannel > limit || c.blocked || !mayAddApostrophe(c, key)) continue
+                val s = c.lm - c.autoChannel
+                if (s >= floor && (best == null || s > best.lm - best.autoChannel)) best = c
+            }
+            best
         }
         val word = best?.display?.takeUnless(::isAllCaps) ?: return null
         return TextRules.matchCase(word, typed, locale).takeIf { it != typed }
     }
+
+    /**
+     * The correction for a short non-word ([SHORT_WORD] letters: "tk", "kf", "uou"), by margin. Such a word is
+     * nearly always a slip, but so many words are a slip away from it that the slip's cost alone cannot pick
+     * one. So it is corrected to a word one slip onto a touching key away ([SHORT_SLIP]), on any letter, the
+     * first one too ("uou" -> "you", "kf" -> "of"; [ErrorModel.FIRST_LETTER] does not count here), only when
+     * that word is clearly likelier in its context than every other such word ([SHORT_MARGIN]: "did uou" ->
+     * "you", "sound kf" -> "of", "gender lr" -> "or") and not far less likely than the letters meant as typed
+     * ([SHORT_LITERAL_SLACK]). A valid word never comes here.
+     *
+     * Chat forms are letters left out, not slips: a short non-word never becomes a shorter word ("aw" is not
+     * "a", "ik" not "I", "hby" not "by"), and a 2-letter one changes one letter only ([isOneLetterOff]: "ew"
+     * is not "we").
+     */
+    private fun shortCorrection(key: String, ranked: List<Candidate>, floor: Float): Candidate? {
+        var best: Candidate? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        var second = Float.NEGATIVE_INFINITY
+        val first = ErrorModel.baseOf(key[0])
+        for (c in ranked) {
+            if (c.blocked || !mayAddApostrophe(c, key)) continue
+            if (letterCount(c.key) < key.length || (key.length == 2 && !isOneLetterOff(c.key, key))) continue
+            val slip = c.autoChannel - if (ErrorModel.baseOf(c.key[0]) != first) ErrorModel.FIRST_LETTER else 0f
+            if (slip > SHORT_SLIP) continue
+            val s = c.lm - slip
+            if (s > bestScore) {
+                second = bestScore
+                bestScore = s
+                best = c
+            } else if (s > second) {
+                second = s
+            }
+        }
+        if (bestScore < floor - SHORT_LITERAL_SLACK || bestScore - second < SHORT_MARGIN) return null
+        return best
+    }
+
+    /** [key]'s letters, not counting apostrophes. */
+    private fun letterCount(key: String): Int = key.length - key.count { it == '\'' }
+
+    /** [word] is [key] with at most one letter changed, accents aside ("ro" -> "to", "tu" -> "tú"; not "ew" -> "we"). */
+    private fun isOneLetterOff(word: String, key: String): Boolean {
+        if (word.length != key.length) return false
+        var off = 0
+        for (i in key.indices) if (ErrorModel.baseOf(word[i]) != ErrorModel.baseOf(key[i])) off++
+        return off <= 1
+    }
+
+    /**
+     * "hel" is more likely the start of "hello" than "he'll": a short word gets an apostrophe only from the
+     * whitelist ("im" -> "I'm") or when the apostrophe is all it lacks ("ive" -> "I've").
+     */
+    private fun mayAddApostrophe(c: Candidate, key: String): Boolean =
+        key.length > SHORT_NO_APOSTROPHE || '\'' !in c.key || '\'' in key || c.key.replace("'", "") == key
 
     /**
      * A valid word the words before it make a contraction, as Gboard: "I think its fine" -> "it's", but
@@ -368,10 +426,9 @@ class WordPredictor(
         return costOf(followers, lexicons[lx].find(key)) != null
     }
 
+    /** The most a slip may cost for Space to correct a non-word of [length] letters; [shortCorrection] decides at 2 and 3. */
     private fun autoChannelLimit(length: Int): Float = when {
         length <= 1 -> 0.6f
-        length == 2 -> 1.0f
-        length == 3 -> 3.0f
         length == 4 -> 3.5f
         length <= 7 -> 5.0f
         else -> 6.5f
@@ -382,7 +439,8 @@ class WordPredictor(
         for (i in 0 until typedLen) typedIdx[i] = model.indexOf(key[i])
         for (i in 0 until typedLen) insertCost[i] = model.insertion(typedIdx, typedLen, i)
         maxChannel = when {
-            typedLen <= 2 -> 3.6f
+            // Wide enough for one slip onto a touching key, on the first letter too ([shortCorrection]).
+            typedLen <= 2 -> SHORT_SLIP + ErrorModel.FIRST_LETTER
             typedLen <= 4 -> 5.0f
             typedLen <= 7 -> 6.5f
             else -> 7.5f
@@ -511,14 +569,21 @@ class WordPredictor(
             if (!inLexicon && word.count >= 1) {
                 val c = Candidate(word.display, wordKey)
                 c.channel = channel
-                c.autoChannel = auto
-                c.lm = ln(personalProbability(wordKey))
+                // Used once, a word no dictionary knows is the person's at most by chance (a typo left in place,
+                // "helo"): never what Space commits instead of another word, and ranked as a rare word, so it
+                // does not complete "hel" before "hello" ([oneUse]).
+                val once = oneUse(word)
+                c.autoChannel = if (once) NO_AUTO else auto
+                c.lm = if (once) ONE_USE_LM else ln(personalProbability(wordKey))
                 c.score = c.lm - channel
                 c.common = word.count >= UserHistory.EXPLICIT
                 candidates[wordKey] = c
             }
         }
     }
+
+    /** A word of the person's no dictionary knows that they used fewer than [UserHistory.EXPLICIT] times. */
+    private fun oneUse(word: UserHistory.Word): Boolean = word.count < UserHistory.EXPLICIT
 
     /** Channel cost of typing the current word for [key], as a whole word and as a completion. */
     private fun channelTo(key: String): Pair<Float, Float> {
@@ -764,6 +829,9 @@ class WordPredictor(
         for (e in scores.entries) e.setValue(e.value * keep)
         fun mine(key: String, p: Float) {
             if (history.isBlocked(key) || isOffensive(key)) return
+            // A word no dictionary knows, used once ("helo" left in a field), is no prediction yet.
+            val word = history.word(key)
+            if (word != null && oneUse(word) && lexicons.none { it.find(key) >= 0 }) return
             if (key !in scores) scores[key] = keep * dictionaryProbability(key)
             scores[key] = scores.getValue(key) + p
             shown.putIfAbsent(key, history.word(key)?.display ?: key)
@@ -928,6 +996,12 @@ class WordPredictor(
         private const val OOV_BASE = -6.5f
         private const val OOV_PER_CHAR = 1.6f
 
+        /**
+         * ln P of a word only the person's history has, used once ([oneUse]): as likely as a rare dictionary
+         * word ([RARE_CAPITAL_COST]), so it never completes a shorter word before the dictionary's words.
+         */
+        private const val ONE_USE_LM = -13f
+
         /** How far a valid word's capitalised variant ranks below it ("pizza" -> "Pizza" in the centre). */
         private const val CAPITAL_VARIANT = 0.7f
 
@@ -963,6 +1037,25 @@ class WordPredictor(
          * "hel" never becomes "he'll".
          */
         private const val SHORT_NO_APOSTROPHE = 3
+
+        /** Non-words up to this many letters are corrected by margin ([shortCorrection]). */
+        private const val SHORT_WORD = 3
+        /**
+         * The most a short non-word's correction may cost to type, not counting [ErrorModel.FIRST_LETTER]: one
+         * letter onto a touching key ([ErrorModel.NEAR] to about 3.0 for a diagonal one), an accent dropped
+         * on top of it, or, typing 3 letters, a cheaper slip (two letters swapped, a letter left out). Never a
+         * letter too many: that would make the word shorter ([shortCorrection]).
+         */
+        private const val SHORT_SLIP = 3.2f
+        /**
+         * How much likelier (ln) a short non-word's correction must be than the next word as close to it.
+         * Fitted on Hex's noisy-tap benchmark (en, es, de, fr, it, pt), with [SHORT_SLIP] and
+         * [SHORT_LITERAL_SLACK]: about 1,600 more of its 2- and 3-letter slips corrected for some 80 more
+         * wrong ones.
+         */
+        private const val SHORT_MARGIN = 1.0f
+        /** How far below the typed letters' own odds ([OOV_BASE]) a short non-word's correction may be. */
+        private const val SHORT_LITERAL_SLACK = 1.5f
 
         /**
          * English words that, right after one of the listed words, are almost always a contraction typed

@@ -131,6 +131,22 @@ class SuggestionEngine(
         changed()
     }
 
+    /**
+     * The person kept [word] as typed in [context]: it is learned once, as a word committed with Space, and
+     * marked kept ([UserHistory.keep]) so autocorrect leaves it alone from now on, but only where the
+     * correction was another spelling: [undone], an autocorrection they undid with Delete ("hello" back to
+     * "helo"), or else the one Space would have made (a word left in a field as it closed). A correction that
+     * only adds an apostrophe or a capital ("its" -> "it's", "i" -> "I", "dont" -> "don't") is not marked:
+     * its own rules, per word and per context, decide when the learned word stops it.
+     */
+    fun keep(word: String, context: TypingContext, undone: String? = null) = change {
+        val corrected = undone ?: predictor?.suggest(word, context, allowAutoCorrect = true)?.autoCorrection
+        history().learn(word, context.previous, 1, context.sentenceStart, context.secondWord)
+        if (corrected != null && !sameSpelling(corrected, word)) history().keep(word)
+        predictor?.noteCommitted(word)
+        changed()
+    }
+
     /** Takes back a [learn], for an autocorrection the person undid. */
     fun unlearn(word: String, context: TypingContext) = change {
         history().unlearn(word, context.previous, context.secondWord)
@@ -234,6 +250,10 @@ class SuggestionEngine(
     private fun execute(task: Runnable): Boolean = runCatching { worker.execute(task) }.isSuccess
 
     companion object {
+        /** [a] and [b] are one spelling but for case and apostrophes: "don't" and "dont", "I" and "i". */
+        fun sameSpelling(a: String, b: String): Boolean =
+            UserHistory.keyOf(a).replace("'", "") == UserHistory.keyOf(b).replace("'", "")
+
         /**
          * Longest Space waits for the correction of the word it commits, as LatinIME's
          * GET_SUGGESTED_WORDS_TIMEOUT. A word takes the predictor 0.2-0.3 ms on a desktop JVM and a few

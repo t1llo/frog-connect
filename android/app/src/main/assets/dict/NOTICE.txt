@@ -22,7 +22,7 @@ generated files contain material from these third parties, used under their lice
 
 3. Unicode CLDR emoji annotations and emoji-test.txt (keyword to emoji suggestions)
    Copyright (C) 1991-2026 Unicode, Inc.
-   https://github.com/unicode-org/cldr-json and https://unicode.org/Public/emoji/
+   https://github.com/unicode-org/cldr-json (CLDR 49) and https://www.unicode.org/Public/18.0.0/emoji/
    Licensed under the Unicode License v3 (full text in section B below).
 
 4. Taskmaster-1, Taskmaster-2 and Taskmaster-3 (English next-word predictions only)

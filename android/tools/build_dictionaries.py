@@ -16,7 +16,8 @@ Sources (downloaded into --cache when missing; every input is pinned by SHA-256)
   * Tatoeba sentences, CC BY 2.0 FR, https://tatoeba.org. Tatoeba serves only its latest weekly export, so
     a byte-identical rebuild needs the cached exports the shipped files were built from (keep --cache).
     --new-corpus accepts a newer export instead; its hashes are then recorded in SOURCES.json and should
-    replace TATOEBA_SHA256 below in the same commit as the rebuilt dictionaries.
+    replace TATOEBA_SHA256 below in the same commit as the rebuilt dictionaries. The sentences of the typing
+    benchmark (app/src/test/resources/hexbench/<lang>.tsv.gz, column 1) are left out, so it stays unseen.
   * English only: the user turns of two task-oriented dialog corpora, for conversational next words
     (n-grams only; the unigram costs still come from AOSP and Tatoeba), pinned by commit and SHA-256:
     Taskmaster-1/2/3 by Google LLC, CC BY 4.0, https://github.com/google-research-datasets/Taskmaster
@@ -91,6 +92,10 @@ TATOEBA_SHA256 = {
     'por': '3a3a3edfb11100bfbfe63b089fae8926dba6c237eb734c29d4a07d31cac1b319',
     'nld': 'b8a96bf62b7d95b1a5967429c46c852d95aafe7c4575c4a317c9bb7ebe9ce2ab',
 }
+# The typing benchmark's sentences (HexBenchTest): their Tatoeba IDs, column 1, are left out of the corpus.
+HELD_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'test', 'resources',
+                        'hexbench', '%s.tsv.gz')
+
 # Conversational next words for English: the user turns of task-oriented dialogs (people typing requests and
 # replies), pinned by commit and SHA-256. Each file is cached as <cache>/<name>/<path with '/' as '_'>.
 CHAT_CORPORA = [
@@ -151,19 +156,20 @@ CHAT_CORPORA = [
              'test/dialogues_002.json': '89af95d8f596a448e733d59b31be78f1dd1632eddd99d5cb298a3fcb1ac9d185',
          }),
 ]
-CLDR_VERSION = '46.0.0'
+CLDR_VERSION = '49.0.0'
 CLDR_URL = 'https://cdn.jsdelivr.net/npm/cldr-annotations-full@%s/annotations/%s/annotations.json'
 CLDR_SHA256 = {
-    'en': '2405d3f2e4c5812a4faf93d965630246269e0177ce907d863c7d6bb197e957c1',
-    'de': '1071d9ccbcad11b9c02f05fa5a2d5f42feddb0cb177d20132e40ac988d14c3af',
-    'fr': '78b50ed824fd2b68e7cbc3ab92f364407aa285d9f7920785bdb8d3b138d97fef',
-    'es': '1e6fa1a8b9eb4a8b60132609ae2482cf4ad088b9d2590648933b595660f30648',
-    'it': 'a83b02d080127d76ea41042a5dfa18b38366842b8cb70a4a6ed905e53547b0a7',
-    'pt': '08103beaa9826074dfff8943f126855fc8a71555a8527e98e2c7b1b5b6407a18',
-    'nl': '1acc1c209e7d67394644ff9a90f73a57475885d9383a70e5215c979ab096a263',
+    'en': '6b6b6e0e5f211bc31cf3fa39f385d80dea6cd19ee19bbc6db9071fce3ae5d360',
+    'de': '4cf155867afb33b66b935edaac882e316c9c96a675e9c4a39af35c07f382d87c',
+    'fr': '8448e38ec2e5a377dbaa0b9a552b46cb1d1674c972208836ab5ab52311600f1d',
+    'es': 'f4149459f74207b235e673f62f5671c06ac97ae53f2c1d100e1eae40e54c5306',
+    'it': '4333f166919774b795429eab5c747ef020837f9e635b83eed1cab35aac8f6d9c',
+    'pt': 'a64a01f9906ec754487d4d903caa6fb62ee9613047a1c8cfd1c82a0216f0df5e',
+    'nl': '08d9d7678d3d411b8da584f49593f07ca040e31d835754202268f10c30beef9b',
 }
-EMOJI_TEST_URL = 'https://unicode.org/Public/emoji/16.0/emoji-test.txt'
-EMOJI_TEST_SHA256 = '24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697'
+EMOJI_VERSION = '18.0'
+EMOJI_TEST_URL = 'https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt'
+EMOJI_TEST_SHA256 = '8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a'
 
 LANGS = {
     # kn: n-grams up to 4 words estimated with interpolated Kneser-Ney (file version 2); chat: CHAT_CORPORA too.
@@ -177,21 +183,57 @@ LANGS = {
     'nl': dict(aosp=['nl'], tatoeba='nld'),
 }
 
-# Chat words the AOSP lists lack, so they are never "corrected" away (written for Frog).
+# Chat words the AOSP lists lack, so they are never "corrected" away (written for Frog). Also plain words the
+# lists leave out: "vi" (es/pt "I saw", it "you", "there"). Short chat forms ("aw", "ew", "js", it "ke") would
+# otherwise be read as a slip one key off a common word ("aw" -> "as", "js" -> "is"), which Gboard leaves.
 CURATED_WORDS = {
     '*': ['lol', 'lmao', 'omg', 'haha', 'hahaha', 'hehe', 'xd', 'ok', 'okay', 'wow', 'wtf', 'ps'],
     'en': ['thx', 'pls', 'plz', 'idk', 'imo', 'tbh', 'brb', 'btw', 'ttyl', 'np', 'ty', 'ur', 'ya', 'yep', 'nope',
            'xoxo', 'smh', 'fyi', 'asap', 'lmk', 'nvm', 'ikr', 'rn', 'tho', 'cuz', 'gonna', 'wanna', 'gotta', 'yup',
            'bday', 'gf', 'bf', 'dm', 'irl', 'omw', 'jk', 'k', 'hmm', 'ugh', 'yay', 'emoji', 'emojis', 'selfie',
-           'app', 'apps', 'wifi', 'whatsapp', 'gmail', 'iphone', 'android', 'google', 'youtube', 'instagram'],
+           'app', 'apps', 'wifi', 'whatsapp', 'gmail', 'iphone', 'android', 'google', 'youtube', 'instagram',
+           'aw', 'aww', 'ew', 'ye', 'yea', 'ik', 'ui', 'js', 'ie', 'hr', 'hrs', 'hw', 'sm', 'hbu', 'wbu', 'ofc', 'xo',
+           'welp'],
     'de': ['hdl', 'hdgdl', 'lg', 'vg', 'mfg', 'gn8', 'danke', 'bitte', 'tschüss', 'ciao', 'hey', 'jo', 'nö', 'ne',
            'gell', 'emoji', 'emojis', 'selfie', 'app', 'apps', 'wlan', 'handy', 'whatsapp'],
-    'fr': ['mdr', 'ptdr', 'stp', 'svp', 'bisous', 'bise', 'slt', 'cc', 'jsp', 'tkt', 'dac', 'emoji', 'selfie'],
-    'es': ['jaja', 'jajaja', 'xfa', 'porfa', 'tqm', 'besos', 'emoji', 'selfie', 'vale'],
-    'it': ['ahah', 'ahahah', 'cmq', 'nn', 'xké', 'tvb', 'emoji', 'selfie'],
-    'pt': ['kkk', 'kkkk', 'rs', 'vc', 'tb', 'blz', 'obg', 'bjs', 'emoji', 'selfie'],
+    'fr': ['mdr', 'ptdr', 'stp', 'svp', 'bisous', 'bise', 'slt', 'cc', 'jsp', 'tkt', 'dac', 'emoji', 'selfie', 'ds'],
+    'es': ['jaja', 'jajaja', 'xfa', 'porfa', 'tqm', 'besos', 'emoji', 'selfie', 'vale', 'vi', 'ke'],
+    'it': ['ahah', 'ahahah', 'cmq', 'nn', 'xké', 'tvb', 'emoji', 'selfie', 'vi', 'ke', 'xke', 'pk'],
+    'pt': ['kkk', 'kkkk', 'rs', 'vc', 'tb', 'blz', 'obg', 'bjs', 'emoji', 'selfie', 'vi', 'td'],
     'nl': ['hoi', 'doei', 'xx', 'ff', 'idd', 'emoji', 'selfie', 'app', 'appje'],
 }
+
+# Brand, product and tech words people type that the AOSP lists lack or rank as rare, written as they are written,
+# for Frog (MIT). One missing from a list is added at CURATED_NAME_FREQUENCY; one listed in that exact form is raised
+# to it. A lower-case word in the list is plain new vocabulary. Common words that are also brands ("zoom", "slack",
+# "signal") are left as the lists have them, and so are the names of people.
+CURATED_NAMES = {
+    'en': """ChatGPT OpenAI Nvidia GitHub GitLab TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Hulu Pinterest Snapchat Reddit Tumblr Vimeo Quora Substack Bluesky Airbnb Uber Lyft DoorDash
+             Grubhub Instacart Venmo Zelle Etsy Shopify PayPal Klarna Revolut Coinbase Binance Robinhood Bitcoin
+             Ethereum Dropbox OneDrive iCloud iMessage FaceTime AirPods MacBook MacBooks iPadOS macOS Chromebook
+             Figma Canva Trello Jira Salesforce HubSpot Mailchimp WordPress Squarespace GoDaddy Cloudflare Kubernetes
+             Kotlin PyTorch TensorFlow NumPy Jupyter Xcode Firefox Siri Cortana DuckDuckGo Wikipedia Fitbit GoPro
+             Sonos Roomba Strava Peloton Garmin Duolingo Goodreads Crunchyroll Minecraft Fortnite Roblox Wordle
+             Shazam SoundCloud Waze SpaceX Starlink Huawei Xiaomi OnePlus Lenovo Covid Kyiv Kharkiv
+             coronavirus chatbot chatbots deepfake deepfakes livestream livestreams livestreaming unfollow unfollowed
+             unfriend unfriended retweet retweeted retweets memes vlog vlogs vlogger vloggers hashtag hashtags
+             podcaster podcasters smartwatch smartwatches cryptocurrency cryptocurrencies crypto blockchain unboxing
+             doomscrolling emailed emailing googled googling""",
+    'fr': """ChatGPT OpenAI Nvidia GitHub TikTok TikTokeur TikTokeuse YouTubeur YouTubeuse WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud Covid Kyiv hashtag hashtags
+             visio""",
+    'es': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud YouTube Google Android Covid Kyiv hashtag
+             hashtags influencer influencers wasap""",
+    'it': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker YouTuber WhatsApp Instagram Spotify Netflix Snapchat
+             Airbnb Uber Bitcoin MacBook AirPods iCloud Google Android Covid Kyiv hashtag influencer
+             influencers""",
+    'pt': """ChatGPT OpenAI Nvidia GitHub TikTok TikToker TikTokers YouTuber YouTubers WhatsApp Instagram Spotify
+             Netflix Snapchat Airbnb Uber Bitcoin MacBook AirPods iCloud Google Covid Kyiv hashtag hashtags
+             influencer influenciador influenciadora zap""",
+}
+CURATED_NAME_FREQUENCY = 90
 
 # Greetings and chat words people type far more often than books and the Tatoeba sentences use them.
 # Their probability is raised by CHAT_BOOST so "helo" becomes "hello", not "help", as on a phone keyboard.
@@ -358,17 +400,19 @@ OFFENSIVE_ALLOW = {
              infantilismo depilada""",
 }
 OFFENSIVE_EXTRA = {
-    'en': 'retard retarded chinky',
+    'en': 'retard retarded chinky coon coons honky spastic mongoloid mongoloids mong bimbo',
     'de': """ficken fick fickt gefickt ficker arschloch hure huren hurensohn wichser schlampe nutte nutten schwuchtel mongo
-             kanake kanaken neger negern missgeburt missgeburten arsch scheiß scheiss bastarde""",
+             kanake kanaken neger negern missgeburt missgeburten arsch scheiß scheiss bastarde zigeuner zigeunerin
+             zigeunern""",
     'fr': """enculer enculés salaud salauds salope salopard saloperie conne connes connards conneries nique niquer
              couilles couillon putes putains merdes merdeux merdier merdique chier connasse pédé enfoirés bâtarde
-             bâtardes chiennes chattes gouines nègres racailles tapettes emmerdes emmerdeur pisser baise-moi""",
+             bâtardes chiennes chattes gouines nègres racailles tapettes emmerdes emmerdeur pisser baise-moi pd
+             négresse""",
     'es': """puto putos putas cabrones pendejo pendeja pendejos chingar chingada culero hijoputa mierdas maricones
              gilipolleces jodida jodidas jodidos joderte jodería follado follados follando zorras perras pollas
              culonas culones mamadas""",
     'it': """cazzi cazzate minchia vaffanculo fanculo figa stronza stronzata stronzate puttane fottuta fottuti
-             negretti checche""",
+             negretti checche negra negre zingaro zingara zingari zingare""",
     'nl': """kut klootzak klootzakken lul hoer hoeren neuken mongool flikker flikkers kutwijf godver verdomde""",
     'pt': """caralho buceta piroca cacete cacetes otário otários arrombado arrombados arrombadas corno fdp porras
              merdas vadias vagabundas""",
@@ -376,8 +420,14 @@ OFFENSIVE_EXTRA = {
 
 # Contractions typed without the apostrophe, forced like the AOSP English whitelist ("im" -> "I'm").
 # Most elisions are already found by the error model (an apostrophe left out is cheap); these are the ones
-# a name or another word would win otherwise ("jaime" -> "Jaime", "dovè" -> "dove"). Written for Frog.
+# a name or another word would win otherwise ("jaime" -> "Jaime", "dovè" -> "dove", "thats" -> "that"). Written
+# for Frog; the English ones are the unambiguous pairs Hex forces (https://github.com/anomalyco/hex, MIT). Forms
+# that are words of their own ("ill", "id", "were", "wed", "well", "its", "lets", "hell", "shell") are not listed:
+# the AOSP whitelist and the predictor decide those.
 CURATED_CONTRACTIONS = {
+    'en': {'thats': "that's", 'shes': "she's", 'hes': "he's", 'youll': "you'll", 'theyd': "they'd",
+           'theyll': "they'll", 'whod': "who'd", 'thered': "there'd", 'thatll': "that'll", 'therell': "there'll",
+           'whatll': "what'll", 'cmon': "c'mon", 'mightnt': "mightn't"},
     'fr': {"jaime": "j'aime", 'cest': "c'est", 'jai': "j'ai", 'quil': "qu'il", 'quils': "qu'ils",
            'cetait': "c'était", 'daccord': "d'accord", 'aujourdhui': "aujourd'hui",
            'jespere': "j'espère", 'quelquun': "quelqu'un", 'jusqua': "jusqu'à", 'nimporte': "n'importe"},
@@ -398,6 +448,11 @@ TRIGRAM_CONTEXTS = 20000
 TRIGRAM_TOP = 4
 START_TOP = 24
 EMOJI_PER_KEYWORD = 2
+# Emoji newer than this version (emoji-test's E<version>) are past what phones' system fonts draw today (Android
+# 16 draws Emoji 16.0): a keyword offers them after the emoji every phone draws, never instead of one ("ballet"
+# keeps its ballet shoes before the ballet dancer of Emoji 17.0). The strip skips an emoji a phone cannot draw.
+EMOJI_SYSTEM_VERSION = 16.0
+NEWER_EMOJI_RANK = 1 << 16  # added to a newer emoji's rank (CLDR order) by load_emoji_test
 
 # Kneser-Ney n-grams (kn languages). Counts are integers: a Tatoeba token counts TATOEBA_UNIT, a chat-corpus
 # token CHAT_UNIT (so chat text weighs 0.3 of a sentence and needs a few uses to survive discounting).
@@ -519,8 +574,9 @@ def read_aosp(path):
 
 
 def load_emoji_test(path):
-    """Maps every unqualified/minimally-qualified emoji to its fully-qualified form, plus a rank (CLDR order)
-    and the emoji's group ("Smileys & Emotion", "Travel & Places", ...)."""
+    """Maps every unqualified/minimally-qualified emoji to its fully-qualified form, plus a rank (CLDR order,
+    after NEWER_EMOJI_RANK for an emoji newer than EMOJI_SYSTEM_VERSION) and the emoji's group ("Smileys &
+    Emotion", "Travel & Places", ...)."""
     qualified, rank, groups = {}, {}, {}
     order = 0
     group = None
@@ -531,10 +587,11 @@ def load_emoji_test(path):
             if not line.strip() or line.startswith('#'):
                 continue
             cps, rest = line.split(';', 1)
-            status = rest.split('#', 1)[0].strip()
+            status, comment = (part.strip() for part in rest.split('#', 1))
             text = ''.join(chr(int(c, 16)) for c in cps.split())
             if status == 'fully-qualified':
-                rank[text] = order
+                version = float(comment.split()[1].lstrip('E'))
+                rank[text] = order + (NEWER_EMOJI_RANK if version > EMOJI_SYSTEM_VERSION else 0)
                 groups[text] = group
                 order += 1
                 qualified[text] = text
@@ -542,12 +599,23 @@ def load_emoji_test(path):
     return qualified, rank, groups
 
 
-def corpus_sentences(path):
+def corpus_sentences(path, held_out=frozenset()):
+    """The corpus's sentences, without those whose Tatoeba ID is in [held_out]."""
     with bz2.open(path, 'rt', encoding='utf-8') as f:
         for line in f:
             parts = line.rstrip('\n').split('\t')
-            if len(parts) >= 3:
+            if len(parts) >= 3 and parts[0] not in held_out:
                 yield parts[2].replace('’', "'").replace('‘', "'")
+
+
+def held_out_ids(lang, sources):
+    """The Tatoeba IDs of the typing benchmark's sentences in [lang] (none when it has no set)."""
+    path = HELD_OUT % lang
+    if not os.path.exists(path):
+        return frozenset()
+    sources['held-out %s.tsv.gz' % lang] = sha256(path)
+    with gzip.open(path, 'rt', encoding='utf-8') as f:
+        return frozenset(line.split('\t', 1)[0] for line in f if line.strip())
 
 
 def read_phrases(path):
@@ -827,12 +895,17 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
         if not entry[1] and len(key) >= 4 and key.endswith('s') and key[:-1] in offensive_keys and key not in allow:
             entry[1] = True
     for typed, target in CURATED_CONTRACTIONS.get(lang, {}).items():
-        if typed not in words:
-            whitelist.setdefault(typed, (typed, target, True))
+        # Forced even where a list has the typed form as a rare word ("cmon"): its target has the apostrophe.
+        whitelist.setdefault(typed, (typed, target, typed not in words))
+        # The target is a word, so that typed with its apostrophe it stays ("c'mon" is in no list).
+        words.setdefault(target, [CURATED_FREQUENCY, False])
     for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []):
         # Lower-case chat spellings are words of their own ("ok" next to "OK"), never corrected away.
         entry = words.setdefault(extra, [CURATED_FREQUENCY, False])
         entry[0] = max(entry[0], CURATED_FREQUENCY)
+    for name in CURATED_NAMES.get(lang, '').split():
+        entry = words.setdefault(name, [CURATED_NAME_FREQUENCY, False])
+        entry[0] = max(entry[0], CURATED_NAME_FREQUENCY)
 
     # Corpus counts ---------------------------------------------------------------------------------
     file = '%s_sentences.tsv.bz2' % conf['tatoeba']
@@ -840,13 +913,15 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
     sources[file] = fetch(TATOEBA_URL % (conf['tatoeba'], conf['tatoeba']), path,
                           None if new_corpus else TATOEBA_SHA256[conf['tatoeba']],
                           hint=' (Tatoeba replaced its export: restore the cached file or pass --new-corpus)')
+    held_out = held_out_ids(lang, sources)
+    log('  %s: %d benchmark sentences left out of the corpus' % (lang, len(held_out)))
     by_key = collections.defaultdict(list)
     for w in words:
         by_key[w.lower()].append(w)
 
     def clauses():
         """Yields (tokens, starts_sentence) for each clause of the corpus."""
-        for sentence in corpus_sentences(path):
+        for sentence in corpus_sentences(path, held_out):
             for chunk in SENTENCE_END.split(sentence):
                 for part_i, part in enumerate(CLAUSE_BREAK.split(chunk)):
                     tokens = TOKEN.findall(part)
@@ -982,7 +1057,7 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
     for _, target, _ in whitelist.values():
         if target in words:
             keep.add(target)
-    for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []):
+    for extra in CURATED_WORDS['*'] + CURATED_WORDS.get(lang, []) + CURATED_NAMES.get(lang, '').split():
         if extra in words:
             keep.add(extra)
     entries = sorted(keep, key=lambda w: (w.lower(), w))
@@ -1067,7 +1142,7 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
 
 def build_emoji(lang, conf, cache, sources, emoji_q, emoji_rank, emoji_groups, by_key, words, prob):
     """keyword -> (emoji, strict emoji), best first: see EMOJI_POPULAR and EMOJI_FEELING_GROUPS."""
-    path = os.path.join(cache, 'cldr', 'annotations_%s.json' % lang)
+    path = os.path.join(cache, 'cldr', CLDR_VERSION, 'annotations_%s.json' % lang)
     sources['cldr annotations %s' % lang] = fetch(CLDR_URL % (CLDR_VERSION, lang), path, CLDR_SHA256[lang])
     with open(path, encoding='utf-8') as f:
         annotations = json.load(f)['annotations']['annotations']
@@ -1122,7 +1197,8 @@ def build_emoji(lang, conf, cache, sources, emoji_q, emoji_rank, emoji_groups, b
     for keyword, options in candidates.items():
         if keyword not in by_key or (keyword in common and min(options.values()) > 1):
             continue
-        best = sorted(options, key=lambda e: (popularity(e) + EMOJI_TIER_COST[options[e]], e != globe, options[e],
+        best = sorted(options, key=lambda e: (emoji_rank.get(e, 1 << 20) >= NEWER_EMOJI_RANK,
+                                              popularity(e) + EMOJI_TIER_COST[options[e]], e != globe, options[e],
                                               emoji_rank.get(e, 1 << 20)))
         strict = [e for e in best if strict_tie(e, options[e])]
         out[keyword] = (best[:EMOJI_PER_KEYWORD], strict[:EMOJI_PER_KEYWORD])
@@ -1268,7 +1344,7 @@ def main():
                     help='accept Tatoeba exports other than the pinned ones (records their hashes)')
     args = ap.parse_args()
 
-    emoji_test = os.path.join(args.cache, 'unicode', 'emoji-test.txt')
+    emoji_test = os.path.join(args.cache, 'unicode', EMOJI_VERSION, 'emoji-test.txt')
     fetch(EMOJI_TEST_URL, emoji_test, EMOJI_TEST_SHA256)
     emoji_q, emoji_rank, emoji_groups = load_emoji_test(emoji_test)
     os.makedirs(args.out, exist_ok=True)
@@ -1277,7 +1353,7 @@ def main():
     if os.path.exists(manifest_path):
         with open(manifest_path, encoding='utf-8') as f:
             previous = json.load(f).get('languages', {})
-    manifest = {'aosp_commit': AOSP_COMMIT, 'cldr': CLDR_VERSION, 'emoji_test': '16.0', 'languages': previous}
+    manifest = {'aosp_commit': AOSP_COMMIT, 'cldr': CLDR_VERSION, 'emoji_test': EMOJI_VERSION, 'languages': previous}
     total = 0
     for lang in args.langs.split(','):
         log('building', lang)

@@ -41,6 +41,101 @@ class WordPredictorTest {
         assertNull(auto("ill", TypingContext("seriously", "is")))
     }
 
+    /** The unambiguous English contractions Hex forces, typed without the apostrophe. */
+    @Test fun addsTheApostropheToUnambiguousContractions() {
+        val pairs = mapOf(
+            "thats" to "that's", "shes" to "she's", "hes" to "he's", "youll" to "you'll", "theyd" to "they'd",
+            "theyll" to "they'll", "whod" to "who'd", "thered" to "there'd", "thatll" to "that'll", "therell" to "there'll",
+            "whatll" to "what'll", "cmon" to "c'mon", "mightnt" to "mightn't",
+        )
+        val wrong = ArrayList<String>()
+        for ((typed, want) in pairs) {
+            for (context in listOf(TypingContext.NONE, TypingContext.START, TextRules.typingContext("I think "))) {
+                if (auto(typed, context) != want) wrong.add("$typed -> ${auto(typed, context)} (want $want)")
+            }
+            val capital = typed.replaceFirstChar(Char::titlecase)
+            if (auto(capital, TypingContext.START) != want.replaceFirstChar(Char::titlecase)) wrong.add("$capital -> ${auto(capital, TypingContext.START)}")
+            // Typed with its apostrophe, the contraction is a word Space leaves alone.
+            if (auto(want) != null) wrong.add("$want -> ${auto(want)}")
+        }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+    }
+
+    /**
+     * Contractions that are words of their own keep their behaviour: "its" stays "its" at a field start (the
+     * eval's trap), and so do "were", "wed", "well", "hell" and "shell"; the AOSP whitelist still makes "ill",
+     * "id" and "lets" the contraction, and each is offered in the strip.
+     */
+    @Test fun ambiguousContractionsAreUnchanged() {
+        for (word in listOf("its", "were", "wed", "well", "hell", "shell")) {
+            for (context in listOf(TypingContext.NONE, TypingContext.START)) assertNull("$word in $context", auto(word, context))
+        }
+        assertEquals("I'll", auto("ill"))
+        assertEquals("I'd", auto("id"))
+        assertEquals("let's", auto("lets"))
+        for ((word, contraction) in listOf("its" to "it's", "were" to "we're", "well" to "we'll", "hell" to "he'll")) {
+            assertTrue(word, en.suggest(word, TypingContext.NONE).suggestions.contains(contraction))
+        }
+    }
+
+    /** Brand and tech words the AOSP lists lack, written as their makers write them (build_dictionaries CURATED_NAMES). */
+    @Test fun knowsBrandAndTechWordsWithTheirCasing() {
+        val names = listOf("ChatGPT", "GitHub", "Covid", "TikTok", "OpenAI", "Nvidia", "Kyiv", "Spotify", "Venmo", "AirPods", "MacBook")
+        for (name in names) {
+            assertEquals(name, auto(name.lowercase()))
+            assertNull(name, auto(name))
+        }
+        for (lang in listOf("fr", "es", "it", "pt")) {
+            val p = predictor(lang, if (lang == "fr") KeyLayout.AZERTY else KeyLayout.QWERTY)
+            for (name in listOf("ChatGPT", "TikTok", "Covid")) assertEquals("$lang $name", name, auto(name.lowercase(), p = p))
+        }
+        for (word in listOf("hashtag", "memes", "livestream", "unfollow", "chatbot")) assertNull(word, auto(word))
+    }
+
+    /**
+     * A 2- or 3-letter non-word is corrected by margin: to the word one slip onto a touching key away, on the
+     * first letter too, that its context makes clearly likelier than every other such word (the probes from
+     * Hex's noisy-tap benchmark), never to one of two words about as likely, and never when it is a word.
+     */
+    @Test fun correctsShortNonWordsByMargin() {
+        assertEquals("you", auto("uou", TextRules.typingContext("did ")))
+        assertEquals("of", auto("kf", TextRules.typingContext("the sound ")))
+        assertEquals("or", auto("lr", TextRules.typingContext("any gender ")))
+        assertEquals("to", auto("tk", TextRules.typingContext("I want ")))
+        assertEquals("is", auto("ks", TextRules.typingContext("it ")))
+        assertEquals("The", auto("Rhe", TypingContext.START))
+        // "yes" or "eggs" at a field start: neither is clearly likelier, so the letters stay.
+        assertNull(auto("ges", TypingContext.START))
+        // Words, however likely a word next to them would be.
+        for ((word, before) in listOf("if" to "the sound ", "us" to "did ", "be" to "I want ", "or" to "it ", "ok" to "")) {
+            assertNull(word, auto(word, TextRules.typingContext(before)))
+        }
+    }
+
+    /**
+     * Chat forms and interjections stay as typed, as on Gboard, though each is one slip from a common word:
+     * the curated chat words are words, a short non-word never becomes a shorter word ("hby" -> "by",
+     * German "mmn" -> "mm") and a 2-letter one changes one letter at most ("ew" is not "we").
+     */
+    @Test fun shortChatFormsStayAsTyped() {
+        val contexts = listOf(TypingContext.NONE, TypingContext.START, TextRules.typingContext("ok "))
+        val cases = mapOf(
+            predictor("en") to "aw ew ye ik ui js ie hr hw sm hbu wbu yea xo ofc welp hby",
+            predictor("it") to "ke xke pk",
+            predictor("fr", KeyLayout.AZERTY) to "ds",
+            predictor("pt") to "td",
+            predictor("es", KeyLayout.QWERTY_ES) to "ke",
+            predictor("de", KeyLayout.QWERTZ_UMLAUT) to "mmn",
+        )
+        val wrong = ArrayList<String>()
+        for ((p, words) in cases) {
+            for (word in words.split(' ')) {
+                for (context in contexts) auto(word, context, p)?.let { wrong.add("$word in $context -> $it") }
+            }
+        }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+    }
+
     @Test fun itsBecomesItIsAfterAVerbOfThinkingOrSaying() {
         // The sentence scene: "I think its fine." -> "I think it's fine.", as on Gboard.
         assertEquals("it's", auto("its", TextRules.typingContext("I think ")))
@@ -161,6 +256,136 @@ class WordPredictorTest {
         assertNull(auto("frogger", p = p))
     }
 
+    /**
+     * Gboard's typo_helo scene: "helo" was left in the field as it closed, and from that one keep Gboard leaves
+     * "helo" alone ("helo | hello | help", nothing bold). Kept once, the word stays as typed while the strip
+     * still offers "hello" in the centre, and it stays modest: no completion of "he" or "hel" before the
+     * dictionary's words, no correction for another typo, no next word.
+     */
+    @Test fun aKeptWordStaysAsTypedAndModest() {
+        val history = UserHistory()
+        val p = english(history)
+        val context = TextRules.typingContext("hello how are you ")
+        val heBefore = p.suggest("he", context).suggestions.take(2)
+        val helBefore = p.suggest("hel", context).suggestions.take(2)
+        val predicted = p.predict(context)
+        assertEquals("hello", auto("helo", context, p))
+        // What the keyboard does as the field closes: the word is learned once, in its context, and kept.
+        history.learn("helo", context.previous, 1, context.sentenceStart, context.secondWord)
+        history.keep("helo")
+        for (typed in listOf("helo", "Helo")) {
+            for (where in listOf(context, TypingContext.START, TypingContext.NONE)) {
+                val r = p.suggest(typed, where)
+                assertNull("$typed in $where", r.autoCorrection)
+                val strip = TextRules.arrangeStrip(r.typed, r.suggestions, r.autoCorrection)
+                assertEquals(typed, strip.words[0])
+                assertEquals(TextRules.matchCase("hello", typed), strip.words[1])
+                assertEquals("nothing bold", -1, strip.autoIndex)
+            }
+        }
+        assertEquals(heBefore, p.suggest("he", context).suggestions.take(2))
+        assertEquals(helBefore, p.suggest("hel", context).suggestions.take(2))
+        assertTrue(p.suggest("hel", context).suggestions.first() != "helo")
+        assertTrue(auto("hwlo", context, p) != "helo")
+        assertTrue(auto("hrlo", TypingContext.NONE, p) != "helo")
+        assertEquals(predicted, p.predict(context))
+        // Typed again (Space keeps it now), it becomes one of the person's words like any other.
+        history.learn("helo", null)
+        assertTrue(p.suggest("hel", context).suggestions.contains("helo"))
+        // Deleting the learned words (the eval's reset) forgets it.
+        history.clear()
+        assertEquals("hello", auto("helo", context, p))
+    }
+
+    /** A word no dictionary knows, typed once and left as typed, is no correction, completion or next word yet. */
+    @Test fun aWordTypedOnceStaysModest() {
+        val history = UserHistory()
+        val p = english(history)
+        val fresh = english()
+        history.learn("worrld", "the", 1, beforePrevious = "and")
+        assertEquals(fresh.suggest("wor", TypingContext.NONE).suggestions.take(2), p.suggest("wor", TypingContext.NONE).suggestions.take(2))
+        assertTrue(auto("worrlf", p = p) != "worrld")
+        assertEquals(fresh.predict(TypingContext("the", "and")), p.predict(TypingContext("the", "and")))
+        // With nothing else to offer, it is still offered: "zorb" -> zorbix.
+        history.learn("zorbix", null)
+        assertEquals("zorbix", p.suggest("zorb", TypingContext.NONE).suggestions.first())
+        // Used twice it is theirs: completed, a correction target, and valid as typed.
+        history.learn("worrld", "the", 1, beforePrevious = "and")
+        assertTrue(p.suggest("worr", TypingContext.NONE).suggestions.take(2).contains("worrld"))
+        assertTrue(p.suggest("worrld", TypingContext.NONE).typedIsValid)
+    }
+
+    /** The keyboard's path: what the field left is kept through [SuggestionEngine.keep], stored, and reset with the rest. */
+    @Test fun theEngineKeepsWhatAFieldLeftAsTyped() {
+        var stored: UserHistory? = null
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                stored = UserHistory.decode(history.encodeWords(), history.encodePairs(), history.encodeBlocked(), kept = history.encodeKept())
+            }
+        }
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val e = SuggestionEngine({ Dictionaries.lexicon(it) }, store, { it.run() }, worker)
+        val context = TextRules.typingContext("hello how are you ")
+        fun query(typed: String) = SuggestionEngine.Query(typed, context, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
+        assertEquals("hello", e.await(query("helo"), 10_000)?.result?.autoCorrection)
+        e.keep("helo", context)
+        // Learned, but not kept: a word typed right, and a contraction whose apostrophe the keyboard adds.
+        e.keep("hello", context)
+        e.keep("dont", context)
+        val helo = e.await(query("helo"), 10_000)!!.result
+        assertNull(helo.autoCorrection)
+        assertTrue(helo.suggestions.contains("hello"))
+        assertEquals("don't", e.await(query("dont"), 10_000)?.result?.autoCorrection)
+        e.close()
+        assertTrue(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        val saved = stored!!
+        assertTrue(saved.isKept("helo"))
+        assertFalse(saved.isKept("hello"))
+        assertFalse(saved.isKept("dont"))
+        assertEquals(1, saved.count("helo"))
+        assertNull(english(saved).suggest("helo", context).autoCorrection)
+        assertEquals("hello", english(UserHistory.decode(null)).suggest("helo", context).autoCorrection)
+    }
+
+    /**
+     * Delete right after an autocorrection: a spelling undone ("hello" back to "helo") is kept for good, but an
+     * apostrophe or a capital undone ("its" after "think", "i") is only learned, so the rules for those words
+     * (per context for "its") still decide, and the same correction elsewhere is still made.
+     */
+    @Test fun anUndoneSpellingIsKeptButNotAnUndoneApostropheOrCapital() {
+        var stored: UserHistory? = null
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                stored = UserHistory.decode(history.encodeWords(), history.encodePairs(), history.encodeBlocked(), kept = history.encodeKept())
+            }
+        }
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val e = SuggestionEngine({ Dictionaries.lexicon(it) }, store, { it.run() }, worker)
+        val think = TextRules.typingContext("I think ")
+        e.keep("its", think, undone = "it's")
+        e.keep("i", TypingContext.NONE, undone = "I")
+        e.keep("helo", TextRules.typingContext("say "), undone = "hello")
+        e.close()
+        assertTrue(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        val saved = stored!!
+        assertFalse(saved.isKept("its"))
+        assertFalse(saved.isKept("i"))
+        assertTrue(saved.isKept("helo"))
+        val p = english(saved)
+        assertEquals("it's", auto("its", TextRules.typingContext("I guess "), p))
+        assertEquals("I", auto("i", TypingContext.NONE, p))
+        assertNull(auto("helo", TypingContext.NONE, p))
+        // Kept after "think" once it is undone there again (the session's second use), as before.
+        saved.learn("its", think.previous, 1, think.sentenceStart, think.secondWord)
+        assertNull(auto("its", think, p))
+        assertEquals("it's", auto("its", TextRules.typingContext("I guess "), p))
+        assertTrue(SuggestionEngine.sameSpelling("its", "it's"))
+        assertTrue(SuggestionEngine.sameSpelling("i", "I"))
+        assertFalse(SuggestionEngine.sameSpelling("helo", "hello"))
+    }
+
     /** Learns "[words] [next]" as the keyboard does: each word typed and committed with Space, [next] picked. */
     private fun learnPhrase(history: UserHistory, words: String, next: String) {
         var context = TypingContext.START
@@ -260,6 +485,27 @@ class WordPredictorTest {
             }
         }
         assertTrue(leaks.joinToString(), leaks.isEmpty())
+        // The slurs build_dictionaries.py adds by hand (OFFENSIVE_EXTRA): never offered from any of their prefixes,
+        // and typed in full never corrected into another word (German's capital noun is the same word).
+        val slurs = mapOf(
+            "en" to listOf("coon", "coons", "honky", "spastic", "mongoloid", "mongoloids", "mong", "bimbo"),
+            "de" to listOf("zigeuner", "zigeunerin", "zigeunern"),
+            "fr" to listOf("pd", "négresse"),
+            "it" to listOf("negra", "negre", "zingaro", "zingara", "zingari", "zingare"),
+        )
+        val slurLeaks = slurs.flatMap { (lang, words) ->
+            val p = predictor(lang)
+            words.flatMap { bad ->
+                (2 until bad.length).mapNotNull { n ->
+                    val typed = bad.take(n)
+                    val r = p.suggest(typed, TypingContext.NONE)
+                    val leak = (r.suggestions + listOfNotNull(r.autoCorrection)).firstOrNull { UserHistory.keyOf(it) == bad }
+                    leak?.let { "$lang: $typed -> $it" }
+                } + listOfNotNull(p.suggest(bad, TypingContext.NONE).autoCorrection?.takeUnless { it.equals(bad, ignoreCase = true) }
+                    ?.let { "$lang: $bad corrected to $it" })
+            }
+        }
+        assertTrue(slurLeaks.joinToString(), slurLeaks.isEmpty())
         // Typed in full they are still words: left alone, and not offered again capitalised.
         val es = predictor("es")
         val puta = es.suggest("puta", TypingContext.NONE)
@@ -333,6 +579,17 @@ class WordPredictorTest {
         // Strict, the emoji the word itself names.
         assertEquals(listOf("🌎", "🌍"), en.emojiFor("world", strict = true))
         assertTrue(en.emojiFor("hello", strict = true).isEmpty())
+    }
+
+    /**
+     * Keywords come from CLDR 49 and emoji-test 18.0, as the emoji panel's, but an emoji newer than phones'
+     * fonts draw (Emoji 17.0 and up) only follows the emoji every phone draws: "ballet" keeps its shoes before
+     * the ballet dancer, "forest" its trees before the hairy creature. Alone it is still offered ("trombone").
+     */
+    @Test fun newerEmojiNeverDisplaceOnesEveryPhoneDraws() {
+        assertEquals(listOf("🥿", "🩰"), en.emojiFor("ballet").take(2))
+        assertTrue(en.emojiFor("forest").take(2).containsAll(listOf("🌲", "🌳")))
+        assertTrue(en.emojiFor("trombone").contains("🪊"))
     }
 
     // region Gboard 15's emoji moments: one test per strip captured on Gboard (typed -> left / centre / right)

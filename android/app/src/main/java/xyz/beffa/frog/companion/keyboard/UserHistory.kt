@@ -5,14 +5,14 @@ import java.util.Locale
 /**
  * What this person typed, kept on the phone only: words with how often and how they write them
  * ("Tillo", "iPhone"), which word followed which word and which pair of words, and suggestions they
- * removed. Feeds completions, corrections into their own words, next-word predictions, and keeps
- * autocorrect off words they use.
+ * removed, and the typed words they kept where autocorrect would have changed them. Feeds completions,
+ * corrections into their own words, next-word predictions, and keeps autocorrect off words they use or kept.
  *
  * Continuations are counted per context: one word ("you") or two ("are you", or [SENTENCE_START] and a
  * word for a sentence's first word). A word picked from the strip counts [PICK], a word typed 1.
  *
- * Not thread-safe: the suggestion worker owns it. [encodeWords], [encodePairs] and [encodeBlocked] are
- * the storage format (a two-word context is stored as its words joined by a space, which no word holds);
+ * Not thread-safe: the suggestion worker owns it. [encodeWords], [encodePairs], [encodeBlocked] and
+ * [encodeKept] are the storage format (a two-word context is stored as its words joined by a space, which no word holds);
  * [decode] also reads the older "word<TAB>count" lines.
  */
 class UserHistory(
@@ -20,6 +20,7 @@ class UserHistory(
     /** Continuations kept, after one word and after two words alike (each word typed adds up to two). */
     private val maxPairs: Int = 10_000,
     private val maxBlocked: Int = 1_000,
+    private val maxKept: Int = 1_000,
 ) {
     class Word(var display: String, var count: Int)
 
@@ -27,6 +28,8 @@ class UserHistory(
     private val pairs = HashMap<String, HashMap<String, Int>>()
     private var pairCount = 0
     private val blocked = LinkedHashSet<String>()
+    /** Keys of words kept as typed where autocorrect would have changed them, oldest first. */
+    private val kept = LinkedHashSet<String>()
 
     /** Sum of all word counts, for turning counts into probabilities. */
     var total = 0
@@ -52,6 +55,24 @@ class UserHistory(
         pairs[contextOf(beforePrevious, previous)].orEmpty()
 
     fun isBlocked(word: String): Boolean = keyOf(word) in blocked
+
+    /** True when the person kept [word] as typed where autocorrect would have changed it ([keep]). */
+    fun isKept(word: String): Boolean = keyOf(word) in kept
+
+    /**
+     * Marks [word] as kept: the person left it as typed where autocorrect would have changed it (a word still
+     * being typed when its field closed, an autocorrection undone with Delete), so autocorrect leaves it alone
+     * from now on, as Gboard does after one such keep. It says nothing about how common the word is: that is
+     * the one [learn] that goes with it, which alone never makes a word no dictionary knows a completion,
+     * a correction or a prediction ([WordPredictor]).
+     */
+    fun keep(word: String) {
+        if (word.isEmpty() || word.length > MAX_LENGTH || word.any { it.isWhitespace() }) return
+        val key = keyOf(word)
+        kept.remove(key)
+        kept.add(key)
+        if (kept.size > maxKept) kept.remove(kept.first())
+    }
 
     /**
      * Counts one use of [word] after [previous] (null when unknown) and [beforePrevious] (null when
@@ -132,12 +153,14 @@ class UserHistory(
         pairs.values.forEach { if (it.remove(key) != null) pairCount-- }
         blocked.add(key)
         if (blocked.size > maxBlocked) blocked.remove(blocked.first())
+        kept.remove(key)
     }
 
     fun clear() {
         words.clear()
         pairs.clear()
         blocked.clear()
+        kept.clear()
         pairCount = 0
         total = 0
     }
@@ -171,6 +194,8 @@ class UserHistory(
 
     fun encodeBlocked(): String = blocked.joinToString("\n")
 
+    fun encodeKept(): String = kept.joinToString("\n")
+
     companion object {
         const val MAX_LENGTH = 40
 
@@ -188,7 +213,13 @@ class UserHistory(
         private fun contextOf(beforePrevious: String, previous: String): String =
             (if (beforePrevious == SENTENCE_START) SENTENCE_START else keyOf(beforePrevious)) + " " + keyOf(previous)
 
-        fun decode(words: String?, pairs: String? = null, blocked: String? = null, maxWords: Int = 3_000): UserHistory =
+        fun decode(
+            words: String?,
+            pairs: String? = null,
+            blocked: String? = null,
+            maxWords: Int = 3_000,
+            kept: String? = null,
+        ): UserHistory =
             UserHistory(maxWords).apply {
                 words?.lineSequence()?.forEach { line ->
                     val parts = line.split('\t')
@@ -209,6 +240,7 @@ class UserHistory(
                     if (m.put(parts[1], count) == null) pairCount++
                 }
                 blocked?.lineSequence()?.forEach { if (it.isNotBlank()) this.blocked.add(it) }
+                kept?.lineSequence()?.forEach { if (it.isNotBlank()) this.kept.add(keyOf(it)) }
             }
     }
 }

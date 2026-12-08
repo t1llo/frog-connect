@@ -118,7 +118,12 @@ class FrogKeyboardService :
 
     // Editor state ---------------------------------------------------------------------------------
     private var field = FieldKind.TEXT
+    /** The field takes no words: no strip words, composing, autocorrect or learning ([FieldTyping.words]). */
     private var suggestionsOff = false
+    /** Words are offered but never autocorrected: URL, no-suggestion, auto-complete and filter fields. */
+    private var autocorrectOff = false
+    /** A URL field keeps exactly what was typed: no double-space period, "." and "/" take a pick's space. */
+    private var exactField = false
     private var multiLine = false
     private var enterAction = EditorInfo.IME_ACTION_NONE
     private val composing = StringBuilder()
@@ -585,10 +590,10 @@ class FrogKeyboardService :
             variation == InputType.TYPE_TEXT_VARIATION_URI -> FieldKind.URL
             else -> FieldKind.TEXT
         }
-        suggestionsOff = field != FieldKind.TEXT ||
-            flags and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0 ||
-            variation == InputType.TYPE_TEXT_VARIATION_FILTER ||
-            cls == 0
+        val typing = FieldTyping.of(info.inputType, info.imeOptions)
+        suggestionsOff = !typing.words
+        autocorrectOff = !typing.corrects
+        exactField = typing.exact
         multiLine = flags and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
         enterAction = if (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) {
             EditorInfo.IME_ACTION_NONE
@@ -673,6 +678,20 @@ class FrogKeyboardService :
         autofillGeneration++
         showAutofill(emptyList())
         clipChip.endDeleteRun()
+        // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
+        // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
+        // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
+        // A word taken up again after it was committed (Delete back into it) was learned then, and a part
+        // of one left half deleted was never typed: neither is learned again.
+        if (composing.isNotEmpty() && learning() && !composingResumed) {
+            val kept = composing.toString()
+            val context = composingContext ?: TypingContext.NONE
+            if (prefs.autocorrect && !autocorrectOff && !composingGlued) {
+                suggestionEngine.keep(kept, context)
+            } else {
+                learn(kept, context)
+            }
+        }
         composing.clear()
         lastCommittedWord = null
         shiftHeld = false
@@ -790,13 +809,16 @@ class FrogKeyboardService :
             if (TextRules.attachesToWord(text)) separatorAfterUncomposedWord(ic)
             ic.beginBatchEdit()
             // The mirror says whether the pick's space is still there; only when it knows nothing is one char read.
-            if (autoSpace && TextRules.attachesToWord(text) &&
+            if (autoSpace && TextRules.takesPickedSpace(text, exactField) &&
                 (beforeCursor.known()?.endsWith(" ") ?: (ic.getTextBeforeCursor(1, 0)?.toString() == " "))
             ) {
+                // In an address the mark joins the word ("github."); elsewhere the space moves after it.
+                val moved = TextRules.movesPickedSpace(text, exactField)
+                val out = if (moved) "$text " else text
                 ic.deleteSurroundingText(1, 0)
-                ic.commitText("$text ", 1)
-                beforeCursor.committed("$text ", deletedBefore = 1)
-                autoSpace = true
+                ic.commitText(out, 1)
+                beforeCursor.committed(out, deletedBefore = 1)
+                autoSpace = moved
                 autoSpaceReports = 0
             } else {
                 if (composing.isNotEmpty()) {
@@ -842,7 +864,7 @@ class FrogKeyboardService :
             val before = beforeCursor.known() ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)
                 ?.also { beforeCursor.remember(it, CONTEXT_CHARS, beforeCursor.expectedStart) } ?: ""
             separatorAfterUncomposedWord(ic, before)
-            if (prefs.doubleSpacePeriod && !suggestionsOff && TouchRules.isDoubleSpace(now, lastSpaceAt) && TextRules.doubleSpaceMakesPeriod(before)) {
+            if (prefs.doubleSpacePeriod && !suggestionsOff && !exactField && TouchRules.isDoubleSpace(now, lastSpaceAt) && TextRules.doubleSpaceMakesPeriod(before)) {
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
                 beforeCursor.committed(". ", deletedBefore = 1)
@@ -889,7 +911,7 @@ class FrogKeyboardService :
             }
             return
         }
-        val fix = if (autocorrect && prefs.autocorrect && !suggestionsOff) {
+        val fix = if (autocorrect && prefs.autocorrect && !suggestionsOff && !autocorrectOff) {
             computeAutoCorrection(typed, readContext)
         } else {
             null
@@ -948,7 +970,7 @@ class FrogKeyboardService :
         doubleSpaceUndo = false
 
         // Delete right after an autocorrection brings back what you typed (with its space, like Gboard),
-        // counts it once and leaves that word alone for the rest of the session.
+        // counts it once and keeps it: autocorrect leaves that word alone from now on.
         val undo = correction
         correction = null
         if (first && undo != null) {
@@ -962,9 +984,11 @@ class FrogKeyboardService :
                 // Same length, so the cursor ends where it was: the mirror must learn the text changed.
                 beforeCursor.replaced(expected, undo.typed + undo.separator)
                 rejectedCorrections.add(UserHistory.keyOf(undo.typed))
+                // A spelling it undid is kept from now on, not only for this session: Space leaves it as typed,
+                // as on Gboard. An apostrophe or a capital undone ("its", "i") is learned, per context.
                 if (learning()) {
                     suggestionEngine.unlearn(undo.corrected, undo.context)
-                    learn(undo.typed, undo.context)
+                    suggestionEngine.keep(undo.typed, undo.context, undone = undo.corrected)
                 }
                 requestStripRefresh()
                 return
@@ -1573,7 +1597,7 @@ class FrogKeyboardService :
                 return SuggestionEngine.Query(typed, TypingContext.NONE, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
             }
         }
-        val autoCorrect = typed.isNotEmpty() && prefs.autocorrect && !composingGlued && !composingResumed &&
+        val autoCorrect = typed.isNotEmpty() && prefs.autocorrect && !autocorrectOff && !composingGlued && !composingResumed &&
             UserHistory.keyOf(typed) !in rejectedCorrections
         return SuggestionEngine.Query(typed, context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect)
     }
@@ -1731,8 +1755,8 @@ class FrogKeyboardService :
         refreshStrip()
     }
 
-    /** False in fields that must leave no trace: passwords, no-suggestion and incognito fields. */
-    private fun learning(): Boolean = !suggestionsOff && !noLearning
+    /** False in fields that must leave no trace: passwords and other fields without words, URL and incognito fields. */
+    private fun learning(): Boolean = !suggestionsOff && !exactField && !noLearning
 
     private fun learn(word: String, context: TypingContext, weight: Int = 1, picked: Boolean = false) {
         if (learning()) suggestionEngine.learn(word, context, weight, picked)
