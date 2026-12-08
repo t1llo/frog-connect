@@ -14,6 +14,9 @@ import androidx.emoji2.text.EmojiCompat
 import androidx.emoji2.text.EmojiSpan
 import androidx.emoji2.text.TypefaceEmojiRasterizer
 import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -26,9 +29,11 @@ import kotlin.math.abs
  * objects such as the tiger, leopard, paw prints and person in bed are much flatter. Drawn on one
  * shared baseline those sat 1-21 px off Gboard's in the panel, the search results and the skin-tone
  * popup (emoji__gboard, emoji_search__gboard, skin_tone__gboard; the artwork itself is the same).
- * [measure] reads every catalog emoji's bounds at each cell text size once on [EmojiData]'s worker,
- * right after the catalog loads; drawing then costs a hash lookup. The offsets are whole pixels,
- * rounded as Gboard rounds them ([cellDrop]).
+ * [measure] reads every catalog emoji's bounds at each cell text size once on a background thread of
+ * its own ([placer]), right after the catalog loads, so [EmojiData]'s worker (search index builds)
+ * does not wait on it; drawing then costs a hash lookup. The offsets are whole pixels, rounded as
+ * Gboard rounds them ([cellDrop]). They are measured with the system font, so they only move glyphs
+ * the system font draws.
  *
  * Artwork ([start], [ENABLED]): the newest Noto Color Emoji from the phone's font provider (Google
  * Play services) through androidx.emoji2's default config, so nothing is bundled. EmojiCompat loads
@@ -70,9 +75,18 @@ internal object EmojiFont {
     /** One [Placement] per registered text size. Replaced whole, never changed in place. */
     @Volatile private var placements: Array<Placement> = emptyArray()
 
-    // Guarded by itself: the text sizes cells draw emoji at, and the catalog once it is in.
-    private val sizes = ArrayList<Float>(4)
-    private var measured: EmojiCatalog? = null
+    /** The text sizes cells draw emoji at, and which of them still need placing. */
+    private val book = EmojiPlacementBook<EmojiCatalog>()
+
+    /**
+     * Where [place] runs: one background thread of its own that ends when idle, so a search index
+     * build queued on [EmojiData]'s worker right after the catalog load does not wait for it.
+     */
+    private val placer by lazy {
+        ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+            Thread(r, "frog-emoji-place").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
+        }.apply { allowCoreThreadTimeOut(true) }
+    }
 
     /** Emoji string -> its glyph in the EmojiCompat font. Replaced whole, never changed in place. */
     @Volatile private var glyphs: Map<String, TypefaceEmojiRasterizer> = emptyMap()
@@ -203,37 +217,29 @@ internal object EmojiFont {
 
     /**
      * Places emoji drawn at text size [size] ([drawInCell]). Call it on the main thread when a view
-     * sets up its paint. A size registered after [measure] is measured on the worker on its own;
-     * either way the listeners redraw once it is placed.
+     * sets up its paint. A size registered after [measure] is measured on its own; either way each
+     * size is measured once ([EmojiPlacementBook]) and the listeners redraw once it is placed.
      */
     fun registerSize(size: Float) {
-        if (size <= 0f) return
-        val catalog = synchronized(sizes) {
-            if (size in sizes) return
-            sizes.add(size)
-            measured
-        } ?: return
-        executor?.execute {
-            val placement = place(catalog, size, SystemClock.elapsedRealtime())
-            synchronized(sizes) { placements += placement }
-            main.post { listeners.toList().forEach { it() } }
-        }
+        val catalog = book.register(size) ?: return
+        placeLater(catalog, size)
     }
 
     /**
      * Measures every emoji of [catalog] at each registered text size, then has the listeners redraw.
-     * Worker thread only, once per process, queued right behind the catalog load: one getTextBounds
-     * per emoji and size (about 60-190 ms per size on the test phone), done long before a finger can
-     * reach the emoji key after the keyboard first comes up.
+     * Call it once the catalog has loaded; it returns at once. One getTextBounds per emoji and size
+     * (about 60-190 ms per size on the test phone) on [placer], one task per size, done long before
+     * a finger can reach the emoji key after the keyboard first comes up.
      */
     fun measure(catalog: EmojiCatalog) {
-        val todo = synchronized(sizes) {
-            measured = catalog
-            sizes.toList()
-        }
-        for (size in todo) {
+        for (size in book.onCatalog(catalog)) placeLater(catalog, size)
+    }
+
+    private fun placeLater(catalog: EmojiCatalog, size: Float) {
+        placer.execute {
             val placement = place(catalog, size, SystemClock.elapsedRealtime())
-            synchronized(sizes) { placements += placement }
+            // Only [placer]'s one thread writes it; the draws read the volatile snapshot.
+            placements += placement
             main.post { listeners.toList().forEach { it() } }
         }
     }
