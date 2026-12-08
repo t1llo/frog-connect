@@ -97,7 +97,7 @@ public final class TCPPipe: BytePipe, @unchecked Sendable {
 /// Listens on TCP 47321, or any free port when that one is taken, and advertises `_frogcompanion._tcp`
 /// with TXT `id=<mac uuid>` under the computer's default service name. Runs on its own queue, which is
 /// also this actor's executor, so nothing here touches the main thread.
-public actor TCPServer {
+public actor TCPServer: QueueActor {
     public enum Event: Sendable {
         case state(ListenerState, portTaken: Bool)
         /// The Bonjour name the system registered (nil when withdrawn).
@@ -176,16 +176,16 @@ public actor TCPServer {
             txt[CompanionProtocol.bonjourTXTKey] = macID.companionString
             listener.service = NWListener.Service(name: nil, type: CompanionProtocol.bonjourType, domain: nil, txtRecord: txt)
             listener.serviceRegistrationUpdateHandler = { [weak self] change in
-                self?.assumeIsolated { server in server.registrationChanged(change) }
+                self?.onQueue { server in server.registrationChanged(change) }
             }
         }
         let fallback = port == .any && preferredPort != 0
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let listener else { return }
-            self?.assumeIsolated { server in server.listenerChanged(state, listener: listener, requested: port, fallback: fallback) }
+            self?.onQueue { server in server.listenerChanged(state, listener: listener, requested: port, fallback: fallback) }
         }
         listener.newConnectionHandler = { [weak self] connection in
-            self?.assumeIsolated { server in server.accept(connection) }
+            self?.onQueue { server in server.accept(connection) }
         }
         self.listener = listener
         listener.start(queue: queue)
@@ -227,7 +227,7 @@ public actor TCPServer {
         guard !retryPending else { return }
         retryPending = true
         queue.asyncAfter(deadline: .now() + 5) { [weak self] in
-            self?.assumeIsolated { server in
+            self?.onQueue { server in
                 server.retryPending = false
                 server.retryIfFailed()
             }

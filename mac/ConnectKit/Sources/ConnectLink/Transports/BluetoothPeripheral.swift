@@ -80,8 +80,8 @@ public final class BLEPipe: BytePipe, @unchecked Sendable {
 
 /// The Mac as a Bluetooth LE peripheral with the Frog Companion service: the phone writes rx, the Mac
 /// notifies tx. The manager, and with it the Bluetooth permission prompt, exists only while the
-/// transports run. Its queue is this actor's executor; the delegate enters it with `assumeIsolated`.
-public actor BluetoothPeripheral {
+/// transports run. Its queue is this actor's executor; the delegate enters it with `onQueue`.
+public actor BluetoothPeripheral: QueueActor {
     public enum Event: Sendable {
         case availability(BluetoothAvailability)
         case pipe(BLEPipe)
@@ -131,7 +131,7 @@ public actor BluetoothPeripheral {
 
     nonisolated func schedulePump() {
         queue.async { [weak self] in
-            self?.assumeIsolated { peripheral in peripheral.pump() }
+            self?.onQueue { peripheral in peripheral.pump() }
         }
     }
 
@@ -242,25 +242,25 @@ private final class PeripheralDelegate: NSObject, CBPeripheralManagerDelegate, @
     init(owner: BluetoothPeripheral) { self.owner = owner }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        owner?.assumeIsolated { $0.didUpdateState(peripheral) }
+        owner?.onQueue { $0.didUpdateState(peripheral) }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: (any Error)?) {
-        owner?.assumeIsolated { $0.didAdd(error: error) }
+        owner?.onQueue { $0.didAdd(error: error) }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
-        owner?.assumeIsolated { $0.didSubscribe(peripheral, central: central, characteristic: characteristic) }
+        owner?.onQueue { $0.didSubscribe(peripheral, central: central, characteristic: characteristic) }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
-        owner?.assumeIsolated { $0.didUnsubscribe(central: central, characteristic: characteristic) }
+        owner?.onQueue { $0.didUnsubscribe(central: central, characteristic: characteristic) }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         // Handled synchronously on the queue they arrived on; they never leave it.
         nonisolated(unsafe) let requests = requests
-        owner?.assumeIsolated { $0.didReceiveWrite(peripheral, requests: requests) }
+        owner?.onQueue { $0.didReceiveWrite(peripheral, requests: requests) }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
@@ -268,6 +268,6 @@ private final class PeripheralDelegate: NSObject, CBPeripheralManagerDelegate, @
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
-        owner?.assumeIsolated { $0.readyToUpdate() }
+        owner?.onQueue { $0.readyToUpdate() }
     }
 }
