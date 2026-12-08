@@ -9,6 +9,7 @@ import xyz.beffa.frog.companion.keyboard.glide.CoreWords
 import xyz.beffa.frog.companion.keyboard.glide.GestureDecoder
 import xyz.beffa.frog.companion.keyboard.glide.GlideIndex
 import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
+import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideStrokeLog
 import xyz.beffa.frog.companion.keyboard.glide.LearnedLexicon
@@ -28,6 +29,8 @@ class GlideEngine {
         /** For the debug stroke log only: the languages and the learned words this index was built from. */
         val languages: List<String>,
         val learnedWords: List<Pair<String, Int>>,
+        /** Beginnings of the common words of [base], for the live word ([GlideIndex.beginnings]). */
+        val beginnings: GlideIndex,
     ) {
         val all: List<GlideIndex> = listOfNotNull(base, learned)
     }
@@ -42,10 +45,13 @@ class GlideEngine {
 
     // Worker-thread only.
     private var workerDecoder: GestureDecoder? = null
+    private var workerOpenDecoder: GestureDecoder? = null
     private var workerDecoderFor: Indexes? = null
 
     // Main-thread only.
     private var liveSeq = 0
+    /** The newest live request whose result has been handed over, or dropped by [cancelLive]. */
+    private var liveDone = 0
 
     /** True once words are indexed and a glide can be decoded. */
     val ready: Boolean get() = indexes != null
@@ -79,7 +85,8 @@ class GlideEngine {
                 // The person's own words are common to them: the strip shows them while a glide is drawn.
                 val learnedIndex = if (learned.isEmpty()) null else GlideIndex.build(keyChars, listOf(LearnedLexicon(learned, minCount = LEARNED_MIN_COUNT)), commonFrom = Float.NEGATIVE_INFINITY)
                 val learnedWords = learned.filter { it.second >= LEARNED_MIN_COUNT }
-                indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, languages, learnedWords)
+                val beginnings = reused?.beginnings ?: GlideIndex.beginnings(base)
+                indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, languages, learnedWords, beginnings)
             }
             main.post { onReady() }
         }
@@ -124,27 +131,35 @@ class GlideEngine {
         return emptyList()
     }
 
-    /** Decodes a glide still in progress in the background; [onResult] runs on the main thread unless overtaken. */
-    fun decodeLive(stroke: GlideStroke, context: GestureDecoder.Context?, onResult: (List<GestureDecoder.Candidate>) -> Unit) {
+    /**
+     * Decodes a glide still in progress in the background ([GlideLiveGuess.decode]); [onResult] runs on
+     * the main thread with it unless a newer result has been handed over already or the glide ended. A
+     * request still waiting is replaced by a newer one; one being decoded still delivers, so the strip
+     * keeps up even when decoding takes longer than the updates come.
+     */
+    fun decodeLive(stroke: GlideStroke, context: GestureDecoder.Context?, onResult: (GlideLiveGuess.Decode) -> Unit) {
         val seq = ++liveSeq
         worker.removeCallbacksAndMessages(LIVE)
         worker.postAtTime({
             val current = indexes ?: return@postAtTime
-            val decoder = workerDecoder?.takeIf { workerDecoderFor === current }
-                ?: GestureDecoder(current.all).also {
-                    workerDecoder = it
-                    workerDecoderFor = current
-                }
-            // Enough candidates, looking far enough below the best, for GlideRules.liveGuess to pass over
-            // rare words half the path happens to fit.
-            val result = decoder.decode(stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, max = LIVE_CANDIDATES, margin = GlideRules.LIVE_DECODE_MARGIN)
-            main.post { if (seq == liveSeq) onResult(result) }
+            if (workerDecoderFor !== current) {
+                workerDecoder = GestureDecoder(current.all)
+                workerOpenDecoder = GestureDecoder(current.beginnings)
+                workerDecoderFor = current
+            }
+            val decoder = workerDecoder ?: return@postAtTime
+            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+            main.post {
+                if (seq <= liveDone) return@post
+                liveDone = seq
+                onResult(result)
+            }
         }, LIVE, SystemClock.uptimeMillis())
     }
 
     /** Drops pending live results (the glide ended or was cancelled). */
     fun cancelLive() {
-        liveSeq++
+        liveDone = ++liveSeq
         worker.removeCallbacksAndMessages(LIVE)
     }
 
@@ -156,7 +171,6 @@ class GlideEngine {
     private companion object {
         const val TAG = "FrogGlide"
         val LIVE = Any()
-        const val LIVE_CANDIDATES = 12
         /** Typed this often before a word the dictionary lacks glides too. */
         const val LEARNED_MIN_COUNT = 3
     }

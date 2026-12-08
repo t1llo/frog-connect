@@ -153,6 +153,11 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
         scan(keyboard, scale)
         if (topCount == 0) return emptyList()
 
+        return candidates(context, max)
+    }
+
+    /** The kept words ([topRef], [topScore]) with [context]'s bonus, best first, at most [max], one per word. */
+    private fun candidates(context: Context?, max: Int): List<Candidate> {
         for (i in 0 until topCount) topBonus[i] = 0f
         if (context != null) {
             for (i in 0 until topCount) {
@@ -188,6 +193,96 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
             out.add(Candidate(w, topScore[i], priorOf(ref), topScore[i] - topBonus[i] - p.priorWeight * priorOf(ref), commonOf(ref), topBonus[i]))
         }
         return out
+    }
+
+    /**
+     * Words a glide still being drawn is on its way to typing, best first, at most [max], for the live
+     * word: this decoder's indexes hold word beginnings ([GlideIndex.beginnings]), and an entry's last
+     * key is where the path is heading. The path fits an entry up to the point on the way from its
+     * second-to-last key to its last key nearest to where the path is now, so w-o ("would") fits a path
+     * from w that has got halfway to o, and w-o-r ("work") one that has come back from o towards r.
+     *
+     * A path whose end sits on a key (within [AT_KEY] key widths of either end of that last stretch)
+     * is as well read as a word ending there, so such entries count only when [atKeys] is true: with
+     * the finger on l after h-e, "hell" is the live word, not "help". The candidates' [Candidate.fit]
+     * and [Candidate.score] are as [decode]'s, the end cost measured to that point.
+     */
+    fun decodeOpen(
+        keyboard: GlideKeyboard,
+        xs: FloatArray,
+        ys: FloatArray,
+        count: Int,
+        context: Context? = null,
+        atKeys: Boolean = false,
+        max: Int = 4,
+    ): List<Candidate> {
+        bestRef = -1
+        if (count < 2 || indexes.isEmpty()) return emptyList()
+        margin = SCORE_MARGIN
+        val scale = 1f / keyboard.keyWidth
+        rowPitch = keyboard.rowHeight * scale
+        inputLength = resample(xs, ys, count, scale, ux, uy)
+        if (inputLength < MIN_TRACE_KEYS) return emptyList()
+        normalizeShape(ux, uy, unx, uny)
+        topCount = 0
+        for (ii in indexes.indices) {
+            val index = indexes[ii]
+            val kk = index.keyCount
+            loadKeys(keyboard, index, scale)
+            val ns = nearKeys(kk, ux[0], uy[0], START_RADIUS, p.startSigma, starts, startCost)
+            for (a in 0 until ns) {
+                val startTerm = startCost[a]
+                if (startTerm <= cutoff()) break
+                val row = starts[a] * kk
+                for (last in 0 until kk) {
+                    if (!keyOk[last]) continue
+                    for (w in index.bucketStart[row + last] until index.bucketStart[row + last + 1]) {
+                        val id = index.bucketWords[w]
+                        val prior = p.priorWeight * index.prior[id]
+                        if (startTerm + prior <= cutoff()) break
+                        val s = scoreOpen(index, id, prior, startTerm, atKeys)
+                        if (s != NO_FIT) insertTop((ii shl 24) or id, s)
+                    }
+                }
+            }
+        }
+        if (topCount == 0) return emptyList()
+        return candidates(context, max)
+    }
+
+    /**
+     * The score of beginning [id] of [index] ([decodeOpen]) for the trace: its last key replaced by the
+     * point on the way to it nearest the trace's end, or [NO_FIT].
+     */
+    private fun scoreOpen(index: GlideIndex, id: Int, prior: Float, startTerm: Float, atKeys: Boolean): Float {
+        val a = index.seqStart[id]
+        val k = index.seqStart[id + 1] - a
+        if (k > MAX_TEMPLATE_KEYS || k < 2) return NO_FIT
+        for (j in 0 until k) {
+            val key = index.seq[a + j].toInt()
+            if (!keyOk[key]) return NO_FIT
+            tkx[j] = keyX[key]
+            tky[j] = keyY[key]
+        }
+        val fromX = tkx[k - 2]
+        val fromY = tky[k - 2]
+        val sx = tkx[k - 1] - fromX
+        val sy = tky[k - 1] - fromY
+        val len2 = sx * sx + sy * sy
+        if (len2 <= 0f) return NO_FIT
+        val ex = ux[n - 1]
+        val ey = uy[n - 1]
+        val t = (((ex - fromX) * sx + (ey - fromY) * sy) / len2).coerceIn(0f, 1f)
+        if (!atKeys) {
+            val len = sqrt(len2)
+            if (t * len < AT_KEY || (1f - t) * len < AT_KEY) return NO_FIT
+        }
+        tkx[k - 1] = fromX + sx * t
+        tky[k - 1] = fromY + sy * t
+        val ed = keyDistance(ex, ey, tkx[k - 1], tky[k - 1]) / p.endSigma
+        val endsTerm = startTerm - 0.5f * ed * ed
+        if (prior + endsTerm <= cutoff()) return NO_FIT
+        return scoreKeys(k, prior, endsTerm, cutoff())
     }
 
     /**
@@ -514,6 +609,11 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
             tkx[j] = keyX[key]
             tky[j] = keyY[key]
         }
+        return scoreKeys(k, prior, endsTerm, floor)
+    }
+
+    /** [scoreOf] for the [k] points already in [tkx], [tky]. */
+    private fun scoreKeys(k: Int, prior: Float, endsTerm: Float, floor: Float): Float {
         // Fingers glide either way: through the keys, or rounding the corners between them. The word
         // scores as the better of the two.
         val base = prior + endsTerm
@@ -747,6 +847,9 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
         private const val MAX_TEMPLATE_KEYS = 32
         /** Most keys considered for the first or the last letter. */
         private const val MAX_NEAR = 12
+
+        /** How near (key widths) a key the end of a trace counts as on it, for [decodeOpen]. */
+        const val AT_KEY = 0.5f
 
         /** Traces shorter than this many key widths are taps, not words. */
         private const val MIN_TRACE_KEYS = 0.4f

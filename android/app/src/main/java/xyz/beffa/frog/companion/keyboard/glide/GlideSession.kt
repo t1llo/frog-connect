@@ -146,7 +146,49 @@ object GlideRules {
         return best.fit >= -LIVE_STEADY_FIT || (best.fit >= -LIVE_MIN_FIT && lead(candidates) >= LIVE_STEADY_LEAD)
     }
 
-    /** How far the best of [candidates] scores above the next one. */
+    /**
+     * Whether the live decode of word beginnings ([GestureDecoder.decodeOpen]) may read a path whose end
+     * sits on a key as heading on from it: only when no common word of [candidates] (the whole-word
+     * decode) fits within [LIVE_GOOD_FIT]. On o after w nothing does ("who" fits at -3), and "would"
+     * shows, as on Gboard; on l after h-e "hell" does, and shows, not "help".
+     */
+    fun openAtKeys(candidates: List<GestureDecoder.Candidate>): Boolean {
+        val best = candidates.firstOrNull() ?: return true
+        return candidates.none { it.common && it.fit >= -LIVE_GOOD_FIT && best.score - it.score <= LIVE_MARGIN }
+    }
+
+    /**
+     * The word a glide still being drawn is on its way to, when it beats the live word the whole-word
+     * decode gives ([wholeGuess], from [candidates], null for none): Gboard shows "he" while a path from
+     * h is still on its way to e, "would" while one from w heads for o, and "work" while w-o-r heads on
+     * for k, where the path so far fits rarer whole words better ("hut", "wet", "weekly", "worry").
+     *
+     * [between] is [GestureDecoder.decodeOpen]'s list for paths between keys, [onKeys] its list with
+     * paths ending on a key too, decoded only when [openAtKeys] allows (else empty). A beginning must
+     * fit within [LIVE_MIN_FIT] and score more than [LIVE_BEGIN_PENALTY] above [wholeGuess]; the best
+     * of [onKeys] must also fit [LIVE_GOOD_FIT] better than every common word of [candidates]. Null
+     * when the whole-word live word stands.
+     */
+    fun beginningGuess(
+        between: List<GestureDecoder.Candidate>,
+        onKeys: List<GestureDecoder.Candidate>,
+        candidates: List<GestureDecoder.Candidate>,
+        wholeGuess: String?,
+    ): String? {
+        val whole = if (wholeGuess == null) null else candidates.firstOrNull { it.word == wholeGuess } ?: candidates.firstOrNull()
+        fun beats(b: GestureDecoder.Candidate?): Boolean =
+            b != null && b.fit >= -LIVE_MIN_FIT && (whole == null || b.score - LIVE_BEGIN_PENALTY > whole.score)
+        val b1 = between.firstOrNull()?.takeIf { beats(it) }
+        val commonFit = candidates.filter { it.common }.maxOfOrNull { it.fit } ?: -Float.MAX_VALUE
+        val b2 = onKeys.firstOrNull()?.takeIf { beats(it) && it.fit >= commonFit + LIVE_GOOD_FIT }
+        return when {
+            b1 == null -> b2?.word
+            b2 == null -> b1.word
+            else -> if (b2.score > b1.score) b2.word else b1.word
+        }
+    }
+
+    /** How far the best of [candidates] scores above the next one. */    /** How far the best of [candidates] scores above the next one. */
     private fun lead(candidates: List<GestureDecoder.Candidate>): Float =
         if (candidates.size < 2) Float.MAX_VALUE else candidates[0].score - candidates[1].score
 
@@ -233,7 +275,8 @@ object GlideRules {
     /**
      * [LIVE_MIN_FIT] for a glide's first live word ([GlideLiveGuess]): Gboard puts a word up within a
      * frame of the trail, whatever it is ("https" for h-e), so the first word is any common one the
-     * start of the path comes near ("hug" for h-e), and the strip is not left empty for 150 ms.
+     * start of the path comes near, and the strip is not left empty for 150 ms (the word the path is
+     * on its way to, [beginningGuess], usually comes first: "he" for h-e).
      */
     const val LIVE_FIRST_MIN_FIT = 15f
 
@@ -258,6 +301,17 @@ object GlideRules {
 
     /** ...and how far it must lead every common word. */
     const val LIVE_NAME_LEAD = 8f
+
+    /** A common word fitting the path this well (nats) is read as the word the path ends on ([openAtKeys]). */
+    const val LIVE_GOOD_FIT = 2f
+
+    /**
+     * How much better than the whole-word live word a beginning must score ([beginningGuess]): the path
+     * has yet to make it, so it takes a word clearly more likely. Enough for "hell" to stay up on l
+     * after h-e (its beginnings stand aside there anyway), little enough for "work" (heading for k) to
+     * pass "worry" (ending on y) on the way from r to l.
+     */
+    const val LIVE_BEGIN_PENALTY = 1.5f
 
     /** How far the steady best word's fit may fall from one update to the next ([steadyShows]). */
     const val LIVE_STEADY_DROP = 0.5f
