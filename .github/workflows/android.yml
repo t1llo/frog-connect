@@ -1,0 +1,52 @@
+# Unit tests and a debug build of Frog Companion and Frog Keyboard (android/). ProtocolVectorsTest reads
+# protocol/test-vectors.json, so protocol changes run it too.
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'protocol/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'protocol/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+# A newer commit on the same branch or pull request replaces a run still in progress.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Gradle 9 and the Android Gradle Plugin need JDK 17 or later; the code targets Java 17 bytecode.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Validates the Gradle wrapper and caches downloads. The runner's Android SDK has its licences accepted,
+      # so the Android Gradle Plugin downloads compile SDK 37 and its build tools when they are missing.
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests and debug build
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: android/app/build/reports/tests/
+          retention-days: 7
