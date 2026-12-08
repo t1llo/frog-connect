@@ -254,7 +254,7 @@ object GlideTestKit {
     }
 
     /**
-     * The glide the capture script draws for [word] on the rec_glide recording (capture.py glide_path):
+     * The glide the capture script draws for [word] on the rec_glide recording (tools/keyboard_capture.py glide_path):
      * `input motionevent` events in key-area pixels of [captureKeyboard], six per key-to-key segment on
      * the straight line between the capture phone's key centres (whole pixels), then the last key; a
      * letter repeated ("hello") is held for six events.

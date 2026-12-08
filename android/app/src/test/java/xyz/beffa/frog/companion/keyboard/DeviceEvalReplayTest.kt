@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The on-device typing-quality eval (tools/keyboard_quality.py, run by the lead on an emulator) replayed on
+ * The on-device typing-quality eval (tools/keyboard_quality.py, run on an emulator) replayed on
  * the JVM in its exact order, against the real `assets/dict/en.dict` and one [UserHistory] that keeps what
  * each step taught, as the phone's keyboard does between `reset_learning` and the end of the run:
  *

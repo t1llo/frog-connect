@@ -10,7 +10,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * The trail's ink as the round-5 recordings count it, for capture.py's rec_glide strokes: trail.py takes
+ * The trail's ink as the round-5 recordings count it, for tools/keyboard_capture.py's rec_glide strokes: trail.py takes
  * the key area of the 1080 x 2412 capture (y 1650 to 2150), every second pixel each way, and counts the
  * pixels whose blue minus red rose by more than 25 from the frame before the glide, times 4.
  *
@@ -37,7 +37,7 @@ class GlideTrailInkTest {
         DARK(GlideTrail.HEAD_ALPHA_DARK, keys = 6, gaps = 6),
     }
 
-    /** capture.py's key centres on the 1080 px capture. */
+    /** keyboard_capture.py's key centres on the 1080 px capture. */
     private fun key(c: Char): IntArray {
         for ((row, y, x0) in listOf(Triple("qwertyuiop", 1726, 58), Triple("asdfghjkl", 1877, 112), Triple("zxcvbnm", 2033, 218))) {
             val i = row.indexOf(c)
@@ -46,7 +46,7 @@ class GlideTrailInkTest {
         error("no key $c")
     }
 
-    /** capture.py's glide_path: six MOVEs per pair of letters, the coordinates truncated, then the last key. */
+    /** keyboard_capture.py's glide_path: six MOVEs per pair of letters, the coordinates truncated, then the last key. */
     private fun stroke(word: String): List<IntArray> {
         val out = ArrayList<IntArray>()
         for (k in 0 until word.length - 1) {

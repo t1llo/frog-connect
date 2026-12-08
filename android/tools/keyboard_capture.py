@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """Side-by-side keyboard captures: Gboard vs Frog Keyboard under identical conditions.
 
-usage: capture.py OUTDIR [--ime gboard,frog] [--theme light,dark] [--scenes a,b] [--serial emulator-5554]
+usage: keyboard_capture.py OUTDIR [--ime gboard,frog] [--theme light,dark] [--scenes a,b] [--serial emulator-5554]
 Coordinates are for a 1080x2412 @480dpi (360dp) screen with the keyboard's default height.
 Writes OUTDIR/<scene>__<ime>__<theme>.png and a side-by-side OUTDIR/pairs/<scene>__<theme>.png.
+Needs Python 3, Pillow (pip install pillow), adb, and a debug build of Frog Companion on the device.
 """
-import os, subprocess, sys, time, argparse
+import os, shutil, subprocess, sys, time, argparse
 from PIL import Image, ImageDraw
 
-ADB = os.path.expanduser('~/Library/Android/sdk/platform-tools/adb')
+
+def find_adb():
+    """adb on PATH, else in $ANDROID_HOME (or $ANDROID_SDK_ROOT), else in Android Studio's default SDK folder."""
+    found = shutil.which('adb')
+    if found:
+        return found
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or os.path.expanduser('~/Library/Android/sdk')
+    return os.path.join(sdk, 'platform-tools', 'adb.exe' if os.name == 'nt' else 'adb')
+
+
+ADB = find_adb()
 IMES = {
     'gboard': 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME',
     'frog': 'com.tillo.frogcompanion/xyz.beffa.frog.companion.keyboard.FrogKeyboardService',

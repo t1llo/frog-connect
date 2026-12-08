@@ -83,6 +83,17 @@ They contain data from the [AOSP LatinIME word lists](https://android.googlesour
 
 Every input is pinned by SHA-256. Tatoeba only serves its latest weekly export, so rebuilding the shipped files byte for byte needs the cached exports they were built from; `--new-corpus` accepts a newer export and records its hashes (update `TATOEBA_SHA256` in the same commit). Offensive words stay in the files so they are never "corrected" away, but they are flagged and never suggested or predicted: the AOSP `offensive` and `possibly_offensive` marks plus the script's curated per-language block and allow lists.
 
+### Keyboard playground and device tools
+
+Debug builds include a keyboard playground: one focused text field of the type you pass, with made-up Mac and password-manager features so screenshots and tests need no Mac, no password manager and no real data. `app/src/debug/java/xyz/beffa/frog/companion/debug/KeyboardPlaygroundActivity.kt` lists every option.
+
+```sh
+adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity \
+    --es field text --es mac_demo connected --es mac_clip 'Dinner at 8?'
+```
+
+`tools/keyboard_capture.py` (side-by-side screenshots of Gboard and Frog Keyboard) and `tools/keyboard_quality.py` (the same scripted taps and glides on both, compared by what lands in the field) drive that playground over adb. They need Python 3 with Pillow (`pip install pillow`), `adb` on the `PATH` or under `ANDROID_HOME`, and an emulator with a 1080 × 2412 screen at 480 dpi, since their key coordinates are fixed. The unit tests replay the quality runs on the JVM (`DeviceEvalReplayTest`, `GlideNoisyEvalTest`), so you don't need a device to run them.
+
 ## Layout
 
 ```

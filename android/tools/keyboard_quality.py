@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Objective typing-quality eval: same scripted taps/glides on Gboard and Frog, compare what lands in the field.
-usage: quality.py OUT.json [--ime gboard,frog] [--sets autocorrect,glide,predict]"""
+usage: keyboard_quality.py OUT.json [--ime gboard,frog] [--sets autocorrect,glide,glide_hard,predict] [--serial emulator-5554]
+Same device, screen and requirements as keyboard_capture.py."""
 import json, re, sys, time, argparse, subprocess
 import keyboard_capture as C
 
@@ -67,8 +68,8 @@ def strip_shot(d, path):
     d.shot(path)
 
 
-def run(ime, sets, out):
-    d = C.Dev('emulator-5554')
+def run(ime, sets, out, serial='emulator-5554'):
+    d = C.Dev(serial)
     d.sh(f'ime enable {C.IMES[ime]}; ime set {C.IMES[ime]}')
     time.sleep(1)
     res = {}
@@ -120,11 +121,12 @@ if __name__ == '__main__':
     ap.add_argument('out')
     ap.add_argument('--ime', default='gboard,frog')
     ap.add_argument('--sets', default='autocorrect,glide,glide_hard,predict')
+    ap.add_argument('--serial', default='emulator-5554')
     a = ap.parse_args()
-    C.reset_learning(C.Dev('emulator-5554'))
+    C.reset_learning(C.Dev(a.serial))
     allres = {}
     for ime in a.ime.split(','):
-        allres[ime] = run(ime, a.sets.split(','), a.out)
+        allres[ime] = run(ime, a.sets.split(','), a.out, a.serial)
         for k, rows in allres[ime].items():
             print(ime, k, sum(r['ok'] for r in rows), '/', len(rows), flush=True)
     json.dump(allres, open(a.out, 'w'), indent=1, ensure_ascii=False)
