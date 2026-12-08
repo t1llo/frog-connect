@@ -223,8 +223,6 @@ class FrogKeyboardService :
     )
     /** The focused field as far as the strip cares (password fields get the number row). */
     private var stripField = StripModeRules.FieldInfo(0)
-    /** The last field opened, so a restart of it is told from a restart into another one. */
-    private var lastFieldKey: ClipChipState.FieldKey? = null
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
 
@@ -248,8 +246,10 @@ class FrogKeyboardService :
         // The system lists Frog's languages from the start, as its prefs have them (also prefs written while it was stopped).
         syncSubtypes(makeCurrent = false)
 
-        // Clips copied before this process started are never offered as new ([ClipChipState.processStart]).
+        // Mac clips that arrived before this process started are not offered again ([ClipChipState.processStart]);
+        // the first copy of each recent text is kept with the keyboard's prefs ([CopyAnchors]).
         clipChip.processStart = android.os.Process.getStartElapsedRealtime()
+        clipChip.anchors.store = PrefsCopyAnchorStore(getSharedPreferences("keyboard", MODE_PRIVATE))
         val controller = CompanionApp.controller(this)
         controller.start()
         scope.launch {
@@ -569,15 +569,15 @@ class FrogKeyboardService :
         }
         stripField = StripModeRules.FieldInfo(info.inputType)
         // The clip on offer follows into a new field (Gboard), also one a committed word hid in the last
-        // field; a restart of the same field keeps it hidden. An Undo stays with the old field.
+        // field, while it is younger than its lifetime; a restart of the same field keeps it hidden. An
+        // Undo stays with the old field.
         val fieldKey = ClipChipState.FieldKey(info.packageName, info.fieldId, info.fieldName, info.inputType, info.hintText?.toString())
-        clipChip.onNewField(newField = !ClipChipState.sameField(restarting, lastFieldKey, fieldKey))
-        lastFieldKey = fieldKey
+        clipChip.onFieldStart(restarting, fieldKey, SystemClock.elapsedRealtime())
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
         demoLink = KeyboardDemo.status(this)
         // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
-        if (demoLink == null) clipChip.onDemoEnded()
+        if (demoLink == null) clipChip.onDemoEnded(SystemClock.elapsedRealtime())
         KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime(), demo = true) }
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
@@ -684,6 +684,7 @@ class FrogKeyboardService :
         autofillGeneration++
         showAutofill(emptyList())
         clipChip.endDeleteRun()
+        clipChip.onFieldClosed()
         // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
         // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
@@ -703,6 +704,12 @@ class FrogKeyboardService :
         shiftHeld = false
         suggestionEngine.flush()
         super.onFinishInputView(finishingInput)
+    }
+
+    override fun onFinishInput() {
+        // Whatever field opens next is a new one, also with the very same attributes ([ClipChipState.onFieldStart]).
+        clipChip.onFieldClosed()
+        super.onFinishInput()
     }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
@@ -1930,7 +1937,7 @@ class FrogKeyboardService :
         // The clipboard's stamp for this copy, so a field opening later knows it ([offerSystemClip]).
         val stamp = runCatching { clipboardManager()?.primaryClipDescription?.timestamp }.getOrNull()
         // A Mac clip or the Undo chip keeps waiting in the bar, also with clipboard history off.
-        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), stamp ?: ClipChipState.ClipKey.UNKNOWN)
+        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), stamp ?: ClipChipState.ClipKey.UNKNOWN, System.currentTimeMillis())
         // A clip the app marked sensitive comes without its text: offered masked, as when a field opens.
         if (text == null && !copy.image) offerSystemClip()
         refreshStrip()
@@ -1960,15 +1967,16 @@ class FrogKeyboardService :
         if (label == ClipSync.FROM_MAC_LABEL || label == ClipSync.FROM_MAC_IMAGE_LABEL || !desc.hasMimeType("text/*")) return
         val stamp = desc.timestamp
         val now = SystemClock.elapsedRealtime()
-        val age = ClipChipState.ageOf(stamp, System.currentTimeMillis(), now)
-        // Too old, copied before this process started, or already read: the clip itself is not read.
-        if (!clipChip.mayOffer(age, now) || clipChip.knows(stamp)) return
+        val wallNow = System.currentTimeMillis()
+        val age = ClipChipState.ageOf(stamp, wallNow, now)
+        // Too old, or already read: the clip itself is not read.
+        if (!clipChip.young(age) || clipChip.knows(stamp)) return
         // A text clip without text (a URI or an intent) is still passed to onSystemClip: it marks the copy
         // as read, so the next field opening does not read the whole clip again for nothing.
         val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }.getOrNull()
         // As ClipSync: one-time codes stay readable, anything else marked sensitive is masked.
         val sensitive = text != null && desc.extras?.getBoolean(ClipSync.EXTRA_IS_SENSITIVE, false) == true && !ClipRules.isOneTimeCode(text)
-        clipChip.onSystemClip(text, stamp, age, sensitive, historyOn = true, now = now)
+        clipChip.onSystemClip(text, stamp, age, sensitive, historyOn = true, now = now, wallNow = wallNow)
     }
 
     private fun clipRetention() = ClipRetention(ClipRetention.GBOARD_MAX_AGE_MS, toolbarPrefs.clipsClearedAt)
