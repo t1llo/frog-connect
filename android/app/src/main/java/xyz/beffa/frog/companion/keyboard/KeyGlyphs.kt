@@ -44,6 +44,9 @@ object KeyGlyphs {
         /** The second symbols page's ∆, which the key font lacks (the fallback face's is 8 px wider than Gboard's). */
         DELTA,
 
+        /** The second symbols page's €: the key font's is a wider C with longer bars than Gboard's. */
+        EURO,
+
         /** Icons of the comma key's shortcut panel. */
         GEAR, ONE_HANDED,
 
@@ -69,31 +72,24 @@ object KeyGlyphs {
     /** [Glyph.EMOJI_HINT]: the emoji key's smiley at this size (Gboard's 14.6 px ring radius to its 26.96). */
     private const val EMOJI_HINT_SCALE = 14.6f / 26.96f
 
-    /**
-     * Adds a closed polygon through [points] (x, y pairs) whose corners are rounded: each corner is
-     * cut [radii] units back along both of its edges and joined by a quadratic through the corner.
-     */
-    private fun Path.roundedPolygon(points: FloatArray, radii: FloatArray) {
-        val n = points.size / 2
-        for (i in 0 until n) {
-            val cx = points[2 * i]
-            val cy = points[2 * i + 1]
-            val p = (i + n - 1) % n
-            val q = (i + 1) % n
-            val r = radii[i]
-            val (ax, ay) = towards(cx, cy, points[2 * p], points[2 * p + 1], r)
-            val (bx, by) = towards(cx, cy, points[2 * q], points[2 * q + 1], r)
-            if (i == 0) moveTo(ax, ay) else lineTo(ax, ay)
-            quadTo(cx, cy, bx, by)
-        }
-        close()
+    /** Adds [FittedGlyphs.roundedPolygon]: a closed polygon through [points] whose corners are cut [radii] units back. */
+    private fun Path.roundedPolygon(points: FloatArray, radii: FloatArray) = FittedGlyphs.roundedPolygon(PathSink(this), points, radii)
+
+    /** Builds [FittedGlyphs]' shapes into a [Path] (once, when the glyphs are first used). */
+    private class PathSink(val path: Path) : GlyphSink {
+        override fun moveTo(x: Float, y: Float) = path.moveTo(x, y)
+        override fun lineTo(x: Float, y: Float) = path.lineTo(x, y)
+        override fun quadTo(cx: Float, cy: Float, x: Float, y: Float) = path.quadTo(cx, cy, x, y)
+        override fun arcTo(left: Float, top: Float, right: Float, bottom: Float, start: Float, sweep: Float, forceMoveTo: Boolean) =
+            path.arcTo(RectF(left, top, right, bottom), start, sweep, forceMoveTo)
+        override fun close() = path.close()
     }
 
-    /** The point [d] units from ([x], [y]) towards ([tx], [ty]). */
-    private fun towards(x: Float, y: Float, tx: Float, ty: Float, d: Float): Pair<Float, Float> {
-        val len = kotlin.math.hypot(tx - x, ty - y)
-        return (x + (tx - x) / len * d) to (y + (ty - y) / len * d)
-    }
+    /** A [FittedGlyphs.Part] built once: its path, stroke width and whether it is filled. */
+    private class IconPart(val path: Path, val stroke: Float, val filled: Boolean)
+
+    private fun partsOf(parts: List<FittedGlyphs.Part>): Array<IconPart> =
+        Array(parts.size) { i -> parts[i].let { IconPart(Path().also { p -> it.draw(PathSink(p)) }, it.stroke, it.filled) } }
 
     /** A slanted, slightly tapering stroke: Gboard's comma, 14 px tall, its top 15.4 px below the key centre. */
     private val comma = Path().apply {
@@ -173,99 +169,9 @@ object KeyGlyphs {
         VectorDigits.shapeOf(g)?.let { digitPath(it, VectorDigits.scaleOf(g)) }
     }
 
-    /*
-     * [Glyph.NUMBER_KEY]: Gboard's "1 2 / 3 4" key is an icon of four stroked digits, each fitted by
-     * coordinate descent to Gboard 15.1's coverage on the r06 symbols captures (both themes: every
-     * digit's box exact but the 4's, a pixel wider; ink within 1.1%). Butt ends and mitred corners;
-     * the digits' own stroke widths, as Gboard's verticals are a little heavier than its bars.
-     */
-
-    /** "1": a flag up to the top of a stem, 14 x 30 px of ink. */
-    private val numOne = Path().apply {
-        moveTo(-23.3f, -27.25f)
-        lineTo(-13f, -30.25f)
-        lineTo(-13f, -5.25f)
-    }
-    private const val NUM_ONE_STROKE = 5.35f
-
-    /** "2": an elliptical hook and a curved diagonal down to the foot, 21 x 30 px with its bar. */
-    private val numTwo = Path().apply {
-        arcTo(RectF(15.9f - 7f, -24.25f - 7.5f, 15.9f + 7f, -24.25f + 7.5f), 184.7f, 390.35f - 184.7f, true)
-        quadTo(13.15f, -12f, 8.85f, -7.65f)
-    }
-    private const val NUM_TWO_STROKE = 5f
-
-    /** The 2's foot: a lighter bar from under the diagonal's outer edge. */
-    private val numTwoBar = Path().apply {
-        moveTo(8.85f - NUM_TWO_STROKE / 2f, -7.15f)
-        lineTo(26.15f, -7.15f)
-    }
-    private const val NUM_TWO_BAR_STROKE = 4f
-
-    /**
-     * "3": a small upper bowl and a larger lower one meeting at a short middle bar, each ending in a
-     * straight terminal, 20 x 29 px of ink.
-     */
-    private val numThree = Path().apply {
-        val upper = RectF(-15f - 6.75f, 13.45f - 5.6f, -15f + 6.75f, 13.45f + 5.6f)
-        val a = Math.toRadians(201.25)
-        moveTo(-23.4f, 10.3f)
-        lineTo((-15f + 6.75f * kotlin.math.cos(a)).toFloat(), (13.45f + 5.6f * kotlin.math.sin(a)).toFloat())
-        arcTo(upper, 201.25f, 450f - 201.25f, false)
-        lineTo(-18.65f, 13.45f + 5.6f)
-        val lower = RectF(-15.15f - 7.2f, 25.65f - 6.15f, -15.15f + 7.2f, 25.65f + 6.15f)
-        moveTo(-18.65f, lower.top)
-        lineTo(-15.15f, lower.top)
-        arcTo(lower, 270f, 524.5f - 270f, false)
-        lineTo(-22f, 25.6f)
-    }
-    private const val NUM_THREE_STROKE = 4.7f
-
-    /** "4": a bar and a diagonal up to the stem's top, 22 x 29 px of ink with the stem. */
-    private val numFour = Path().apply {
-        moveTo(25.65f, 25.4f)
-        lineTo(6.85f, 25.4f)
-        lineTo(18.15f, 7.65f)
-    }
-    private const val NUM_FOUR_STROKE = 4.5f
-
-    /** The 4's stem, a little heavier than its bar. */
-    private val numFourStem = Path().apply {
-        moveTo(19.1f, 7.65f)
-        lineTo(19.1f, 35f)
-    }
-    private const val NUM_FOUR_STEM_STROKE = 4.7f
-
-    /*
-     * [Glyph.MORE_SYMBOLS_LABEL]: Gboard's "=\<", whose "=" and "<" sit higher against the "\" than
-     * the key font sets them, as primitives fitted to Gboard 15.1's coverage on the r06 symbols
-     * captures (both themes: each glyph's box within a pixel, ink within 1.6%).
-     */
-
-    /** "=": two 5.3 unit bars, 25 x 18 px of ink. */
-    private val moreEquals = Path().apply {
-        moveTo(-35.7f, -4.5f); lineTo(-11.75f, -4.5f)
-        moveTo(-35.7f, 6.5f); lineTo(-11.75f, 6.5f)
-    }
-    private const val MORE_EQUALS_STROKE = 5.3f
-
-    /** "\": a slanted bar with level ends, 22 x 38 px of ink; "<": a chevron with a flat point and upright ends, 23 x 25 px. */
-    private val moreSlashAndLess = Path().apply {
-        moveTo(-7.3f, -17.65f)
-        lineTo(-1f, -17.65f)
-        lineTo(13.55f, 19.15f)
-        lineTo(7.25f, 19.15f)
-        close()
-        val my = 1.6f
-        moveTo(36.75f, my - 12.35f)
-        lineTo(14.6f, my - 2.75f)
-        lineTo(14.6f, my + 2.75f)
-        lineTo(36.75f, my + 12.35f)
-        lineTo(36.75f, my + 12.35f - 6.95f)
-        lineTo(21.85f, my)
-        lineTo(36.75f, my - 12.35f + 6.95f)
-        close()
-    }
+    /** [Glyph.NUMBER_KEY] and [Glyph.MORE_SYMBOLS_LABEL]: Gboard's icons fitted as [FittedGlyphs]. */
+    private val numberKey = partsOf(FittedGlyphs.NUMBER_KEY)
+    private val moreSymbolsLabel = partsOf(FittedGlyphs.MORE_SYMBOLS_LABEL)
 
     /** A bar over a straight left leg and a right leg whose foot flares right: Gboard's π is 44 x 38 px of ink. */
     private val pi = Path().apply {
@@ -280,6 +186,9 @@ object KeyGlyphs {
         quadTo(7.85f, 18.5f, 7.85f, 12.6f)
         close()
     }
+
+    /** [Glyph.EURO]: Gboard's €, fitted as [FittedGlyphs.EURO] (box exact, ink within 0.3% in both themes on r06 symbols2). */
+    private val euro = partsOf(FittedGlyphs.EURO)
 
     /**
      * A triangle outline with a flat, slightly rounded top and rounded feet (filled, even-odd): Gboard's
@@ -320,37 +229,14 @@ object KeyGlyphs {
     private val sideKeyboard = RectF(-4f, 4f, 16f, 20f)
 
     /**
-     * Gboard's Shift: an outline whose outer corners are rounded (the wing tips more than the foot)
-     * and whose inner corners and point stay sharp, a 6.2 unit stroke with round joins: 68 x 65 px of
-     * ink. Each shift arrow below was fitted to Gboard 15.1's coverage (r06 rest_text, shift and
+     * Gboard's Shift, Shift on and Caps lock ([FittedGlyphs.SHIFT_POINTS] and the rest): rounded outer
+     * corners with sharp inner ones, fitted to Gboard 15.1's coverage (r06 rest_text, shift and
      * capslock, both themes: box exact, ink within 1.1%).
      */
-    private val shiftOutline = Path().apply {
-        roundedPolygon(
-            floatArrayOf(0f, -28.9f, 33.65f, 4.3f, 16.05f, 4.3f, 16.05f, 28.35f, -16.05f, 28.35f, -16.05f, 4.3f, -33.65f, 4.3f),
-            floatArrayOf(0.11f, 7.41f, 0f, 3.51f, 3.51f, 0f, 7.41f),
-        )
-    }
-    private const val SHIFT_STROKE = 6.2f
-
-    /** Shift on: the arrow filled, its corners softened by a round 4.08 unit outline, 64 x 60 px of ink. */
-    private val shiftFilled = Path().apply {
-        roundedPolygon(
-            floatArrayOf(0f, -27.43f, 29.96f, 2.62f, 14.84f, 2.62f, 14.84f, 27.3f, -14.84f, 27.3f, -14.84f, 2.62f, -29.96f, 2.62f),
-            floatArrayOf(0.76f, 0.26f, 0f, 2.21f, 2.21f, 0f, 0.26f),
-        )
-    }
-    private const val SHIFT_FILLED_STROKE = 4.08f
-
-    /** Caps lock: a filled arrow (64 x 57 px of ink, 4 unit round outline) over a 35 x 8 px bar. */
-    private val capsArrow = Path().apply {
-        roundedPolygon(
-            floatArrayOf(0f, -31.75f, 30.2f, -1.85f, 14.9f, -1.85f, 14.9f, 21f, -14.9f, 21f, -14.9f, -1.85f, -30.2f, -1.85f),
-            floatArrayOf(1.16f, 0.26f, 0.51f, 2.51f, 2.51f, 0.51f, 0.26f),
-        )
-    }
-    private val capsBar = RectF(-16.75f, 31.5f, 17.15f, 38.5f)
-    private const val CAPS_BAR_RADIUS = 2.9f
+    private val shiftOutline = Path().apply { roundedPolygon(FittedGlyphs.SHIFT_POINTS, FittedGlyphs.SHIFT_RADII) }
+    private val shiftFilled = Path().apply { roundedPolygon(FittedGlyphs.SHIFT_ON_POINTS, FittedGlyphs.SHIFT_ON_RADII) }
+    private val capsArrow = Path().apply { roundedPolygon(FittedGlyphs.CAPS_POINTS, FittedGlyphs.CAPS_RADII) }
+    private val capsBar = FittedGlyphs.CAPS_BAR.let { RectF(it[0], it[1], it[2], it[3]) }
 
     /**
      * Gboard's backspace outline: a chevron point with round joins (it reaches further left than the
@@ -469,20 +355,20 @@ object KeyGlyphs {
         paint.strokeWidth = STROKE
         when (glyph) {
             Glyph.SHIFT -> {
-                paint.strokeWidth = SHIFT_STROKE
+                paint.strokeWidth = FittedGlyphs.SHIFT_STROKE
                 canvas.drawPath(shiftOutline, paint)
             }
             Glyph.SHIFT_ON -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = SHIFT_FILLED_STROKE
+                paint.strokeWidth = FittedGlyphs.SHIFT_ON_STROKE
                 canvas.drawPath(shiftFilled, paint)
             }
             Glyph.SHIFT_LOCKED -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = 4f
+                paint.strokeWidth = FittedGlyphs.CAPS_STROKE
                 canvas.drawPath(capsArrow, paint)
                 paint.style = Paint.Style.FILL
-                canvas.drawRoundRect(capsBar, CAPS_BAR_RADIUS, CAPS_BAR_RADIUS, paint)
+                canvas.drawRoundRect(capsBar, FittedGlyphs.CAPS_BAR_RADIUS, FittedGlyphs.CAPS_BAR_RADIUS, paint)
             }
             Glyph.DELETE -> {
                 paint.strokeWidth = DELETE_STROKE
@@ -572,6 +458,7 @@ object KeyGlyphs {
             Glyph.DELTA -> {
                 drawFilled(canvas, delta, paint, heavier)
             }
+            Glyph.EURO -> drawParts(canvas, euro, paint, heavier)
             Glyph.DIGIT_2, Glyph.DIGIT_6, Glyph.DIGIT_7, Glyph.DIGIT_9,
             Glyph.PAD_DIGIT_2, Glyph.PAD_DIGIT_6, Glyph.PAD_DIGIT_7, Glyph.PAD_DIGIT_9 -> {
                 // One stroked path (ring, arc or bar plus stem), so a faded key blends its ink once.
@@ -579,28 +466,8 @@ object KeyGlyphs {
                 paint.strokeWidth = VectorDigits.stroke(glyph) + heavier
                 digitPaths[glyph.ordinal]?.let { canvas.drawPath(it, paint) }
             }
-            Glyph.NUMBER_KEY -> {
-                paint.strokeCap = Paint.Cap.BUTT
-                paint.strokeJoin = Paint.Join.MITER
-                paint.strokeWidth = NUM_ONE_STROKE
-                canvas.drawPath(numOne, paint)
-                paint.strokeWidth = NUM_TWO_STROKE
-                canvas.drawPath(numTwo, paint)
-                paint.strokeWidth = NUM_TWO_BAR_STROKE
-                canvas.drawPath(numTwoBar, paint)
-                paint.strokeWidth = NUM_THREE_STROKE
-                canvas.drawPath(numThree, paint)
-                paint.strokeWidth = NUM_FOUR_STROKE
-                canvas.drawPath(numFour, paint)
-                paint.strokeWidth = NUM_FOUR_STEM_STROKE
-                canvas.drawPath(numFourStem, paint)
-            }
-            Glyph.MORE_SYMBOLS_LABEL -> {
-                paint.strokeCap = Paint.Cap.BUTT
-                paint.strokeWidth = MORE_EQUALS_STROKE
-                canvas.drawPath(moreEquals, paint)
-                drawFilled(canvas, moreSlashAndLess, paint, heavier)
-            }
+            Glyph.NUMBER_KEY -> drawParts(canvas, numberKey, paint, heavier)
+            Glyph.MORE_SYMBOLS_LABEL -> drawParts(canvas, moreSymbolsLabel, paint, heavier)
             Glyph.GEAR -> {
                 paint.style = Paint.Style.FILL_AND_STROKE
                 paint.strokeWidth = 2f
@@ -615,6 +482,24 @@ object KeyGlyphs {
         }
         canvas.restore()
         paint.style = Paint.Style.FILL
+    }
+
+    /**
+     * Draws an icon's [parts]: stroked ones [heavier] wider with butt ends and mitred corners, filled
+     * ones outlined [heavier] wide ([drawFilled]).
+     */
+    private fun drawParts(canvas: Canvas, parts: Array<IconPart>, paint: Paint, heavier: Float) {
+        for (part in parts) {
+            if (part.filled) {
+                drawFilled(canvas, part.path, paint, heavier)
+            } else {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.BUTT
+                paint.strokeJoin = Paint.Join.MITER
+                paint.strokeWidth = part.stroke + heavier
+                canvas.drawPath(part.path, paint)
+            }
+        }
     }
 
     /**

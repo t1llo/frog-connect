@@ -635,6 +635,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.PI, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PI, theme.dark))
             return
         }
+        if (label == "€" && !layout.padStyle && theme.keyLabelsFitted) {
+            // The key font's € is a wider C with longer bars than Gboard's.
+            KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EURO, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EURO, theme.dark))
+            return
+        }
         if (label == "∆") {
             // Not in the key font either; the fallback face's is 8 px wider than Gboard's.
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELTA, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.DELTA, theme.dark))
