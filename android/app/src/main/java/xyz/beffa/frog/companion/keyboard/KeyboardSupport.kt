@@ -242,14 +242,24 @@ object FrogKeyboard {
  *
  * Clips an app marks sensitive (passwords from a password manager) stay on the phone, except short
  * numeric one-time codes, which are what you'd want on the Mac.
+ *
+ * Each copy is handled once: Android 12 and later tell listeners about a text copy twice, when it is set
+ * and again once the system has classified its text (links, confidence scores), with the very same clip.
  */
 class ClipSync(private val context: Context, private val onCopy: (Copy) -> Unit) {
-    data class Copy(val text: String?, val image: Boolean, val sent: Boolean)
+    /**
+     * A copy: its [text] (null when not readable or kept from the keyboard), whether it is an [image],
+     * whether it was [sent] to the Mac, and the clipboard's [stamp] for it (ClipDescription.getTimestamp,
+     * [ClipChipState.ClipKey.UNKNOWN] when it has none), read from the same clip as the text.
+     */
+    data class Copy(val text: String?, val image: Boolean, val sent: Boolean, val stamp: Long = ClipChipState.ClipKey.UNKNOWN)
 
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private val prefs = KeyboardPrefs(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { changed() }
+    /** The clip handled last, as its stamp and first item's hash ([isRepeat]). */
+    private var last: ClipChipState.ClipKey? = null
 
     fun start() = clipboard?.addPrimaryClipChangedListener(listener)
 
@@ -257,6 +267,11 @@ class ClipSync(private val context: Context, private val onCopy: (Copy) -> Unit)
 
     private fun changed() {
         val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return
+        val stamp = clip.description?.timestamp?.takeIf { it > 0L } ?: ClipChipState.ClipKey.UNKNOWN
+        val item = if (clip.itemCount > 0) clip.getItemAt(0) else null
+        val key = ClipChipState.ClipKey(stamp, (item?.text?.toString() ?: item?.uri?.toString())?.hashCode() ?: 0)
+        if (isRepeat(last, key)) return
+        last = key
         val label = clip.description?.label?.toString()
         // Frog itself just put this clip from the Mac on the clipboard.
         if (label == FROM_MAC_LABEL || label == FROM_MAC_IMAGE_LABEL) return
@@ -264,12 +279,12 @@ class ClipSync(private val context: Context, private val onCopy: (Copy) -> Unit)
         val snapshot = runCatching { ContentReader.primaryClip(context) }.getOrNull() ?: return
         val text = (snapshot as? ContentReader.ClipSnapshot.Text)?.text
         if (sensitive && (text == null || !ClipRules.isOneTimeCode(text))) {
-            onCopy(Copy(null, image = false, sent = false))
+            onCopy(Copy(null, image = false, sent = false, stamp = stamp))
             return
         }
         val controller = CompanionApp.controller(context)
         val send = prefs.sendCopies && controller.status.value.paired
-        onCopy(Copy(text, image = snapshot is ContentReader.ClipSnapshot.Image, sent = send))
+        onCopy(Copy(text, image = snapshot is ContentReader.ClipSnapshot.Image, sent = send, stamp = stamp))
         if (!send) return
         scope.launch {
             runCatching { controller.send(ContentReader.fromSnapshot(context, snapshot), automatic = true) }
@@ -277,6 +292,13 @@ class ClipSync(private val context: Context, private val onCopy: (Copy) -> Unit)
     }
 
     companion object {
+        /**
+         * Whether the clip [now] (its stamp and first item's hash) is the one handled [last], told again
+         * (Android 12+ tells a text copy twice). A clip without a stamp is always new.
+         */
+        fun isRepeat(last: ClipChipState.ClipKey?, now: ClipChipState.ClipKey): Boolean =
+            last != null && now.copiedAt != ClipChipState.ClipKey.UNKNOWN && last == now
+
         /** ClipDescription.EXTRA_IS_SENSITIVE, which password managers also set before Android 13. */
         const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         const val FROM_MAC_LABEL = "From Mac"

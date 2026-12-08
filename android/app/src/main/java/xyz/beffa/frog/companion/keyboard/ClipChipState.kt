@@ -23,7 +23,13 @@ import java.security.MessageDigest
  *   while idle: words (typed, glided or predicted) and an Undo chip come first ([StripModeRules]).
  * - It ends for good with a paste through the chip, a delete's Undo used in its place, the clip's
  *   deletion from history, a newer copy (from either side), its lifetime running out, clipboard history
- *   turned off and, for the debug build's demo Mac clip, the demo ending ([onDemoEnded]).
+ *   turned off, an emptied clipboard and, for the debug build's demo Mac clip, the demo ending
+ *   ([onDemoEnded]). A real end is recorded ([ended]): a paste, a delete's Undo used in its place, a
+ *   deletion, its lifetime, history turned off, a newer clip from the Mac. A newer phone copy and an
+ *   emptied clipboard are not: the copy is no longer on the clipboard.
+ * - The same copy told again changes nothing ([onLocalCopy]): Android 12 and later notify clipboard
+ *   listeners twice for one text copy, when it is set and again once the system has classified its
+ *   text (ClipboardService.applyClassificationAndSendBroadcastLocked).
  * - A copy made while another keyboard was in use is offered when a field opens, from when it was
  *   copied, or from the first copy of its text when Frog saw that one ([onSystemClip]).
  * - A clip from the Mac (a Frog extra) follows the same rules and lifetime.
@@ -56,7 +62,11 @@ class ClipChipState {
      * of the same text is not.
      */
     data class ClipKey(val copiedAt: Long, val textHash: Int) {
-        /** The same copy: the same text, stamped the same unless a stamp is not known. */
+        /**
+         * The same copy: the same text hash and the same stamp. Only a stamp that could not be read
+         * ([UNKNOWN]) matches any stamp of the same text, so a copy whose stamp is unknown still counts
+         * as pasted or ended once it was.
+         */
         fun sameCopy(other: ClipKey): Boolean =
             textHash == other.textHash && (copiedAt == other.copiedAt || copiedAt == UNKNOWN || other.copiedAt == UNKNOWN)
 
@@ -93,14 +103,17 @@ class ClipChipState {
         private set
 
     /**
-     * The last system clip whose offer ended (pasted, expired, deleted, pushed out): it may still be on
-     * the clipboard, but a field opening later does not offer it again ([onSystemClip]). Kept through
-     * [endedStore] when its stamp is known, so a restarted keyboard does not offer it again either.
+     * The last system clip whose offer really ended (pasted, expired, deleted, history turned off, a newer
+     * clip from the Mac): a field opening later does not offer it again ([onSystemClip]). A copy pushed
+     * out by a newer phone copy, or gone with an emptied clipboard, is not recorded: it is no longer there
+     * to offer. Kept through [endedStore] when its stamp is known, so a restarted keyboard does not offer it
+     * again either; it never names a copy whose offer still runs ([onLocalCopy]).
      */
     var ended: ClipKey? = null
         private set(value) {
             if (field == value) return
             field = value
+            log?.invoke("ended set ${value?.encode()}")
             if (value != null && value.copiedAt != ClipKey.UNKNOWN) runCatching { endedStore?.write(value.encode()) }
         }
 
@@ -112,9 +125,17 @@ class ClipChipState {
         set(value) {
             field = value
             if (ended == null) {
-                runCatching { value?.read() }.getOrNull()?.let(ClipKey::decode)?.let { ended = it }
+                val kept = runCatching { value?.read() }.getOrNull()?.let(ClipKey::decode)
+                log?.invoke("ended read ${kept?.encode()}")
+                kept?.let { ended = it }
             }
         }
+
+    /**
+     * Where the transitions are told, for a debug build's log (the service sets it only there): stamps,
+     * text hashes and reasons, never a clip's text. Null in release builds and tests.
+     */
+    var log: ((String) -> Unit)? = null
 
     /** The stamp of the last system clip [onSystemClip] looked at. */
     private var seen = ClipKey.UNKNOWN
@@ -157,7 +178,7 @@ class ClipChipState {
     fun current(now: Long): Recent? {
         val r = recent ?: return null
         if (r.undo && now - r.at >= UNDO_CHIP_MS) {
-            drop()
+            drop("undo over", record = false)
             return null
         }
         return r
@@ -214,13 +235,36 @@ class ClipChipState {
      * ([ClipKey.UNKNOWN] when not known). Any copy replaces the older phone clip on offer; Mac clips and
      * the Undo chip are not about the phone's clipboard and stay. The new copy is offered only when it has
      * text and clipboard history is on, also in a field where a word hid the older one; its offer runs
-     * from the first copy of the same text while that is young ([CopyAnchors.copied]).
+     * from the first copy of the same text while that is young ([CopyAnchors.copied]). The same copy told
+     * again (the same [copiedAt] and text hash as the copy on offer or the last ended one) changes
+     * nothing: Android 12 and later notify a text copy twice, and the second notice once dropped the
+     * offer, recorded the copy still on the clipboard as [ended] and offered it again, so a restarted
+     * keyboard, reading that record back, never offered it.
      */
     fun onLocalCopy(text: String?, historyOn: Boolean, now: Long, copiedAt: Long = ClipKey.UNKNOWN, wallNow: Long = now) {
-        if (recent?.let { !it.fromMac && !it.undo } == true) drop()
+        log?.invoke("local copy $copiedAt:${text?.hashCode()} history=$historyOn")
+        // The same copy told again (Android 12+ tells a text copy twice): no drop, no new anchor or offer.
+        if (repeats(text, copiedAt)) {
+            log?.invoke("local copy repeated: no change")
+            return
+        }
+        // Pushed out by this newer copy: the old one is off the clipboard, so its end is not recorded.
+        if (recent?.let { !it.fromMac && !it.undo } == true) drop("pushed out", record = false)
         if (text.isNullOrBlank() || !historyOn) return
         val first = anchors.copied(text, wallNow)
         offer(Recent(text, now - (wallNow - first), key = ClipKey.of(copiedAt, text), copied = now))
+    }
+
+    /**
+     * Whether the copy stamped [copiedAt] with [text] (null: not readable, a sensitive clip) is the phone
+     * copy on offer or the last one whose offer ended, told again: the same stamp and the same text hash.
+     * A copy whose stamp could not be read is always a new one.
+     */
+    private fun repeats(text: String?, copiedAt: Long): Boolean {
+        if (copiedAt == ClipKey.UNKNOWN) return false
+        val hash = text?.hashCode()
+        fun same(k: ClipKey?) = k != null && k.copiedAt == copiedAt && (hash == null || k.textHash == hash)
+        return same(recent?.takeUnless { it.fromMac }?.key) || same(ended)
     }
 
     /**
@@ -243,35 +287,51 @@ class ClipChipState {
         if (!historyOn) return false
         // Read once: a copy passed over now (too old, or older than the offer) stays passed over.
         seen = copiedAt
-        if (text.isNullOrBlank() || age == null || !young(age)) return false
+        val offered = systemClip(text, copiedAt, age, sensitive, now, wallNow)
+        log?.invoke("system clip $copiedAt:${text?.hashCode()} age=$age: $offered")
+        return offered == "offered"
+    }
+
+    /** [onSystemClip]'s decision: "offered", or why not. */
+    private fun systemClip(text: String?, copiedAt: Long, age: Long?, sensitive: Boolean, now: Long, wallNow: Long): String {
+        if (text.isNullOrBlank()) return "no text"
+        if (age == null || !young(age)) return "too old"
         val key = ClipKey.of(copiedAt, text)
-        if (ended?.sameCopy(key) == true) return false
+        // The same stamp and the same text: this very copy's offer ended (a restart reads it back).
+        if (ended?.sameCopy(key) == true) return "ended"
         val copied = now - age
         val at = now - (wallNow - anchors.found(text, wallNow - age))
         // An identical copy before this one started the offer, and it is over.
-        if (now - at >= CHIP_MS) return false
+        if (now - at >= CHIP_MS) return "offer over"
         current(now)?.let { r ->
             // Never a second offer of the same copy, and never over a paste's Undo or a newer clip.
-            if (r.undo || r.key?.sameCopy(key) == true || r.copied >= copied) return false
+            if (r.undo) return "undo"
+            if (r.key?.sameCopy(key) == true) return "on offer"
+            if (r.copied >= copied) return "older"
         }
         offer(Recent(text, at, key = key, sensitive = sensitive, copied = copied))
-        return true
+        return "offered"
     }
 
     /**
-     * Whether the copy stamped [copiedAt] was already read, is on offer or its offer ended, so there is
-     * nothing to read for it.
+     * Whether the copy stamped [copiedAt] was already read in this run of the keyboard ([onSystemClip]) or
+     * is on offer, so the clip itself need not be read for it. A copy whose offer [ended] is not known by
+     * its stamp alone: it is matched by its stamp and its text hash once read ([onSystemClip]), so a stamp
+     * kept from an earlier run never hides another copy.
      */
     fun knows(copiedAt: Long): Boolean =
-        copiedAt != ClipKey.UNKNOWN && (copiedAt == seen || recent?.key?.copiedAt == copiedAt || ended?.copiedAt == copiedAt)
+        copiedAt != ClipKey.UNKNOWN && (copiedAt == seen || recent?.key?.copiedAt == copiedAt)
 
     /**
      * The system clipboard is empty when a field opens (an app cleared it): the phone's copy on offer is
-     * gone from it, so its offer ends. A Mac clip and a paste's Undo stay.
+     * gone from it, so its offer ends, and nothing on it was read. The copy is not recorded as [ended]: it
+     * is no longer there to offer, and an empty answer can also mean the clipboard could not be read. A
+     * Mac clip and a paste's Undo stay.
      */
     fun onClipboardEmpty() {
         behindDemo = null
-        if (recent?.let { !it.fromMac && !it.undo } == true) drop()
+        seen = ClipKey.UNKNOWN
+        if (recent?.let { !it.fromMac && !it.undo } == true) drop("clipboard empty", record = false)
     }
 
     /**
@@ -280,17 +340,19 @@ class ClipChipState {
      */
     fun onMacClip(text: String, at: Long, demo: Boolean = false) {
         if (text.isEmpty()) return
+        log?.invoke("mac clip demo=$demo")
         val phone = recent?.takeIf { !it.fromMac && !it.undo }
         if (demo && phone != null) {
             // Not ended: the pretend clip only stands in front of it.
             recent = null
-            drop()
+            drop("demo in front", record = false)
             offer(Recent(text, at, fromMac = true, demo = true))
             behindDemo = phone
             return
         }
         val keep = if (demo) behindDemo else null
-        drop()
+        // A newer clip from the Mac, which Frog also puts on the clipboard: the phone copy's offer is over.
+        drop("mac clip", record = true)
         offer(Recent(text, at, fromMac = true, demo = demo))
         behindDemo = keep
     }
@@ -304,12 +366,13 @@ class ClipChipState {
         if (recent?.demo != true) return
         val behind = behindDemo
         val hidden = endedInField
-        drop()
+        drop("demo ended", record = false)
         if (behind == null) return
         if (now - behind.at < lifetime(behind)) {
             offer(behind)
             endedInField = hidden
         } else {
+            // Its lifetime ran out behind the demo.
             behind.key?.let { ended = it }
         }
     }
@@ -326,7 +389,7 @@ class ClipChipState {
                 return null
             }
             deleteUndo.take(now)?.let {
-                if (recent?.undo == false) drop()
+                if (recent?.undo == false) drop("undo used in its place", record = true)
                 return Tap.Restore(it)
             }
         }
@@ -337,7 +400,7 @@ class ClipChipState {
             recent = null
             Tap.Undo(r.text)
         } else {
-            drop()
+            drop("pasted", record = true)
             onPasted(r.text, now)
             Tap.Paste(r.text)
         }
@@ -352,14 +415,16 @@ class ClipChipState {
      * paste's Undo stay.
      */
     fun onHistoryOff() {
-        onClipboardEmpty()
+        behindDemo = null
+        // It stays on the clipboard: recorded, so turning history on again does not bring it back.
+        if (recent?.let { !it.fromMac && !it.undo } == true) drop("history off", record = true)
         anchors.clear()
     }
 
     /** A clip with [text] was deleted from history. */
     fun onDeleted(text: String?) {
         if (text != null && behindDemo?.text == text) behindDemo = null
-        if (text != null && recent?.text == text) drop()
+        if (text != null && recent?.text == text) drop("deleted", record = true)
     }
 
     /**
@@ -395,10 +460,12 @@ class ClipChipState {
         lastField = key
         fieldClosed = false
         onNewField(now, newField = !same)
+        log?.invoke("field start new=${!same} offer=${recent?.let { "${it.key?.encode()} age=${now - it.at}" }} hidden=$endedInField")
     }
 
     /** The field closed (onFinishInputView, onFinishInput): whatever opens next is a new field. */
     fun onFieldClosed() {
+        if (!fieldClosed) log?.invoke("field closed")
         fieldClosed = true
     }
 
@@ -409,7 +476,7 @@ class ClipChipState {
      */
     fun onNewField(now: Long, newField: Boolean = true) {
         onInput()
-        recent?.let { if (!it.undo && now - it.at >= lifetime(it)) drop() }
+        recent?.let { if (!it.undo && now - it.at >= lifetime(it)) drop("lifetime over", record = true) }
         if (newField) endedInField = false
     }
 
@@ -431,14 +498,21 @@ class ClipChipState {
 
     /** [r] is now on offer, also in this field; anything newer than a demo clip's stand-in replaces that too. */
     private fun offer(r: Recent) {
+        log?.invoke("offer ${r.key?.encode()} mac=${r.fromMac} undo=${r.undo} age=${r.copied - r.at}")
         recent = r
         endedInField = false
         behindDemo = null
     }
 
-    /** The offer on the chip ends; a system clip's [ClipKey] is kept so it is not offered again ([ended]). */
-    private fun drop() {
-        recent?.key?.let { ended = it }
+    /**
+     * The offer on the chip ends ([reason]). With [record], the copy is still on the clipboard and a
+     * system clip's [ClipKey] is kept so it is not offered again ([ended]); a copy pushed out or gone
+     * from the clipboard is not recorded.
+     */
+    private fun drop(reason: String, record: Boolean) {
+        val r = recent
+        if (r != null) log?.invoke("drop ${r.key?.encode()} ($reason) record=$record")
+        if (record) r?.key?.let { ended = it }
         recent = null
         endedInField = false
         behindDemo = null

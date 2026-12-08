@@ -256,6 +256,10 @@ class FrogKeyboardService :
         // The system lists Frog's languages from the start, as its prefs have them (also prefs written while it was stopped).
         syncSubtypes(makeCurrent = false)
 
+        // Debug builds log the chip's offer decisions (stamps and hashes, never text) under FrogClip.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            clipChip.log = { android.util.Log.d("FrogClip", it) }
+        }
         // Mac clips that arrived before this process started are not offered again ([ClipChipState.processStart]);
         // the first copy of each recent text is kept with the keyboard's prefs ([CopyAnchors]).
         clipChip.processStart = android.os.Process.getStartElapsedRealtime()
@@ -2085,10 +2089,10 @@ class FrogKeyboardService :
         val text = copy.text
         val historyOn = toolbarPrefs.clipboardHistory
         if (!text.isNullOrBlank() && historyOn) localClips.record(text)
-        // The clipboard's stamp for this copy, so a field opening later knows it ([offerSystemClip]).
-        val stamp = runCatching { clipboardManager()?.primaryClipDescription?.timestamp }.getOrNull()
-        // A Mac clip or the Undo chip keeps waiting in the bar, also with clipboard history off.
-        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), stamp ?: ClipChipState.ClipKey.UNKNOWN, System.currentTimeMillis())
+        // The clipboard's stamp for this copy, read with its text ([ClipSync]), so a field opening later
+        // knows it ([offerSystemClip]). A Mac clip or the Undo chip keeps waiting in the bar, also with
+        // clipboard history off.
+        clipChip.onLocalCopy(text, historyOn, SystemClock.elapsedRealtime(), copy.stamp, System.currentTimeMillis())
         // A clip the app marked sensitive comes without its text: offered masked, as when a field opens.
         if (text == null && !copy.image) offerSystemClip()
         refreshStrip()
@@ -2109,6 +2113,7 @@ class FrogKeyboardService :
         val read = runCatching { cm.primaryClipDescription }
         val desc = read.getOrNull()
         if (desc == null) {
+            clipChip.log?.invoke("clipboard empty read=${read.isSuccess}")
             // Read, and empty: an app cleared the clipboard, so the phone's copy on offer is gone from it.
             if (read.isSuccess) clipChip.onClipboardEmpty()
             return
@@ -2121,7 +2126,10 @@ class FrogKeyboardService :
         val wallNow = System.currentTimeMillis()
         val age = ClipChipState.ageOf(stamp, wallNow, now)
         // Too old, or already read: the clip itself is not read.
-        if (!clipChip.young(age) || clipChip.knows(stamp)) return
+        if (!clipChip.young(age) || clipChip.knows(stamp)) {
+            clipChip.log?.invoke("system clip $stamp age=$age: not read (young=${clipChip.young(age)})")
+            return
+        }
         // A text clip without text (a URI or an intent) is still passed to onSystemClip: it marks the copy
         // as read, so the next field opening does not read the whole clip again for nothing.
         val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }.getOrNull()
