@@ -105,11 +105,11 @@ class KeyTouchMachineTest {
         }
         override fun showPreview(pointer: Int, slot: Slot) {
             events += "preview:$slot"
-            bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = true)] = slot.toString()
-        }
-        override fun slidePreview(pointer: Int, slot: Slot) {
-            events += "preview:$slot"
             bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = false)] = slot.toString()
+        }
+        override fun downPreview(pointer: Int, slot: Slot) {
+            events += "preview:$slot"
+            bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = true)] = slot.toString()
         }
         override fun hidePreview(pointer: Int, linger: Boolean) {
             bubbles.release(pointer, clock, linger)
@@ -274,6 +274,21 @@ class KeyTouchMachineTest {
         assertEquals("ab", bubblesAt(1_060 + linger - 1))
         up(0, "a", 1_200)
         assertEquals("", bubblesAt(1_060 + linger))
+    }
+
+    @Test fun aFollowBeforeAGlideShowsMovesTheFingersOwnBubble() {
+        // The glide branch's pre-glide follow (glideFollow, glideReverted) moves the finger's bubble
+        // through showPreview: crossing two letters leaves exactly one bubble, never a lingering trail.
+        down(0, "o", 0)
+        clock = 20
+        output.showPreview(0, board.find("i"))
+        clock = 40
+        output.showPreview(0, board.find("u"))
+        assertEquals("u", bubblesAt(40))
+        assertEquals("u", bubblesAt(40 + PreviewTiming.LINGER_MS))
+        // The glide's onset then removes that one bubble at once.
+        output.hidePreview(0, linger = false)
+        assertEquals("", bubblesAt(41))
     }
 
     @Test fun aSlideStillMovesTheBubble() {

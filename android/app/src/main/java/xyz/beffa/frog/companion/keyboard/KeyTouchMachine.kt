@@ -22,10 +22,13 @@ enum class TouchHaptic { TICK, LONG_PRESS }
 /** Everything a touch sequence makes the keyboard do, in the order it must happen. */
 interface TouchOutput<S : Any> {
     fun press(slot: S, down: Boolean)
-    /** A finger went down on [slot]: its bubble is a new one, never an earlier touch's ([PreviewTiming.Pool.show]). */
+    /** Finger [pointer]'s bubble shows [slot]: its own bubble moves along (a slide, a glide's follow). */
     fun showPreview(pointer: Int, slot: S)
-    /** A held finger slid onto [slot]: its bubble moves along. */
-    fun slidePreview(pointer: Int, slot: S) = showPreview(pointer, slot)
+    /**
+     * A finger went down on [slot]: its bubble is a new one, never an earlier touch's still held under
+     * the same pointer id ([PreviewTiming.Pool.show] with newTouch). Only [down] calls it.
+     */
+    fun downPreview(pointer: Int, slot: S) = showPreview(pointer, slot)
     fun hidePreview(pointer: Int, linger: Boolean)
     /** Haptic and sound for a key going down. */
     fun keyDownFeedback(kind: KeyFeedback)
@@ -222,7 +225,7 @@ class KeyTouchMachine<S : Any>(
         out.keyDownFeedback(feedbackOf(type))
         when (type) {
             KeyType.CHAR -> {
-                out.showPreview(id, slot)
+                out.downPreview(id, slot)
                 scheduleLongPress(p, time)
             }
             // Nothing is deleted yet: a tap deletes on release, a hold from its first repeat.
@@ -419,7 +422,7 @@ class KeyTouchMachine<S : Any>(
         out.press(p.slot, false)
         p.slot = next
         out.press(next, true)
-        out.slidePreview(p.id, next)
+        out.showPreview(p.id, next)
         scheduleLongPress(p, time)
     }
 

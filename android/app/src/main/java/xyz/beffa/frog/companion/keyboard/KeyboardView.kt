@@ -836,8 +836,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /** Turns the touch machine's decisions into listener calls, previews and haptics. */
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
-        override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
-        override fun slidePreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = false)
+        override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
+        override fun downPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
         }
