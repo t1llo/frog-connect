@@ -87,8 +87,8 @@
    "words": 100003
   },
   "es": {
-   "bigram_contexts": 12601,
-   "bytes": 922776,
+   "bigram_contexts": 12602,
+   "bytes": 923002,
    "emoji_keywords": 2425,
    "inputs_sha256": {
     "cldr annotations es": "1e6fa1a8b9eb4a8b60132609ae2482cf4ad088b9d2590648933b595660f30648",
@@ -96,7 +96,7 @@
     "held-out es.tsv.gz": "26bbe1613f445de5dd7cc3578bfdc1917c3a58b8877bf87b3cc893aa1049ce15",
     "spa_sentences.tsv.bz2": "35488d8280f04d7a48eb3cdf490299bb14b6e8231a3b98701c04b0f99baf9161"
    },
-   "trigram_contexts": 12098,
+   "trigram_contexts": 12117,
    "words": 100000
   },
   "fr": {
@@ -114,8 +114,8 @@
    "words": 100000
   },
   "it": {
-   "bigram_contexts": 14591,
-   "bytes": 1132379,
+   "bigram_contexts": 14594,
+   "bytes": 1132810,
    "emoji_keywords": 3567,
    "inputs_sha256": {
     "cldr annotations it": "a83b02d080127d76ea41042a5dfa18b38366842b8cb70a4a6ed905e53547b0a7",
@@ -123,7 +123,7 @@
     "it_wordlist.combined.gz": "4ac1fa3b112130416843f5abc2a61fdbd2395a41fb6a719790cd7c45934218ec",
     "ita_sentences.tsv.bz2": "5382503625f5a1bd155e533855ddd5230e404f13de7fb6f3f7c1e9913e33c261"
    },
-   "trigram_contexts": 19691,
+   "trigram_contexts": 19695,
    "words": 100000
   },
   "nl": {
@@ -139,8 +139,8 @@
    "words": 100000
   },
   "pt": {
-   "bigram_contexts": 12189,
-   "bytes": 966672,
+   "bigram_contexts": 12190,
+   "bytes": 966951,
    "emoji_keywords": 3147,
    "inputs_sha256": {
     "cldr annotations pt": "08103beaa9826074dfff8943f126855fc8a71555a8527e98e2c7b1b5b6407a18",
@@ -149,7 +149,7 @@
     "pt_BR_wordlist.combined.gz": "f9b7c2f610eacebc782c7d24e64d8ad2620b449defbac326507dfb5702c6c48b",
     "pt_PT_wordlist.combined.gz": "5f95bd4c2b1ada44069e9551e9eff9f1dd572f42a9edac1b23a9d7bf0445971b"
    },
-   "trigram_contexts": 12952,
+   "trigram_contexts": 12974,
    "words": 100000
   }
  }

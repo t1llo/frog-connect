@@ -182,7 +182,8 @@ LANGS = {
     'nl': dict(aosp=['nl'], tatoeba='nld'),
 }
 
-# Chat words the AOSP lists lack, so they are never "corrected" away (written for Frog).
+# Chat words the AOSP lists lack, so they are never "corrected" away (written for Frog). Also plain words the
+# lists leave out: "vi" (es/pt "I saw", it "you", "there").
 CURATED_WORDS = {
     '*': ['lol', 'lmao', 'omg', 'haha', 'hahaha', 'hehe', 'xd', 'ok', 'okay', 'wow', 'wtf', 'ps'],
     'en': ['thx', 'pls', 'plz', 'idk', 'imo', 'tbh', 'brb', 'btw', 'ttyl', 'np', 'ty', 'ur', 'ya', 'yep', 'nope',
@@ -192,9 +193,9 @@ CURATED_WORDS = {
     'de': ['hdl', 'hdgdl', 'lg', 'vg', 'mfg', 'gn8', 'danke', 'bitte', 'tschüss', 'ciao', 'hey', 'jo', 'nö', 'ne',
            'gell', 'emoji', 'emojis', 'selfie', 'app', 'apps', 'wlan', 'handy', 'whatsapp'],
     'fr': ['mdr', 'ptdr', 'stp', 'svp', 'bisous', 'bise', 'slt', 'cc', 'jsp', 'tkt', 'dac', 'emoji', 'selfie'],
-    'es': ['jaja', 'jajaja', 'xfa', 'porfa', 'tqm', 'besos', 'emoji', 'selfie', 'vale'],
-    'it': ['ahah', 'ahahah', 'cmq', 'nn', 'xké', 'tvb', 'emoji', 'selfie'],
-    'pt': ['kkk', 'kkkk', 'rs', 'vc', 'tb', 'blz', 'obg', 'bjs', 'emoji', 'selfie'],
+    'es': ['jaja', 'jajaja', 'xfa', 'porfa', 'tqm', 'besos', 'emoji', 'selfie', 'vale', 'vi'],
+    'it': ['ahah', 'ahahah', 'cmq', 'nn', 'xké', 'tvb', 'emoji', 'selfie', 'vi'],
+    'pt': ['kkk', 'kkkk', 'rs', 'vc', 'tb', 'blz', 'obg', 'bjs', 'emoji', 'selfie', 'vi'],
     'nl': ['hoi', 'doei', 'xx', 'ff', 'idd', 'emoji', 'selfie', 'app', 'appje'],
 }
 
