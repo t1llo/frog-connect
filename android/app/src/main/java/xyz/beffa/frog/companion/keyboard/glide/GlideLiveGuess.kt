@@ -1,5 +1,7 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
+import kotlin.math.hypot
+
 /**
  * The live word of one glide, update by update. While the path is between keys, the word it is on its
  * way to may show ([GlideRules.beginningGuess]): "he" on the way from h to e, "would" from w to o,
@@ -53,13 +55,32 @@ class GlideLiveGuess {
             GlideRules.liveGuess(d.words) == best.word ||
                 steady && best.fit >= -GlideRules.LIVE_RARE_FIT && best.word.length >= STANDS_LENGTH && best.word[0].isLowerCase()
         )
-        val fresh = if (stands) whole else GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole) ?: whole
+        val beginning = if (stands) null else GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole)
+        val fresh = if (stands) whole else earlyWord(d, whole, beginning) ?: beginning ?: whole
         val guess = settle(fresh, d, whole, stands) ?: return null
         shown = true
         val was = current
         if (was != null && was != guess && was !in replaced) replaced.add(was)
         current = guess
         return guess
+    }
+
+    /**
+     * Early in the glide ([Decode.short] is only filled then), the common short word the path has spelt
+     * from its start ([GestureDecoder.prefixWords]) rather than the long word it may be on its way to or
+     * a short one the whole path fits poorly: Gboard's "we" on the way from w to o, before "would".
+     * Not when the path fits a common word as a finished glide does (what the lift would type: "he" with
+     * the finger on e), nor when [beginning] is far likelier ([GlideRules.EARLY_BEGIN_LEAD]).
+     */
+    private fun earlyWord(d: Decode, whole: String?, beginning: String?): String? {
+        val short = d.short.firstOrNull() ?: return null
+        val best = d.words.firstOrNull()
+        if (best != null && best.common && best.word == whole && best.fit >= -GlideRules.LIVE_GOOD_FIT) return null
+        if (beginning != null) {
+            val lead = maxOf(GlideRules.scoreOf(beginning, d.between), GlideRules.scoreOf(beginning, d.onKeys)) - short.score
+            if (lead > GlideRules.EARLY_BEGIN_LEAD) return null
+        }
+        return short.word
     }
 
     /**
@@ -109,6 +130,7 @@ class GlideLiveGuess {
         GlideRules.scoreOf(word, d.words),
         GlideRules.scoreOf(word, d.between) - GlideRules.LIVE_BEGIN_PENALTY,
         GlideRules.scoreOf(word, d.onKeys) - GlideRules.LIVE_BEGIN_PENALTY,
+        GlideRules.scoreOf(word, d.short) - GlideRules.LIVE_BEGIN_PENALTY,
     )
 
     /** [next] for a whole-word decode alone (best first), without word beginnings. */
@@ -116,13 +138,16 @@ class GlideLiveGuess {
 
     /**
      * One live decode: the whole [words] the path so far fits, best first (the first is what lifting now
-     * would type), and the word beginnings it is on its way to ([GestureDecoder.decodeOpen]): [between]
-     * keys, and [onKeys] when the path may be read as heading on from the key it is on.
+     * would type), the word beginnings it is on its way to ([GestureDecoder.decodeOpen]): [between]
+     * keys, and [onKeys] when the path may be read as heading on from the key it is on; and while the
+     * path is short ([EARLY_KEYS]), the [short] common words it has spelt from its start
+     * ([GestureDecoder.prefixWords]).
      */
     class Decode(
         val words: List<GestureDecoder.Candidate>,
         val between: List<GestureDecoder.Candidate>,
         val onKeys: List<GestureDecoder.Candidate>,
+        val short: List<GestureDecoder.Candidate> = emptyList(),
     )
 
     companion object {
@@ -134,6 +159,12 @@ class GlideLiveGuess {
 
         /** Word beginnings kept per live decode. */
         const val BEGINNINGS = 4
+
+        /**
+         * How long a path (key widths) is early, when the short word it has spelt may show ([Decode.short]):
+         * w-o-r-l-d from w to past u, h-e-l-l-o from h to e and back towards r.
+         */
+        const val EARLY_KEYS = 5f
 
         /**
          * The live decode of the path [xs], [ys] ([count] points on [keyboard]): [words] decodes whole
@@ -153,7 +184,10 @@ class GlideLiveGuess {
             if (beginnings == null) return Decode(w, emptyList(), emptyList())
             val between = beginnings.decodeOpen(keyboard, xs, ys, count, context, atKeys = false, max = BEGINNINGS)
             val onKeys = if (GlideRules.openAtKeys(w)) beginnings.decodeOpen(keyboard, xs, ys, count, context, atKeys = true, max = BEGINNINGS) else emptyList()
-            return Decode(w, between, onKeys)
+            var length = 0f
+            for (i in 1 until count) length += hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+            val short = if (length <= keyboard.keyWidth * EARLY_KEYS) words.prefixWords(keyboard, xs, ys, count, context, max = BEGINNINGS, minPrior = GlideRules.EARLY_MIN_PRIOR) else emptyList()
+            return Decode(w, between, onKeys, short)
         }
     }
 

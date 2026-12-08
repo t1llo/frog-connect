@@ -290,10 +290,22 @@ object GlideRules {
      * Rarer ones ("wiki", "hajj", "whorl", "halo") are not offered while a glide is drawn, nor beside a
      * glided word, unless the path fits them clearly best. The person's own words are all common.
      */
+    const val COMMON_PRIOR = -7.5f
+
+    /**
+     * The least prior of a short word the path has spelt that may show early in a glide (about the 150
+     * most common words: "he" -1.4, "we" -2.2, "her" -2.3, not "hr").
+     */
+    const val EARLY_MIN_PRIOR = -5f
+
+    /**
+     * How much likelier (score) the word a path is on its way to must be than the short word it has
+     * spelt from its start for the live word to skip the short one early in a glide ([GlideLiveGuess]).
+     */
+    const val EARLY_BEGIN_LEAD = 2f
+
     /** How often a word must have followed the word before it for its glide to be [confident]. */
     const val CONFIDENT_PAIRS = 2
-
-    const val COMMON_PRIOR = -7.5f
 
     /** How far (nats) below the best score a common word may be to be the live guess. */
     const val LIVE_MARGIN = 6f

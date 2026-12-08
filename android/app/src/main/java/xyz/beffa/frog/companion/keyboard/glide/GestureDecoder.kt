@@ -1,5 +1,6 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -113,6 +114,8 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
     /** The index and id ([wordOf]) of the best word of the last [decode], or -1. */
     private var bestRef = -1
     private var rowPitch = 1f
+    /** The keys a path has passed over ([prefixWords]). */
+    private val prefixKeys = IntArray(MAX_TEMPLATE_KEYS * 2)
 
     init {
         require(indexes.size < 128) { "too many indexes" }
@@ -283,6 +286,85 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
         val endsTerm = startTerm - 0.5f * ed * ed
         if (prior + endsTerm <= cutoff()) return NO_FIT
         return scoreKeys(k, prior, endsTerm, cutoff())
+    }
+
+    /**
+     * Common words of 2 to [maxLetters] letters the path so far has spelt from its start, best first, at
+     * most [max]: the key it went down on is the word's first, and the word's other keys come in order
+     * among the keys it then passed over (a point within [PASS_KEY] of a key's width and row of its
+     * centre passes over it), as "we" does for a path from w that has crossed e on its way to o. Gboard
+     * shows such a word early in a glide ("we" on w-o-r-l-d), where the whole path fits no short word
+     * ([decode]) and the words it is on its way to are long ones ([decodeOpen]). Words in small letters
+     * only (no "WI"), at least [minPrior] (the most common words: "we", "he", not "hr"). [Candidate.score]
+     * is the weighted prior with [context]'s bonus, [Candidate.fit] 0.
+     */
+    fun prefixWords(
+        keyboard: GlideKeyboard,
+        xs: FloatArray,
+        ys: FloatArray,
+        count: Int,
+        context: Context? = null,
+        maxLetters: Int = 4,
+        max: Int = 4,
+        minPrior: Float = GlideRules.COMMON_PRIOR,
+    ): List<Candidate> {
+        if (count < 2 || indexes.isEmpty()) return emptyList()
+        val passed = StringBuilder()
+        var lastKey = -1
+        for (i in 0 until count) {
+            val k = keyboard.nearestKey(xs[i], ys[i])
+            if (k < 0 || k == lastKey) continue
+            if (abs(xs[i] - keyboard.centerX[k]) > keyboard.keyWidth * PASS_KEY || abs(ys[i] - keyboard.centerY[k]) > keyboard.rowHeight * PASS_KEY) continue
+            lastKey = k
+            passed.append(keyboard.chars[k])
+        }
+        if (passed.length < 2) return emptyList()
+        val path = passed.toString()
+        val out = ArrayList<Candidate>()
+        for (index in indexes) {
+            val m = index.keysOf(path, prefixKeys)
+            if (m < 2) continue
+            val first = prefixKeys[0]
+            for (j in 1 until m) {
+                val last = prefixKeys[j]
+                // Each bucket once: a key passed twice ends the same words.
+                if ((1 until j).any { prefixKeys[it] == last }) continue
+                val bucket = first * index.keyCount + last
+                for (w in index.bucketStart[bucket] until index.bucketStart[bucket + 1]) {
+                    val id = index.bucketWords[w]
+                    if (index.prior[id] < minPrior) break
+                    val word = index.words[id]
+                    if (!index.common[id] || word.length !in 2..maxLetters || !word.all { it.isLowerCase() }) continue
+                    if (!spelt(index, id, prefixKeys, m)) continue
+                    val prior = index.prior[id]
+                    val bonus = context?.bonus(word) ?: 0f
+                    val score = p.priorWeight * prior + bonus
+                    val dup = out.indexOfFirst { it.word.equals(word, ignoreCase = true) }
+                    if (dup >= 0) {
+                        if (out[dup].score < score) out[dup] = Candidate(word, score, prior, 0f, true, bonus)
+                        continue
+                    }
+                    out.add(Candidate(word, score, prior, 0f, true, bonus))
+                }
+            }
+        }
+        out.sortByDescending { it.score }
+        return if (out.size > max) out.subList(0, max).toList() else out
+    }
+
+    /** Whether word [id] of [index] starts on [path]'s first key and has its other keys among the rest of [path] ([m] keys), in order. */
+    private fun spelt(index: GlideIndex, id: Int, path: IntArray, m: Int): Boolean {
+        val a = index.seqStart[id]
+        val k = index.seqStart[id + 1] - a
+        if (k < 2 || index.seq[a].toInt() != path[0]) return false
+        var j = 1
+        for (q in 1 until k) {
+            val key = index.seq[a + q].toInt()
+            while (j < m && path[j] != key) j++
+            if (j == m) return false
+            j++
+        }
+        return true
     }
 
     /**
@@ -867,6 +949,9 @@ class GestureDecoder(private val indexes: List<GlideIndex>, private val p: Param
 
         /** How near (key widths) a key the end of a trace counts as on it, for [decodeOpen]. */
         const val AT_KEY = 0.5f
+
+        /** How near a key's centre (a share of its width, and of a row) a path passes over it ([prefixWords]). */
+        const val PASS_KEY = 0.5f
 
         /** Traces shorter than this many key widths are taps, not words. */
         private const val MIN_TRACE_KEYS = 0.4f

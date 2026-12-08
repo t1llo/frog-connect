@@ -28,8 +28,14 @@ class GlideLiveTest {
     private val beginnings = GestureDecoder(GlideIndex.beginnings(index))
 
     /** The decode GlideEngine runs on its worker for a live update, word beginnings ([open]) included. */
-    private fun liveDecode(decoder: GestureDecoder, xs: FloatArray, ys: FloatArray, n: Int, open: GestureDecoder? = beginnings): GlideLiveGuess.Decode =
-        GlideLiveGuess.decode(decoder, open, kb, xs, ys, n, null)
+    private fun liveDecode(
+        decoder: GestureDecoder,
+        xs: FloatArray,
+        ys: FloatArray,
+        n: Int,
+        open: GestureDecoder? = beginnings,
+        context: GestureDecoder.Context? = null,
+    ): GlideLiveGuess.Decode = GlideLiveGuess.decode(decoder, open, kb, xs, ys, n, context)
 
     /** The live word for the path's first [n] points on their own (a fresh [GlideLiveGuess]). */
     private fun liveWord(xs: FloatArray, ys: FloatArray, n: Int): String? = GlideLiveGuess().next(liveDecode(decoder, xs, ys, n))
@@ -165,9 +171,9 @@ class GlideLiveTest {
      * one `input motionevent` every [eventMs]): each live update decoded at once and shown unless
      * [GlideLiveGuess] keeps the last word, then the word the lift types.
      */
-    private fun recLive(word: String, eventMs: Long): Pair<List<String>, String?> {
+    private fun recLive(word: String, eventMs: Long, context: GestureDecoder.Context? = null): Pair<List<String>, String?> {
         val path = GlideTestKit.recGlidePath(word)
-        return glideLive(decoder, path.xs, path.ys, LongArray(path.size) { 5_000L + it * eventMs })
+        return glideLive(decoder, path.xs, path.ys, LongArray(path.size) { 5_000L + it * eventMs }, context = context)
     }
 
     /**
@@ -181,6 +187,7 @@ class GlideLiveTest {
         ys: FloatArray,
         ts: LongArray,
         open: GestureDecoder? = beginnings,
+        context: GestureDecoder.Context? = null,
     ): Pair<List<String>, String?> {
         val shown = ArrayList<String>()
         var typed: String? = null
@@ -199,11 +206,11 @@ class GlideLiveTest {
         input.listener = object : GlideInput.Listener {
             override fun onGlideStart() = liveGuess.reset()
             override fun onGlideUpdate(stroke: GlideStroke) {
-                val guess = liveGuess.next(liveDecode(decoder, stroke.xs, stroke.ys, stroke.size, open)) ?: return
+                val guess = liveGuess.next(liveDecode(decoder, stroke.xs, stroke.ys, stroke.size, open, context)) ?: return
                 if (shown.lastOrNull() != guess) shown.add(guess)
             }
             override fun onGlideEnd(stroke: GlideStroke): Boolean {
-                typed = decoder.decodeWithAlternatives(stroke.keyboard, stroke.xs, stroke.ys, stroke.size).firstOrNull()?.word
+                typed = decoder.decodeWithAlternatives(stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context).firstOrNull()?.word
                 return true
             }
             override fun onGlideCancel() = Unit
@@ -251,36 +258,51 @@ class GlideLiveTest {
     }
 
     /**
-     * Golden, rec_glide (round 5, 15 fps): Gboard shows "https he he he hey hey hell hell hell hello"
-     * while hello is drawn and "we WI WI would would woot woot work work world" for world, the word
-     * the path is heading for, common ones, ending on the word the lift types. Frog showed "hut" x5
-     * then "hell hello", and "wet week weekly worry work", still "work" on the last frame before the
-     * lift: rarer whole words the path so far happened to fit. Now the word a path between keys is on
-     * its way to shows ([GlideRules.beginningGuess]): "he" from the first update on h-e, "with" /
-     * "would" on w-o, "work" from o back past r, and the last word before the lift is the one typed,
-     * at every pace the capture sends its events.
+     * Golden, rec_glide: Gboard shows "he hey hell hello" while hello is drawn (or "her" for "hey") and
+     * "we WI would woot work working world" for world, short common words first, then the word the path
+     * is heading for, ending on the word the lift types. Round 5 showed "hut" x5 then "hell hello", and
+     * "wet week weekly worry work", still "work" on the last frame before the lift; round 7, with the
+     * live word waiting for the trail's onset, "with" first on w-o, a long word the path was on its way
+     * to. Now early in the stroke the common short word the path has spelt from its start shows
+     * ([GestureDecoder.prefixWords]: "we" once it has crossed e), then the word the path heads for
+     * ("would", "work"), and the last word before the lift is the one typed, at every pace the capture
+     * sends its events and after "hello" as before nothing.
      */
     @Test fun recGlideLiveWordsFollowGboards() {
-        val never = setOf("hut", "hug", "hurt", "huge", "wet", "week", "weekly", "worry", "warrior", "wrote", "worth", "weepy", "wept")
+        val never = setOf("hut", "hug", "hurt", "huge", "hr", "wet", "week", "weekly", "worry", "warrior", "wrote", "worth", "weepy", "wept", "with")
+        val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
         val wrong = ArrayList<String>()
         for (eventMs in longArrayOf(17, 27, 34, 45, 60)) {
             val (hello, typedHello) = recLive("hello", eventMs)
-            val (world, typedWorld) = recLive("world", eventMs)
-            println("rec_glide golden @${eventMs}ms: $hello -> $typedHello | $world -> $typedWorld")
+            println("rec_glide golden @${eventMs}ms: $hello -> $typedHello")
             assertEquals("hello", typedHello)
-            assertEquals("world", typedWorld)
-            // he first, then words on h-e-l-l-o, ending on hello.
-            if (hello.firstOrNull() != "he") wrong.add("hello @$eventMs starts ${hello.firstOrNull()}")
             if (hello.lastOrNull() != typedHello) wrong.add("hello @$eventMs ends ${hello.lastOrNull()}")
             if (hello.any { !it.startsWith("he") }) wrong.add("hello @$eventMs: $hello")
-            // Short common words on w-o (would among them), then wor- words, ending on world.
-            val early = world.takeWhile { !it.startsWith("wor") }
-            if (early.any { it !in setOf("we", "were", "with", "will", "would", "who") }) wrong.add("world @$eventMs early: $early")
-            // At twice the capture's pace the path is past w-o by the onset (110 ms in).
-            if (eventMs >= 27 && "would" !in early) wrong.add("world @$eventMs: no would in $early")
-            if (world.lastOrNull() != typedWorld) wrong.add("world @$eventMs ends ${world.lastOrNull()}")
-            for (w in hello + world) if (w in never) wrong.add("@$eventMs shows $w")
-            wrong.addAll(flicker(hello) + flicker(world))
+            for (context in listOf(null, afterHello)) {
+                val (world, typedWorld) = recLive("world", eventMs, context)
+                println("rec_glide golden @${eventMs}ms${if (context != null) " after hello" else ""}: $world -> $typedWorld")
+                assertEquals("world", typedWorld)
+                if (world.lastOrNull() != typedWorld) wrong.add("world @$eventMs ends ${world.lastOrNull()}")
+                if (world.none { it in setOf("we", "would", "work") }) wrong.add("world @$eventMs: none of we, would, work")
+                // Short common words on w-o, would among them, then wor- words.
+                val early = world.takeWhile { !it.startsWith("wor") }
+                if (early.any { it !in setOf("we", "were", "will", "would", "who") }) wrong.add("world @$eventMs early: $early")
+                // At twice the capture's pace the path is past w-o by the onset (110 ms in).
+                if (eventMs >= 27) {
+                    if (world.firstOrNull() !in setOf("we", "would", "work")) wrong.add("world @$eventMs starts ${world.firstOrNull()}")
+                    if ("would" !in early) wrong.add("world @$eventMs: no would in $early")
+                }
+                for (w in world) if (w in never) wrong.add("@$eventMs shows $w")
+                wrong.addAll(flicker(world))
+            }
+            // Gboard's short words show at every pace: he, hey, her or hell; we, would or work.
+            if (hello.none { it.length <= 4 && it in setOf("he", "hey", "her", "hell") }) wrong.add("hello @$eventMs: no short word in $hello")
+            // A short word first (he, hey, her, hell), then words on h-e-l-l-o, ending on hello.
+            if (eventMs >= 27 && hello.firstOrNull().let { it == null || it.length > 4 || it !in setOf("he", "hey", "her", "hell") }) {
+                wrong.add("hello @$eventMs starts ${hello.firstOrNull()}")
+            }
+            for (w in hello) if (w in never) wrong.add("@$eventMs shows $w")
+            wrong.addAll(flicker(hello))
         }
         // Whatever prefix an update happens to land on.
         for (word in listOf("hello", "world")) {
@@ -293,6 +315,45 @@ class GlideLiveTest {
             assertEquals(word, liveWord(path.xs, path.ys, path.size))
         }
         assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * The short words a path has spelt from its start: common, lowercase, up to four letters, their
+     * first key the path's first and the rest passed over in order, the commonest first.
+     */
+    @Test fun aPathSpellsTheShortCommonWordsItHasPassed() {
+        fun through(keys: String): Pair<FloatArray, FloatArray> {
+            val xs = ArrayList<Float>()
+            val ys = ArrayList<Float>()
+            for (i in keys.indices) {
+                val k = kb.chars.indexOf(keys[i])
+                val x = kb.centerX[k]
+                val y = kb.centerY[k]
+                if (i > 0) {
+                    val p = kb.chars.indexOf(keys[i - 1])
+                    for (s in 1..3) {
+                        xs.add(kb.centerX[p] + (x - kb.centerX[p]) * s / 4f)
+                        ys.add(kb.centerY[p] + (y - kb.centerY[p]) * s / 4f)
+                    }
+                }
+                xs.add(x)
+                ys.add(y)
+            }
+            return xs.toFloatArray() to ys.toFloatArray()
+        }
+        val (wx, wy) = through("wer")
+        val we = decoder.prefixWords(kb, wx, wy, wx.size, minPrior = GlideRules.EARLY_MIN_PRIOR).map { it.word }
+        println("prefix w-e-r: $we")
+        assertTrue("$we", "we" in we)
+        assertTrue("$we", we.all { it.length in 2..4 && it.startsWith("w") && it.all { c -> c in "wer" } })
+        val (hx, hy) = through("hgfder")
+        val he = decoder.prefixWords(kb, hx, hy, hx.size, minPrior = GlideRules.EARLY_MIN_PRIOR).map { it.word }
+        println("prefix h-e-r: $he")
+        assertTrue("$he", "he" in he && "her" in he)
+        assertEquals("he", he.first())
+        // Rare words never, and nothing before the path has left its first key.
+        assertTrue(decoder.prefixWords(kb, hx, hy, hx.size, minPrior = 0f).isEmpty())
+        assertTrue(decoder.prefixWords(kb, hx, hy, 1).isEmpty())
     }
 
     /** A finger glide for [word] ([GlideTestKit.trace], some aiming error) at 6 key widths a second. */
