@@ -22,8 +22,9 @@ data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int)
  * Gboard's key-area geometry, measured on Gboard at 360 dp (1080 x 2412 px at 480 dpi) and expressed
  * in dp at that width. Horizontal lengths scale with the screen width ([KeyboardMetrics.scale]). The
  * docked keyboard's vertical lengths follow Gboard's row sizes for the screen ([KeyRows]: by smallest
- * width, and in landscape) with a strip of a constant [STRIP_DP]; the one-handed keyboard and the
- * floating card keep their own units, which scale with the width too. Vertical lengths are capped on
+ * width, and in landscape) with a strip of a constant [STRIP_DP]; the one-handed keyboard shrinks the
+ * same rows by its own units ([KeyboardMetrics.forScreen]); the floating card keeps its own, which
+ * scale with the width. Vertical lengths are capped on
  * short windows so the keyboard never covers more than [KeyboardMetrics.maxBodyFraction] of the window.
  *
  * Reference pixels at 1080 px: strip 156 tall, letter rows 121 tall with 30 px gaps (151.33 px
@@ -789,11 +790,16 @@ class KeyboardMetrics(
     /** Whether the screen is landscape; the floating card passes its real screen's, its [heightDp] being scaled. */
     val landscape: Boolean = widthDp > heightDp,
     /**
-     * The docked keyboard's rows for this screen ([KeyRows.of]), with a strip of a constant
-     * [KeyboardGeometry.STRIP_DP]; null (the one-handed keyboard, the floating card) scales the
-     * reference rows, the strip and the labels with the width like everything else.
+     * Gboard's rows for this screen ([KeyRows.of]), with a strip of a constant [KeyboardGeometry.STRIP_DP];
+     * null (the floating card) scales the reference rows, the strip and the labels with the width like
+     * everything else.
      */
     val rows: RowSize? = null,
+    /**
+     * With [rows], the share of them this keyboard takes vertically: rows, strip and labels (the
+     * one-handed keyboard's [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]; 1 docked).
+     */
+    verticalScale: Float = 1f,
 ) {
     val scale: Float = widthDp.coerceIn(KeyboardGeometry.MIN_WIDTH_DP, KeyboardGeometry.MAX_WIDTH_DP) / KeyboardGeometry.REF_WIDTH_DP
     val maxBodyFraction: Float = when {
@@ -803,11 +809,11 @@ class KeyboardMetrics(
     }
 
     /** Vertical scales against the reference rows, before the height preset and the cap: rows, the gaps between them, the strip, labels, pads. */
-    private val rowBase: Float = rows?.let { it.faceDp / KeyboardGeometry.KEY_FACE_DP } ?: scale
-    private val gapFactor: Float = rows?.let { it.gapDp / (KeyboardGeometry.KEY_GAP_DP * rowBase) } ?: 1f
-    private val stripBase: Float = if (rows != null) 1f else scale
-    private val labelBase: Float = rows?.let { it.labelFaceDp / KeyboardGeometry.KEY_FACE_DP } ?: scale
-    private val padBase: Float = rows?.let { it.pitchDp / KeyRows.REFERENCE.pitchDp } ?: scale
+    private val rowBase: Float = rows?.let { it.faceDp / KeyboardGeometry.KEY_FACE_DP * verticalScale } ?: scale
+    private val gapFactor: Float = rows?.let { it.gapDp / (KeyboardGeometry.KEY_GAP_DP * (it.faceDp / KeyboardGeometry.KEY_FACE_DP)) } ?: 1f
+    private val stripBase: Float = if (rows != null) verticalScale else scale
+    private val labelBase: Float = rows?.let { it.labelFaceDp / KeyboardGeometry.KEY_FACE_DP * verticalScale } ?: scale
+    private val padBase: Float = rows?.let { it.pitchDp / KeyRows.REFERENCE.pitchDp * verticalScale } ?: scale
 
     /**
      * Shrink applied to everything vertical (strip, rows, labels) when strip + four letter rows would be
@@ -869,4 +875,35 @@ class KeyboardMetrics(
 
     /** dp scaled for key-area glyphs (Gboard keeps key text in dp, ignoring the system font scale). */
     fun glyph(dp: Float): Float = px(dp, labelScale)
+
+    companion object {
+        /**
+         * The docked keyboard's metrics on a screen as its configuration describes it ([KeyboardTheme]):
+         * Gboard's rows for its smallest width ([smallestWidthDp]; 0, unknown, falls back to the width)
+         * or for landscape (wider than tall). One-handed ([oneHandedWidthDp], the narrowed layout width)
+         * takes the same rows at [OneHandedGeometry.LAYOUT_WIDTH_FRACTION], keys a further
+         * [OneHandedGeometry.ROW_SCALE] shorter, as Gboard's one-handed keyboard is its docked one
+         * shrunk: a 0.917 bar and 0.866 rows on every screen.
+         */
+        fun forScreen(
+            density: Float,
+            screenWidthDp: Float,
+            screenHeightDp: Float,
+            smallestWidthDp: Float,
+            heightFactor: Float = 1f,
+            oneHandedWidthDp: Float? = null,
+        ): KeyboardMetrics {
+            val landscape = screenWidthDp > screenHeightDp
+            val oneHanded = oneHandedWidthDp != null
+            return KeyboardMetrics(
+                density = density,
+                widthDp = oneHandedWidthDp ?: screenWidthDp,
+                heightDp = screenHeightDp,
+                heightFactor = heightFactor * (if (oneHanded) OneHandedGeometry.ROW_SCALE else 1f),
+                landscape = landscape,
+                rows = KeyRows.of(smallestWidthDp.takeIf { it > 0f } ?: screenWidthDp, landscape),
+                verticalScale = if (oneHanded) OneHandedGeometry.LAYOUT_WIDTH_FRACTION else 1f,
+            )
+        }
+    }
 }

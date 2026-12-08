@@ -109,12 +109,12 @@ class KeyboardGeometryTest {
     }
 
     /** Every rect of every page, the pads and the number-row letters, as plain numbers. */
-    private fun allRects(m: KeyboardMetrics, width: Int): List<Any> {
+    private fun allRects(m: KeyboardMetrics, width: Int, oneHanded: Boolean = false): List<Any> {
         val pages = listOf(FieldKind.TEXT, FieldKind.EMAIL, FieldKind.URL, FieldKind.PASSWORD).flatMap {
             listOf(Layouts.letters(it, numberRow = false), Layouts.letters(it, numberRow = true), Layouts.symbols(it), Layouts.moreSymbols(it))
         } + listOf(Layouts.numbers(false), Layouts.numbers(true), Layouts.letters(FieldKind.TEXT, false, KeyLayout.QWERTZ_UMLAUT))
         return pages.flatMap { page ->
-            val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, Layouts.letters(FieldKind.TEXT, numberRow = true)))
+            val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, Layouts.letters(FieldKind.TEXT, numberRow = true)), oneHanded)
             listOf<Any>(grid.height) + grid.rows.flatten()
         }
     }
@@ -231,6 +231,79 @@ class KeyboardGeometryTest {
         val splitGrid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 2400, split)
         assertTrue((split.stripHeight + splitGrid.height) / split.density <= 0.7f * 250f + 0.5f)
         assertTrue(split.capFactor < 1f)
+    }
+
+    /**
+     * What [KeyboardTheme] builds from its configuration: the bucket by smallest width (the width when
+     * the configuration has none), landscape when wider than tall, and the same rows one-handed.
+     */
+    @Test
+    fun theScreenPicksItsBucket() {
+        fun rowsOf(w: Float, h: Float, sw: Float, oneHanded: Boolean = false) =
+            KeyboardMetrics.forScreen(3f, w, h, sw, oneHandedWidthDp = if (oneHanded) w * OneHandedGeometry.LAYOUT_WIDTH_FRACTION else null).rows
+        assertEquals(KeyRows.REFERENCE, rowsOf(360f, 804f, 360f))
+        assertEquals(KeyRows.REFERENCE, rowsOf(392f, 872f, 392f))
+        assertEquals(KeyRows.WIDE, rowsOf(411f, 914f, 411f))
+        assertEquals(KeyRows.COMPACT, rowsOf(320f, 640f, 320f))
+        // No smallest width in the configuration: the width decides.
+        assertEquals(KeyRows.WIDE, rowsOf(411f, 914f, 0f))
+        assertEquals(KeyRows.REFERENCE, rowsOf(360f, 804f, 0f))
+        // Turned, the smallest width is the height; landscape rows whatever it is.
+        assertEquals(KeyRows.LANDSCAPE, rowsOf(914f, 411f, 411f))
+        assertEquals(KeyRows.LANDSCAPE, rowsOf(800f, 360f, 360f))
+        assertTrue(KeyboardMetrics.forScreen(3f, 800f, 360f, 360f).landscape)
+        // A split-screen window taller than wide on a turned phone is portrait, its bucket the phone's.
+        assertEquals(KeyRows.REFERENCE, rowsOf(300f, 360f, 360f))
+        // One-handed takes the screen's rows, not the narrowed width's.
+        for ((w, h, sw) in listOf(Triple(360f, 804f, 360f), Triple(411f, 914f, 411f), Triple(914f, 411f, 411f), Triple(320f, 640f, 320f))) {
+            assertEquals("$w x $h", rowsOf(w, h, sw), rowsOf(w, h, sw, oneHanded = true))
+        }
+        // Docked at 360 dp, the reference geometry exactly.
+        val docked = KeyboardMetrics.forScreen(3f, 360f, 804f, 360f)
+        val ref = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = 804f)
+        assertEquals(metricsOf(ref), metricsOf(docked))
+    }
+
+    /** At 360 dp the one-handed keyboard is what r05 captured: to the bit the width-scaled narrowed layout. */
+    @Test
+    fun oneHandedAt360dpIsUnchanged() {
+        val narrowed = OneHandedGeometry.layoutWidthDp(360)
+        for (factor in listOf(1f, KeyboardGeometry.presetFactor(KeyboardHeight.TALL), 0.85f, 1.2f)) {
+            for (heightDp in listOf(804f, 760f, 400f)) {
+                val before = KeyboardMetrics(density = 3f, widthDp = narrowed, heightDp = heightDp, heightFactor = factor * OneHandedGeometry.ROW_SCALE)
+                val now = KeyboardMetrics.forScreen(3f, 360f, heightDp, 360f, factor, oneHandedWidthDp = narrowed)
+                assertEquals("metrics x$factor h$heightDp", metricsOf(before), metricsOf(now))
+                assertEquals("rects x$factor h$heightDp", allRects(before, 948, oneHanded = true), allRects(now, 948, oneHanded = true))
+            }
+        }
+    }
+
+    /**
+     * On every other screen the one-handed keyboard keeps Gboard's proportions to the docked one: a bar
+     * 330/360 (143 of 156 px), rows 0.866 (105 of 121 px), labels 330/360, so its function glyphs stay
+     * at 0.87 of docked.
+     */
+    @Test
+    fun oneHandedShrinksTheDockedRowsOnEveryScreen() {
+        val screens = listOf(
+            listOf(2.625f, 411f, 914f, 411f), listOf(2.75f, 392.7f, 872f, 392f), listOf(3f, 320f, 640f, 320f),
+            listOf(3f, 360f, 804f, 360f), listOf(3f, 800f, 360f, 360f),
+        )
+        for ((d, w, h, sw) in screens) {
+            val docked = KeyboardMetrics.forScreen(d, w, h, sw)
+            val one = KeyboardMetrics.forScreen(d, w, h, sw, oneHandedWidthDp = w * OneHandedGeometry.LAYOUT_WIDTH_FRACTION)
+            val f = OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+            assertEquals("strip $w", f, one.stripHeight / docked.stripHeight, 1e-5f)
+            assertEquals("row face $w", f * OneHandedGeometry.ROW_SCALE, one.keyRows.face / docked.keyRows.face, 1e-5f)
+            assertEquals("row pitch $w", f * OneHandedGeometry.ROW_SCALE, one.keyRows.pitch / docked.keyRows.pitch, 1e-5f)
+            assertEquals("labels $w", f, one.labelScale / docked.labelScale, 1e-5f)
+        }
+        // The function glyphs ride on the labels: 0.87 of docked wherever the labels are 330/360.
+        assertEquals(0.87f, OneHandedGeometry.LAYOUT_WIDTH_FRACTION * KeyLabels.functionGlyphScale(KeyArea.ONE_HANDED), 1e-4f)
+        // A 411 dp Pixel: a 47.7 dp bar under the docked 52, not the 54.4 dp a width-scaled one got.
+        val pixel = KeyboardMetrics.forScreen(2.625f, 411f, 914f, 411f, oneHandedWidthDp = 411f * OneHandedGeometry.LAYOUT_WIDTH_FRACTION)
+        assertEquals(47.67f, pixel.stripHeight / 2.625f, 0.01f)
+        assertEquals(47f * 0.8653f, pixel.keyRows.face / 2.625f, 0.05f)
     }
 
     @Test

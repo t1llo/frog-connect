@@ -229,7 +229,7 @@ class KeyboardTheme(
 
     /**
      * Gboard's key-area geometry for this window (see [KeyboardGeometry]): docked, Gboard's rows for the
-     * screen ([KeyRows]); one-handed, the reference rows scaled to the narrowed width; the floating card's
+     * screen ([KeyRows]); one-handed, the same rows shrunk ([KeyboardMetrics.forScreen]); the floating card's
      * own ([FloatingGeometry.metrics]) while floating. Resize mode scales the key rows, live through [applyResize].
      */
     var metrics: KeyboardMetrics = buildMetrics()
@@ -238,13 +238,7 @@ class KeyboardTheme(
     private fun buildMetrics(): KeyboardMetrics {
         val rows = KeyboardGeometry.presetFactor(heightPreset) * heightScale
         if (floating) return FloatingGeometry.metrics(density, screenWidthDp, screenHeightDp, rows)
-        return KeyboardMetrics(
-            density = density,
-            widthDp = widthDpOverride ?: screenWidthDp,
-            heightDp = screenHeightDp,
-            heightFactor = rows * (if (widthDpOverride != null) OneHandedGeometry.ROW_SCALE else 1f),
-            rows = if (widthDpOverride != null) null else KeyRows.of(smallestWidthDp.takeIf { it > 0f } ?: screenWidthDp, screenWidthDp > screenHeightDp),
-        )
+        return KeyboardMetrics.forScreen(density, screenWidthDp, screenHeightDp, smallestWidthDp, rows, oneHandedWidthDp = widthDpOverride)
     }
 
     /**
