@@ -519,6 +519,17 @@ class WordPredictorTest {
         assertTrue(en.emojiFor("hello", strict = true).isEmpty())
     }
 
+    /**
+     * Keywords come from CLDR 49 and emoji-test 18.0, as the emoji panel's, but an emoji newer than phones'
+     * fonts draw (Emoji 17.0 and up) only follows the emoji every phone draws: "ballet" keeps its shoes before
+     * the ballet dancer, "forest" its trees before the hairy creature. Alone it is still offered ("trombone").
+     */
+    @Test fun newerEmojiNeverDisplaceOnesEveryPhoneDraws() {
+        assertEquals(listOf("🥿", "🩰"), en.emojiFor("ballet").take(2))
+        assertTrue(en.emojiFor("forest").take(2).containsAll(listOf("🌲", "🌳")))
+        assertTrue(en.emojiFor("trombone").contains("🪊"))
+    }
+
     // region Gboard 15's emoji moments: one test per strip captured on Gboard (typed -> left / centre / right)
 
     private fun typingStrip(typed: String, context: TypingContext = TypingContext.NONE): TextRules.StripSlots {

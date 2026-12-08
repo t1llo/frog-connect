@@ -156,19 +156,20 @@ CHAT_CORPORA = [
              'test/dialogues_002.json': '89af95d8f596a448e733d59b31be78f1dd1632eddd99d5cb298a3fcb1ac9d185',
          }),
 ]
-CLDR_VERSION = '46.0.0'
+CLDR_VERSION = '49.0.0'
 CLDR_URL = 'https://cdn.jsdelivr.net/npm/cldr-annotations-full@%s/annotations/%s/annotations.json'
 CLDR_SHA256 = {
-    'en': '2405d3f2e4c5812a4faf93d965630246269e0177ce907d863c7d6bb197e957c1',
-    'de': '1071d9ccbcad11b9c02f05fa5a2d5f42feddb0cb177d20132e40ac988d14c3af',
-    'fr': '78b50ed824fd2b68e7cbc3ab92f364407aa285d9f7920785bdb8d3b138d97fef',
-    'es': '1e6fa1a8b9eb4a8b60132609ae2482cf4ad088b9d2590648933b595660f30648',
-    'it': 'a83b02d080127d76ea41042a5dfa18b38366842b8cb70a4a6ed905e53547b0a7',
-    'pt': '08103beaa9826074dfff8943f126855fc8a71555a8527e98e2c7b1b5b6407a18',
-    'nl': '1acc1c209e7d67394644ff9a90f73a57475885d9383a70e5215c979ab096a263',
+    'en': '6b6b6e0e5f211bc31cf3fa39f385d80dea6cd19ee19bbc6db9071fce3ae5d360',
+    'de': '4cf155867afb33b66b935edaac882e316c9c96a675e9c4a39af35c07f382d87c',
+    'fr': '8448e38ec2e5a377dbaa0b9a552b46cb1d1674c972208836ab5ab52311600f1d',
+    'es': 'f4149459f74207b235e673f62f5671c06ac97ae53f2c1d100e1eae40e54c5306',
+    'it': '4333f166919774b795429eab5c747ef020837f9e635b83eed1cab35aac8f6d9c',
+    'pt': 'a64a01f9906ec754487d4d903caa6fb62ee9613047a1c8cfd1c82a0216f0df5e',
+    'nl': '08d9d7678d3d411b8da584f49593f07ca040e31d835754202268f10c30beef9b',
 }
-EMOJI_TEST_URL = 'https://unicode.org/Public/emoji/16.0/emoji-test.txt'
-EMOJI_TEST_SHA256 = '24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697'
+EMOJI_VERSION = '18.0'
+EMOJI_TEST_URL = 'https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt'
+EMOJI_TEST_SHA256 = '8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a'
 
 LANGS = {
     # kn: n-grams up to 4 words estimated with interpolated Kneser-Ney (file version 2); chat: CHAT_CORPORA too.
@@ -444,6 +445,11 @@ TRIGRAM_CONTEXTS = 20000
 TRIGRAM_TOP = 4
 START_TOP = 24
 EMOJI_PER_KEYWORD = 2
+# Emoji newer than this version (emoji-test's E<version>) are past what phones' system fonts draw today (Android
+# 16 draws Emoji 16.0): a keyword offers them after the emoji every phone draws, never instead of one ("ballet"
+# keeps its ballet shoes before the ballet dancer of Emoji 17.0). The strip skips an emoji a phone cannot draw.
+EMOJI_SYSTEM_VERSION = 16.0
+NEWER_EMOJI_RANK = 1 << 16  # added to a newer emoji's rank (CLDR order) by load_emoji_test
 
 # Kneser-Ney n-grams (kn languages). Counts are integers: a Tatoeba token counts TATOEBA_UNIT, a chat-corpus
 # token CHAT_UNIT (so chat text weighs 0.3 of a sentence and needs a few uses to survive discounting).
@@ -565,8 +571,9 @@ def read_aosp(path):
 
 
 def load_emoji_test(path):
-    """Maps every unqualified/minimally-qualified emoji to its fully-qualified form, plus a rank (CLDR order)
-    and the emoji's group ("Smileys & Emotion", "Travel & Places", ...)."""
+    """Maps every unqualified/minimally-qualified emoji to its fully-qualified form, plus a rank (CLDR order,
+    after NEWER_EMOJI_RANK for an emoji newer than EMOJI_SYSTEM_VERSION) and the emoji's group ("Smileys &
+    Emotion", "Travel & Places", ...)."""
     qualified, rank, groups = {}, {}, {}
     order = 0
     group = None
@@ -577,10 +584,11 @@ def load_emoji_test(path):
             if not line.strip() or line.startswith('#'):
                 continue
             cps, rest = line.split(';', 1)
-            status = rest.split('#', 1)[0].strip()
+            status, comment = (part.strip() for part in rest.split('#', 1))
             text = ''.join(chr(int(c, 16)) for c in cps.split())
             if status == 'fully-qualified':
-                rank[text] = order
+                version = float(comment.split()[1].lstrip('E'))
+                rank[text] = order + (NEWER_EMOJI_RANK if version > EMOJI_SYSTEM_VERSION else 0)
                 groups[text] = group
                 order += 1
                 qualified[text] = text
@@ -1131,7 +1139,7 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
 
 def build_emoji(lang, conf, cache, sources, emoji_q, emoji_rank, emoji_groups, by_key, words, prob):
     """keyword -> (emoji, strict emoji), best first: see EMOJI_POPULAR and EMOJI_FEELING_GROUPS."""
-    path = os.path.join(cache, 'cldr', 'annotations_%s.json' % lang)
+    path = os.path.join(cache, 'cldr', CLDR_VERSION, 'annotations_%s.json' % lang)
     sources['cldr annotations %s' % lang] = fetch(CLDR_URL % (CLDR_VERSION, lang), path, CLDR_SHA256[lang])
     with open(path, encoding='utf-8') as f:
         annotations = json.load(f)['annotations']['annotations']
@@ -1186,7 +1194,8 @@ def build_emoji(lang, conf, cache, sources, emoji_q, emoji_rank, emoji_groups, b
     for keyword, options in candidates.items():
         if keyword not in by_key or (keyword in common and min(options.values()) > 1):
             continue
-        best = sorted(options, key=lambda e: (popularity(e) + EMOJI_TIER_COST[options[e]], e != globe, options[e],
+        best = sorted(options, key=lambda e: (emoji_rank.get(e, 1 << 20) >= NEWER_EMOJI_RANK,
+                                              popularity(e) + EMOJI_TIER_COST[options[e]], e != globe, options[e],
                                               emoji_rank.get(e, 1 << 20)))
         strict = [e for e in best if strict_tie(e, options[e])]
         out[keyword] = (best[:EMOJI_PER_KEYWORD], strict[:EMOJI_PER_KEYWORD])
@@ -1332,7 +1341,7 @@ def main():
                     help='accept Tatoeba exports other than the pinned ones (records their hashes)')
     args = ap.parse_args()
 
-    emoji_test = os.path.join(args.cache, 'unicode', 'emoji-test.txt')
+    emoji_test = os.path.join(args.cache, 'unicode', EMOJI_VERSION, 'emoji-test.txt')
     fetch(EMOJI_TEST_URL, emoji_test, EMOJI_TEST_SHA256)
     emoji_q, emoji_rank, emoji_groups = load_emoji_test(emoji_test)
     os.makedirs(args.out, exist_ok=True)
@@ -1341,7 +1350,7 @@ def main():
     if os.path.exists(manifest_path):
         with open(manifest_path, encoding='utf-8') as f:
             previous = json.load(f).get('languages', {})
-    manifest = {'aosp_commit': AOSP_COMMIT, 'cldr': CLDR_VERSION, 'emoji_test': '16.0', 'languages': previous}
+    manifest = {'aosp_commit': AOSP_COMMIT, 'cldr': CLDR_VERSION, 'emoji_test': EMOJI_VERSION, 'languages': previous}
     total = 0
     for lang in args.langs.split(','):
         log('building', lang)
