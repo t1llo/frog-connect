@@ -329,10 +329,10 @@ class WordPredictorTest {
         val context = TextRules.typingContext("hello how are you ")
         fun query(typed: String) = SuggestionEngine.Query(typed, context, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
         assertEquals("hello", e.await(query("helo"), 10_000)?.result?.autoCorrection)
-        e.keep("helo", context, ifCorrected = true)
+        e.keep("helo", context)
         // Learned, but not kept: a word typed right, and a contraction whose apostrophe the keyboard adds.
-        e.keep("hello", context, ifCorrected = true)
-        e.keep("dont", context, ifCorrected = true)
+        e.keep("hello", context)
+        e.keep("dont", context)
         val helo = e.await(query("helo"), 10_000)!!.result
         assertNull(helo.autoCorrection)
         assertTrue(helo.suggestions.contains("hello"))
@@ -346,6 +346,44 @@ class WordPredictorTest {
         assertEquals(1, saved.count("helo"))
         assertNull(english(saved).suggest("helo", context).autoCorrection)
         assertEquals("hello", english(UserHistory.decode(null)).suggest("helo", context).autoCorrection)
+    }
+
+    /**
+     * Delete right after an autocorrection: a spelling undone ("hello" back to "helo") is kept for good, but an
+     * apostrophe or a capital undone ("its" after "think", "i") is only learned, so the rules for those words
+     * (per context for "its") still decide, and the same correction elsewhere is still made.
+     */
+    @Test fun anUndoneSpellingIsKeptButNotAnUndoneApostropheOrCapital() {
+        var stored: UserHistory? = null
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                stored = UserHistory.decode(history.encodeWords(), history.encodePairs(), history.encodeBlocked(), kept = history.encodeKept())
+            }
+        }
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val e = SuggestionEngine({ Dictionaries.lexicon(it) }, store, { it.run() }, worker)
+        val think = TextRules.typingContext("I think ")
+        e.keep("its", think, undone = "it's")
+        e.keep("i", TypingContext.NONE, undone = "I")
+        e.keep("helo", TextRules.typingContext("say "), undone = "hello")
+        e.close()
+        assertTrue(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        val saved = stored!!
+        assertFalse(saved.isKept("its"))
+        assertFalse(saved.isKept("i"))
+        assertTrue(saved.isKept("helo"))
+        val p = english(saved)
+        assertEquals("it's", auto("its", TextRules.typingContext("I guess "), p))
+        assertEquals("I", auto("i", TypingContext.NONE, p))
+        assertNull(auto("helo", TypingContext.NONE, p))
+        // Kept after "think" once it is undone there again (the session's second use), as before.
+        saved.learn("its", think.previous, 1, think.sentenceStart, think.secondWord)
+        assertNull(auto("its", think, p))
+        assertEquals("it's", auto("its", TextRules.typingContext("I guess "), p))
+        assertTrue(SuggestionEngine.sameSpelling("its", "it's"))
+        assertTrue(SuggestionEngine.sameSpelling("i", "I"))
+        assertFalse(SuggestionEngine.sameSpelling("helo", "hello"))
     }
 
     /** Learns "[words] [next]" as the keyboard does: each word typed and committed with Space, [next] picked. */
