@@ -427,19 +427,19 @@ object KeyLabels {
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
      * "123" or another script's letters keep the plain modifier size). [bottomRow]: the key sits on the
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
-     * [darkInk]: the bottom row's ?123 is drawn in dark ink on a light key (see [darkInkOnModeKey]), as
-     * Gboard 15.1 draws it in both its themes; [area]: the one-handed keyboard and the floating card
-     * draw the bottom row's page keys at sizes of their own.
+     * [ownModeKey]: ?123 sits on a mode key of its own (see [ownModeKey]), where Gboard 15.1 draws the
+     * bottom row's ?123 larger, in both its themes; [area]: the one-handed keyboard and the floating
+     * card draw the bottom row's page keys at sizes of their own.
      */
     fun modifierBox(
-        type: KeyType, label: String, bottomRow: Boolean, darkInk: Boolean = true, area: KeyArea = KeyArea.DOCKED,
+        type: KeyType, label: String, bottomRow: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED,
     ): LabelBox? = when {
         type == KeyType.TO_SYMBOLS && label == "?123" -> when {
             !bottomRow -> SYMBOLS_KEY_ROW3
-            !darkInk -> SYMBOLS_KEY_LIGHT_INK
-            area == KeyArea.FLOATING -> FLOATING_SYMBOLS_KEY
-            area == KeyArea.ONE_HANDED -> ONE_HANDED_SYMBOLS_KEY
-            else -> SYMBOLS_KEY
+            area == KeyArea.FLOATING -> if (ownModeKey) FLOATING_SYMBOLS_KEY else FLOATING_SYMBOLS_KEY_ON_FUNCTION
+            area == KeyArea.ONE_HANDED -> if (ownModeKey) ONE_HANDED_SYMBOLS_KEY else ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION
+            ownModeKey -> SYMBOLS_KEY
+            else -> SYMBOLS_KEY_ON_FUNCTION
         }
         type == KeyType.TO_LETTERS && label == "ABC" -> when {
             !bottomRow -> LETTERS_KEY
@@ -452,15 +452,11 @@ object KeyLabels {
     }
 
     /**
-     * Whether ?123 takes [SYMBOLS_KEY]: its ink ([onModeKey]) is darker than its key ([modeKey]), as on
-     * every light theme and on Clean and Dynamic Color's dark one (Gboard's #151B2C on #C0C6DC in both).
-     * Other dark themes draw ?123 in light ink on their function key, which keeps [SYMBOLS_KEY_LIGHT_INK].
+     * Whether ?123 takes [SYMBOLS_KEY]: the theme gives it a mode-key fill of its own ([modeKey] unlike
+     * [specialKey]: Clean and Dynamic Color, Gboard's #151B2C on #C0C6DC), in light and dark alike.
+     * Themes that draw ?123 on their function key keep their measured [SYMBOLS_KEY_ON_FUNCTION].
      */
-    fun darkInkOnModeKey(modeKey: Int, onModeKey: Int): Boolean = luma(onModeKey) < luma(modeKey)
-
-    /** Relative brightness of an ARGB colour (Rec. 709 weights on the 0-255 channels). */
-    private fun luma(argb: Int): Float =
-        0.2126f * ((argb shr 16) and 0xFF) + 0.7152f * ((argb shr 8) and 0xFF) + 0.0722f * (argb and 0xFF)
+    fun ownModeKey(modeKey: Int, specialKey: Int): Boolean = modeKey != specialKey
 
     /*
      * Boxes below are what the fitter is asked for. Where that differs from Gboard's measured ink, the
@@ -476,10 +472,10 @@ object KeyLabels {
     val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
 
     /**
-     * ?123 in light ink on a dark function key: the 86 x 33 px an older Gboard drew on light, half a
-     * pixel lower; light ink on a dark face reads heavier, so these themes keep the smaller box.
+     * ?123 on a theme's function key (themes without a mode-key fill of their own, light or dark): the
+     * 86 x 33 px an older Gboard drew, half a pixel lower; no 15.1 capture of these themes moves it.
      */
-    val SYMBOLS_KEY_LIGHT_INK = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
+    val SYMBOLS_KEY_ON_FUNCTION = LabelBox(86f, 33f, dx = 0.25f, dy = -0.5f)
 
     /**
      * The floating card's ?123: Gboard's is 64 x 25 px (0.71 of the docked box across, 0.74 down, a
@@ -502,7 +498,21 @@ object KeyLabels {
     val ONE_HANDED_LETTERS_KEY = LabelBox(83.5f, 32.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
 
     /**
-     * The function keys' vector glyphs (Shift, Delete, emoji, globe, Enter) against the letters' scale.
+     * ?123 on a function key floating and one-handed: each area's box in the proportion of
+     * [SYMBOLS_KEY_ON_FUNCTION] to [SYMBOLS_KEY] (only Clean's were captured there).
+     */
+    val FLOATING_SYMBOLS_KEY_ON_FUNCTION = onFunction(FLOATING_SYMBOLS_KEY)
+    val ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION = onFunction(ONE_HANDED_SYMBOLS_KEY)
+
+    private fun onFunction(box: LabelBox) = LabelBox(
+        box.width * SYMBOLS_KEY_ON_FUNCTION.width / SYMBOLS_KEY.width,
+        box.height * SYMBOLS_KEY_ON_FUNCTION.height / SYMBOLS_KEY.height,
+        box.stroke, box.dx, box.dy,
+    )
+
+    /**
+     * The function keys' vector glyphs (Shift, Delete, emoji, Enter, the pads' space) against the letters'
+     * scale; the globe, not measured off the docked keyboard, keeps the letters'.
      * Docked they share it. On the floating card Gboard draws them at 0.60 of their docked size (Shift
      * 41 x 39 px against 68 x 65, Delete 46 x 37 against 76 x 60, emoji 36 x 37 against 60 x 60, Enter
      * 35 x 22 against 57 x 36) and its letters at [FloatingGeometry.LABEL_SCALE]; one-handed at 0.87

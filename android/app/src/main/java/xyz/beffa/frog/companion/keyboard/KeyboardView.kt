@@ -277,7 +277,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     private fun computeLabelFits(medium: android.graphics.Typeface, regular: android.graphics.Typeface, unit: Float) {
         val pad = layout.padStyle
-        val darkInk = KeyLabels.darkInkOnModeKey(theme.modeKey, theme.onModeKey)
+        val ownModeKey = KeyLabels.ownModeKey(theme.modeKey, theme.specialKey)
         labelFits = Array(slots.size) { r ->
             Array(slots[r].size) { c ->
                 val slot = slots[r][c]
@@ -285,7 +285,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 when {
                     pad && slot.key.type == KeyType.TO_MORE_SYMBOLS -> fitLabel(label, regular, KeyLabels.PAD_SYMBOLS_KEY, unit)
                     pad -> null
-                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, darkInk = darkInk, area = keyArea)
+                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, ownModeKey = ownModeKey, area = keyArea)
                         ?.let { fitLabel(label, medium, it, unit) }
                 }
             }
@@ -498,7 +498,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             // The path is already Gboard's: its point reaches further left than its body to the right.
             KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, cy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
             KeyType.EMOJI -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI, cx, cy - 0.5f * unit, unit, theme.ink, iconPaint)
-            KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, unit, theme.ink, iconPaint)
+            KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, text.glyphUnit, theme.ink, iconPaint)
             KeyType.TO_NUMBERS -> {
                 // Gboard's medium digits, spaced apart, fitted line by line ([KeyLabels.NUM_KEY_TOP]).
                 labelPaint.color = theme.ink
@@ -1134,7 +1134,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 /** Key-area text sizes in view pixels; caps are the measured cap heights the sizes produce. */
 private class KeyText {
     var glyphUnit = 1f
-    /** [glyphUnit] for the function keys' vector glyphs (Shift, Delete, emoji, globe, Enter, the pads' space). */
+    /** [glyphUnit] for the function keys' vector glyphs (Shift, Delete, emoji, Enter, the pads' space; the globe keeps [glyphUnit]). */
     var functionUnit = 1f
     var letterSize = 0f
     var letterCap = 0f
