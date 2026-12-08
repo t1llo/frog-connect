@@ -1270,7 +1270,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             canvas.restore()
         }
 
-        /** Tab icons: 0 recent, 1 smileys, 2 people, 3 animals, 4 food, 5 travel, 6 activities, 7 objects, 8 symbols, 9 flags. */
+        /** Tab icons: 0 recent, 1 smileys, 2 people, 3 animals (a monkey face), 4 food, 5 travel, 6 activities, 7 objects, 8 symbols, 9 flags. */
         fun drawTab(canvas: Canvas, tab: Int, cx: Float, cy: Float, size: Float, color: Int, cut: Int) {
             begin(canvas, cx, cy, size)
             fill.color = color
@@ -1314,19 +1314,21 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                     canvas.drawCircle(14.67f, 8.09f, 1f, fill)
                     stroke.strokeCap = Paint.Cap.ROUND
                 }
-                3 -> { // paw
-                    oval.set(3.4f, 8.2f, 7.4f, 13f); canvas.drawOval(oval, fill)
-                    oval.set(7.4f, 3.6f, 11.2f, 8.8f); canvas.drawOval(oval, fill)
-                    oval.set(12.8f, 3.6f, 16.6f, 8.8f); canvas.drawOval(oval, fill)
-                    oval.set(16.6f, 8.2f, 20.6f, 13f); canvas.drawOval(oval, fill)
-                    path.reset()
-                    path.moveTo(12f, 10.6f)
-                    path.cubicTo(9.4f, 10.6f, 6.2f, 15.6f, 6.6f, 18.2f)
-                    path.cubicTo(7f, 20.6f, 9.8f, 19.8f, 12f, 19.8f)
-                    path.cubicTo(14.2f, 19.8f, 17f, 20.6f, 17.4f, 18.2f)
-                    path.cubicTo(17.8f, 15.6f, 14.6f, 10.6f, 12f, 10.6f)
-                    path.close()
-                    canvas.drawPath(path, fill)
+                3 -> { // monkey face: round ears at the sides, a crown and a wide lower face
+                    // Fitted so the slice that peeks past a 360 dp edge (from x 1070 at 1080 px, the left
+                    // ear and cheek) lands where Gboard's animal tab does.
+                    canvas.drawCircle(5.26f, 13.34f, 3.03f, fill)
+                    canvas.drawCircle(18.74f, 13.34f, 3.03f, fill)
+                    fill.color = cut
+                    canvas.drawCircle(5.56f, 13.34f, 1.16f, fill)
+                    canvas.drawCircle(18.44f, 13.34f, 1.16f, fill)
+                    fill.color = color
+                    canvas.drawCircle(12f, 9.6f, 5.5f, fill)
+                    oval.set(3.76f, 13.32f, 20.24f, 21.52f); canvas.drawOval(oval, fill)
+                    fill.color = cut
+                    oval.set(8.45f, 10.95f, 10.55f, 13.45f); canvas.drawOval(oval, fill)
+                    oval.set(13.45f, 10.95f, 15.55f, 13.45f); canvas.drawOval(oval, fill)
+                    oval.set(10.7f, 15.9f, 13.3f, 17.7f); canvas.drawOval(oval, fill)
                 }
                 4 -> { // cup on a saucer
                     path.reset()
