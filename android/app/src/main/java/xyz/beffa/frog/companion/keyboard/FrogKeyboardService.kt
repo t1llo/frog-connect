@@ -235,13 +235,18 @@ class FrogKeyboardService :
         runCatching { clipboardManager()?.addPrimaryClipChangedListener(macClipListener) }
         glideEngine = GlideEngine()
 
+        // Clips copied before this process started are never offered as new ([ClipChipState.processStart]).
+        clipChip.processStart = android.os.Process.getStartElapsedRealtime()
         val controller = CompanionApp.controller(this)
         controller.start()
         scope.launch {
             combine(controller.status, controller.history.items) { s, h -> s to h }.collect { (s, h) ->
                 val age = h.firstOrNull()?.let { System.currentTimeMillis() - it.timeMillis } ?: Long.MAX_VALUE
+                // A Mac clip is offered like a phone copy: while young, and only if it came after this
+                // process started (a restarted keyboard reads the stored history again).
                 val newestReceived = h.firstOrNull()?.takeIf {
-                    it.direction == Direction.RECEIVED && it.id != history.firstOrNull()?.id && age in 0 until ClipChipState.MAC_CHIP_MS
+                    it.direction == Direction.RECEIVED && it.id != history.firstOrNull()?.id &&
+                        clipChip.mayOffer(age, SystemClock.elapsedRealtime())
                 }
                 status = s
                 history = h
@@ -550,12 +555,15 @@ class FrogKeyboardService :
             setInputView(onCreateInputView())
         }
         stripField = StripModeRules.FieldInfo(info.inputType)
-        // The clip on offer follows into the new field (Gboard); an Undo stays with the old one.
-        clipChip.onNewField()
+        // The clip on offer follows into a new field (Gboard), also one a committed word hid in the last
+        // field; a restart of the same field keeps it hidden. An Undo stays with the old field.
+        clipChip.onNewField(newField = !restarting)
         strip?.removeCallbacks(stripSettle)
         strip?.resetHold()
         demoLink = KeyboardDemo.status(this)
-        KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime()) }
+        // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
+        if (demoLink == null) clipChip.onDemoEnded()
+        KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime(), demo = true) }
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         val flags = info.inputType and InputType.TYPE_MASK_FLAGS
@@ -1704,14 +1712,21 @@ class FrogKeyboardService :
     private fun offerSystemClip() {
         if (!toolbarPrefs.clipboardHistory) return
         val cm = clipboardManager() ?: return
-        val desc = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
+        val read = runCatching { cm.primaryClipDescription }
+        val desc = read.getOrNull()
+        if (desc == null) {
+            // Read, and empty: an app cleared the clipboard, so the phone's copy on offer is gone from it.
+            if (read.isSuccess) clipChip.onClipboardEmpty()
+            return
+        }
         // Frog put a clip from the Mac there itself: it is offered as the Mac's.
         val label = desc.label?.toString()
         if (label == ClipSync.FROM_MAC_LABEL || label == ClipSync.FROM_MAC_IMAGE_LABEL || !desc.hasMimeType("text/*")) return
         val stamp = desc.timestamp
         val now = SystemClock.elapsedRealtime()
         val age = ClipChipState.ageOf(stamp, System.currentTimeMillis(), now)
-        if (age == null || age >= ClipChipState.CHIP_MS || clipChip.knows(stamp)) return
+        // Too old, copied before this process started, or already read: the clip itself is not read.
+        if (!clipChip.mayOffer(age, now) || clipChip.knows(stamp)) return
         // A text clip without text (a URI or an intent) is still passed to onSystemClip: it marks the copy
         // as read, so the next field opening does not read the whole clip again for nothing.
         val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }.getOrNull()
