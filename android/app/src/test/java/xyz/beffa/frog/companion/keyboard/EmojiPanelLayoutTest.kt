@@ -143,17 +143,22 @@ class EmojiPanelLayoutTest {
         inkTops.forEachIndexed { row, y -> assertEquals(y, EmojiPanelLayout.rowTop(sectionTop, row, 3f) + 21f, 0.5f) }
     }
 
-    @Test fun sharedGlyphsLandOnGboardsInkBandsRowByRow() {
-        // emoji__gboard and emoji__frog (Smileys, both themes), cell by cell: every emoji both fonts draw
-        // alike has the same 93 px ink band in both, row by row. The rows' overall bands differ by
-        // +3/0/-1/+3/0 px only through glyphs Gboard's own emoji font draws differently (rolling on the
-        // floor, melting face, the tongue faces 3 px higher), not through the row placement.
-        val sectionTop = 1275f
-        val bands = listOf(1373f to 1465f, 1508f to 1600f, 1643f to 1735f, 1778f to 1870f, 1913f to 2005f)
-        bands.forEachIndexed { row, (top, bottom) ->
-            val rowTop = EmojiPanelLayout.rowTop(sectionTop, row, 3f)
-            assertEquals("row $row top", top, rowTop + 21f, 0.5f)
-            assertEquals("row $row bottom", bottom, rowTop + 135f - 22f, 0.5f)
+    @Test fun rowsFollowTheirSectionWhereverItSits() {
+        // emoji__gboard__dark from r00-r02 opens with a one-row Recently used section, so Smileys starts
+        // 212 px lower (section top 1487). Cell by cell, every glyph keeps the ink offset it has in the
+        // first section (r05, top 1275): the plain faces 21-113 px under their row's top, the glyphs
+        // Gboard's font draws differently their own (rolling on the floor 27-109, the tongue faces
+        // 18-116). Rows are placed by the section's top and a whole-pixel pitch only, never per row.
+        val first = 1275f
+        val second = first + (EmojiPanelLayout.SECTION_HEIGHT_DP + EmojiPanelLayout.ROW_HEIGHT_DP) * 3f
+        assertEquals(1487f, second, 0.01f)
+        val firstInk = listOf(1373f, 1508f, 1643f, 1778f)
+        val secondInk = listOf(1585f, 1720f, 1855f, 1990f)
+        for (row in firstInk.indices) {
+            assertEquals("first section row $row", firstInk[row], EmojiPanelLayout.rowTop(first, row, 3f) + 21f, 0.01f)
+            assertEquals("second section row $row", secondInk[row], EmojiPanelLayout.rowTop(second, row, 3f) + 21f, 0.01f)
+            // Both bands end 113 px under the row's top (93 px glyphs), as in either capture.
+            assertEquals(secondInk[row] + 92f, EmojiPanelLayout.rowTop(second, row, 3f) + 113f, 0.01f)
         }
     }
 
