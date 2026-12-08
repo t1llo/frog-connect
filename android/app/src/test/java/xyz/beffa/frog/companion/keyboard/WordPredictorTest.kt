@@ -959,24 +959,28 @@ class WordPredictorTest {
     }
 
     /**
-     * Sentence-start completions follow how sentences start, each kind of text in the dictionary's corpora
-     * weighing the same (tools/build_dictionaries.py start_mixture), not the unigram. typing_partial, "th" at
-     * a field start: Gboard shows th / the / that's; "that's" starts 0.5% of Tatoeba's sentences, 1.5% of the
-     * dialogs' turns and 2.8% of Frog's messages, "they" 1.9%, 0.2% and none.
+     * Sentence-start completions follow how sentences start (en.dict's sentence-start table), not the unigram:
+     * the equal mixture of Tatoeba's and the dialog corpora's own sentence starts, Frog's few hundred messages
+     * added as counts at their 2% share, for the words both corpora often start with (tools/build_dictionaries.py
+     * start_mixture). A completion also pays [WordPredictor]'s 0.2 a letter it adds.
      *
-     * rec_accent_cursor, "é" (and "e") at a field start: Gboard shows eat / everything. The corpora start
-     * sentences with neither as often as with "enjoy" (messages 0.21%), "everyone" (Tatoeba 0.17%), "excellent"
-     * (dialogs 0.18%) or "even" (Tatoeba 0.10%): the strip shows two of those, the accented letter folded to e.
+     * typing_partial, "th" at a field start: Gboard shows th / the / that's. The table gives the 3.0%, thank
+     * 1.4%, that 1.2%, that's 1.0%, they 1.0% (Tatoeba: the 5.3, they 1.9, that 0.6, that's 0.5; dialogs:
+     * thank 2.8, that 1.7, that's 1.5, the 1.1, they 0.2), so "that" (two letters on) takes the right slot.
+     *
+     * rec_accent_cursor, "é" (and "e") at a field start: Gboard shows eat / everything. "everything" is the one
+     * 'e' word both corpora often start with (table 0.063%: Tatoeba 0.08%, dialogs 0.05%; "eat" 0.015% and
+     * 0.006%); "even" follows on its unigram. The accented letter is folded to e.
      */
     @Test fun sentenceStartCompletionsFollowHowSentencesStart() {
-        assertEquals(TextRules.StripSlots(listOf("th", "the", "that's")), typingStrip("th", TypingContext.START))
+        assertEquals(TextRules.StripSlots(listOf("th", "the", "that")), typingStrip("th", TypingContext.START))
+        assertEquals(TextRules.StripSlots(listOf("e", "everything", "even")), typingStrip("e", TypingContext.START))
+        assertEquals(TextRules.StripSlots(listOf("é", "everything", "even")), typingStrip("é", TypingContext.START))
         val lex = Dictionaries.lexicon("en")
         val starts = lex.followers(Lexicon.SENTENCE_START)!!
-        val startsWithE = (0 until starts.count).sortedBy { starts.cost(it) }.map { lex.display(starts.word(it)) }
-            .filter { it.startsWith("e") }.take(4)
-        val e = typingStrip("e", TypingContext.START)
-        assertEquals(listOf("é") + e.words.drop(1), typingStrip("é", TypingContext.START).words)
-        assertTrue("${e.words} of $startsWithE", startsWithE.containsAll(e.words.drop(1)))
+        fun percent(word: String) = Math.round(Math.exp(-starts.costOf(lex.find(word)).toDouble()) * 1000) / 10.0
+        assertEquals(listOf(3.0, 1.4, 1.2, 1.0, 1.0), listOf("the", "thank", "that", "that's", "they").map(::percent))
+        assertEquals(0.063, Math.exp(-starts.costOf(lex.find("everything")).toDouble()) * 100, 0.001)
         // The other captured scenes at a field start keep Gboard's words.
         assertEquals(TextRules.StripSlots(listOf("helo", "hello", "help"), 1), typingStrip("helo", TypingContext.START))
         assertEquals(listOf("cat", "", "catch"), typingStrip("cat", TypingContext.START).words)

@@ -766,9 +766,9 @@ class WordPredictor(
         val tri = trigrams?.let { costOf(it, w) }?.let { exp(-it) } ?: 0f
         val p = when {
             trigrams != null -> 0.25f * uni + 0.35f * bi + 0.4f * tri
-            // How sentences start, which a version 2 dictionary lists for its commonest 255 first words, as a
-            // mixture of kinds of text that already includes the unigram: it alone ranks the words it lists
-            // ("th" -> the, that's, before "that", which is far commoner mid-sentence), the unigram the rest.
+            // How sentences start, which a version 2 dictionary lists for the first words its corpora share, as
+            // a mixture that already includes the unigram: it alone ranks the words it lists ("th" -> the, that),
+            // the unigram the rest ("e" -> everything, listed, then even).
             contextIsStart[lx] -> maxOf(bi, START_UNLISTED * uni)
             bigrams != null -> 0.4f * uni + 0.6f * bi
             else -> uni

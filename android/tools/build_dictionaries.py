@@ -468,8 +468,9 @@ KN_QUAD_MIN = 10 * TATOEBA_UNIT
 KN_QUADS = 60000
 KN_QUAD_TOP = 5
 KN_MIN_CONTINUATION = 2 * CHAT_UNIT  # a continuation seen once in Tatoeba or twice in chat text
-# Sentence starts kept for a kn language (the most a context holds): enough that typing the first letters of a
-# sentence completes from how sentences start ("e" -> everyone, every, everything), not from the unigram alone.
+# Sentence starts kept for a kn language (the most a context holds), of the words every corpus has among its own as
+# many commonest starts ([start_mixture]): typing the first letters of a sentence completes from how sentences start
+# ("th" -> the, that), not from the unigram alone.
 KN_START_TOP = 255
 # The dialog corpora's users fill in the same request templates thousands of times ("can you tell me", "do you
 # have any", "I am looking for a"): a sequence seen n times there counts CHAT_UNIT * n^CHAT_DAMPING, so their
@@ -712,8 +713,9 @@ def build_ngrams_kn(grams, entries, index, first_of_key, predictable, start_sour
     own (N). Each table keeps its most likely continuations with P and the context's g. A 4-gram context
     whose three best words, in order, are what its trigram already gives is dropped.
 
-    With [start_sources] (sentence-start counts by word id, one dict per kind of text), the sentence start's
-    table is their equal mixture instead, interpolated with P1 by the same g ([start_mixture]).
+    With [start_sources] (sentence-start counts by word id: a list with one dict per corpus, and Frog's
+    messages), the sentence start's table is their mixture instead, interpolated with P1 by the same g
+    ([start_mixture]).
     """
     n = len(entries)
     START, OTHER, S = n, n + 1, 17
@@ -804,12 +806,12 @@ def build_ngrams_kn(grams, entries, index, first_of_key, predictable, start_sour
     selected = {v for v, c in c2.items() if c >= KN_BIGRAM_MIN}
     foll2 = followers(bi, selected)
     bigrams = []
-    p_start = start_mixture(start_sources, out_of, OTHER) if start_sources else None
+    p_start, shared = start_mixture(*start_sources, out_of, OTHER, ok) if start_sources else (None, None)
     for v in sorted(selected):
         k = KN_START_TOP if v == START else KN_BIGRAM_TOP[0] if c2[v] >= 100 * TATOEBA_UNIT else KN_BIGRAM_TOP[1]
         if v == START and p_start is not None:
             g = d2 * t2[v] / c2[v]
-            top = best(foll2.get(v, ()), lambda w: (1 - g) * p_start.get(w, 0.0) + g * p1(w), k)
+            top = best([w for w in foll2.get(v, ()) if w in shared], lambda w: (1 - g) * p_start.get(w, 0.0) + g * p1(w), k)
         else:
             top = best(foll2.get(v, ()), lambda w: p2(w, v), k)
         if top:
@@ -854,25 +856,46 @@ def build_ngrams_kn(grams, entries, index, first_of_key, predictable, start_sour
     return bigrams, trigrams, quads
 
 
-def start_mixture(sources, out_of, other):
-    """P(word | sentence start) as the equal mixture of each kind of text's own sentence starts, by entry index.
+def start_mixture(corpora, messages, out_of, other, ok):
+    """P(word | sentence start) by entry index: the equal mixture of each corpus's own sentence starts, with
+    Frog's messages added as counts at the weight they have among all of them; and the words to list, those
+    every corpus has among its own KN_START_TOP commonest starts ([ok] entries only: no names).
 
     A sentence typed on a phone mostly starts a message, yet the books-like Tatoeba sentences outnumber the
-    dialog corpora's 25 to 1 and the messages written for Frog 40 to 1, so pooled counts make every sentence
-    start like a Tatoeba one ("They", "Tom"). Mixed with equal weights, each kind of text says as much about
-    how a sentence starts: "th" completes "the", then "that's" (Tatoeba 0.5%, dialogs 1.5%, messages 2.8%
-    of sentence starts) before "they" (1.9%, 0.2%, none).
+    dialog corpora's 70 to 1 in count units, so pooled counts make every sentence start like a Tatoeba one
+    ("They", "Tom"). Mixed with equal weights, each corpus says as much about how a sentence starts. The few
+    hundred messages written for Frog are no corpus: they keep the 2% of the counts they always had, so no
+    line of them decides a sentence start on its own. English "th": the 3.1%, thank 1.4%, that 1.2%,
+    that's 1.1%, they 1.0% (Tatoeba the 5.3, they 1.9, that 0.6, that's 0.5; dialogs thank 2.8, that 1.7,
+    that's 1.5, they 0.2).
+
+    A word only one corpus often starts a sentence with ("He'll" in Tatoeba's narration, 0.06% of its starts
+    and 0.005% of the dialogs'; "Excellent" in the dialogs) is not listed and keeps its unigram on the phone:
+    an equal mixture would halve it, yet still rank it with "Help" (0.02% and 0.05%), a start both share.
     """
-    mix = collections.Counter()
-    for counts in sources:
+    def by_entry(counts):
         merged = collections.Counter()
         for i, c in counts.items():
             if out_of[i] != other:
                 merged[out_of[i]] += c
-        total = sum(merged.values())
-        for w, c in merged.items():
-            mix[w] += c / total / len(sources)
-    return mix
+        return merged
+
+    corpora = [by_entry(c) for c in corpora]
+    messages = by_entry(messages)
+    totals = [sum(c.values()) for c in corpora]
+    pooled = sum(totals)
+    mix = collections.Counter()
+    for counts, total in zip(corpora, totals):
+        for w, c in counts.items():
+            mix[w] += pooled * c / total / len(corpora)
+    for w, c in messages.items():
+        mix[w] += c
+    all_counts = pooled + sum(messages.values())
+    shared = None
+    for counts in corpora:
+        common = set(sorted((w for w in counts if ok[w]), key=lambda w: (-counts[w], w))[:KN_START_TOP])
+        shared = common if shared is None else shared & common
+    return {w: c / all_counts for w, c in mix.items()}, shared
 
 
 # ---------------------------------------------------------------------------------------------- language
@@ -1016,7 +1039,7 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
                 if prev2 is not None:
                     tri[(prev2, prev1)][w] += 1
             prev2, prev1 = prev1, w
-    # Sentence starts by kind of text (kn languages with chat corpora): Tatoeba, the dialogs, Frog's messages.
+    # Sentence starts by corpus (kn languages with chat corpora): Tatoeba, the dialogs; then Frog's messages.
     start_sources = [grams.starts()] if kn and conf.get('chat') else None
     if kn and conf.get('chat'):
         # The chat corpora add next words only: the unigram costs below keep to the word lists and Tatoeba.
@@ -1061,8 +1084,8 @@ def build_language(lang, conf, cache, n_words, emoji_q, emoji_rank, emoji_groups
                     grams.add(run, w, PHRASE_UNIT * weight)
             log('  %s: %d messages from %s' % (lang, len(phrases), PHRASES_FILE % lang))
     if before_messages is not None:
-        start_sources.append({k: c - before_messages.get(k, 0) for k, c in grams.starts().items()
-                              if c > before_messages.get(k, 0)})
+        start_sources = (start_sources, {k: c - before_messages.get(k, 0) for k, c in grams.starts().items()
+                                         if c > before_messages.get(k, 0)})
     if kn:
         log('  %s: %d corpus tokens, %d bigram, %d trigram and %d 4-gram types counted' %
             (lang, total, len(grams.bi), len(grams.tri), len(grams.quad)))
