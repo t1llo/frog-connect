@@ -58,6 +58,9 @@ object KeyGlyphs {
 
         /** The symbols pages' number-pad key: "1 2" over "3 4", drawn as an icon like Gboard's (relative to the key centre). */
         NUMBER_KEY,
+
+        /** The symbols page's "=\<" key label: two bars, a slanted bar and a chevron (relative to the key centre). */
+        MORE_SYMBOLS_LABEL,
     }
 
     /** Gboard's outline icon weight: 2 dp. */
@@ -232,6 +235,37 @@ object KeyGlyphs {
         lineTo(19.1f, 35f)
     }
     private const val NUM_FOUR_STEM_STROKE = 4.7f
+
+    /*
+     * [Glyph.MORE_SYMBOLS_LABEL]: Gboard's "=\<", whose "=" and "<" sit higher against the "\" than
+     * the key font sets them, as primitives fitted to Gboard 15.1's coverage on the r06 symbols
+     * captures (both themes: each glyph's box within a pixel, ink within 1.6%).
+     */
+
+    /** "=": two 5.3 unit bars, 25 x 18 px of ink. */
+    private val moreEquals = Path().apply {
+        moveTo(-35.7f, -4.5f); lineTo(-11.75f, -4.5f)
+        moveTo(-35.7f, 6.5f); lineTo(-11.75f, 6.5f)
+    }
+    private const val MORE_EQUALS_STROKE = 5.3f
+
+    /** "\": a slanted bar with level ends, 22 x 38 px of ink; "<": a chevron with a flat point and upright ends, 23 x 25 px. */
+    private val moreSlashAndLess = Path().apply {
+        moveTo(-7.3f, -17.65f)
+        lineTo(-1f, -17.65f)
+        lineTo(13.55f, 19.15f)
+        lineTo(7.25f, 19.15f)
+        close()
+        val my = 1.6f
+        moveTo(36.75f, my - 12.35f)
+        lineTo(14.6f, my - 2.75f)
+        lineTo(14.6f, my + 2.75f)
+        lineTo(36.75f, my + 12.35f)
+        lineTo(36.75f, my + 12.35f - 6.95f)
+        lineTo(21.85f, my)
+        lineTo(36.75f, my - 12.35f + 6.95f)
+        close()
+    }
 
     /** A bar over a straight left leg and a right leg whose foot flares right: Gboard's π is 44 x 38 px of ink. */
     private val pi = Path().apply {
@@ -560,6 +594,12 @@ object KeyGlyphs {
                 canvas.drawPath(numFour, paint)
                 paint.strokeWidth = NUM_FOUR_STEM_STROKE
                 canvas.drawPath(numFourStem, paint)
+            }
+            Glyph.MORE_SYMBOLS_LABEL -> {
+                paint.strokeCap = Paint.Cap.BUTT
+                paint.strokeWidth = MORE_EQUALS_STROKE
+                canvas.drawPath(moreEquals, paint)
+                drawFilled(canvas, moreSlashAndLess, paint, heavier)
             }
             Glyph.GEAR -> {
                 paint.style = Paint.Style.FILL_AND_STROKE

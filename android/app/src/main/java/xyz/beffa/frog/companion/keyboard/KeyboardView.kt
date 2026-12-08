@@ -558,7 +558,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 // The phone pad's "* #" key uses regular symbols at near-digit size.
                 labelPaint.typeface = if (layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS) theme.keyLabelFace else theme.keyLabelMediumFace
                 val fit = labelFitOf(slot)
-                if (fit != null) {
+                if (key.type == KeyType.TO_MORE_SYMBOLS && slot.label == "=\\<" && theme.keyLabelsFitted) {
+                    // Gboard sets "=" and "<" higher against "\" than the bundled face does: drawn as a fitted icon.
+                    val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
+                    KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
+                } else if (fit != null) {
                     drawFitted(canvas, slot.label, fit, cx, cy)
                 } else {
                     labelPaint.textSize = text.modSize

@@ -397,6 +397,7 @@ object KeyLabels {
         KeyGlyphs.Glyph.SEMICOLON -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.PI -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.DELTA -> if (dark) 0.2f else 0f
+        KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL -> if (dark) 0.1f else 0f
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
