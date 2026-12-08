@@ -10,8 +10,9 @@ python3 tools/key_font/instance_key_font.py 'GoogleSansFlex[ROND,opsz,slnt,wdth,
 ```
 
 The source file's SHA-256 is pinned in the script; `--any-source` accepts another release. The
-fonts keep the source's `head.modified`, so a rebuild is byte-for-byte identical to the checked-in
-files.
+fonts keep the source's `head.modified`, so a rebuild with fontTools 4.69.1 is byte-for-byte
+identical to the checked-in files (fontTools 4.60 writes the same glyphs and metrics but packs GPOS
+and GSUB differently).
 
 | File | Family | Base location (wght / wdth / opsz) | Size | Draws |
 | --- | --- | --- | --- | --- |
@@ -92,24 +93,28 @@ entry's scales only set its proportions (fitted by IoU against r04's symbols pag
 | G | 420 | 82 | |
 | J V | | 94 | |
 | C | 420 | | |
+| O | 370 | | |
 | B | | 98 | |
 | 2 | | 90 | |
-| @ $ ¢ | | 98, 102, 98 | y 1.04 |
+| @ $ ¢ | 365, 405, | 98, 102, 98 | y 1.04 |
 | # | | 106 | |
 | & / | | 102 | |
-| - * | | | down 50, 54 |
+| - | | | down 50 |
+| * | 400 | | down 54 |
 | + | 340 | | down 79 |
-| ( | | 82 | y 1.04 |
+| ( | 360 | 82 | y 1.04 |
 | ) | 360 | 94 | y 1.04 |
-| " | 340 | 114 | y 0.88 |
-| ' | 360 | 74 | y 0.92 |
-| : | 340 | 90 | y 1.04 |
+| " | 330 | 114 | y 0.88 |
+| ' | 350 | 74 | y 0.92 |
+| : | 330 | 90 | y 1.04 |
 | ; | | 94 | y 1.04 |
 | ? | 340 | 94 | |
+| ! | 365 | | |
 | \` | | 90 | y 1.04, up 46 |
-| \| | 360 | | y 0.92, up 93 |
+| \| | 370 | | y 0.92, up 93 |
 | • | 460 | 78 | y 0.96 |
-| √ % | | 94, 98 | |
+| √ % | | 98 | |
+| £ | 400 | | |
 | ÷ | 340 | | y 1.08, down 76 |
 | × | 320 | 98 | y 0.96, down 83 |
 | € | 300 | 118 | |
@@ -137,6 +142,45 @@ entry's scales only set its proportions (fitted by IoU against r04's symbols pag
 
 The medium digits are the corner hints' (Gboard's are narrower than Flex's at its 22.5 px cap);
 =, \\ and < are heavier for the =\\< key, which Gboard draws larger and bolder than ?123.
+
+### Round 8 ink refit (r07c captures)
+
+Measured with `measure_labels.py` on the r07c captures (both themes), these labels were more than 3%
+off Gboard's ink with their boxes already within a pixel; each moved only in weight (√ in width), the
+change predicted by rendering the old and new glyph at the drawn size (ratios Frog / Gboard, light /
+dark, before -> predicted):
+
+| Label | Change | Ink before | Ink after | Box |
+| --- | --- | --- | --- | --- |
+| * (symbols, phone pad) | wght 380 -> 400 | 0.965 / 0.964 | 0.999 / 0.998 | +0.1 px |
+| £ | wght 380 -> 400 | 0.968 / 0.968 | 1.006 / 1.006 | same |
+| $ | wght 380 -> 405 | 0.963 / 0.959 | 1.002 / 0.997 | same |
+| @ (symbols; email 1.015 / 1.012) | wght 380 -> 365 | 1.042 / 1.037 | 1.019 / 1.014 (email 0.993 / 0.990) | same |
+| ( | wght 380 -> 360 | 1.047 / 1.043 | 1.011 / 1.007 | -0.1 px |
+| " | wght 340 -> 330 | 1.036 / 1.016 | 1.011 / 0.992 | -0.25 px |
+| ' | wght 360 -> 350 | 1.034 / 1.000 | 1.009 / 0.976 | -0.25 px |
+| : | wght 340 -> 330 | 1.036 / 1.031 | 1.009 / 1.004 | same |
+| ! | wght 380 -> 365 | 1.033 / 1.034 | 1.004 / 1.005 | same |
+| \| | wght 360 -> 370 | 0.99 / 0.968 | 1.014 / 0.991 | same |
+| O (shift, caps lock) | wght 380 -> 370 | 1.031 / 1.028 | 1.019 / 1.016 | same |
+| √ | wdth 94 -> 98 | 0.987 / 0.992 | 1.000 / 1.005 | 45 -> 46.3 px wide (Gboard 47) |
+
+"/" stays: it is 1.035 too heavy on the symbols page but 0.969 too light on the URL bottom row,
+where it is drawn at 0.8x.
+
+### Letterforms: no OFL alternates
+
+The judges named Gboard's curved y tail, its spurred G and its j, Q, a, J, R, S, C, ?, 1, & and ¥.
+Google Sans Flex (the pinned release) has these GSUB features: aalt, calt, ccmp, dlig, dnom, frac,
+liga, lnum, locl, numr, ordn, pnum, sinf, ss01, ss02, ss09, subs, sups, tnum and zero. The stylistic
+sets change only a (ss01: a single-storey `a.alt`), g (ss02: `g.alt`) and © (ss09: `copyright.alt`,
+already used); there is no cv01-cv99 or salt. Its other named glyphs are figures, fraction and
+super/subscript forms, Vietnamese marks and the Google logo letters (`G.logo`, `G.super` and others,
+a trademark and not letters to type with). Rendered across the opsz (6-144) and ROND (0-100) axes,
+y keeps its straight tail and G its spurless bar at every location. Gboard's a is double-storey and
+its g single-storey, which is what Frog Key Sans already draws, so neither alternate brings a letter
+closer. No OFL alternates for y/G/j/Q/a/J/R/S/C/?/1/&/¥; outline differences are a won't-fix (legal):
+Gboard's Google Sans Text is proprietary, and its letters are not traced or redrawn.
 
 ### Predicted against Gboard
 
