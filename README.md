@@ -194,7 +194,7 @@ MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Tillo Beffa.
 
 The Android app bundles third-party fonts, icons, data, libraries and a little derived code under their
 own licences. The full list is in [android/README.md](android/README.md#third-party-assets), and the
-licence texts ship in the app:
+licence texts ship in the app (Settings → Open-source licences):
 
 - **Fonts**: Frog Sans, Frog Key Sans and Frog Strip Sans, static instances of Google Sans Flex
   (Copyright 2015 The Google Sans Flex Authors, SIL Open Font License 1.1) for the keys, panels and

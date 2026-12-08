@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { ONBOARDING, PAIR, HOME, SETTINGS, THEME }
+private enum class Screen { ONBOARDING, PAIR, HOME, SETTINGS, THEME, LICENCES }
 
 @Composable
 private fun CompanionRoot(openSettings: Boolean = false) {
@@ -130,12 +130,14 @@ private fun CompanionRoot(openSettings: Boolean = false) {
     var showSettings by rememberSaveable { mutableStateOf(openSettings) }
     var addingMac by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
+    var showLicences by rememberSaveable { mutableStateOf(false) }
     val reduced = LocalReducedMotion.current
 
     val screen = when {
         !onboarded -> Screen.ONBOARDING
         !status.paired || addingMac -> Screen.PAIR
         showSettings && showTheme -> Screen.THEME
+        showSettings && showLicences -> Screen.LICENCES
         showSettings -> Screen.SETTINGS
         else -> Screen.HOME
     }
@@ -172,9 +174,11 @@ private fun CompanionRoot(openSettings: Boolean = false) {
                 onBack = { showSettings = false },
                 onAddMac = { addingMac = true },
                 onOpenTheme = { showTheme = true },
+                onOpenLicences = { showLicences = true },
             )
-            // ThemeScreen handles its own back.
+            // ThemeScreen and LicencesScreen handle their own back.
             Screen.THEME -> ThemeScreen(onBack = { showTheme = false })
+            Screen.LICENCES -> LicencesScreen(onBack = { showLicences = false })
         }
     }
 }

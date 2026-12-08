@@ -36,6 +36,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onAddMac: () -> Unit = {},
     onOpenTheme: () -> Unit = {},
+    onOpenLicences: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -54,6 +55,7 @@ fun SettingsScreen(
         onOpenBatterySettings = { openBatterySettings(context) },
         onAddTile = { requestAddSendTile(context) },
         onOpenTheme = onOpenTheme,
+        onOpenLicences = onOpenLicences,
     )
 
     confirmUnpair?.let { target ->
@@ -89,6 +91,7 @@ fun SettingsContent(
     keyboard: KeyboardState = KeyboardState(enabled = false, selected = false),
     onKeyboardNext: (KeyboardState) -> Unit = {},
     onOpenTheme: () -> Unit = {},
+    onOpenLicences: () -> Unit = {},
 ) {
     val frog = frogColors
     val macs = status.macs.ifEmpty {
@@ -181,6 +184,15 @@ fun SettingsContent(
             item {
                 FrogSection("This phone") {
                     row { FrogRow(deviceName, caption = "Files from your Mac are saved to Downloads.") }
+                }
+            }
+            item {
+                FrogSection("About") {
+                    row {
+                        FrogRow("Open-source licences", caption = "Fonts, dictionaries, emoji data, icons and libraries") {
+                            FrogButton("View", onOpenLicences, size = FrogButtonSize.Compact)
+                        }
+                    }
                 }
             }
         }
