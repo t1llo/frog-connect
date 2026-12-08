@@ -218,3 +218,15 @@ struct MenuBarIconTests {
         #expect(name == "exclamationmark.triangle")
     }
 }
+
+@Suite("Quitting")
+struct QuittingTests {
+    @Test func theTerminationReplyGoesOnce() {
+        var replies = 0
+        let reply = TerminationReply { replies += 1 }
+        reply.send("two seconds passed")
+        reply.send("connections closed")
+        #expect(replies == 1)
+        #expect(reply.sent)
+    }
+}

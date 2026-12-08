@@ -34,15 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         Logger.app.info("Quitting")
+        // Whichever comes first. A task group would not do: it waits for every child, and closing can wait
+        // on a connection that is busy sealing a large file.
+        let reply = TerminationReply(sender)
         Task {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await model.shutdown() }
-                group.addTask { try? await Task.sleep(for: .seconds(2)) }
-                await group.next()
-                group.cancelAll()
-            }
-            Logger.app.info("Connections closed; quitting now")
-            sender.reply(toApplicationShouldTerminate: true)
+            await model.shutdown()
+            reply.send("connections closed")
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            reply.send("two seconds passed")
         }
         return .terminateLater
     }
@@ -58,6 +59,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+}
+
+/// Answers a `.terminateLater` once, from whichever of its callers comes first.
+final class TerminationReply {
+    private let reply: () -> Void
+    private(set) var sent = false
+
+    init(_ app: NSApplication) { reply = { app.reply(toApplicationShouldTerminate: true) } }
+    init(reply: @escaping () -> Void) { self.reply = reply }
+
+    func send(_ reason: String) {
+        guard !sent else { return }
+        sent = true
+        Logger.app.info("Quitting now: \(reason, privacy: .public)")
+        reply()
+    }
 }
 
 /// Only one copy runs; a second launch asks the first to show its window and quits.
