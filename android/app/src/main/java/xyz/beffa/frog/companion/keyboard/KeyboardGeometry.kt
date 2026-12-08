@@ -547,6 +547,16 @@ object KeyLabels {
     const val PAD_ONE_CLIP = 0.044f
 
     /**
+     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it, the #
+     * where it is (r07c rest_phone, both themes: * x 101-120 against Gboard's 102-121). A pixel less
+     * after the * narrows the label, which [PAD_SYMBOLS_DX] recentres, so the # stays put.
+     */
+    fun padSymbolsExtra(label: CharSequence, index: Int): Float =
+        if (label[index] == '*' && index + 1 < label.length) -1f else 0f
+
+    const val PAD_SYMBOLS_DX = 0.5f
+
+    /**
      * The "+" beside the phone pad's 0, in the digit's colour: 25 x 25 px of ink (its outline's
      * height), its centre 4.5 px below the face centre.
      */

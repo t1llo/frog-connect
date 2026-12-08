@@ -304,6 +304,23 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 }
             }
         }
+        padSymbolsPens = null
+        if (pad && theme.keyLabelsFitted) {
+            for (r in slots.indices) for (c in slots[r].indices) {
+                val slot = slots[r][c]
+                val fit = labelFits[r][c] ?: continue
+                if (slot.key.type != KeyType.TO_MORE_SYMBOLS) continue
+                val label = slot.key.label ?: slot.key.text
+                labelPaint.typeface = regular
+                labelPaint.textSize = fit.textSize
+                labelPaint.letterSpacing = fit.letterSpacing
+                val pens = FloatArray(label.length)
+                measureWidths(label)
+                KeyLabels.layoutPens(label, penWidths, unit, KeyLabels.PAD_SYMBOLS_DX, pens, KeyLabels::padSymbolsExtra)
+                labelPaint.letterSpacing = 0f
+                padSymbolsPens = pens
+            }
+        }
         text.numKeyTop = fitLabel(NUM_KEY_TOP, medium, KeyLabels.NUM_KEY_TOP, unit)
         text.numKeyBottom = fitLabel(NUM_KEY_BOTTOM, medium, KeyLabels.NUM_KEY_BOTTOM, unit)
     }
@@ -331,8 +348,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /** Measures fitted labels at their drawn size, with the label paint's flags. */
     private val fitPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    /** The phone pad's fitted "* #" glyph by glyph ([KeyLabels.padSymbolsExtra]); null off the pads or in Gboard's own face. */
+    private var padSymbolsPens: FloatArray? = null
+
     /** Draws [label] as [fit] places it on a key centred at ([cx], [cy]); [labelPaint] carries the colour. */
-    private fun drawFitted(canvas: Canvas, label: String, fit: LabelFit, cx: Float, cy: Float) {
+    private fun drawFitted(canvas: Canvas, label: String, fit: LabelFit, cx: Float, cy: Float, pens: FloatArray? = null) {
         labelPaint.textSize = fit.textSize
         labelPaint.letterSpacing = fit.letterSpacing
         if (fit.stroke > 0f) {
@@ -340,7 +360,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             labelPaint.strokeWidth = fit.stroke
             labelPaint.strokeJoin = Paint.Join.ROUND
         }
-        canvas.drawText(label, cx + fit.dx, cy + fit.baselineDy, labelPaint)
+        if (pens != null && pens.size == label.length) {
+            drawPens(canvas, label, pens, cx + fit.dx, cy + fit.baselineDy)
+        } else {
+            canvas.drawText(label, cx + fit.dx, cy + fit.baselineDy, labelPaint)
+        }
         labelPaint.style = Paint.Style.FILL
         labelPaint.letterSpacing = 0f
     }
@@ -659,7 +683,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
                     KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
                 } else if (fit != null) {
-                    drawFitted(canvas, slot.label, fit, cx, cy)
+                    val pens = if (layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS) padSymbolsPens else null
+                    drawFitted(canvas, slot.label, fit, cx, cy, pens)
                 } else {
                     labelPaint.textSize = text.modSize
                     canvas.drawText(slot.label, cx, cy + text.modCap / 2f - text.glyphUnit, labelPaint)

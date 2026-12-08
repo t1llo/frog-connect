@@ -544,6 +544,13 @@ class LabelMetricsTest {
     }
 
     @Test
+    fun padStarMovesAPixelRightAndTheHashStays() {
+        val shifts = penShifts("* #", floatArrayOf(17f, 9f, 27f), KeyLabels.PAD_SYMBOLS_DX, KeyLabels::padSymbolsExtra)
+        assertEquals(1f, shifts[0], 1e-4f)
+        assertEquals(0f, shifts[2], 1e-4f)
+    }
+
+    @Test
     fun onlyTheBundledFacesPadOneIsCut() {
         // At the pads' 65 px caps (90.8 px text) the cut falls 4 px right of the glyph's origin, where
         // Gboard's flag ends; the flag tip starts 2 px right of it.
