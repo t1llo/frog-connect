@@ -62,14 +62,14 @@ class EmojiSearchLayoutTest {
     @Test fun resultsFillTwoRowsColumnByColumn() {
         val cardLeft = EmojiSearchLayout.cardLeft(d)
         val cardTop = top + EmojiSearchLayout.cardTop(d)
-        // Gboard's first column is centred on x 92.5, the next ones 137 px apart; rows on y 1153.5 and 1312.5.
+        // Gboard's first column is centred on x 92.5, the next ones 137 px apart; rows on y 1154.25 and 1314.75.
         assertEquals(92.5f, cardLeft + EmojiSearchLayout.resultCenterX(0, d), eps)
         assertEquals(92.5f, cardLeft + EmojiSearchLayout.resultCenterX(1, d), eps)
         assertEquals(229.5f, cardLeft + EmojiSearchLayout.resultCenterX(2, d), eps)
         assertEquals(914.5f, cardLeft + EmojiSearchLayout.resultCenterX(12, d), eps)
-        assertEquals(1153.5f, cardTop + EmojiSearchLayout.resultCenterY(0, d), eps)
-        assertEquals(1312.5f, cardTop + EmojiSearchLayout.resultCenterY(1, d), eps)
-        assertEquals(1153.5f, cardTop + EmojiSearchLayout.resultCenterY(2, d), eps)
+        assertEquals(1154.25f, cardTop + EmojiSearchLayout.resultCenterY(0, d), 0.01f)
+        assertEquals(1314.75f, cardTop + EmojiSearchLayout.resultCenterY(1, d), 0.01f)
+        assertEquals(1154.25f, cardTop + EmojiSearchLayout.resultCenterY(2, d), 0.01f)
         assertEquals(0, EmojiSearchLayout.resultColumn(1))
         assertEquals(1, EmojiSearchLayout.resultRow(1))
         assertEquals(8, EmojiSearchLayout.columns(16))
@@ -87,10 +87,61 @@ class EmojiSearchLayoutTest {
         for (col in measured.indices) {
             assertEquals("column $col", measured[col], cardLeft + EmojiSearchLayout.resultCenterX(col * 2, d), 1.5f)
         }
-        // The eighth column is cut by the card's right edge (x 1055), hinting at the scroll.
-        val eighth = cardLeft + EmojiSearchLayout.resultCenterX(14, d)
-        assertEquals(1051.5f, eighth, eps)
-        assertTrue(eighth < EmojiSearchLayout.cardRight(1080f, d))
+        // Without a measured strip the eighth column keeps the plain step...
+        assertEquals(1051.5f, cardLeft + EmojiSearchLayout.resultCenterX(14, d), eps)
+    }
+
+    @Test fun theCutColumnIsCentredOnTheStripsEdge() {
+        // emoji_search__gboard, both themes: the eighth column's crying cat starts at x 1006 and the
+        // caterpillar at 1013, 5 and 4 px right of Frog's plain 137 px step (1001, 1009): Gboard
+        // centres the column the strip's end (x 1056) cuts on that edge, so half of it shows.
+        val cardLeft = EmojiSearchLayout.cardLeft(d)
+        val strip = (EmojiSearchLayout.cardRight(1080f, d) - cardLeft).toInt()
+        assertEquals(1032, strip)
+        val cols = EmojiSearchLayout.Columns(d, strip)
+        assertEquals(7, cols.peekColumn)
+        assertEquals(4.5f, cols.peekGap, 0.01f)
+        val eighth = cardLeft + EmojiSearchLayout.resultCenterX(14, d, columns = cols)
+        assertEquals(1056f, eighth, 0.01f)
+        // The first seven columns keep Gboard's measured centres.
+        val measured = floatArrayOf(92.5f, 229f, 366.5f, 503f, 640.5f, 776f, 914.5f)
+        for (col in measured.indices) {
+            assertEquals("column $col", measured[col], cardLeft + EmojiSearchLayout.resultCenterX(col * 2, d, columns = cols), 1.5f)
+        }
+        // Columns past the cut one keep the gap; the strip is that much wider; taps follow.
+        assertEquals(8 * 137f + 4.5f, EmojiSearchLayout.contentWidth(16, d, columns = cols), 0.01f)
+        assertEquals(cols.centerX(7) + 137f, cols.centerX(8), 0.01f)
+        assertEquals(6, cols.columnAt(7 * 137f + 2f))
+        assertEquals(7, cols.columnAt(7 * 137f + 5f))
+        assertEquals(14, EmojiSearchLayout.resultAt(7 * 137f + 10f, 50f, 16, d, columns = cols))
+        assertEquals(12, EmojiSearchLayout.resultAt(7 * 137f + 3f, 50f, 16, d, columns = cols))
+        assertEquals(-1, cols.columnAt(-1f))
+    }
+
+    @Test fun thePeekGapStaysSmallOnOtherWidths() {
+        val pitch = 137f
+        // A strip whose cut column already shows less than half gets no gap...
+        val narrow = EmojiSearchLayout.Columns(d, (7 * pitch + 40f).toInt())
+        assertEquals(0f, narrow.peekGap, 0.01f)
+        assertEquals(7 * 137f + 68.5f, narrow.centerX(7), 0.01f)
+        // ...a wider one at most 2 dp, and an unmeasured strip none.
+        val wide = EmojiSearchLayout.Columns(d, (7 * pitch + 120f).toInt())
+        assertEquals(6f, wide.peekGap, 0.01f)
+        assertEquals(0f, EmojiSearchLayout.Columns(d, 0).peekGap, 0.01f)
+        assertEquals(0f, EmojiSearchLayout.Columns.plain(d).peekGap, 0.01f)
+    }
+
+    @Test fun resultRowsLandOnGboardsInk() {
+        // Same glyphs, same font: Frog's 159 px rows drew the second row's cat faces at 1265-1355 and the
+        // first row's yarn ball at 1104-1202; Gboard's are at 1267-1357 and 1104-1203.
+        val cardTop = top + EmojiSearchLayout.cardTop(d)
+        val oldRow = EmojiSearchLayout.RESULT_ROW_DP * d
+        val yarnShift = cardTop + EmojiSearchLayout.resultCenterY(0, d) - (cardTop + 0.5f * oldRow)
+        val catShift = cardTop + EmojiSearchLayout.resultCenterY(1, d) - (cardTop + 1.5f * oldRow)
+        assertEquals(0.5f, yarnShift, 0.5f)
+        assertEquals(2f, catShift, 0.5f)
+        // The rows still end above the divider at y 1392.
+        assertTrue(cardTop + EmojiSearchLayout.resultCenterY(1, d) + 46f < top + EmojiSearchLayout.dividerTop(d))
     }
 
     @Test fun theFullSearchFitsAboveAPortraitKeyboard() {
@@ -135,7 +186,7 @@ class EmojiSearchLayoutTest {
         assertEquals(0, EmojiSearchLayout.resultRow(3, rows = 1))
         assertEquals(16, EmojiSearchLayout.columns(16, rows = 1))
         assertEquals(16 * 137f, EmojiSearchLayout.contentWidth(16, d, rows = 1), eps)
-        assertEquals(79.5f, EmojiSearchLayout.resultCenterY(5, d, rows = 1), eps)
+        assertEquals(80.25f, EmojiSearchLayout.resultCenterY(5, d, rows = 1), 0.01f)
         assertEquals(2, EmojiSearchLayout.resultAt(2 * 137f + 10f, 100f, 16, d, rows = 1))
         // Below the single row is the divider, not a result.
         assertEquals(-1, EmojiSearchLayout.resultAt(10f, 160f, 16, d, rows = 1))
