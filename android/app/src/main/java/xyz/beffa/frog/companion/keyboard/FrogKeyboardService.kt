@@ -601,6 +601,7 @@ class FrogKeyboardService :
         swipeDeleteBeforeText = ""
         swipeDeleteSpan = 0
         pendingRecomposeAfterDelete = false
+        strip?.removeCallbacks(deleteQuiet)
         autoSpace = false
         glideSession.clear()
         glideLive = emptyList()
@@ -721,6 +722,7 @@ class FrogKeyboardService :
         if (pendingRecomposeAfterDelete) {
             // The report of the last delete: the strip settles where it left the cursor.
             pendingRecomposeAfterDelete = false
+            strip?.removeCallbacks(deleteQuiet)
             settleAfterDelete()
         }
         if (composing.isEmpty()) updateAutoShift()
@@ -1099,11 +1101,25 @@ class FrogKeyboardService :
         // The strip settles on what the deletes left ([DeleteSettle]) where the editor says the cursor is:
         // at once when it already reported the last delete (a held run's reports arrive during the hold),
         // else when that report comes (onUpdateSelection), so the word is never recomposed a char off.
-        if (DeleteSettle.reported(beforeCursor.tracking, beforeCursor.expectedStart, beforeCursor.expectedEnd, selStart, selEnd)) {
+        strip?.removeCallbacks(deleteQuiet)
+        when (DeleteSettle.waitAtRelease(beforeCursor.tracking, beforeCursor.expectedStart, beforeCursor.expectedEnd, selStart, selEnd)) {
+            DeleteSettle.Wait.NONE -> {
+                pendingRecomposeAfterDelete = false
+                settleAfterDelete()
+            }
+            DeleteSettle.Wait.REPORT -> pendingRecomposeAfterDelete = true
+            DeleteSettle.Wait.REPORT_OR_QUIET -> {
+                pendingRecomposeAfterDelete = true
+                strip?.postDelayed(deleteQuiet, DeleteSettle.QUIET_MS)
+            }
+        }
+    }
+
+    /** No report followed an untracked delete's release: the last one, from the hold, is where it left the cursor. */
+    private val deleteQuiet = Runnable {
+        if (pendingRecomposeAfterDelete) {
             pendingRecomposeAfterDelete = false
             settleAfterDelete()
-        } else {
-            pendingRecomposeAfterDelete = true
         }
     }
 

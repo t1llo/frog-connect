@@ -215,14 +215,27 @@ sealed interface DeleteSettle {
         }
 
         /**
-         * Whether the editor has already reported where the last delete left the cursor, so the strip
-         * can settle as Delete goes up: the keyboard follows its own edits ([tracking]) and the reported
-         * selection [selStart]..[selEnd] is where they lead ([expectedStart]..[expectedEnd]). A held run's
-         * reports arrive during the hold; a tap's comes after the release, and settles then.
+         * When the strip settles as Delete goes up. The editor has already reported where the last delete
+         * left the cursor when the keyboard follows its own edits ([tracking]) and the reported selection
+         * [selStart]..[selEnd] is where they lead ([expectedStart]..[expectedEnd]): a held run's reports
+         * arrive during the hold, so it settles [Wait.NONE]. A tap's report comes after the release
+         * ([Wait.REPORT]). After a key event the keyboard did not follow (an editor that gives no text,
+         * or after the mirror was cleared) nothing says whether its report is still on its way: the strip
+         * settles on the next report or, when none comes within [QUIET_MS], on the last one
+         * ([Wait.REPORT_OR_QUIET]), so a later, unrelated report (a tap elsewhere) never settles it.
          */
-        fun reported(tracking: Boolean, expectedStart: Int, expectedEnd: Int, selStart: Int, selEnd: Int): Boolean =
-            tracking && expectedStart == selStart && expectedEnd == selEnd
+        fun waitAtRelease(tracking: Boolean, expectedStart: Int, expectedEnd: Int, selStart: Int, selEnd: Int): Wait = when {
+            !tracking -> Wait.REPORT_OR_QUIET
+            expectedStart == selStart && expectedEnd == selEnd -> Wait.NONE
+            else -> Wait.REPORT
+        }
+
+        /** How long after the release a report of an untracked delete is still waited for. */
+        const val QUIET_MS = 100L
     }
+
+    /** What the strip waits for before it settles after Delete goes up ([waitAtRelease]). */
+    enum class Wait { NONE, REPORT, REPORT_OR_QUIET }
 }
 
 /**

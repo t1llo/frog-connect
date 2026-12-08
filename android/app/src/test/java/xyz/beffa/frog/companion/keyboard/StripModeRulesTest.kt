@@ -168,12 +168,19 @@ class StripModeRulesTest {
     }
 
     @Test fun theStripSettlesAtTheLiftOnlyOnceTheEditorReportedTheLastDelete() {
-        // A held run: the report of its last repeat came during the hold, so the cursor is known at the lift.
-        assertTrue(DeleteSettle.reported(tracking = true, expectedStart = 16, expectedEnd = 16, selStart = 16, selEnd = 16))
+        // A held run's last report arrived during the hold: the strip settles as the key goes up.
+        assertEquals(DeleteSettle.Wait.NONE, DeleteSettle.waitAtRelease(tracking = true, expectedStart = 16, expectedEnd = 16, selStart = 16, selEnd = 16))
         // A tap deletes at the lift: its report is still on its way, so the strip settles when it comes.
-        assertFalse(DeleteSettle.reported(tracking = true, expectedStart = 15, expectedEnd = 15, selStart = 16, selEnd = 16))
-        // After a key event the keyboard did not follow, only the next report says where the cursor is.
-        assertFalse(DeleteSettle.reported(tracking = false, expectedStart = -1, expectedEnd = -1, selStart = 16, selEnd = 16))
+        assertEquals(DeleteSettle.Wait.REPORT, DeleteSettle.waitAtRelease(tracking = true, expectedStart = 15, expectedEnd = 15, selStart = 16, selEnd = 16))
+    }
+
+    @Test fun anUntrackedDeleteSettlesOnItsReportOrOnceTheEditorIsQuiet() {
+        // After key events the keyboard did not follow (no text from the editor, or a cleared mirror),
+        // nothing says whether a report is still coming: the next one settles the strip, and when none
+        // comes in time the last report (from the hold) is where the deletes left the cursor. A later
+        // report, a tap elsewhere, never settles it.
+        assertEquals(DeleteSettle.Wait.REPORT_OR_QUIET, DeleteSettle.waitAtRelease(tracking = false, expectedStart = -1, expectedEnd = -1, selStart = 16, selEnd = 16))
+        assertTrue(DeleteSettle.QUIET_MS in 50L..200L)
     }
 
     // Words for a rebuild -----------------------------------------------------------------------------------
