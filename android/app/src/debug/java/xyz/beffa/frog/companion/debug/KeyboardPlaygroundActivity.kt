@@ -55,6 +55,14 @@ class KeyboardPlaygroundActivity : Activity() {
                     InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
                 "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                // Chrome's address bar: URI | NO_SUGGESTIONS (0x80011), Go with no extract UI or fullscreen.
+                "omnibox" -> {
+                    imeOptions = 0x12000002
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }
+                // The Google app's search box: MULTI_LINE | NO_SUGGESTIONS (0xa0001).
+                "gsearch" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 "number" -> InputType.TYPE_CLASS_NUMBER
                 "phone" -> InputType.TYPE_CLASS_PHONE
                 "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
