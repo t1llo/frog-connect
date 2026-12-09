@@ -204,6 +204,47 @@ object EmojiPanelLayout {
     const val EMOTICON_PAREN_END_X = 13.71f
     const val EMOTICON_PAREN_END_Y = 26.97f
     const val EMOTICON_PAREN_END_RADIUS = 2.75f
+    /** Where the rays leave from: midway between the ovals' centres, on the item's middle. */
+    const val EMOTICON_PAREN_APEX_X = (EMOTICON_PAREN_OUTER_CX + EMOTICON_PAREN_INNER_CX) / 2f
+    /** How far along each ray the wedge reaches: well past the ink (x 28 at most). */
+    const val EMOTICON_PAREN_WEDGE_REACH = 100f
+
+    /**
+     * The ')' wedge's corners as x, y pairs: the apex, then the upper ray's end, then the lower's.
+     * [EmojiGlyphs] builds its Path's wedge from these, and [inEmoticonParen] tests against them.
+     */
+    fun emoticonParenWedge(): FloatArray {
+        val a = Math.toRadians(EMOTICON_PAREN_HALF_ANGLE.toDouble())
+        val dx = (EMOTICON_PAREN_WEDGE_REACH * Math.cos(a)).toFloat()
+        val dy = (EMOTICON_PAREN_WEDGE_REACH * Math.sin(a)).toFloat()
+        return floatArrayOf(EMOTICON_PAREN_APEX_X, 0f, EMOTICON_PAREN_APEX_X + dx, -dy, EMOTICON_PAREN_APEX_X + dx, dy)
+    }
+
+    /**
+     * Whether ([x], [y]), in px from the item's centre, is ink of the ')': the region [EmojiGlyphs]
+     * builds with Path ops (outer oval less inner oval, intersected with [emoticonParenWedge], plus
+     * the two round ends), so its geometry can be checked on the JVM.
+     */
+    fun inEmoticonParen(x: Float, y: Float): Boolean {
+        fun inOval(cx: Float, rx: Float, ry: Float): Boolean {
+            val u = (x - cx) / rx
+            val v = y / ry
+            return u * u + v * v <= 1f
+        }
+        val w = emoticonParenWedge()
+        // Inside the triangle when on the same side of all three edges.
+        fun side(i: Int, j: Int) = (w[j] - w[i]) * (y - w[i + 1]) - (w[j + 1] - w[i + 1]) * (x - w[i])
+        val s0 = side(0, 2)
+        val s1 = side(2, 4)
+        val s2 = side(4, 0)
+        val inWedge = (s0 >= 0f && s1 >= 0f && s2 >= 0f) || (s0 <= 0f && s1 <= 0f && s2 <= 0f)
+        val body = inWedge &&
+            inOval(EMOTICON_PAREN_OUTER_CX, EMOTICON_PAREN_OUTER_RX, EMOTICON_PAREN_OUTER_RY) &&
+            !inOval(EMOTICON_PAREN_INNER_CX, EMOTICON_PAREN_INNER_RX, EMOTICON_PAREN_INNER_RY)
+        val ex = x - EMOTICON_PAREN_END_X
+        val ey = Math.abs(y) - EMOTICON_PAREN_END_Y
+        return body || ex * ex + ey * ey <= EMOTICON_PAREN_END_RADIUS * EMOTICON_PAREN_END_RADIUS
+    }
 
     const val BAR_ABC = 0
     const val BAR_SEARCH = 1

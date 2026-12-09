@@ -1577,13 +1577,11 @@ internal object EmojiGlyphs {
         }
         op(inner, Path.Op.DIFFERENCE)
         // The wedge between the rays, reaching well past the ink.
-        val apex = (EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_INNER_CX) / 2f
-        val angle = Math.toRadians(EmojiPanelLayout.EMOTICON_PAREN_HALF_ANGLE.toDouble())
-        val reach = 100f
+        val w = EmojiPanelLayout.emoticonParenWedge()
         val wedge = Path().apply {
-            moveTo(apex, 0f)
-            lineTo(apex + reach * Math.cos(angle).toFloat(), -reach * Math.sin(angle).toFloat())
-            lineTo(apex + reach * Math.cos(angle).toFloat(), reach * Math.sin(angle).toFloat())
+            moveTo(w[0], w[1])
+            lineTo(w[2], w[3])
+            lineTo(w[4], w[5])
             close()
         }
         op(wedge, Path.Op.INTERSECT)

@@ -5,9 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -90,19 +88,6 @@ class EmojiPanelLayoutTest {
         assertEquals(108f, EmojiPanelLayout.SELECTION_HEIGHT_DP * 3f, eps)
     }
 
-    /** Whether ([x], [y]), from the item centre, is ink of the bar's ':-)' paren as [EmojiGlyphs] builds it. */
-    private fun inParen(x: Float, y: Float): Boolean {
-        fun inOval(cx: Float, rx: Float, ry: Float) = ((x - cx) / rx).let { it * it } + (y / ry).let { it * it } <= 1f
-        val apex = (EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_INNER_CX) / 2f
-        val inWedge = Math.toDegrees(atan2(abs(y).toDouble(), (x - apex).toDouble())) <= EmojiPanelLayout.EMOTICON_PAREN_HALF_ANGLE
-        val body = inWedge &&
-            inOval(EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX, EmojiPanelLayout.EMOTICON_PAREN_OUTER_RX, EmojiPanelLayout.EMOTICON_PAREN_OUTER_RY) &&
-            !inOval(EmojiPanelLayout.EMOTICON_PAREN_INNER_CX, EmojiPanelLayout.EMOTICON_PAREN_INNER_RX, EmojiPanelLayout.EMOTICON_PAREN_INNER_RY)
-        val r = EmojiPanelLayout.EMOTICON_PAREN_END_RADIUS
-        val end = hypot(x - EmojiPanelLayout.EMOTICON_PAREN_END_X, abs(y) - EmojiPanelLayout.EMOTICON_PAREN_END_Y) <= r
-        return body || end
-    }
-
     @Test fun bottomBarEmoticonIsGboardsShape() {
         // Gboard's ':-)' on emoji__gboard r13c (both themes), in px from the item's centre (864, 2201):
         // dots x 836.5-845, y 2185-2218; dash x 853.2-869.9, y 2196.3-2203.2; paren x 874-891.5, y 2171-2230.
@@ -122,7 +107,7 @@ class EmojiPanelLayoutTest {
         for (j in -700..700) for (i in 0..700) {
             val x = i * step
             val y = j * step
-            if (!inParen(x, y)) continue
+            if (!EmojiPanelLayout.inEmoticonParen(x, y)) continue
             left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
             parenInk += step * step
         }
@@ -130,10 +115,27 @@ class EmojiPanelLayoutTest {
         assertEquals(27.5f, right, 1f)
         assertEquals(-30f, top, 1f)
         assertEquals(30f, bottom, 1f)
+        // The wedge the Path is cut with: apex midway between the ovals' centres on the middle, the upper
+        // ray first, the rays symmetric and reaching past the ink.
+        val w = EmojiPanelLayout.emoticonParenWedge()
+        assertEquals(6, w.size)
+        assertEquals((EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_INNER_CX) / 2f, w[0], 1e-4f)
+        assertEquals(0f, w[1], 0f)
+        assertTrue(w[3] < 0f && w[5] > 0f)
+        assertEquals(w[2], w[4], 0f)
+        assertEquals(-w[3], w[5], 1e-4f)
+        assertTrue(w[2] > right + 1f && w[5] > bottom + 1f)
         // The round ends sit midway across the stroke, on the rays.
-        val apex = (EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_INNER_CX) / 2f
-        val endAngle = Math.toDegrees(atan2(EmojiPanelLayout.EMOTICON_PAREN_END_Y.toDouble(), (EmojiPanelLayout.EMOTICON_PAREN_END_X - apex).toDouble()))
+        val endAngle = Math.toDegrees(atan2(EmojiPanelLayout.EMOTICON_PAREN_END_Y.toDouble(), (EmojiPanelLayout.EMOTICON_PAREN_END_X - w[0]).toDouble()))
         assertEquals(EmojiPanelLayout.EMOTICON_PAREN_HALF_ANGLE.toDouble(), endAngle, 0.1)
+        val rayAngle = Math.toDegrees(atan2(w[5].toDouble(), (w[4] - w[0]).toDouble()))
+        assertEquals(EmojiPanelLayout.EMOTICON_PAREN_HALF_ANGLE.toDouble(), rayAngle, 0.01)
+        // Nothing of the ')' leaks left of the wedge's apex or past the outer oval.
+        assertFalse(EmojiPanelLayout.inEmoticonParen(w[0] - 1f, 0f))
+        assertFalse(EmojiPanelLayout.inEmoticonParen(EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_OUTER_RX + 0.5f, 0f))
+        // The stroke is solid on the middle row: about 7.6 px across at y 0.
+        val midInk = (0..600).count { EmojiPanelLayout.inEmoticonParen(it * step, 0f) } * step
+        assertEquals(7.6f, midInk, 1f)
         // Ink in full-ink pixels: Gboard's dots 138, dash 116, paren 416 (671 in all; the 20 sp text had 588).
         val dotInk = 2f * PI.toFloat() * dotR * dotR
         val dashInk = (EmojiPanelLayout.EMOTICON_DASH_RIGHT - EmojiPanelLayout.EMOTICON_DASH_LEFT) *
