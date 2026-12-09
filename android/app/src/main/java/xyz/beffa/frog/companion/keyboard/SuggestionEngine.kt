@@ -448,6 +448,16 @@ class SuggestionEngine(
 
     companion object {
         /**
+         * Whether the key that made [query]'s word asks for it as it is handled ([prefetch]) rather than at
+         * the strip's next frame: a word Space may correct (the answer carries its correction, [spaceAnswer]),
+         * and a word's first letter whatever its context, also before that was read ([TypingContext.NONE],
+         * no correction). The first letter's words are the strip's first over a chip, Undo or the toolbar
+         * ([FirstLetterSwitch]); asked at the key the worker starts on them a frame sooner, and the strip's
+         * own question joins it or, still waiting, takes its place.
+         */
+        fun asksAtKey(query: Query): Boolean = query.autoCorrect || query.typed.length == 1
+
+        /**
          * [answer] asks about the same word as [current], as typed then: its letters a start of [current]'s
          * with only word characters after them ([FirstLetterSwitch.sameWordPrefix]; "h" of "hel", "hel"
          * itself, not "he" of "he "), in the same languages and layout, and after the same words, or

@@ -275,7 +275,7 @@ class FirstLetterReplayTest {
 
         private fun prefetchWord() {
             if (composing.isEmpty()) return
-            val query = suggestionQuery(composing.toString())?.takeIf { it.autoCorrect } ?: return
+            val query = suggestionQuery(composing.toString())?.takeIf(SuggestionEngine::asksAtKey) ?: return
             engine.prefetch(query, prefetched)
         }
 
@@ -556,6 +556,31 @@ class FirstLetterReplayTest {
         sim.runUntil(-100_000L)
         assertEquals(2, tasks("glideWords"))
         assertEquals(2, k.glideTasks)
+    }
+
+    /**
+     * Step D: a first letter whose context is not read yet (the mirror does not know the text before the
+     * cursor; contextRead reads it 8 ms later) is asked for at its key, without context and without
+     * correcting, not at the strip's next frame; the read's question with context takes its place, and the
+     * words still show at the first frame after the floor.
+     */
+    @Test fun aFirstLetterIsAskedForAtItsKeyBeforeItsContextIsRead() {
+        val k = typeHello(Keyboard(sim, workUs = 5_000, contextKnown = false, contextReadUs = 8_000))
+        assertTheStripsRules(k)
+        val asks = traced().filter { field(it, "ev") == "ask" }
+        val first = asks.first()
+        assertEquals(first, ((0L + TRACE_EPOCH_US) * 1_000L).toString(), field(first, "t"))
+        assertEquals("prefetch", field(first, "kind"))
+        assertEquals("h", field(first, "typed"))
+        assertEquals("none", field(first, "ctx"))
+        // The worker took it at the key: its drain was queued then.
+        assertEquals(0L, sim.queuedAt.first { it >= 0 })
+        // Then, once read, the letter with its context.
+        assertEquals("set", field(asks[1], "ctx"))
+        assertEquals("h", field(asks[1], "typed"))
+        assertEquals(frameAtOrAfter(FirstLetterSwitch.MIN_MS * 1_000L), k.firstWordsFrame())
+        assertTrue(SuggestionEngine.asksAtKey(SuggestionEngine.Query("h", TypingContext.NONE, listOf("en"), KeyLayout.QWERTY, autoCorrect = false)))
+        assertFalse(SuggestionEngine.asksAtKey(SuggestionEngine.Query("he", TypingContext.NONE, listOf("en"), KeyLayout.QWERTY, autoCorrect = false)))
     }
 
     private companion object {

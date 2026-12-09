@@ -2165,11 +2165,13 @@ class FrogKeyboardService :
     /**
      * Asks for the word being typed as its key is handled (every key that changes it, and the read of its
      * context), not a frame later when the strip is rebuilt: the answer carries Space's autocorrection, so
-     * Space finds it made ([SuggestionEngine.prefetch], [SuggestionEngine.spaceAnswer]).
+     * Space finds it made ([SuggestionEngine.prefetch], [SuggestionEngine.spaceAnswer]). A first letter is
+     * asked for also before its context is read, without correcting ([SuggestionEngine.asksAtKey]): its
+     * words are the strip's first after a chip, and the worker starts on them at the key.
      */
     private fun prefetchWord() {
         if (composing.isEmpty() || emojiSearchActive) return
-        val query = suggestionQuery(composing.toString())?.takeIf { it.autoCorrect } ?: return
+        val query = suggestionQuery(composing.toString())?.takeIf(SuggestionEngine::asksAtKey) ?: return
         // While the strip waits for a first letter's words, this answer may be the one it shows.
         suggestionEngine.prefetch(query, prefetched)
     }
