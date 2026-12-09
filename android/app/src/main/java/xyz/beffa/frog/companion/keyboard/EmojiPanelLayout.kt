@@ -177,6 +177,34 @@ object EmojiPanelLayout {
     const val SELECTION_WIDTH_DP = 115f / 3f
     const val SELECTION_HEIGHT_DP = 36f
 
+    /**
+     * The bar's ':-)', Frog's own vector in px at 480 dpi from the item's centre (x right, y down,
+     * the bar's middle), fitted to emoji__gboard r13c's coverage (both themes, x 832-896, y 2168-2234):
+     * two dots, a square-ended dash, and a ')' cut from one oval by another, tapering to round ends.
+     * About 672 px of full ink (Gboard 671; the 20 sp text it replaces had 588).
+     */
+    const val EMOTICON_DOT_X = -22.7f
+    const val EMOTICON_DOT_TOP_Y = -11.25f
+    const val EMOTICON_DOT_BOTTOM_Y = 12.75f
+    const val EMOTICON_DOT_RADIUS = 4.7f
+    const val EMOTICON_DASH_LEFT = -10.8f
+    const val EMOTICON_DASH_TOP = -4.75f
+    const val EMOTICON_DASH_RIGHT = 5.85f
+    const val EMOTICON_DASH_BOTTOM = 2.25f
+    /** The ')': inside the outer oval and outside the inner one, between rays [EMOTICON_PAREN_HALF_ANGLE] up and down. */
+    const val EMOTICON_PAREN_OUTER_CX = -5.3f
+    const val EMOTICON_PAREN_OUTER_RX = 32.9f
+    const val EMOTICON_PAREN_OUTER_RY = 36.9f
+    const val EMOTICON_PAREN_INNER_CX = -19f
+    const val EMOTICON_PAREN_INNER_RX = 39.05f
+    const val EMOTICON_PAREN_INNER_RY = 41.6f
+    /** The rays leave from midway between the ovals' centres, this many degrees above and below level. */
+    const val EMOTICON_PAREN_HALF_ANGLE = 46.2f
+    /** Round ends: discs centred midway across the stroke on each ray. */
+    const val EMOTICON_PAREN_END_X = 13.71f
+    const val EMOTICON_PAREN_END_Y = 26.97f
+    const val EMOTICON_PAREN_END_RADIUS = 2.75f
+
     const val BAR_ABC = 0
     const val BAR_SEARCH = 1
     const val BAR_EMOJI = 2
