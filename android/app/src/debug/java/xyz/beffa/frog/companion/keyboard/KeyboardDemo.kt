@@ -8,7 +8,8 @@ import xyz.beffa.frog.companion.service.Link
 /**
  * Debug builds only: a pretend Mac, so an emulator (which has no paired Mac) can show the keyboard's
  * Mac features in captures: the green Mac button, a Mac clip waiting in the strip and the Mac page.
- * The keyboard playground stores its extras here ([save]); the keyboard reads them when a field opens.
+ * The keyboard playground stores its extras here ([save]) from its own process; the keyboard reads them
+ * when a field opens ([prefs] reloads what the other process wrote).
  *
  *     adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity \
  *         --es field text --es mac_demo connected --es mac_clip 'Dinner at 8?'
@@ -55,7 +56,17 @@ object KeyboardDemo {
         e.commit()
     }
 
-    private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /**
+     * The playground ([save]) and the keyboard ([status], [takeMacClip]) run in different processes
+     * (`:playground` and the app's own), and each process keeps its own copy of a preferences file once
+     * read. MODE_MULTI_PROCESS makes every [Context.getSharedPreferences] call reload the file when it
+     * changed on disk since this process last loaded it, so the keyboard sees the extras the playground
+     * committed just before its field opened, and the playground sees which clip the keyboard took. It is
+     * deprecated because it gives no locking, which these two never need: the playground writes before
+     * its field takes focus, the keyboard after it has. Debug builds only.
+     */
+    @Suppress("DEPRECATION")
+    private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS)
 
     /** The demo's rules, plain Kotlin for JVM tests. */
     object Rules {

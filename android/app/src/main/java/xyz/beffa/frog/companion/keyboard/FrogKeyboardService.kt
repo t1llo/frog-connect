@@ -2134,6 +2134,8 @@ class FrogKeyboardService :
      * the toolbar): its words show no sooner than [FirstLetterSwitch.MIN_MS] from now ([rebuildStrip]).
      * Only a first letter: a word taken up again (a Delete tap back into it) and a held Delete's settle
      * keep their timing. A clock an earlier word left behind restarts ([FirstLetterHold.noteLetter]).
+     * A long-press panel's choice starts none ([choiceClose]): the strip changes in the frame the panel
+     * goes ([onChoicesClosed]), to the words asked for at the commit, or holds for them as any rebuild does.
      */
     private fun noteFirstLetter() {
         if (composing.length != 1 || emojiSearchActive) return
@@ -2142,6 +2144,7 @@ class FrogKeyboardService :
             SystemClock.uptimeMillis(),
             composing.length,
             s.hold == StripHold.LIVE && StripModeRules.waitsForWords(typed = true, showing = s.mode),
+            choiceClosing = choiceClose.isClosing,
         )
     }
 
