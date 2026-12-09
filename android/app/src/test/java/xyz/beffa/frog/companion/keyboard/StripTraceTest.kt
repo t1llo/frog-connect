@@ -1,0 +1,273 @@
+package xyz.beffa.frog.companion.keyboard
+
+import android.view.Choreographer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+
+/**
+ * [StripTrace]'s lines, through an injected [StripTrace.Env]: `t=<uptime ns> ev=<name> k=v ...`, one per
+ * event, nothing at all while the tag is off, and the engine's questions traced from the ask to the main
+ * thread with one id.
+ */
+class StripTraceTest {
+    /** A clock the test moves, a fixed thread priority and CPU clock, the lines written and the frame asked for. */
+    private class FakeEnv(var loggable: Boolean = true) : StripTrace.Env {
+        var now = 1_000_000_000L
+        var cpu = 0L
+        var nice = -2
+        val lines = ArrayList<String>()
+        val frames = ArrayList<Choreographer.FrameCallback>()
+        override fun nanos() = now
+        override fun threadCpuNanos() = cpu
+        override fun threadPriority() = nice
+        override fun loggable() = loggable
+        override fun write(line: String) {
+            synchronized(lines) { lines.add(line) }
+        }
+        override fun postFrame(callback: Choreographer.FrameCallback) {
+            frames.add(callback)
+        }
+
+        fun ms(ms: Double) {
+            now += (ms * 1_000_000).toLong()
+        }
+    }
+
+    /** Runs its tasks when the test says, on the test thread. */
+    private class ManualWorker : AbstractExecutorService() {
+        val tasks = ArrayDeque<Runnable>()
+        private var shut = false
+        override fun execute(command: Runnable) {
+            tasks.addLast(command)
+        }
+        fun runAll() {
+            while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        }
+        override fun shutdown() {
+            shut = true
+        }
+        override fun shutdownNow(): MutableList<Runnable> = ArrayList(tasks).also { shutdown() }
+        override fun isShutdown() = shut
+        override fun isTerminated() = shut
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    private val env = FakeEnv()
+
+    @After fun off() {
+        StripTrace.stop()
+        StripTrace.env = StripTrace.AndroidEnv
+    }
+
+    private fun start(e: FakeEnv = env) {
+        StripTrace.env = e
+        StripTrace.startField()
+    }
+
+    private fun lines(): List<String> = synchronized(env.lines) { ArrayList(env.lines) }
+
+    private fun events(): List<String> = lines().map { field(it, "ev")!! }
+
+    /** The value of [key] in [line], or null. */
+    private fun field(line: String, key: String): String? =
+        line.split(' ').firstOrNull { it.startsWith("$key=") }?.substring(key.length + 1)
+
+    private fun line(ev: String): String = lines().single { field(it, "ev") == ev }
+
+    @Test fun everyLineIsTimeThenEventThenKeyValues() {
+        start()
+        StripTrace.key(KeyFeedback.STANDARD)
+        StripTrace.commit(1)
+        StripTrace.firstLetter(1_000)
+        StripTrace.ask(7, "prefetch", "h", contextKnown = false)
+        StripTrace.coalesced(7, 8)
+        StripTrace.attach(8)
+        StripTrace.floor()
+        StripTrace.holdStart()
+        StripTrace.holdCap()
+        val format = Regex("""t=\d+ ev=[a-zA-Z]+( [a-zA-Z]+=\S*)*""")
+        for (l in lines()) assertTrue(l, format.matches(l))
+        assertEquals(
+            listOf(
+                "t=1000000000 ev=field",
+                "t=1000000000 ev=prio thread=main nice=-2",
+                "t=1000000000 ev=key kind=STANDARD",
+                "t=1000000000 ev=commit len=1",
+                "t=1000000000 ev=first since=1000",
+                "t=1000000000 ev=ask id=7 kind=prefetch typed=h ctx=none",
+                "t=1000000000 ev=coalesced id=7 by=8",
+                "t=1000000000 ev=attach id=8",
+                "t=1000000000 ev=floor",
+                "t=1000000000 ev=hold what=start",
+                "t=1000000000 ev=hold what=cap",
+            ),
+            lines(),
+        )
+    }
+
+    @Test fun offWritesNothingAndStampsNothing() {
+        start(FakeEnv(loggable = false).also { StripTrace.env = it })
+        assertFalse(StripTrace.on)
+        assertEquals(0L, StripTrace.stamp())
+        assertEquals(0L, StripTrace.cpuStamp())
+        StripTrace.key(KeyFeedback.SPACE)
+        StripTrace.ask(1, "request", "he", contextKnown = true)
+        assertEquals(0L, StripTrace.drain(1, 5, 5))
+        var ran = false
+        StripTrace.task("prepare", 0L) { ran = true }
+        assertTrue("a task runs whether or not it is traced", ran)
+        StripTrace.show("he", "h", stale = true)
+        assertTrue((StripTrace.env as FakeEnv).lines.isEmpty())
+        assertTrue((StripTrace.env as FakeEnv).frames.isEmpty())
+        // A field opened with the tag on turns it on; the next one with it off turns it off again.
+        start()
+        assertTrue(StripTrace.on)
+        env.loggable = false
+        start()
+        assertFalse(StripTrace.on)
+    }
+
+    @Test fun durationsAreMillisecondsWithTwoDecimals() {
+        start()
+        val queued = StripTrace.stamp()
+        env.ms(12.345)
+        val asked = StripTrace.stamp()
+        env.ms(3.0)
+        val started = StripTrace.drain(4, queued, asked)
+        env.cpu = 500_000
+        val cpu = StripTrace.cpuStamp()
+        env.cpu = 2_000_000
+        env.ms(2.5)
+        StripTrace.done(4, started, cpu)
+        env.ms(0.004)
+        StripTrace.deliver(4, 0L)
+        assertEquals("15.35", field(line("drain"), "wait"))
+        assertEquals("3.00", field(line("drain"), "age"))
+        assertEquals("2.50", field(line("done"), "ms"))
+        assertEquals("1.50", field(line("done"), "cpu"))
+        // A start the trace did not stamp (it turned on in between) prints as "-".
+        assertEquals("-", field(line("deliver"), "delay"))
+    }
+
+    @Test fun aTaskLogsItsNameTimesAndQueueWait() {
+        start()
+        val queued = StripTrace.stamp()
+        env.ms(4.0)
+        env.cpu = 7_000_000
+        StripTrace.task("glideWords", queued) {
+            env.ms(7.0)
+            env.cpu += 2_000_000
+        }
+        val l = line("task")
+        assertEquals("glideWords", field(l, "name"))
+        assertEquals("7.00", field(l, "ms"))
+        assertEquals("2.00", field(l, "cpu"))
+        assertEquals("4.00", field(l, "wait"))
+    }
+
+    @Test fun offerNamesTheStepAndShowLogsTheNextFrame() {
+        start()
+        StripTrace.offer(FirstLetterHold.Step.Wait(1_045), "he", "h")
+        StripTrace.offer(FirstLetterHold.Step.Show("x", stale = true), "he", "h")
+        StripTrace.offer(FirstLetterHold.Step.Show("x", stale = false), "he", "he")
+        StripTrace.offer(FirstLetterHold.Step.Pass, "he", "x")
+        assertEquals(
+            listOf(
+                "ev=offer step=wait typed=he answer=h until=1045",
+                "ev=offer step=showStale typed=he answer=h",
+                "ev=offer step=show typed=he answer=he",
+                "ev=offer step=pass typed=he answer=x",
+            ),
+            lines().filter { field(it, "ev") == "offer" }.map { it.substringAfter(' ') },
+        )
+        StripTrace.show("hel", "h", stale = true)
+        StripTrace.show("hel", "he", stale = true)
+        // One frame line for the shows of one frame, with the frame's vsync and the time since the last show.
+        assertEquals(1, env.frames.size)
+        assertEquals("typed=hel answer=h stale=1", lines().first { field(it, "ev") == "show" }.substringAfter("ev=show "))
+        val vsync = env.now + 9_000_000
+        env.frames.single().doFrame(vsync)
+        val frame = line("frame")
+        assertEquals(vsync.toString(), field(frame, "vsync"))
+        assertEquals("9.00", field(frame, "after"))
+        // A vsync before the show it follows: negative.
+        StripTrace.show("hell", "hel", stale = true)
+        env.frames.last().doFrame(env.now - 2_000_000)
+        assertEquals("-2.00", field(lines().last(), "after"))
+        assertEquals(2, env.frames.size)
+    }
+
+    @Test fun priorityLinesNameTheThread() {
+        start()
+        env.nice = 0
+        StripTrace.priority("worker")
+        assertEquals("thread=worker nice=0", lines().last().substringAfter("ev=prio "))
+    }
+
+    /**
+     * The engine's lines for one question, from the ask to the main thread, share its id: a prefetch the
+     * strip's question replaced before the worker took it (coalesced), the drain with its waits, its
+     * compute, and its delivery. Other worker tasks log their names.
+     */
+    @Test fun theEngineTracesAQuestionFromAskToDelivery() {
+        val worker = ManualWorker()
+        val main = ArrayDeque<Runnable>()
+        val e = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = object : SuggestionEngine.HistoryStore {
+                override fun load() = UserHistory()
+                override fun save(history: UserHistory) = Unit
+            },
+            deliver = Executor { main.addLast(it) },
+            worker = worker,
+        )
+        start()
+        e.tracePriority()
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        worker.runAll()
+        val none = SuggestionEngine.Query("h", TypingContext.NONE, listOf("en"), KeyLayout.QWERTY, autoCorrect = false)
+        val set = SuggestionEngine.Query("he", TypingContext.START, listOf("en"), KeyLayout.QWERTY, autoCorrect = true)
+        e.prefetch(none) {}
+        env.ms(1.0)
+        var answered: SuggestionEngine.Answer? = null
+        e.request(set) { answered = it }
+        env.ms(5.0)
+        worker.runAll()
+        env.ms(2.0)
+        while (main.isNotEmpty()) main.removeFirst().run()
+        assertEquals("he", answered?.query?.typed)
+
+        assertEquals("worker", field(lines().first { field(it, "ev") == "prio" && field(it, "thread") == "worker" }, "thread"))
+        assertEquals("prepare", field(line("task"), "name"))
+        val asks = lines().filter { field(it, "ev") == "ask" }
+        assertEquals(listOf("prefetch", "request"), asks.map { field(it, "kind") })
+        assertEquals(listOf("h", "he"), asks.map { field(it, "typed") })
+        assertEquals(listOf("none", "set"), asks.map { field(it, "ctx") })
+        val first = field(asks[0], "id")
+        val id = field(asks[1], "id")
+        val coalesced = line("coalesced")
+        assertEquals(first, field(coalesced, "id"))
+        assertEquals(id, field(coalesced, "by"))
+        for (ev in listOf("drain", "done", "deliver")) assertEquals(ev, id, field(line(ev), "id"))
+        // Queued with the prefetch, taken 6 ms later; the strip's question itself waited 5 ms.
+        assertEquals("6.00", field(line("drain"), "wait"))
+        assertEquals("5.00", field(line("drain"), "age"))
+        assertEquals("2.00", field(line("deliver"), "delay"))
+        assertEquals(
+            listOf("field", "prio", "prio", "task", "ask", "ask", "coalesced", "drain", "done", "deliver"),
+            events(),
+        )
+        // A learn, a glide and a late answer are tasks of their own.
+        e.learn("hello", TypingContext.START)
+        e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> }
+        e.answerLate(set) {}
+        worker.runAll()
+        assertEquals(listOf("prepare", "learn", "glideWords", "late"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+    }
+}

@@ -696,6 +696,7 @@ class FrogKeyboardService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        StripTrace.startField()
         // The strip is rebuilt for this field below, not held for a panel still lingering from before.
         endChoiceClose()
         ComposingTaps.forget()
@@ -922,6 +923,7 @@ class FrogKeyboardService :
 
     override fun onKeyFeedback(kind: KeyFeedback) {
         KeyLatencyTrace.keyDown()
+        StripTrace.key(kind)
         // One haptic per press, none on release; nothing at all with vibration off (the default).
         keyHaptics.perform(
             keys,
@@ -1004,6 +1006,7 @@ class FrogKeyboardService :
         }
         if (glideBatch) ic.endBatchEdit()
         KeyLatencyTrace.committed()
+        StripTrace.commit(composing.length)
         // Keep Shift ON while physically held (chorded typing); drop after 1 letter on tap.
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
         if (!isWord) updateAutoShift()
@@ -1885,6 +1888,7 @@ class FrogKeyboardService :
         noLearning = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         // Debug builds time Space's wait for its correction (logged by computeAutoCorrection).
         suggestionEngine.timeSpace = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        suggestionEngine.tracePriority()
         syncLexicons()
     }
 
@@ -2155,6 +2159,7 @@ class FrogKeyboardService :
             s.hold == StripHold.LIVE && StripModeRules.waitsForWords(typed = true, showing = s.mode),
             choiceClosing = choiceClose.isClosing,
         )
+        StripTrace.firstLetter(firstLetter.since)
     }
 
     /**
@@ -2239,11 +2244,14 @@ class FrogKeyboardService :
             val candidate = answer ?: SuggestionEngine.closer(query, SuggestionEngine.closer(query, arrived, firstLetter.buffered), suggestionEngine.latestPrefixOf(query))
             if (candidate != null) {
                 val now = SystemClock.uptimeMillis()
-                when (val step = firstLetter.offer(now, candidate, candidate.query.typed, candidate.query == query, query.typed, showing)) {
+                val step = firstLetter.offer(now, candidate, candidate.query.typed, candidate.query == query, query.typed, showing)
+                StripTrace.offer(step, query.typed, candidate.query.typed)
+                when (step) {
                     is FirstLetterHold.Step.Show -> {
                         answer = step.answer
                         stale = step.stale
                         hold = false
+                        StripTrace.show(query.typed, step.answer.query.typed, step.stale)
                     }
                     is FirstLetterHold.Step.Wait -> {
                         // One switch at the floor, with the best words then in hand (a newer exact answer wins).
@@ -2261,6 +2269,7 @@ class FrogKeyboardService :
             if (!settling && !wordsHeld) {
                 wordsHeld = true
                 mainHandler.postDelayed(wordsCap, StripModeRules.SETTLE_MS)
+                StripTrace.holdStart()
             }
             return
         }
@@ -2320,7 +2329,10 @@ class FrogKeyboardService :
     private val firstLetter = FirstLetterHold<SuggestionEngine.Answer>()
 
     /** [FirstLetterSwitch.MIN_MS] after the first letter: the strip goes to the best words in hand. */
-    private val firstLetterSwitch = Runnable { if (wordsHeld && firstLetter.active) rebuildStrip(firstLetter.buffered) }
+    private val firstLetterSwitch = Runnable {
+        StripTrace.floor()
+        if (wordsHeld && firstLetter.active) rebuildStrip(firstLetter.buffered)
+    }
 
     /**
      * Ends a hold for words ([wordsHeld]) and its cap, and a first letter's wait. They run on [mainHandler],
@@ -2336,6 +2348,7 @@ class FrogKeyboardService :
     /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */
     private val wordsCap = Runnable {
         if (!wordsHeld) return@Runnable
+        StripTrace.holdCap()
         wordsGaveUp = true
         try {
             refreshStripNow()
