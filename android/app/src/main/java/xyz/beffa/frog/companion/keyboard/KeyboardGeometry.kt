@@ -655,6 +655,53 @@ object KeyLabels {
     }
 
     /**
+     * Whether [label] is drawn at a sub-pixel x ([android.graphics.Paint.isSubpixelText]), moved
+     * [subpixelLetterDx] off the whole pixel it was drawn at ([subpixelLetterX]): Gboard's glyphs sit
+     * up to 0.6 px off Frog's whole-pixel ones, the same in both themes, on every letters page and
+     * round (r14c; the stems of h and b 0.7 px right of Gboard's, d's 0.2 right, l's 0.25 left). Only
+     * where [letterGlyphDx] applies: docked ([area]), the letters page (Shift and caps lock too), the
+     * bundled face, not a pad. "i" and "I" keep the whole-pixel path (they fit there, and the "i"
+     * draws its dot apart, [tittleDy]); so does any letter never measured (accented ones but ñ).
+     */
+    fun subpixelLetter(label: String, area: KeyArea, page: String, pad: Boolean, fittedFace: Boolean): Boolean {
+        if (!fittedFace || pad || area != KeyArea.DOCKED || page != "letters" || label.length != 1) return false
+        val c = label[0]
+        return (c in 'a'..'z' || c in 'A'..'Z' || c == 'ñ' || c == 'Ñ') && c != 'i' && c != 'I'
+    }
+
+    /**
+     * How far right (reference px) a [subpixelLetter] is drawn from the whole pixel its origin rounded
+     * to: quarter pixels, as Skia places sub-pixel glyphs. Fitted with the render probe on r14c
+     * rest_text, rest_url, rest_search, rest_email, shift and caps lock, both themes: the quarter with
+     * the least difference from Gboard's ink, the h, b, d and l stems within a quarter pixel of
+     * Gboard's. Relative to the whole pixel, not the key centre, so a letter keeps its place on any
+     * layout as Gboard's do (Frog's keys are 92 or 93 px wide, their centres on a pixel or between
+     * two, as on the Spanish layout's second row). ñ and Ñ take n's and N's.
+     */
+    fun subpixelLetterDx(label: String): Float = when (label) {
+        "y", "a", "g" -> 0.5f
+        "t", "o", "f", "k", "l", "z", "v" -> 0.25f
+        "q", "u", "s", "d" -> -0.25f
+        "e", "r", "p", "n", "ñ" -> -0.5f
+        "h", "b" -> -0.75f
+        // Capitals (Shift and caps lock draw alike).
+        "G" -> 1f
+        "P" -> 0.5f
+        "Q", "T", "Y", "F", "L", "Z", "V", "B", "M" -> 0.25f
+        "D", "K", "X", "C", "N", "Ñ" -> -0.25f
+        "E", "S" -> -0.5f
+        else -> 0f
+    }
+
+    /**
+     * Where to centre a [subpixelLetter] [advance] px wide whose ink-centred x is [centre]: its origin
+     * rounded to a whole pixel, as the whole-pixel path draws it, then moved [subpixelLetterDx] ([unit]
+     * px per reference px).
+     */
+    fun subpixelLetterX(centre: Float, advance: Float, label: String, unit: Float): Float =
+        floor(centre - advance / 2f + 0.5f) + advance / 2f + subpixelLetterDx(label) * unit
+
+    /**
      * How far below the baseline (reference px) a capital's ink is cut, or null for no cut: the
      * bundled face's Q tail reaches 2 px lower than Gboard's (r06 shift: Gboard's ink ends 2.7 px
      * below the baseline). Only for the bundled face ([fittedFace]).

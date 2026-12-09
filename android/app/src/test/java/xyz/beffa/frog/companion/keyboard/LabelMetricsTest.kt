@@ -991,4 +991,80 @@ class LabelMetricsTest {
         assertTrue(KeyLabels.EQUALS_DARK_WEIGHT in 0.2f..0.4f)
         assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EQUALS, dark = false), 0f)
     }
+
+    /**
+     * Docked letters draw at a sub-pixel x (r15): only where letterGlyphDx was measured and applies,
+     * never one-handed, floating, on the pads or the symbols pages, nor with Gboard's own face.
+     */
+    @Test
+    fun subpixelLettersOnlyDockedOnTheLettersPage() {
+        for (l in listOf("a", "h", "b", "d", "l", "z", "G", "R", "ñ", "Ñ")) {
+            assertTrue(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, "letters", pad = false, fittedFace = true))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.ONE_HANDED, "letters", pad = false, fittedFace = true))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.FLOATING, "letters", pad = false, fittedFace = true))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, "letters", pad = false, fittedFace = false))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, "symbols", pad = false, fittedFace = true))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, "more", pad = false, fittedFace = true))
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, KeyLabels.PAD_PAGE, pad = true, fittedFace = true))
+        }
+        // "i" and "I" keep the whole-pixel path (the "i" draws its dot apart); so do the number row's
+        // digits, accented letters never measured, punctuation and multi-character labels.
+        for (l in listOf("i", "I", "1", "0", "ä", "ö", "ü", "é", "ß", ",", ".", "@", "", ".com")) {
+            assertFalse(l, KeyLabels.subpixelLetter(l, KeyArea.DOCKED, "letters", pad = false, fittedFace = true))
+        }
+    }
+
+    /**
+     * The quarter-pixel moves off the whole-pixel origin, fitted with the render probe on r14c (least
+     * difference from Gboard's ink; the h, b, d and l stems within a quarter pixel of Gboard's).
+     */
+    @Test
+    fun subpixelLetterMoves() {
+        assertEquals(0.5f, KeyLabels.subpixelLetterDx("a"), 0f)
+        assertEquals(0.5f, KeyLabels.subpixelLetterDx("g"), 0f)
+        assertEquals(-0.75f, KeyLabels.subpixelLetterDx("h"), 0f)
+        assertEquals(-0.75f, KeyLabels.subpixelLetterDx("b"), 0f)
+        assertEquals(-0.25f, KeyLabels.subpixelLetterDx("d"), 0f)
+        assertEquals(0.25f, KeyLabels.subpixelLetterDx("l"), 0f)
+        assertEquals(-0.5f, KeyLabels.subpixelLetterDx("n"), 0f)
+        assertEquals(1f, KeyLabels.subpixelLetterDx("G"), 0f)
+        assertEquals(-0.5f, KeyLabels.subpixelLetterDx("E"), 0f)
+        // R and H are 1.4-1.7 px narrower than Gboard's: already centred on its ink, they stay.
+        assertEquals(0f, KeyLabels.subpixelLetterDx("R"), 0f)
+        assertEquals(0f, KeyLabels.subpixelLetterDx("H"), 0f)
+        assertEquals(KeyLabels.subpixelLetterDx("n"), KeyLabels.subpixelLetterDx("ñ"), 0f)
+        assertEquals(KeyLabels.subpixelLetterDx("N"), KeyLabels.subpixelLetterDx("Ñ"), 0f)
+        assertEquals(0f, KeyLabels.subpixelLetterDx("i"), 0f)
+        assertEquals(0f, KeyLabels.subpixelLetterDx("I"), 0f)
+        for (c in ('a'..'z') + ('A'..'Z')) {
+            val dx = KeyLabels.subpixelLetterDx(c.toString())
+            // Quarter pixels, as Skia places sub-pixel glyphs, so a move lands where it was fitted; never
+            // more than G's pixel.
+            assertEquals("$c", 0f, dx * 4f - kotlin.math.round(dx * 4f), 0f)
+            assert(kotlin.math.abs(dx) <= 1f) { "$c: $dx" }
+        }
+        // The whole-pixel table stays for one-handed and floating.
+        assertEquals(0.5f, KeyLabels.letterGlyphDx("a"), 0f)
+        assertEquals(0.75f, KeyLabels.letterGlyphDx("h"), 0f)
+    }
+
+    /**
+     * A sub-pixel letter moves off the whole pixel its origin rounded to, not off its key's centre: on
+     * the Spanish layout row 2's keys are centred half a pixel apart from QWERTY's (93 px wide where
+     * QWERTY's are 92) and Gboard's letters keep their places; so do Frog's.
+     */
+    @Test
+    fun subpixelLetterMovesOffTheWholePixel() {
+        // "d", 40 px wide: QWERTY's origin 306.70 rounds to 307, the Spanish one's 253.20 to 253.
+        assertEquals(307f + 20f - 0.25f, KeyLabels.subpixelLetterX(326.70288f, 40f, "d", 1f), 1e-4f)
+        assertEquals(253f + 20f - 0.25f, KeyLabels.subpixelLetterX(273.20288f, 40f, "d", 1f), 1e-4f)
+        for (centre in listOf(100f, 100.2f, 100.49f, 100.5f, 100.75f, 101.3f)) {
+            for (l in listOf("a", "h", "G", "R")) {
+                val whole = kotlin.math.floor(centre - 18f + 0.5f) + 18f
+                assertEquals("$l at $centre", KeyLabels.subpixelLetterDx(l), KeyLabels.subpixelLetterX(centre, 36f, l, 1f) - whole, 1e-4f)
+            }
+        }
+        // Scaled with the glyph unit off the reference width.
+        assertEquals(200f + 18f + 0.5f * 1.2f, KeyLabels.subpixelLetterX(218.1f, 36f, "a", 1.2f), 1e-4f)
+    }
 }
