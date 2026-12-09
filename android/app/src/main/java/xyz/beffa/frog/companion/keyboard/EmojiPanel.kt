@@ -1164,11 +1164,6 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 strokeWidth = textSize * EmojiPanelLayout.ABC_STROKE_EM
             }
         }
-        private val emoticonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = theme.keyMediumFace
-            textSize = theme.sp(20f)
-        }
         private val pill = RectF()
         private var centers = FloatArray(EmojiPanelLayout.BAR_ITEMS)
         private val selW = dp(EmojiPanelLayout.SELECTION_WIDTH_DP)
@@ -1213,10 +1208,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                     // Gboard's search glyph: 60 x 59 px of ink, 1 px under the bar's middle.
                     EmojiPanelLayout.BAR_SEARCH -> EmojiGlyphs.drawBarSearch(canvas, cx, cy + glyphUnit, glyphUnit, fg, iconPaint)
                     EmojiPanelLayout.BAR_EMOJI -> icons.drawSmileyOutline(canvas, cx, cy, dp(25.5f), fg)
-                    EmojiPanelLayout.BAR_EMOTICON -> {
-                        emoticonPaint.color = fg
-                        canvas.drawText(":-)", cx, baseline(emoticonPaint, cy), emoticonPaint)
-                    }
+                    EmojiPanelLayout.BAR_EMOTICON -> EmojiGlyphs.drawBarEmoticon(canvas, cx, cy, glyphUnit, fg, iconPaint)
                     // The keys' delete glyph, its optical centre 2.5 px right of the item's, as Gboard draws it.
                     else -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx + 2.5f * glyphUnit, cy, glyphUnit, fg, iconPaint)
                 }
@@ -1565,6 +1557,41 @@ internal object EmojiGlyphs {
     private const val CLEAR_RADIUS = 22.4f
     private const val CROSS_STROKE = 4.72f
 
+    /** The bar's ')': the outer oval less the inner one, between the two rays, with round ends. */
+    private val emoticonParen = Path().apply {
+        addOval(
+            RectF(
+                EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX - EmojiPanelLayout.EMOTICON_PAREN_OUTER_RX, -EmojiPanelLayout.EMOTICON_PAREN_OUTER_RY,
+                EmojiPanelLayout.EMOTICON_PAREN_OUTER_CX + EmojiPanelLayout.EMOTICON_PAREN_OUTER_RX, EmojiPanelLayout.EMOTICON_PAREN_OUTER_RY,
+            ),
+            Path.Direction.CW,
+        )
+        val inner = Path().apply {
+            addOval(
+                RectF(
+                    EmojiPanelLayout.EMOTICON_PAREN_INNER_CX - EmojiPanelLayout.EMOTICON_PAREN_INNER_RX, -EmojiPanelLayout.EMOTICON_PAREN_INNER_RY,
+                    EmojiPanelLayout.EMOTICON_PAREN_INNER_CX + EmojiPanelLayout.EMOTICON_PAREN_INNER_RX, EmojiPanelLayout.EMOTICON_PAREN_INNER_RY,
+                ),
+                Path.Direction.CW,
+            )
+        }
+        op(inner, Path.Op.DIFFERENCE)
+        // The wedge between the rays, reaching well past the ink.
+        val w = EmojiPanelLayout.emoticonParenWedge()
+        val wedge = Path().apply {
+            moveTo(w[0], w[1])
+            lineTo(w[2], w[3])
+            lineTo(w[4], w[5])
+            close()
+        }
+        op(wedge, Path.Op.INTERSECT)
+        val ends = Path().apply {
+            addCircle(EmojiPanelLayout.EMOTICON_PAREN_END_X, -EmojiPanelLayout.EMOTICON_PAREN_END_Y, EmojiPanelLayout.EMOTICON_PAREN_END_RADIUS, Path.Direction.CW)
+            addCircle(EmojiPanelLayout.EMOTICON_PAREN_END_X, EmojiPanelLayout.EMOTICON_PAREN_END_Y, EmojiPanelLayout.EMOTICON_PAREN_END_RADIUS, Path.Direction.CW)
+        }
+        op(ends, Path.Op.UNION)
+    }
+
     private fun begin(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         canvas.save()
         canvas.translate(cx, cy)
@@ -1598,6 +1625,23 @@ internal object EmojiGlyphs {
         begin(canvas, cx, cy, unit, color, paint)
         paint.style = Paint.Style.FILL
         canvas.drawPath(barSearch, paint)
+        end(canvas, paint)
+    }
+
+    /**
+     * The bottom bar's ':-)' tab, Frog's own drawing of Gboard's (56 x 60 px of ink centred on the
+     * item): two dots, a square-ended dash and a tapering ')' ([EmojiPanelLayout] EMOTICON_*).
+     */
+    fun drawBarEmoticon(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
+        begin(canvas, cx, cy, unit, color, paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawCircle(EmojiPanelLayout.EMOTICON_DOT_X, EmojiPanelLayout.EMOTICON_DOT_TOP_Y, EmojiPanelLayout.EMOTICON_DOT_RADIUS, paint)
+        canvas.drawCircle(EmojiPanelLayout.EMOTICON_DOT_X, EmojiPanelLayout.EMOTICON_DOT_BOTTOM_Y, EmojiPanelLayout.EMOTICON_DOT_RADIUS, paint)
+        canvas.drawRect(
+            EmojiPanelLayout.EMOTICON_DASH_LEFT, EmojiPanelLayout.EMOTICON_DASH_TOP,
+            EmojiPanelLayout.EMOTICON_DASH_RIGHT, EmojiPanelLayout.EMOTICON_DASH_BOTTOM, paint,
+        )
+        canvas.drawPath(emoticonParen, paint)
         end(canvas, paint)
     }
 
