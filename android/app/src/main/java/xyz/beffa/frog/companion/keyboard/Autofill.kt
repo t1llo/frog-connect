@@ -10,6 +10,7 @@ import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InlineSuggestion
@@ -39,6 +40,12 @@ import kotlin.math.roundToInt
  * ([Strip.drawChipFace]), so it is the CHIP mode's face; the logins follow [CHIP_GAP_DP] after it. The
  * group is centred on the strip and, when it overflows, starts at the row's start and scrolls
  * ([AutofillLayout.rowStart]).
+ *
+ * The chips are surfaces the service's process draws, made only some frames after their views are laid
+ * out in a visible window. So a response's logins are laid out off the strip first ([stage]) and come on
+ * in one frame once their surfaces exist ([reveal], [AutofillReveal]): the row has two pages, the front one
+ * (the logins on the strip) and the back one (the next logins, off the window), and swaps them. Logins
+ * kept off the strip while a panel is open ([onStrip]) stay laid out the same way, off the window.
  */
 @SuppressLint("ViewConstructor")
 class AutofillRow(
@@ -46,14 +53,14 @@ class AutofillRow(
     private val theme: KeyboardTheme,
     passwordField: Boolean = false,
 ) : HorizontalScrollView(context) {
-    private val row = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        // Centred across by its start padding ([onMeasure]), so an overflowing group starts at the start.
-        gravity = Gravity.CENTER_VERTICAL
-    }
+    /** The logins on the strip, or kept off it while [onStrip] is false. */
+    private var front = Page(context)
 
-    /** The cell that draws the strip's chip before the logins ([setLeadingChip]); made on first use. */
-    private var lead: LeadChip? = null
+    /** The next response's logins, laid out off the window until [reveal] ([stage]). */
+    private var back = Page(context)
+
+    /** How far a page or the row off the strip moves: past the end of any window the keyboard is in. */
+    private val off = 2f * context.resources.displayMetrics.widthPixels
 
     /**
      * A text password field: the strip has no side buttons there, so the row reaches
@@ -70,26 +77,53 @@ class AutofillRow(
             layoutParams = lp
         }
 
+    /**
+     * Whether the front page's logins are on the strip: false while a panel or emoji search covers it.
+     * Off the strip the row stays laid out, past the window's end, so the logins' surfaces live on and
+     * the logins come back in one frame, never as an empty slot.
+     */
+    var onStrip = false
+        set(value) {
+            if (field == value) return
+            field = value
+            place()
+        }
+
     init {
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
         overScrollMode = OVER_SCROLL_NEVER
-        addView(row, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        visibility = GONE
+        val pages = Pages(context)
+        pages.addView(front, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pages.addView(back, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(pages, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        place()
     }
 
-    val showing get() = visibility == VISIBLE
+    /** Whether logins show on the strip. */
+    val showing get() = onStrip && front.logins > 0
 
-    /** Shows [views] in order, pinned ones (a service's own button, such as "open vault") last. */
-    fun show(views: List<View>) {
-        row.removeAllViews()
-        lead?.let { if (it.chip != null) row.addView(it, leadParams()) }
+    /**
+     * Lays [views] out on the back page, off the window, after the [lead] chip they will show with
+     * ([StripModeRules.autofillLead] as if they showed), in order, pinned ones (a service's own button,
+     * such as "open vault") last. [onSurfaceMade] hears, by index, of each view's surface being made; a
+     * view without one counts as made at once.
+     */
+    fun stage(views: List<View>, lead: Strip.Chip?, strip: Strip?, onSurfaceMade: (Int) -> Unit) {
+        val page = back
+        page.removeAllViews()
+        page.logins = views.size
+        if (lead != null && strip != null) {
+            val cell = page.leadFor(strip)
+            cell.chip = lead
+            page.addView(cell, leadParams())
+        }
         for (v in views) {
             // Keep the size the autofill service rendered the chip at (set on the inflated view): an
             // InlineContentView measured as WRAP_CONTENT fills the whole row and draws its chip in the
             // top left corner instead of the middle.
             val rendered = v.layoutParams
-            row.addView(
+            page.addView(
                 v,
                 LinearLayout.LayoutParams(
                     rendered?.width?.takeIf { it > 0 } ?: ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -97,38 +131,98 @@ class AutofillRow(
                 ),
             )
         }
-        spaceOut()
-        visibility = if (views.isEmpty()) GONE else VISIBLE
-        scrollTo(0, 0)
+        spaceOut(page)
+        place()
+        views.forEachIndexed { i, v -> watchSurface(v, i, onSurfaceMade) }
     }
 
-    fun clear() = show(emptyList())
+    /**
+     * The staged logins ([stage]) take the front page's place, in this frame, and the ones shown before
+     * go. Returns how many logins the front page now has.
+     */
+    fun reveal(): Int {
+        val old = front
+        front = back
+        back = old
+        empty(back)
+        scrollTo(0, 0)
+        place()
+        requestLayout()
+        return front.logins
+    }
+
+    /** Takes every login away: the ones shown or kept off the strip, and any staged. */
+    fun clear() {
+        empty(front)
+        empty(back)
+        scrollTo(0, 0)
+        place()
+    }
 
     /**
-     * Leads the row with [chip], the strip's chip while the logins show ([StripModeRules.autofillLead]),
-     * drawn by [strip] as in its CHIP mode; null takes it away. A tap pastes as the strip's chip does.
+     * Leads the front page with [chip], the strip's chip while the logins show
+     * ([StripModeRules.autofillLead]), drawn by [strip] as in its CHIP mode; null takes it away. A tap
+     * pastes as the strip's chip does.
      */
     fun setLeadingChip(chip: Strip.Chip?, strip: Strip) {
-        var cell = lead
+        val page = front
+        var cell = page.lead
         if (chip == null) {
             if (cell?.parent != null) {
-                row.removeView(cell)
-                spaceOut()
+                page.removeView(cell)
+                spaceOut(page)
                 scrollTo(0, 0)
             }
             cell?.chip = null
             return
         }
-        if (cell == null || cell.strip !== strip) {
-            if (cell?.parent != null) row.removeView(cell)
-            cell = LeadChip(context, theme, strip)
-            lead = cell
-        }
+        cell = page.leadFor(strip)
         cell.chip = chip
         if (cell.parent == null) {
-            row.addView(cell, 0, leadParams())
-            spaceOut()
+            page.addView(cell, 0, leadParams())
+            spaceOut(page)
             scrollTo(0, 0)
+        }
+    }
+
+    /**
+     * Where the pages and the row sit: the front page in place and the back one past the window's end;
+     * the whole row there too while no login is on the strip, so it draws nothing, takes no touch and
+     * hides from accessibility, yet the surfaces in it live on. Gone with no logins at all.
+     */
+    private fun place() {
+        val shown = showing
+        visibility = if (front.logins > 0 || back.logins > 0) VISIBLE else GONE
+        translationX = if (shown) 0f else off
+        importantForAccessibility = if (shown) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        front.translationX = 0f
+        front.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        back.translationX = off
+        back.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    /** Takes [page]'s logins away (their surfaces go with the frame that draws it so); its lead chip stays. */
+    private fun empty(page: Page) {
+        page.logins = 0
+        val cell = page.lead
+        for (i in page.childCount - 1 downTo 0) {
+            if (page.getChildAt(i) !== cell) page.removeViewAt(i)
+        }
+        spaceOut(page)
+    }
+
+    /** Tells [onSurfaceMade] of [view]'s surface being made (an InlineContentView's), or at once for any other view. */
+    private fun watchSurface(view: View, index: Int, onSurfaceMade: (Int) -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && view is InlineContentView) {
+            view.setSurfaceControlCallback(
+                object : InlineContentView.SurfaceControlCallback {
+                    override fun onCreated(surfaceControl: SurfaceControl) = onSurfaceMade(index)
+
+                    override fun onDestroyed(surfaceControl: SurfaceControl) = Unit
+                },
+            )
+        } else {
+            onSurfaceMade(index)
         }
     }
 
@@ -138,33 +232,78 @@ class AutofillRow(
     )
 
     /** [CHIP_GAP_DP] (scaled like the chips) between every two cells, none outside them. */
-    private fun spaceOut() {
+    private fun spaceOut(page: Page) {
         val gap = (theme.dp(CHIP_GAP_DP) * theme.stripControlScale).toInt()
-        for (i in 0 until row.childCount) {
-            val lp = row.getChildAt(i).layoutParams as? LinearLayout.LayoutParams ?: continue
+        for (i in 0 until page.childCount) {
+            val lp = page.getChildAt(i).layoutParams as? LinearLayout.LayoutParams ?: continue
             lp.leftMargin = if (i == 0) 0 else gap
             lp.rightMargin = 0
         }
-        row.requestLayout()
+        page.requestLayout()
     }
 
-    /** Puts the group where [AutofillLayout.rowStart] says: centred on the strip, else from the row's start. */
+    /** Puts each page's group where [AutofillLayout.rowStart] says: centred on the strip, else from the row's start. */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val lp = layoutParams as? MarginLayoutParams
+        val side = lp?.leftMargin ?: 0
+        val strip = measuredWidth + side + (lp?.rightMargin ?: 0)
+        val frontMoved = centre(front, strip, side)
+        val backMoved = centre(back, strip, side)
+        if (frontMoved || backMoved) super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    /** Sets [page]'s start padding to its group's [AutofillLayout.rowStart]; true when it changed. */
+    private fun centre(page: Page, strip: Int, side: Int): Boolean {
         var content = 0
-        for (i in 0 until row.childCount) {
-            val c = row.getChildAt(i)
+        for (i in 0 until page.childCount) {
+            val c = page.getChildAt(i)
             if (c.visibility == GONE) continue
             val lp = c.layoutParams as? MarginLayoutParams
             content += c.measuredWidth + (lp?.leftMargin ?: 0) + (lp?.rightMargin ?: 0)
         }
-        val lp = layoutParams as? MarginLayoutParams
-        val side = lp?.leftMargin ?: 0
-        val strip = measuredWidth + side + (lp?.rightMargin ?: 0)
         val start = (AutofillLayout.rowStart(strip, content, side) - side).coerceAtLeast(0)
-        if (row.paddingLeft != start) {
-            row.setPadding(start, 0, 0, 0)
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (page.paddingLeft == start) return false
+        page.setPadding(start, 0, 0, 0)
+        return true
+    }
+
+    /** One set of cells: the lead chip, then the logins, centred across by its start padding ([onMeasure]). */
+    private inner class Page(context: Context) : LinearLayout(context) {
+        /** The logins on this page (its cells but the lead chip). */
+        var logins = 0
+
+        /** The cell that draws the strip's chip before the logins ([setLeadingChip]); made on first use. */
+        var lead: LeadChip? = null
+            private set
+
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        /** This page's lead cell for [strip], made anew for another strip (out of the page). */
+        fun leadFor(strip: Strip): LeadChip {
+            lead?.let { if (it.strip === strip) return it }
+            lead?.let { if (it.parent != null) removeView(it) }
+            return LeadChip(context, theme, strip).also { lead = it }
+        }
+    }
+
+    /**
+     * The scroll view's one child: both pages at its start, each measured as the row's one row used to be,
+     * itself as big as the front page (the one that scrolls).
+     */
+    private inner class Pages(context: Context) : ViewGroup(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            back.measure(widthMeasureSpec, heightMeasureSpec)
+            front.measure(widthMeasureSpec, heightMeasureSpec)
+            setMeasuredDimension(front.measuredWidth, front.measuredHeight)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            front.layout(0, 0, front.measuredWidth, front.measuredHeight)
+            back.layout(0, 0, back.measuredWidth, back.measuredHeight)
         }
     }
 

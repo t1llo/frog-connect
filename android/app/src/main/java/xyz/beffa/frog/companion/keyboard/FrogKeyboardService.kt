@@ -299,6 +299,8 @@ class FrogKeyboardService :
     private var stripField = StripModeRules.FieldInfo(0)
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
+    /** Holds a response's logins off the strip until their surfaces exist (R14-06). */
+    private val autofillReveal = AutofillReveal()
 
     override fun onCreate() {
         super.onCreate()
@@ -2929,7 +2931,8 @@ class FrogKeyboardService :
     private fun syncAutofillVisibility() {
         // Nor emoji search: a chip there would fill the host field, not the query.
         val show = autofillCount > 0 && strip?.activePanel == Strip.ActivePanel.NONE && !emojiSearchActive
-        autofill?.visibility = if (show) View.VISIBLE else View.GONE
+        // Kept off the strip, the logins stay laid out off the window, so they come back in one frame.
+        autofill?.onStrip = show
         strip?.autofillShowing = show
         // The logins come after the chip on offer, which they never take the place of (extras_autofill).
         strip?.let { autofill?.setLeadingChip(StripModeRules.autofillLead(stripChip(), show), it) }
@@ -3872,17 +3875,58 @@ class FrogKeyboardService :
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         val generation = ++autofillGeneration
-        AutofillRow.inflate(this, response.inlineSuggestions) { views -> if (generation == autofillGeneration) showAutofill(views) }
+        AutofillRow.inflate(this, response.inlineSuggestions) { views -> if (generation == autofillGeneration) showAutofill(views, generation) }
         return true
     }
 
-    private fun showAutofill(views: List<View>) {
+    /**
+     * A response's logins ([views]; none take the row away at once). They are laid out off the strip
+     * until their surfaces exist, then come on with the lead chip and the strip's AUTOFILL mode in one
+     * frame ([AutofillReveal]); until then the strip keeps what it shows and [autofillCount] its count.
+     */
+    private fun showAutofill(views: List<View>, generation: Int = autofillGeneration) {
+        val row = autofill
         // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
-        autofill?.passwordField = stripField.password
-        autofill?.show(views)
-        autofillCount = views.size
-        syncAutofillVisibility()
-        updatePadStrip()
+        row?.passwordField = stripField.password
+        val step = autofillReveal.onLogins(generation, views.size, SystemClock.uptimeMillis())
+        if (row == null || step != AutofillReveal.Step.HOLD) {
+            autofillReveal.cancel()
+            row?.clear()
+            autofillCount = 0
+            syncAutofillVisibility()
+            updatePadStrip()
+            return
+        }
+        // Laid out behind the chip they will show with (StripModeRules.autofillLead once they show).
+        val s = strip
+        row.stage(views, s?.let { StripModeRules.autofillLead(stripChip(), autofillShowing = true) }, s) { i ->
+            stepAutofill(autofillReveal.onSurfaceCreated(generation, i), generation)
+        }
+        mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
+    }
+
+    private fun autofillTimeout(generation: Int) {
+        val shown = autofill?.isShown == true
+        stepAutofill(autofillReveal.onTimeout(generation, SystemClock.uptimeMillis(), shown), generation)
+    }
+
+    /** Does what [AutofillReveal] answered for the logins of [generation]. */
+    private fun stepAutofill(step: AutofillReveal.Step, generation: Int) {
+        when (step) {
+            AutofillReveal.Step.HOLD -> mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
+            AutofillReveal.Step.AWAIT_FRAME -> Choreographer.getInstance().postFrameCallback {
+                stepAutofill(autofillReveal.onFrame(generation), generation)
+            }
+            // Nothing tells yet when the service's process has drawn them: the surfaces being made decides.
+            AutofillReveal.Step.SYNC -> stepAutofill(autofillReveal.onSynced(generation), generation)
+            AutofillReveal.Step.REVEAL -> {
+                // One frame: the logins in place, the lead chip, and the strip's AUTOFILL mode.
+                autofillCount = autofill?.reveal() ?: 0
+                syncAutofillVisibility()
+                updatePadStrip()
+            }
+            AutofillReveal.Step.NONE, AutofillReveal.Step.HIDE -> Unit
+        }
     }
 
     private fun commitImage(ic: InputConnection, uri: Uri, mime: String, label: String): Boolean {
