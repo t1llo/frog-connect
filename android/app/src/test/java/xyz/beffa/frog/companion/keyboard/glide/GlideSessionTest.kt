@@ -111,6 +111,47 @@ class GlideSessionTest {
         assertTrue(history.followers("hello").getValue("world") >= 5)
     }
 
+    /**
+     * r10's dark run: after its 3rd and 4th "hello world" Frog showed the globe alone, where Gboard showed
+     * "worlds | 🌍 | world's" in both glide_hello_world and rec_glide (the confident rule, reverted in r11).
+     * "hello world" glided five times into one field, learning on, each word committed and learned as the
+     * service does it (its space first, the next-word bonus from what was learned after the word before):
+     * after every "world" two words sit beside its globe, and after every "hello" (the field's first word,
+     * then one after "world") two beside its hug.
+     */
+    @Test fun helloWorldGlidedFiveTimesInOneFieldAlwaysKeepsBothAlternatives() {
+        val kb = GlideTestKit.captureKeyboard()
+        val decoder = GestureDecoder(GlideIndex.build(kb.chars.concatToString(), listOf(GlideTestKit.shippedEnglish())))
+        val history = UserHistory()
+        val editor = FakeEditor("")
+        val session = GlideSession()
+        val strips = ArrayList<String>()
+        for (glide in 1..5) {
+            for ((word, emoji) in listOf("hello" to "🤗", "world" to "🌍")) {
+                val before = TextRules.typingContext(editor.text).previous
+                // The service's next-word context: none at the field's start, else the predictions after
+                // the word before, the pairs learned so far first.
+                val context = before?.let { GlideRules.contextOf(history.followers(it).keys.toList() + listOf("there", "and")) }
+                val path = GlideTestKit.recGlidePath(word)
+                val words = decoder.decodeWithAlternatives(kb, path.xs, path.ys, path.size, context).map { it.word }
+                assertEquals("glide $glide", word, words.first())
+                session.clear()
+                if (GlideRules.needsLeadingSpace(editor.text)) editor.commit(" ")
+                session.commit(editor, words.first(), words)
+                history.learn(word, before, sentenceStart = before == null)
+                val strip = GlideRules.afterGlideSlots(session.word!!, session.alternatives, emoji)
+                strips.add("$word ${strip.words}")
+                assertEquals("glide $glide $word: $strips", emoji, strip.emoji)
+                assertEquals("glide $glide $word: $strips", "", strip.words[1])
+                assertTrue("glide $glide $word: $strips", strip.words[0].isNotEmpty() && strip.words[2].isNotEmpty())
+            }
+        }
+        assertTrue(editor.text, editor.text.startsWith("hello world hello world"))
+        assertEquals(5, history.followers("hello")["world"])
+        assertEquals(4, history.followers("world")["hello"])
+        println("hello world x5 in one field: $strips")
+    }
+
     @Test fun neverMoreThanThreeSlotsNorTheWordBesideItsEmoji() {
         val pool = listOf("would", "works", "words")
         for (n in 0..pool.size) for (emoji in listOf(null, "🌍")) {

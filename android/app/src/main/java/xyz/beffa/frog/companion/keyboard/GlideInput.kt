@@ -82,11 +82,19 @@ class GlideInput(private val host: Host) {
         fun onGlideShown() = Unit
 
         /**
+         * The glide's ribbon was drawn for the first time, in the frame being drawn now (called from the
+         * trail's draw, [onTrailFirstFrame]): the strip still shows what it did before the stroke in this
+         * frame, as Gboard's does, and the first live word shows from the next one (GlideLiveOnset). With
+         * the trail switched off ([showTrail]) it is called at once, right after [onGlideShown].
+         */
+        fun onGlideTrailFirstFrame() = Unit
+
+        /**
          * The glide so far, for live suggestions: the moment it shows (right after [onGlideShown]), then
          * at most every [UPDATE_MS] while it grows by [UPDATE_KEYS] of path, a frame
          * ([KEY_UPDATE_MS]) after the last when the path reaches a new key, and once more for the last
          * stretch the finger drew when the moves stop coming.
-         * Gboard has its first live word up a frame or two after the trail.
+         * Gboard has its first live word up the frame after its trail's first ([onGlideTrailFirstFrame]).
          */
         fun onGlideUpdate(stroke: GlideStroke)
 
@@ -297,6 +305,14 @@ class GlideInput(private val host: Host) {
         return true
     }
 
+    /**
+     * The trail drew the glide's ribbon for the first time, in the frame being drawn now
+     * ([GlideTrail.onFirstFrame]): tells the [Listener] while the glide still shows.
+     */
+    fun onTrailFirstFrame() {
+        if (isShown) listener?.onGlideTrailFirstFrame()
+    }
+
     /** Whether [pointerId] is the finger of the glide in progress. */
     fun isGlidingPointer(pointerId: Int): Boolean = isGliding && pointerId == this.pointerId
 
@@ -346,6 +362,9 @@ class GlideInput(private val host: Host) {
         }
         host.invalidateTrail()
         listener?.onGlideShown()
+        // With the trail switched off no ribbon ever draws: this frame stands for its first, so the first
+        // live word shows from the next one rather than waiting for GlideLiveOnset's cap.
+        if (!showTrail) listener?.onGlideTrailFirstFrame()
         // The first live word right away, not one update interval later.
         if (isGliding) update(time)
     }

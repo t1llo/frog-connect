@@ -1367,6 +1367,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         afterDispatch()
     }
 
+    /** The trail's ribbon first drew the glide, in the overlay's draw: its first live word shows from the next frame. */
+    private val glideTrailFirstFrame = Runnable { glide.onTrailFirstFrame() }
+
     private inner class GlideHost : GlideInput.Host {
         override fun glideKeyboard(): GlideKeyboard? = glideKeys ?: buildGlideKeyboard()?.also { glideKeys = it }
 
@@ -1400,6 +1403,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             val o = overlay ?: return null
             offset[0] = overlayDx()
             offset[1] = overlayDy()
+            o.glideTrail.onFirstFrame = glideTrailFirstFrame
             return o.glideTrail
         }
 

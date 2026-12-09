@@ -76,6 +76,9 @@ class TrailPoints(private val capacity: Int = 512) {
     var holding = false
         private set
 
+    /** The stroke's hold ended and no frame has drawn it since ([takeFirstDrawn]). */
+    private var firstDrawPending = false
+
     /** True while the newest sample is not yet among the smoothed points. */
     val hasHead: Boolean get() = pendingHead
     // The newest sample of the stroke being drawn (also while it is the stroke's only one).
@@ -145,14 +148,34 @@ class TrailPoints(private val capacity: Int = 512) {
      * A frame at [now] begins: the first one after [start] (the frame of recognition) holds the new stroke
      * back for [RECOGNITION_EMPTY_MS] ([holding]); a frame from then on shows it, through the samples the
      * last frame had. Calling it again for the same frame changes nothing.
+     *
+     * Returns true for the one frame in which the stroke [start]ed last first shows (its hold ends): the
+     * frame its ribbon first draws in, after which its first live word may show (GlideLiveOnset). Never
+     * for a stroke [finish]ed or dropped while still held. The drawer reports that first drawn frame
+     * with [takeFirstDrawn], which also covers a hold that ends on a frame with nothing to draw.
      */
-    fun beginFrame(now: Long) {
-        if (holdUntil == NO_HOLD) return
+    fun beginFrame(now: Long): Boolean {
+        if (holdUntil == NO_HOLD) return false
         if (holdUntil == HOLD_UNSET) holdUntil = now + RECOGNITION_EMPTY_MS
         if (now >= holdUntil) {
             holding = false
             holdUntil = NO_HOLD
+            firstDrawPending = true
+            return true
         }
+        return false
+    }
+
+    /**
+     * Called after a frame that drew something: true once per stroke, in the first such frame from the
+     * end of its hold on ([beginFrame]), the frame its ribbon first draws in. A frame that ends the hold
+     * with nothing to draw leaves it for the next one that draws. Never for a stroke [finish]ed or
+     * dropped before then, nor after a new one [start]s.
+     */
+    fun takeFirstDrawn(): Boolean {
+        if (!firstDrawPending) return false
+        firstDrawPending = false
+        return true
     }
 
     /**
@@ -223,6 +246,7 @@ class TrailPoints(private val capacity: Int = 512) {
     private fun endHold() {
         holding = false
         holdUntil = NO_HOLD
+        firstDrawPending = false
     }
 
     /**
@@ -237,6 +261,7 @@ class TrailPoints(private val capacity: Int = 512) {
     }
 
     private fun restart() {
+        firstDrawPending = false
         raw = 0
         pendingHead = false
         strokeStart = true

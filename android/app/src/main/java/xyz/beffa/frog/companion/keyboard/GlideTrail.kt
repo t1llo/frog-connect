@@ -69,6 +69,13 @@ class GlideTrail(private val theme: KeyboardTheme) {
     private var drawing = false
 
     /**
+     * Runs (inside [draw]) in the frame the stroke [start]ed last first draws its ribbon in, once per
+     * stroke: the glide's first live word shows from the frame after it (GlideInput.onTrailFirstFrame,
+     * GlideLiveOnset). Never for a stroke lifted or dropped before then.
+     */
+    var onFirstFrame: Runnable? = null
+
+    /**
      * Starts a new stroke; what is left of the last one keeps ageing out beside it. The next frame (the
      * frame of recognition) and those within [TrailPoints.RECOGNITION_EMPTY_MS] after it show nothing of
      * it, the one after them the ribbon through what it had by then.
@@ -159,6 +166,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
             },
         )
         canvas.restoreToCount(saved)
+        // The stroke's ribbon drew for the first time (a hold ending on an empty frame waits for this one).
+        if (points.takeFirstDrawn()) onFirstFrame?.run()
         return true
     }
 
