@@ -50,6 +50,7 @@ class KeyboardPlaygroundActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val field = intent.getStringExtra("field") ?: "text"
+        keyboardPrefs()
         // Stored before the field takes focus, so the keyboard sees the demo when the field opens.
         KeyboardDemo.save(this, intent.getStringExtra("mac_demo"), intent.getStringExtra("mac_clip"), System.currentTimeMillis())
         val density = resources.displayMetrics.density
@@ -114,4 +115,29 @@ class KeyboardPlaygroundActivity : Activity() {
             }, 1200L + 700L * i)
         }
     }
+
+    /**
+     * The keyboard's settings for a capture, written before the field opens the keyboard, so the
+     * capture build (not debuggable, no run-as) can start from a known state: `--es kbreset 1` forgets
+     * every setting and learned word, `--es kbstring 'key=value'` and `--es kbbool 'key=true'` set one
+     * each (';' between several). Stop the app first (am force-stop) so the keyboard reads them afresh.
+     */
+    @Suppress("DEPRECATION") // MODE_MULTI_PROCESS: the keyboard's process owns this file
+    private fun keyboardPrefs() {
+        val reset = intent.getStringExtra("kbreset") != null
+        val strings = pairs(intent.getStringExtra("kbstring"))
+        val bools = pairs(intent.getStringExtra("kbbool"))
+        if (!reset && strings.isEmpty() && bools.isEmpty()) return
+        val edit = getSharedPreferences("keyboard", MODE_MULTI_PROCESS).edit()
+        if (reset) edit.clear()
+        strings.forEach { (k, v) -> edit.putString(k, v) }
+        bools.forEach { (k, v) -> edit.putBoolean(k, v.toBoolean()) }
+        edit.commit()
+    }
+
+    private fun pairs(spec: String?): List<Pair<String, String>> =
+        spec.orEmpty().split(';').mapNotNull { part ->
+            val eq = part.indexOf('=')
+            if (eq <= 0) null else part.substring(0, eq).trim() to part.substring(eq + 1).trim()
+        }
 }
