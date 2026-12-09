@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.beffa.frog.companion.ui.ThemeCardPlacement
 import xyz.beffa.frog.companion.ui.ThemeCardSpec
 import xyz.beffa.frog.companion.ui.MyThemeOptions
 import xyz.beffa.frog.companion.ui.ThemeCatalog
@@ -266,6 +267,20 @@ class ThemeCatalogTest {
         assertPx("label to next section", 161, px(ThemeCardSpec.NEXT_SECTION_BASELINE_DP))
         assertPx("collapse button", 72, px(ThemeCardSpec.CHEVRON_BUTTON_DP))
         assertPx("collapse button right edge", 971, 1080 - px(ThemeCardSpec.CHEVRON_END_DP))
+    }
+
+    @Test
+    fun thumbnailsDropOnePixelAndTheLabelsStay() {
+        // r10: every thumbnail inked 1 px above Gboard's (Default ring 1205-1426 against 1206-1427),
+        // labels and section titles exact. The drop is a draw offset of 1 px at 480 dpi; the slot,
+        // and so the label's baseline 37 px under it and every row after it, do not move.
+        assertEquals("thumbnail drop", 1, px(ThemeCardPlacement.THUMB_DROP_DP))
+        assertEquals("card bottom to label baseline", 37, px(ThemeCardSpec.LABEL_BASELINE_DP))
+        val slotTop = 1205
+        val card = px(ThemeCardSpec.cardHeightDp(screenDp))
+        val labelBaseline = slotTop + card + px(ThemeCardSpec.LABEL_BASELINE_DP)
+        assertEquals("thumbnail top", 1206, slotTop + px(ThemeCardPlacement.THUMB_DROP_DP))
+        assertEquals("ink gap to the label", 36, labelBaseline - (slotTop + px(ThemeCardPlacement.THUMB_DROP_DP) + card))
     }
 
     @Test

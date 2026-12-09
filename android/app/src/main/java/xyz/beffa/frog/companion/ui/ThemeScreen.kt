@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -505,6 +506,7 @@ private fun ThemeCardView(
     val darkHalf = if (card.split) card.dark else null
     Box(
         Modifier
+            .offset(y = ThemeCardPlacement.THUMB_DROP_DP.dp)
             .fillMaxWidth()
             .aspectRatio(1f / Spec.ASPECT)
             .clip(shape)
@@ -585,6 +587,19 @@ private fun Modifier.themeThumbnail(
 }
 
 /**
+ * Where a card's thumbnail sits in its row. On theme_panel r10 every thumbnail (the "+" card, the
+ * Default and Colors cards, their check discs and badges) inked 1 px above Gboard's in both themes
+ * (ring 1205-1426 against 1206-1427) while the labels and section titles under them matched: the
+ * thumbnail is drawn [THUMB_DROP_DP] lower than its layout slot, so it moves down 1 px at 480 dpi
+ * and its gap to the label shrinks by as much; the row's height, the label baselines and everything
+ * after the row keep their places. Touches follow the drawn card.
+ */
+internal object ThemeCardPlacement {
+    /** Compose's offset, rounded to whole px: 1 px at 480 dpi. A draw offset, so the layout is unchanged. */
+    const val THUMB_DROP_DP = 1f / 3f
+}
+
+/**
  * The selected card's check, after Gboard's (theme_panel r09, 96 px disc at 1080 px): its ink box 51 x
  * 39 px, (195,1298)-(245,1336) in a disc at (172,1269)-(267,1364), was 42 x 31. Drawn in a 24-unit box
  * 0.755 of the badge wide, the three points and the stroke (6.05 px, was 6.2) fitted to Gboard's
@@ -639,6 +654,7 @@ private fun MyThemesRow(
 private fun AddThemeCard(page: ThemePageColors, onClick: () -> Unit) {
     Box(
         Modifier
+            .offset(y = ThemeCardPlacement.THUMB_DROP_DP.dp)
             .fillMaxWidth()
             .aspectRatio(1f / Spec.ASPECT)
             .clip(RoundedCornerShape(Spec.CORNER_DP.dp))
