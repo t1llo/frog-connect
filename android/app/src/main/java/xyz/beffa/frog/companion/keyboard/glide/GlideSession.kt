@@ -2,6 +2,7 @@ package xyz.beffa.frog.companion.keyboard.glide
 
 import xyz.beffa.frog.companion.keyboard.ShiftState
 import xyz.beffa.frog.companion.keyboard.TextRules
+import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Locale
 
 /**
@@ -70,17 +71,31 @@ object GlideRules {
      *
      * The decoder finds two alternatives whenever its lexicon has any
      * ([GestureDecoder.decodeWithAlternatives]). With fewer, the emoji keeps the centre beside what there
-     * is (Gboard shows a glided "world" with nothing else but its globe), and without an emoji the word
-     * shows alone and centred, the strip's shape while the glide was drawn ([liveSlots]).
+     * is, and without an emoji the word shows alone and centred, the strip's shape while the glide was
+     * drawn ([liveSlots]). A word the person often writes there ([confident]) gets no alternatives:
+     * Gboard shows a glided "world" after "hello" with nothing else but its globe from the third time on.
      */
-    fun afterGlideSlots(word: String, alternatives: List<String>, emoji: String?): TextRules.StripSlots {
-        val others = alternatives.filter { offers(it, word) }.distinct()
+    fun afterGlideSlots(word: String, alternatives: List<String>, emoji: String?, confident: Boolean = false): TextRules.StripSlots {
+        val others = if (confident) emptyList() else alternatives.filter { offers(it, word) }.distinct()
         return when {
             emoji != null -> TextRules.StripSlots(listOf(others.getOrElse(0) { "" }, "", others.getOrElse(1) { "" }), autoIndex = -1, emoji = emoji)
             others.size >= 2 -> TextRules.StripSlots(listOf(others[0], word, others[1]), autoIndex = -1)
             else -> TextRules.StripSlots(listOf("", word, ""), autoIndex = -1)
         }
     }
+
+    /**
+     * Whether a glided [word] is sure enough to stand on the strip without alternatives: the person has
+     * written it after the word before it [CONFIDENT_PAIRS] times or more already, [followers] being
+     * what they wrote after that word and how often (UserHistory.followers, keys in
+     * [UserHistory.keyOf]; null when nothing precedes the glide or it isn't known). Gboard (rec_glide and
+     * glide_hello_world, light then dark, each in a new field): "works | 🌍 | worlds" after the first and
+     * second "hello world", only 🌍 after the third and fourth, while "hello" at the field's start keeps
+     * "helo | 🤗 | help" every time. Its decoder's margin can't tell those apart: "world" leads "works" by
+     * the same from the second glide on (the next-word bonus), what changed is what the person wrote.
+     */
+    fun confident(word: String, followers: Map<String, Int>?): Boolean =
+        followers != null && (followers[UserHistory.keyOf(word)] ?: 0) >= CONFIDENT_PAIRS
 
     /**
      * Whether the strip offers [alternative] for a glided [word]: not the word itself in another case,
@@ -277,6 +292,21 @@ object GlideRules {
      */
     const val COMMON_PRIOR = -7.5f
 
+    /**
+     * The least prior of a short word the path has spelt that may show early in a glide (about the 150
+     * most common words: "he" -1.4, "we" -2.2, "her" -2.3, not "hr").
+     */
+    const val EARLY_MIN_PRIOR = -5f
+
+    /**
+     * How much likelier (score) the word a path is on its way to must be than the short word it has
+     * spelt from its start for the live word to skip the short one early in a glide ([GlideLiveGuess]).
+     */
+    const val EARLY_BEGIN_LEAD = 2f
+
+    /** How often a word must have followed the word before it for its glide to be [confident]. */
+    const val CONFIDENT_PAIRS = 2
+
     /** How far (nats) below the best score a common word may be to be the live guess. */
     const val LIVE_MARGIN = 6f
 
@@ -411,6 +441,10 @@ class GlideSession {
     var alternatives: List<String> = emptyList()
         private set
 
+    /** The person writes [word] here often enough for the strip to show it without [alternatives] ([GlideRules.confident]). */
+    var confident = false
+        private set
+
     /**
      * What the editor should have right before the cursor for the pending space to still apply: the
      * glided word, then that word plus the punctuation typed after it. Empty when nothing is pending.
@@ -428,10 +462,11 @@ class GlideSession {
      */
     private var cursor = AWAITING
 
-    /** A glide typed [word] (with [alternatives], best first, it included or not). */
-    fun glided(word: String, alternatives: List<String>) {
+    /** A glide typed [word] (with [alternatives], best first, it included or not; [confident]: see [GlideRules.confident]). */
+    fun glided(word: String, alternatives: List<String>, confident: Boolean = false) {
         this.word = word
         this.alternatives = alternatives
+        this.confident = confident
         tail = word
         cursor = AWAITING
     }
@@ -454,15 +489,16 @@ class GlideSession {
     }
 
     /** Types the glided [word] into [editor] as finished text and remembers it. */
-    fun commit(editor: GlideEditor, word: String, alternatives: List<String>) {
+    fun commit(editor: GlideEditor, word: String, alternatives: List<String>, confident: Boolean = false) {
         editor.commit(word)
-        glided(word, alternatives)
+        glided(word, alternatives, confident)
     }
 
     /** An alternative from the strip replaced the glided word; it is still glided for the space rules. */
     fun replaced(word: String) {
         if (this.word == null) return
         this.word = word
+        confident = false
         tail = word
     }
 
@@ -545,6 +581,7 @@ class GlideSession {
     fun clear() {
         word = null
         alternatives = emptyList()
+        confident = false
         tail = ""
         cursor = AWAITING
     }

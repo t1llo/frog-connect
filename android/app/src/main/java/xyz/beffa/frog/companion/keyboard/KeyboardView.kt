@@ -1244,13 +1244,37 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         return builder.build(pitch, if (rowPitch > 0f) rowPitch else rowHeight)
     }
 
+    /** [GlideInput.onTimer] at the time it asked for (its onset, a live update the finger's stop left waiting). */
+    private val glideTick = Runnable {
+        dispatching = true
+        try {
+            glide.onTimer(SystemClock.uptimeMillis())
+        } finally {
+            dispatching = false
+        }
+        afterDispatch()
+    }
+
     private inner class GlideHost : GlideInput.Host {
         override fun glideKeyboard(): GlideKeyboard? = glideKeys ?: buildGlideKeyboard()?.also { glideKeys = it }
 
         override fun onGlideStarted(pointerId: Int) {
-            // The key lets go silently: Gboard gives no haptic, sound or preview while gliding, and the
-            // machine's rollover and chord releases no longer type the key under the glide.
+            // The machine's rollover, chord releases and long-press no longer type the key under the
+            // glide; its press and preview stay, following the finger, until the glide shows.
             machine.glideStarted(pointerId)
+        }
+
+        override fun onGlideFollow(pointerId: Int, x: Float, y: Float) = machine.glideFollow(pointerId, x, y)
+
+        override fun onGlideShown(pointerId: Int) {
+            // The key lets go silently: Gboard gives no haptic, sound or preview once the trail shows.
+            machine.glideShown(pointerId)
+        }
+
+        override fun scheduleGlideTimer(time: Long) {
+            val h = handler ?: return
+            h.removeCallbacks(glideTick)
+            if (time != GlideInput.NO_TIMER) h.postAtTime(glideTick, time)
         }
 
         override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) {

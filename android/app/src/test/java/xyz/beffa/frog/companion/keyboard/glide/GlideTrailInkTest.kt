@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.GlideTrail
@@ -10,25 +11,30 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * The trail's ink as the round-5 recordings count it, for tools/keyboard_capture.py's rec_glide strokes: trail.py takes
- * the key area of the 1080 x 2412 capture (y 1650 to 2150), every second pixel each way, and counts the
- * pixels whose blue minus red rose by more than 25 from the frame before the glide, times 4.
+ * The trail's ink as the recordings count it, for tools/keyboard_capture.py's rec_glide strokes.
+ *
+ * trail.py (round 5) takes the key area of the 1080 x 2412 capture (y 1650 to 2150), every second
+ * pixel each way, and counts the pixels whose blue minus red rose by more than 25 from the frame before
+ * the glide, times 4. r7_glide2.py (round 7) takes y 1680 to 2000 every third pixel each way and counts
+ * the pixels clearly in the trail's colour (blue 235 or more, red over 120, blue minus red over 30): on
+ * the light keys (252,252,254) and between them (237,237,240) that is the trail at more than 36% of its
+ * colour.
  *
  * The trail is drawn here as [GlideTrail] draws it: the samples smoothed by [TrailPoints], one round-capped
- * stroke per [TrailPoints.forEachPiece] at [TrailPoints.pieceWidth] and [TrailPoints.pieceAlpha], each
- * replacing what is under it (SRC, anti-aliased by coverage), in the enter key's #B0C6FF, whose blue
- * minus red is 79. Only blue minus red of what is under it matters to the count: 0 on the light keys, 3
- * between them, 6 on and between the dark ones. The same model in Python, over the recorded frames,
- * matched Frog's own recording pixel for pixel across the ribbon (round 5).
+ * stroke per [TrailPoints.forEachPiece] at [TrailPoints.pieceWidth] and [TrailPoints.alphaAt] of its
+ * length behind the fingertip, each replacing what is under it (SRC, anti-aliased by coverage), in the
+ * enter key's #B0C6FF, whose blue minus red is 79; after the lift times [TrailPoints.liftWidth] and
+ * [TrailPoints.liftAlpha]. For trail.py only blue minus red of what is under it matters: 0 on the light
+ * keys, 3 between them, 6 on and between the dark ones. The same model in Python, over the recorded
+ * frames, matched Frog's own recording pixel for pixel across the ribbon (round 5).
  *
- * The strokes come as Gboard got them, one `input motionevent` every 33 ms. Frog's round-5 recording got
- * one every 45 to 60 ms (most likely as the shell waits for the keyboard to finish each event, and
- * buffered dispatch held each move for the next frame), so its words took longer, their older parts had
- * faded more at the peak, and it counted 11 to 22% less ink than Gboard; at the same pace the two match.
+ * The strokes come as Gboard got them, one `input motionevent` every 33 ms.
  */
 class GlideTrailInkTest {
     private val paceMs = 33L
     private val headWidth = 39f // GlideTrail.HEAD_WIDTH_DP on the 1080 px capture (TrailPointsTest)
+    private val widthTaper = GlideTrail.WIDTH_TAPER_DP * 3f
+    private val alphaTaper = GlideTrail.ALPHA_TAPER_DP * 3f
     private val minStep = 2.625f // GlideTrail's dp(1) and dp(3) at the capture's 420 dpi
     private val subStep = 7.875f
 
@@ -62,16 +68,17 @@ class GlideTrailInkTest {
     private val rows = 250
     private val top = 1650
 
-    private inner class Glide(word: String, private val theme: Theme) {
+    /** [word] glided as rec_glide does, one event every [eventMs]; the trail as drawn at any time ([draw]). */
+    private inner class Glide(word: String, private val theme: Theme, private val eventMs: Long = paceMs) {
         private val path = stroke(word)
-        val up = path.size * paceMs
+        val up = path.size * eventMs
         private val under = IntArray(cols * rows) { i ->
             val x = (i % cols) * 2 + 0.5f
             val y = top + (i / cols) * 2 + 0.5f
             if (onKey(x, y)) theme.keys else theme.gaps
         }
-        private val layer = FloatArray(cols * rows)
-        private var liftBase = 0f
+        /** The trail's opacity over every second pixel of the key area. */
+        val layer = FloatArray(cols * rows)
 
         private fun onKey(x: Float, y: Float): Boolean {
             if (abs(y - 1731f) <= 60f) return (x - 15f).mod(107f) <= 86f && x < 1070f
@@ -84,31 +91,27 @@ class GlideTrailInkTest {
             layer.fill(0f)
             val points = TrailPoints(GlideTrail.CAPACITY)
             for ((k, p) in path.withIndex()) {
-                val t = k * paceMs
-                if (t <= now) points.add(p[0].toFloat(), p[1].toFloat(), t, minStep, subStep)
+                if (k * eventMs <= now) points.add(p[0].toFloat(), p[1].toFloat(), minStep, subStep)
             }
             val lifted = now >= up
             if (lifted) points.finish(subStep)
-            val agedAt = if (lifted) up else now
-            val sinceLift = if (lifted) now - up else -1L
-            val widthFade = if (lifted) TrailPoints.liftWidth(sinceLift) else 1f
+            val widthFade = if (lifted) TrailPoints.liftWidth(now - up) else 1f
+            val alphaFade = if (lifted) TrailPoints.liftAlpha(now - up) else 1f
             val n = points.drawnSize
-            // GlideTrail.lift: the head's opacity at the lift, what every part loses over the fade.
-            liftBase = if (n == 0) 0f else TrailPoints.alphaAt(TrailPoints.heldAge(agedAt - points.pointTime(n - 1), GlideTrail.LIFETIME_MS), GlideTrail.LIFETIME_MS, theme.headAlpha)
-            if (n == 0 || widthFade <= 0f || (lifted && TrailPoints.liftedAlpha(liftBase, liftBase, sinceLift) <= 0f)) return false
+            if (n == 0 || widthFade <= 0f || alphaFade <= 0f) return false
+            val head = points.headDistance
             if (n == 1) {
-                val age = agedAt - points.pointTime(0)
-                stroke(points.pointX(0), points.pointY(0), points.pointX(0), points.pointY(0), age, age, widthFade, sinceLift)
+                stroke(points.pointX(0), points.pointY(0), points.pointX(0), points.pointY(0), 0f, 0f, widthFade, alphaFade)
             } else {
-                points.forEachPiece { x0, y0, t0, x1, y1, t1 -> stroke(x0, y0, x1, y1, agedAt - t0, agedAt - t1, widthFade, sinceLift) }
+                points.forEachPiece { x0, y0, d0, x1, y1, d1 -> stroke(x0, y0, x1, y1, head - d0, head - d1, widthFade, alphaFade) }
             }
             return true
         }
 
-        private fun stroke(x0: Float, y0: Float, x1: Float, y1: Float, olderAge: Long, newerAge: Long, widthFade: Float, sinceLift: Long) {
-            val w = TrailPoints.pieceWidth(olderAge, newerAge, GlideTrail.LIFETIME_MS, headWidth) * widthFade
+        private fun stroke(x0: Float, y0: Float, x1: Float, y1: Float, olderFromHead: Float, newerFromHead: Float, widthFade: Float, alphaFade: Float) {
+            val w = TrailPoints.pieceWidth(olderFromHead, newerFromHead, widthTaper, headWidth) * widthFade
             if (w <= 0f) return
-            val a = (TrailPoints.pieceAlpha(newerAge, GlideTrail.LIFETIME_MS, theme.headAlpha, sinceLift, liftBase) * 255f).toInt().coerceIn(0, 255) / 255f
+            val a = (TrailPoints.alphaAt(newerFromHead, alphaTaper, theme.headAlpha) * alphaFade * 255f).toInt().coerceIn(0, 255) / 255f
             val r = w / 2f
             val dx = x1 - x0
             val dy = y1 - y0
@@ -140,48 +143,107 @@ class GlideTrailInkTest {
             for (i in layer.indices) if (layer[i] * (79 - under[i]) > 25f) n++
             return n * 4
         }
+
+        /**
+         * r7_glide2.py's count for the trail as it is [now] ms after the down: y 1680 to 2000 and x every
+         * third pixel (the nearest of [layer]'s), the trail at more than [R7_ALPHA] of its colour.
+         */
+        fun r7(now: Long): Int {
+            if (!draw(now)) return 0
+            var n = 0
+            for (y in 1680 until 2000 step 3) {
+                val row = (y - top) / 2
+                for (x in 0 until 1080 step 3) if (layer[row * cols + x / 2] > R7_ALPHA) n++
+            }
+            return n
+        }
     }
 
     @Test fun atGboardsPaceThePeakInkIsGboards() {
         // trail.py's largest count while 'world' is drawn on rec_glide (the finger reaching 'd').
+        val wrong = ArrayList<String>()
         for ((theme, gboard) in listOf(Theme.LIGHT to 46_208, Theme.DARK to 48_178)) {
             val glide = Glide("world", theme)
             var peak = 0
-            for (now in 0L..glide.up step 4) peak = max(peak, glide.ink(now))
+            for (now in 0L until glide.up step 4) peak = max(peak, glide.ink(now))
             println("peak ink $theme: $peak, Gboard $gboard (${"%+.1f".format((peak / gboard.toFloat() - 1f) * 100)}%)")
-            assertEquals("$theme peak ink", 1f, peak / gboard.toFloat(), 0.05f)
+            if (abs(peak / gboard.toFloat() - 1f) > 0.05f) wrong.add("$theme peak ink $peak, Gboard $gboard")
         }
+        assertTrue("$wrong", wrong.isEmpty())
     }
 
     /**
-     * Gboard's ink every 100 ms after the lift, as a share of the ink in the frame before it starts to
-     * fade (trail.py on rec_glide; the lift halfway between that frame and the next).
+     * Round 7: Frog's trail aged while the finger was down, its ink shrinking before the lift (2430 at
+     * the end of 'hello' from 3871); Gboard's grew to the end of the stroke. Now nothing fades while the
+     * finger is down: the ink is at its largest when the finger lifts, a word drawn slowly (up to 1.5 s
+     * and more) leaves the very trail a quick one does, and a finger resting on 'l' changes nothing.
      */
-    private val gboardAfterLift = mapOf(
-        (Theme.LIGHT to "world") to floatArrayOf(0.619f, 0.430f, 0.268f, 0.132f, 0.018f, 0f),
-        (Theme.LIGHT to "hello") to floatArrayOf(0.393f, 0.229f, 0.181f, 0.126f, 0.047f, 0.001f),
-        (Theme.DARK to "world") to floatArrayOf(0.689f, 0.413f, 0.280f, 0.165f, 0.031f, 0f),
-        (Theme.DARK to "hello") to floatArrayOf(0.498f, 0.230f, 0.180f, 0.130f, 0.045f, 0.003f),
+    @Test fun whileTheFingerIsDownNothingFades() {
+        for (word in listOf("hello", "world")) {
+            val glide = Glide(word, Theme.LIGHT)
+            val counts = (0L until glide.up step paceMs).map { glide.r7(it) }
+            println("while down $word: $counts")
+            assertTrue("$word: $counts", counts.last() >= counts.max() * 0.98f)
+            // Drawn in 1.9 s instead of 0.8: the same trail at the lift.
+            val slow = Glide(word, Theme.LIGHT, eventMs = 75)
+            assertTrue("$word drawn in ${slow.up} ms", slow.up >= 1_500)
+            glide.draw(glide.up - 1)
+            val quick = glide.layer.copyOf()
+            slow.draw(slow.up - 1)
+            assertTrue("$word: slow and quick strokes draw the same trail", quick.contentEquals(slow.layer))
+        }
+        val hello = Glide("hello", Theme.LIGHT)
+        // Events 12 to 17 are the second l: the finger rests on it.
+        assertEquals(hello.r7(13 * paceMs), hello.r7(17 * paceMs))
+    }
+
+    /**
+     * Gboard's trail after the lift, as a share of r7_glide2.py's count at the lift, on rec_glide's
+     * 'world' (round 7, light: the lift between the frames at 3.428 and 3.457 s).
+     */
+    private val gboardWorldAfterLift = listOf(
+        42L to 0.83f, 89L to 0.69f, 159L to 0.54f, 198L to 0.49f, 251L to 0.37f,
+        329L to 0.26f, 375L to 0.15f, 424L to 0.10f, 490L to 0.03f, 524L to 0f,
     )
 
-    @Test fun afterTheLiftTheInkFollowsGboardsAndIsGoneBy600ms() {
-        for ((case, gboard) in gboardAfterLift) {
-            val (theme, word) = case
-            val glide = Glide(word, theme)
-            val atLift = glide.ink(glide.up).toFloat()
-            val shares = (1..6).map { glide.ink(glide.up + it * 100L) / atLift }
-            println("after the lift $theme $word: ${shares.joinToString(" ") { "%.2f".format(it) }}  Gboard ${gboard.joinToString(" ") { "%.2f".format(it) }}")
-            for (k in 0 until 6) assertEquals("$theme $word at +${(k + 1) * 100} ms", gboard[k], shares[k], 0.10f)
-            // None left by 600 ms, never growing back, and nothing drawn from the fade's end.
-            var last = atLift.toInt()
-            for (t in 0L..600L step 10) {
-                val ink = glide.ink(glide.up + t)
-                assertTrue("$theme $word grows back at +$t ms", ink <= last)
-                last = ink
+    /**
+     * Round 7: Frog's trail had 23% of its pixels left 170 ms after the lift, Gboard's 46 to 70%.
+     * Now the whole ribbon, as it was at the lift, narrows and fades together ([TrailPoints.liftWidth],
+     * [TrailPoints.liftAlpha]): Gboard's curve within 0.1, about half to two thirds of it left 170 to
+     * 200 ms after the lift, none from about 500 ms, light and dark, short word and long.
+     */
+    @Test fun afterTheLiftTheTrailFadesAsGboardsDoes() {
+        val world = Glide("world", Theme.LIGHT)
+        val atLift = world.r7(world.up - 1).toFloat()
+        val shares = gboardWorldAfterLift.map { (t, _) -> world.r7(world.up + t) / atLift }
+        println("after the lift world: ${shares.joinToString(" ") { "%.2f".format(it) }}  Gboard ${gboardWorldAfterLift.joinToString(" ") { "%.2f".format(it.second) }}")
+        for ((k, g) in gboardWorldAfterLift.withIndex()) assertEquals("world at +${g.first} ms", g.second, shares[k], 0.1f)
+
+        for (theme in Theme.values()) {
+            for (word in listOf("hello", "world", "keyboard")) {
+                val glide = Glide(word, theme)
+                val lift = glide.r7(glide.up - 1).toFloat()
+                println("after the lift $theme $word: ${(0L..500L step 50).joinToString(" ") { "%.2f".format(glide.r7(glide.up + it) / lift) }}")
+                for (t in longArrayOf(170, 185, 200)) {
+                    val share = glide.r7(glide.up + t) / lift
+                    assertTrue("$theme $word at +$t ms: $share", share in 0.5f..0.7f)
+                }
+                // Never growing back, and gone by 500 ms: nothing drawn from then on.
+                var last = Int.MAX_VALUE
+                for (t in 0L..520L step 10) {
+                    val n = glide.r7(glide.up + t)
+                    assertTrue("$theme $word grows back at +$t ms", n <= last)
+                    last = n
+                }
+                assertTrue("$theme $word at +480 ms", glide.r7(glide.up + 480) <= lift * 0.03f)
+                assertTrue(glide.draw(glide.up + TrailPoints.LIFT_FADE_MS.toLong() - 10))
+                assertFalse(glide.draw(glide.up + TrailPoints.LIFT_FADE_MS.toLong()))
             }
-            assertEquals(0, last)
-            assertTrue(glide.draw(glide.up + TrailPoints.LIFT_FADE_MS.toLong() - 10))
-            assertTrue(!glide.draw(glide.up + TrailPoints.LIFT_FADE_MS.toLong()))
         }
+    }
+
+    private companion object {
+        /** r7_glide2.py's colour test as the trail's opacity over Gboard's light keys and between them. */
+        const val R7_ALPHA = 0.36f
     }
 }
