@@ -288,7 +288,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         longPressFired = true
         pressedArea = null
         removing = word
-        if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        keyHaptic(HapticFeedbackConstants.LONG_PRESS, theme.vibrateEnabled)
     }
 
     private val s get() = theme.widthScale
@@ -519,7 +519,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                     else -> -1
                 }
                 if (longPressSlot >= 0) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
-                if (pressedArea != null && theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (pressedArea != null) keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {

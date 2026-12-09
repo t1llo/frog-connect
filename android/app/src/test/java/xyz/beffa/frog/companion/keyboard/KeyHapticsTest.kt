@@ -60,6 +60,49 @@ class KeyHapticsTest {
         assertEquals(listOf("hasVibrator"), Calls(vibrator = false).also { KeyHaptics.play(true, 35, HapticFeedbackConstants.KEYBOARD_PRESS, it) }.asked)
     }
 
+    @Test fun everyConstantTheSurfacesUsePlaysTheKeysEffect() {
+        // The strip, panels, menus and frames ([keyHaptic]) use these; each plays what a key does for it.
+        assertEquals(KeyHaptics.effectFor(HapticFeedbackConstants.KEYBOARD_PRESS), KeyHaptics.effectFor(HapticFeedbackConstants.KEYBOARD_TAP))
+        assertEquals(VibrationEffect.EFFECT_HEAVY_CLICK, KeyHaptics.effectFor(HapticFeedbackConstants.LONG_PRESS))
+        assertEquals(VibrationEffect.EFFECT_TICK, KeyHaptics.effectFor(HapticFeedbackConstants.CLOCK_TICK))
+    }
+
+    @Test fun thePlayerWithVibrationOffAsksAndPlaysNothing() {
+        for (sdk in listOf(31, 33, 35)) for (constant in surfaceConstants) {
+            val calls = Calls()
+            KeyHapticPlayer(sdk, calls).perform(null, constant, vibrate = false)
+            assertEquals(emptyList<String>(), calls.asked)
+            assertEquals(emptyList<String>(), calls.played)
+        }
+    }
+
+    @Test fun thePlayerFromAndroid13PlaysTheMappedEffectOnTheVibrator() {
+        for (sdk in listOf(33, 35)) for (constant in surfaceConstants) {
+            val calls = Calls()
+            KeyHapticPlayer(sdk, calls).perform(null, constant, vibrate = true)
+            assertEquals(listOf("vibrate:${KeyHaptics.effectFor(constant)}"), calls.played)
+        }
+        val calls = Calls()
+        KeyHapticPlayer(31, calls).perform(null, HapticFeedbackConstants.KEYBOARD_TAP, vibrate = true)
+        assertEquals(listOf("view:${HapticFeedbackConstants.KEYBOARD_TAP}"), calls.played)
+    }
+
+    @Test fun keyHapticWithVibrationOffDoesNotEvenMakeAPlayer() {
+        for (constant in surfaceConstants) {
+            KeyHapticPlayer.route(null, constant, vibrate = false) { throw AssertionError("player made with vibration off") }
+        }
+        val calls = Calls()
+        val player = KeyHapticPlayer(35, calls)
+        KeyHapticPlayer.route(null, HapticFeedbackConstants.LONG_PRESS, vibrate = true) { player }
+        assertEquals(listOf("vibrate:${VibrationEffect.EFFECT_HEAVY_CLICK}"), calls.played)
+    }
+
+    private val surfaceConstants = listOf(
+        HapticFeedbackConstants.KEYBOARD_TAP,
+        HapticFeedbackConstants.LONG_PRESS,
+        HapticFeedbackConstants.CLOCK_TICK,
+    )
+
     private class Calls(val vibrator: Boolean = true, val powerSave: Boolean = false) : KeyHaptics.Output {
         val asked = ArrayList<String>()
         val played = ArrayList<String>()

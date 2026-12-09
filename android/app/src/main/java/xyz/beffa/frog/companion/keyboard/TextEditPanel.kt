@@ -331,7 +331,7 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
                 if (i < 0 || !isEnabled(i)) return true
                 pointerId = event.getPointerId(0)
                 pressed = i
-                if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
                 if (actions[i].repeats) {
                     listener.onTextEdit(actions[i])
                     handler.postDelayed(repeat, REPEAT_START_MS)

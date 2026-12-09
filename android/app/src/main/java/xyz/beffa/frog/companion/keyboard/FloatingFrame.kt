@@ -198,7 +198,7 @@ class FloatingCard(
                     dragging = false
                     host?.onCardDragEnd(cancelled)
                 } else if (chevronDown && !cancelled) {
-                    if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
                     host?.onCardHide()
                 }
                 chevronDown = false

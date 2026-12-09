@@ -432,7 +432,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
     }
 
     private fun haptic(kind: Int) {
-        if (theme.vibrateEnabled) performHapticFeedback(kind)
+        keyHaptic(kind, theme.vibrateEnabled)
     }
 
     // Header: ← Emoji [Search] tabs ------------------------------------------------------------------

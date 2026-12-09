@@ -356,7 +356,7 @@ private class LeadChip(context: Context, private val theme: KeyboardTheme, val s
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 down = true
-                if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
             }
             MotionEvent.ACTION_MOVE -> {
                 val slop = theme.dp(6f)
