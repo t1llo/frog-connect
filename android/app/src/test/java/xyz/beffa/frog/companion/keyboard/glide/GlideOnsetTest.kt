@@ -33,9 +33,20 @@ class GlideOnsetTest {
     /** One drawn frame: when, what the strip showed, whether the current stroke's trail drew in it. */
     private data class Frame(val time: Long, val strip: String, val ribbon: Boolean)
 
-    private inner class Rig(private val frameMs: Double, private val trailOn: Boolean = true) :
-        GlideInput.Host, GlideInput.Listener, GlideLiveOnset.Host {
+    /**
+     * [trailOn]: the "show gesture trail" setting ([GlideInput.showTrail]); [overlay]: the view has an
+     * overlay to draw the trail in (KeyboardView's GlideHost.glideTrail). The ribbon draws with both.
+     */
+    private inner class Rig(
+        private val frameMs: Double,
+        private val trailOn: Boolean = true,
+        private val overlay: Boolean = true,
+    ) : GlideInput.Host, GlideInput.Listener, GlideLiveOnset.Host {
+        private val drawsTrail = trailOn && overlay
         var decodeMs = 5L
+        /** Frames from the end of each hold on that draw nothing ([GlideTrail.draw]'s early return). */
+        var blankFrames = 0
+        private var blankLeft = 0
         var now = 0L
         private var frameIndex = 1L
 
@@ -71,6 +82,7 @@ class GlideOnsetTest {
         val input = GlideInput(this).also {
             it.listener = this
             it.enabled = true
+            it.showTrail = trailOn
         }
         val onset = GlideLiveOnset(this)
 
@@ -80,7 +92,7 @@ class GlideOnsetTest {
         override fun onGlideStarted(pointerId: Int) = Unit
         override fun onGlideShown(pointerId: Int) {
             // GlideInput.show: the trail starts with the whole path so far.
-            if (!trailOn) return
+            if (!drawsTrail) return
             points.start()
             trailStarted = true
             for (i in samples.indices) points.add(samples[i][0], samples[i][1], sampleTimes[i], 3f, 9f)
@@ -194,14 +206,20 @@ class GlideOnsetTest {
                 rebuild = false
                 drawn = live ?: base
             }
-            // Traversal: the overlay draws the trail (GlideTrail.draw), reporting its first frame after.
+            // Traversal: the overlay draws the trail (GlideTrail.draw), reporting its first drawn frame after.
             var ribbon = false
             if (trailStarted) {
-                val first = points.beginFrame(f)
-                points.forEachPiece { _, _, _, _, time -> if (time >= strokeFrom && TrailPoints.widthAt(f - time, 36f) > 0f) ribbon = true }
-                if (points.hasDot) ribbon = true
-                points.drawFrame(f, 36f, 1f, piece = { _, _, _, _, _, _ -> }, dot = { _, _, _, _ -> })
-                if (first) input.onTrailFirstFrame()
+                if (points.beginFrame(f)) blankLeft = blankFrames
+                if (blankLeft > 0) {
+                    // Nothing to draw: GlideTrail.draw marks the frame shown and returns early.
+                    blankLeft--
+                    points.markShown()
+                } else {
+                    points.forEachPiece { _, _, _, _, time -> if (time >= strokeFrom && TrailPoints.widthAt(f - time, 36f) > 0f) ribbon = true }
+                    if (points.hasDot) ribbon = true
+                    points.drawFrame(f, 36f, 1f, piece = { _, _, _, _, _, _ -> }, dot = { _, _, _, _ -> })
+                    if (points.takeFirstDrawn()) input.onTrailFirstFrame()
+                }
             }
             frames.add(Frame(f, drawn, ribbon))
         }
@@ -231,7 +249,7 @@ class GlideOnsetTest {
                 input.sample(x, y, t)
                 input.finishMove(t)
             }
-            if (wasShown && trailOn) points.add(x, y, t, 3f, 9f)
+            if (wasShown && drawsTrail) points.add(x, y, t, 3f, 9f)
         }
 
         /** Slides from key [a] to key [b] over [ms], a sample every 8 ms; returns the last sample's time. */
@@ -253,7 +271,7 @@ class GlideOnsetTest {
             advanceTo(t)
             val wasShown = input.isShown
             val typed = input.up(1, x, y, t)
-            if (wasShown && trailOn) if (typed) points.finish(9f) else points.dropStroke()
+            if (wasShown && drawsTrail) if (typed) points.finish(9f) else points.dropStroke()
             return typed
         }
 
@@ -346,9 +364,9 @@ class GlideOnsetTest {
         }
     }
 
-    @Test fun withNoTrailTheFirstWordShowsAtTheCap() {
+    @Test fun withNoOverlayToDrawInTheFirstWordShowsAtTheCap() {
         for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) {
-            val r = Rig(frameMs, trailOn = false)
+            val r = Rig(frameMs, overlay = false)
             val lift = r.hello(1_000L)
             r.advanceTo(lift + 300, inclusive = true)
             assertTrue(r.frames.none { it.ribbon })
@@ -362,6 +380,46 @@ class GlideOnsetTest {
             assertEquals(r.frames.first { it.time >= cap }, r.frames[i])
             assertEquals(r.shown.last { it.first <= r.frames[i].time }.second, r.frames[i].strip)
             assertEquals(listOf(cap), r.inputAt)
+        }
+    }
+
+    @Test fun withTheTrailSwitchedOffTheFirstWordShowsFromTheFrameAfterTheShowNotAtTheCap() {
+        for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) for (start in 1_000L until 1_017L) for (decodeMs in longArrayOf(1, 5, 12, 20)) {
+            val r = Rig(frameMs, trailOn = false)
+            r.decodeMs = decodeMs
+            val lift = r.hello(start)
+            r.advanceTo(lift + 300, inclusive = true)
+            val label = "frame $frameMs start $start decode $decodeMs"
+            assertTrue(label, r.frames.none { it.ribbon })
+            // The show stands for the ribbon's first frame: the onset's next-frame callback shows the
+            // newest decode, or the first one as it comes, so the strip changes in the first frame from
+            // both the show and the first decode on, far ahead of the cap.
+            val firstDecode = r.decoded.first().first
+            val i = r.frames.indexOfFirst { it.strip != CLIP }
+            assertEquals(label, r.frames.first { it.time >= maxOf(r.shownAt, firstDecode) }, r.frames[i])
+            assertEquals(label, r.decoded.last { it.first <= r.frames[i].time }.second, r.frames[i].strip)
+            assertTrue(label, r.inputAt.single() < r.shownAt + GlideLiveOnset.CAP_MS)
+            assertEquals("after stroke 1", r.frames.last().strip)
+        }
+    }
+
+    @Test fun aHoldEndingOnAFrameWithNothingToDrawReportsTheNextDrawnFrame() {
+        for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) for (blank in 1..2) {
+            val r = Rig(frameMs)
+            r.blankFrames = blank
+            val lift = r.hello(1_000L)
+            r.advanceTo(lift + 300, inclusive = true)
+            val label = "frame $frameMs blank $blank"
+            // The ribbon first draws [blank] frames after the hold's end...
+            val recognition = r.frames.first { it.time >= r.startedAt }
+            val holdEnd = r.frames.indexOfFirst { it.time >= recognition.time + TrailPoints.RECOGNITION_EMPTY_MS }
+            val i = r.firstRibbon(1_000L)
+            assertEquals(label, holdEnd + blank, i)
+            // ...the clip chip stays through it, and the newest word shows in the frame after, not at the cap.
+            assertTrue(label, r.frames.subList(0, i + 1).all { it.strip == CLIP })
+            val next = r.frames[i + 1]
+            assertEquals(label, r.decoded.last { it.first <= next.time }.second, next.strip)
+            assertEquals(label, listOf(next.time), r.inputAt)
         }
     }
 
@@ -534,6 +592,46 @@ class GlideOnsetTest {
         assertFalse(p.beginFrame(200))
         p.dropStroke()
         assertFalse(p.beginFrame(250))
+    }
+
+    @Test fun aHoldEndingOnAnEmptyFrameLeavesTheReportForTheNextDrawnFrame() {
+        val p = TrailPoints(64)
+        p.start()
+        p.add(10f, 10f, 20L, 1f, 3f)
+        assertFalse(p.beginFrame(33)) // the frame of recognition
+        assertFalse(p.takeFirstDrawn())
+        // The hold ends on a frame that draws nothing (GlideTrail.draw returns early, no report)...
+        assertTrue(p.beginFrame(67))
+        p.markShown()
+        // ...so the next frame that draws reports, once.
+        assertFalse(p.beginFrame(83))
+        assertTrue(p.takeFirstDrawn())
+        assertFalse(p.takeFirstDrawn())
+        assertFalse(p.beginFrame(100))
+        assertFalse(p.takeFirstDrawn())
+        // A lift, a dropped stroke or a new stroke before a frame drew the old one: no report for it.
+        p.start()
+        p.add(30f, 30f, 110L, 1f, 3f)
+        p.beginFrame(117)
+        assertTrue(p.beginFrame(142))
+        p.finish(3f)
+        assertFalse(p.takeFirstDrawn())
+        p.start()
+        p.add(40f, 40f, 150L, 1f, 3f)
+        p.beginFrame(150)
+        assertTrue(p.beginFrame(175))
+        p.dropStroke()
+        assertFalse(p.takeFirstDrawn())
+        p.start()
+        p.add(50f, 50f, 180L, 1f, 3f)
+        p.beginFrame(183)
+        assertTrue(p.beginFrame(208))
+        p.start()
+        assertFalse(p.takeFirstDrawn())
+        p.add(60f, 60f, 210L, 1f, 3f)
+        p.beginFrame(217)
+        assertTrue(p.beginFrame(242))
+        assertTrue(p.takeFirstDrawn())
     }
 
     private companion object {

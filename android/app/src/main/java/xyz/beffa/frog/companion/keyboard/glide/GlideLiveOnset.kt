@@ -14,8 +14,9 @@ package xyz.beffa.frog.companion.keyboard.glide
  * So each stroke's live words wait from [shown] until the trail reports its first drawn frame
  * ([trailFirstFrame], from inside that frame's draw); the newest of them shows in the frame after it
  * ([frame], run by the host at the start of the next frame, the strip rebuilt in it), and every later
- * word as it comes. No report within [CAP_MS] of [shown] (no trail drawn: the trail is switched off, the
- * view went away) and the waiting word shows then ([cap]). [end] (the lift or a cancel) drops a waiting
+ * word as it comes. With the trail switched off, GlideInput reports at [shown] itself, so the word shows
+ * from the next frame. No report within [CAP_MS] of [shown] (no ribbon drawn: the overlay is missing or
+ * the view went away) and the waiting word shows then ([cap]). [end] (the lift or a cancel) drops a waiting
  * word and the host's pending frame and cap: nothing of the stroke shows after it.
  *
  * Only the timing: which word is live ([GlideLiveGuess]) and how often the decodes run are not changed.
