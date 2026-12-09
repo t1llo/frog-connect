@@ -21,6 +21,7 @@ import android.view.View
 import android.view.WindowManager
 import androidx.core.graphics.ColorUtils
 import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
+import xyz.beffa.frog.companion.keyboard.glide.TrailHoldFrames
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1426,7 +1427,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private val glideTrailFrameAt = GlideTrail.FrameRequest { time ->
         val o = overlay ?: return@FrameRequest
         o.removeCallbacks(glideTrailHoldEnd)
-        o.postOnAnimationDelayed(glideTrailHoldEnd, (time - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        o.postOnAnimationDelayed(glideTrailHoldEnd, TrailHoldFrames.delay(time, SystemClock.uptimeMillis()))
     }
 
     private inner class GlideHost : GlideInput.Host {
@@ -1470,7 +1471,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         override fun invalidateTrail() {
             val o = overlay ?: return
             // A move while a new stroke is held shows nothing: the frame at the hold's end is asked for.
-            if (o.glideTrail.heldUntil > SystemClock.uptimeMillis()) return
+            if (!o.glideTrail.moveAsksFrame(SystemClock.uptimeMillis())) return
             o.postInvalidateOnAnimation()
         }
 
