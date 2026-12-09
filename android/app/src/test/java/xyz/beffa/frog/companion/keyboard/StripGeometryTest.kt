@@ -143,9 +143,10 @@ class StripGeometryTest {
     private val floating = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, controlScale = 80f / 102f, textScale = 80f / 102f)
 
     // Advances of the labels in Frog Strip Sans Chip (res/font/strip_chip.ttf, with kerning): one-handed
-    // (42.07 px) and floating (35.06 px) without letter spacing, as the scaled chips draw them.
-    private val ohCallAnnaSpace = 214.7f
-    private val ohCallAnnaB = 238.9f
+    // (42.07 px) with its 0.007 em letter spacing (0.29 px a character), floating (35.06 px) without.
+    private val ohSpacing = StripGeometry.CHIP_ONE_HANDED_LETTER_SPACING * 42.07f
+    private val ohCallAnnaSpace = 214.7f + 11 * ohSpacing
+    private val ohCallAnnaB = 238.9f + 12 * ohSpacing
     private val callAnn = 152.6f
     private val callAnnaDot = 171.1f
 
@@ -159,12 +160,20 @@ class StripGeometryTest {
         val avail = oneHanded.chipTextLimit(left + Math.round(w), fits = false) - oneHanded.chipTextX(left)
         // Room for "Call Anna …" but not "Call Anna b…", with at least 5 px either way.
         assertTrue("room $avail", avail >= ohCallAnnaSpace + 5f && avail < ohCallAnnaB - 5f)
-        assertEquals(0f, oneHanded.chipLetterSpacing)
+        assertEquals(StripGeometry.CHIP_ONE_HANDED_LETTER_SPACING, oneHanded.chipLetterSpacing)
     }
 
-    @Test fun oneHandedChipTextIsUnchanged() {
+    @Test fun oneHandedChipTextSpreadsToGboardsEllipsis() {
+        // r10 panel_onehanded: Gboard's "Call Anna …" starts 1 px left of Frog's and its ellipsis sits
+        // 2 px right, on the same baseline. Android puts half the letter spacing before each glyph.
         val left = 429f
-        assertEquals(oneHanded.chipTextX(left), oneHanded.chipLabelX(left), 0f)
+        val dx = oneHanded.chipLabelX(left) - oneHanded.chipTextX(left)
+        assertEquals(-1.35f, dx, 0.01f)
+        val firstMove = dx + ohSpacing / 2f
+        val ellipsisMove = dx + ohSpacing / 2f + 10 * ohSpacing
+        assertTrue("C moves $firstMove", firstMove in -1.5f..-0.9f)
+        assertTrue("… moves $ellipsisMove", ellipsisMove in 1.5f..2.2f)
+        // The baseline, the room and the disc stay as they were.
         assertEquals(66.5f - (-40f + 10f) / 2f, oneHanded.chipTextBaseline(66.5f, -40f, 10f), 0f)
         assertEquals(oneHanded.leftAnchorX, oneHanded.menuDiscCenterX, 0f)
         assertEquals(61.5f, oneHanded.menuDiscCenterY(61.5f), 0f)
