@@ -47,9 +47,11 @@ import kotlin.math.min
  * ribbon in 11 to 14 recorded frames per run (37 px across over excess 12, as bright as the head),
  * never after the lift; the ribbon catches up while the finger rests. The dot is drawn into the same
  * SRC layer, so where it lies on the ribbon's end the two are one ribbon, its opacity not doubled.
- * The frame in which a glide is recognised shows none of its trail (its key preview is gone in it);
- * the next shows the ribbon through the samples there were then: Gboard has exactly one such empty
- * frame before the first ribbon in each of its four recordings.
+ * The frame in which a glide is recognised shows none of its trail (its key preview is gone in it), nor
+ * do those within [TrailPoints.RECOGNITION_EMPTY_MS] after it (two frames at 60 Hz, 33 ms); the next
+ * shows the ribbon through the samples there were at the last of them: Gboard has exactly one such
+ * empty recorded frame before the first ribbon in each of its four recordings, which a single empty
+ * 60 Hz frame would be caught in only about half the time.
  */
 class GlideTrail(private val theme: KeyboardTheme) {
     private val points = TrailPoints(CAPACITY)
@@ -67,8 +69,9 @@ class GlideTrail(private val theme: KeyboardTheme) {
     private var drawing = false
 
     /**
-     * Starts a new stroke; what is left of the last one keeps ageing out beside it. The next frame shows
-     * nothing of it (the frame of recognition), the one after the ribbon through what it had by then.
+     * Starts a new stroke; what is left of the last one keeps ageing out beside it. The next frame (the
+     * frame of recognition) and those within [TrailPoints.RECOGNITION_EMPTY_MS] after it show nothing of
+     * it, the one after them the ribbon through what it had by then.
      */
     fun start() {
         points.start()
@@ -110,6 +113,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
             if (!drawing) points.clear()
             return false
         }
+        // The frame of recognition, and those just after it, hold the new stroke back.
+        points.beginFrame(now)
         val n = points.shownSize
         var left = Float.MAX_VALUE
         var top = Float.MAX_VALUE
@@ -122,14 +127,15 @@ class GlideTrail(private val theme: KeyboardTheme) {
             bottom = max(bottom, points.pointY(i))
         }
         // The rest on the head and the fingertip dot are drawn there.
-        if (points.restTime != TrailPoints.NO_REST || points.hasDot) {
+        if (points.restTime != TrailPoints.NO_REST && !points.holding || points.hasDot) {
             left = min(left, points.headX)
             right = max(right, points.headX)
             top = min(top, points.headY)
             bottom = max(bottom, points.headY)
         }
         if (left > right) {
-            // None of it shows yet: the frame a glide is recognised in, with no older trail ageing out.
+            // None of it shows yet: the frame a glide is recognised in (or one just after it), with no older
+            // trail ageing out.
             points.markShown()
             return true
         }

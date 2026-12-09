@@ -168,9 +168,11 @@ class TrailPointsTest {
     }
 
     /**
-     * The frame a glide is recognised in shows nothing of it (Gboard: one empty frame before the first
-     * ribbon in each of its four recordings); what is left of the last glide still ages out in it. The
-     * frame after shows the ribbon through the samples there were then, and the dot from then on.
+     * The frame a glide is recognised in shows nothing of it, nor do those within
+     * [TrailPoints.RECOGNITION_EMPTY_MS] after it (Gboard: one empty recorded frame before the first
+     * ribbon in each of its four recordings); what is left of the last glide still ages out in them. The
+     * frame after them shows the ribbon through the samples there were at the last of them, and the dot
+     * from then on.
      */
     @Test fun theFrameOfRecognitionShowsNothingOfTheNewStroke() {
         val p = TrailPoints(256)
@@ -181,19 +183,62 @@ class TrailPointsTest {
         // Recognised at the third sample: the stroke starts with the path so far.
         p.start()
         stroke(p, 3, 1_400L, 40L, y = 300f)
+        assertTrue(p.holding)
         val (recognised, none) = frame(p, 1_485L)
         assertTrue(recognised.isNotEmpty() && recognised.all { it.y0 == 0f && it.y1 == 0f })
         assertEquals(null, none)
-        // A fourth sample before the next frame: the ribbon to the third (80 px along), the dot at the fourth.
+        // The next 60 Hz frame is within 25 ms of it: still none of the new stroke, nor its rest or dot.
         p.add(120f, 300f, 1_490L, minStep = 3f, subStep = 9f)
-        val (shown, dot) = frame(p, 1_501L)
+        val (held, stillNone) = frame(p, 1_501L)
+        assertTrue(held.isNotEmpty() && held.all { it.y0 == 0f && it.y1 == 0f })
+        assertEquals(null, stillNone)
+        assertTrue(p.holding)
+        // A fifth sample before the third frame (33 ms on): the ribbon to the fourth (120 px along), the dot at the fifth.
+        p.add(160f, 300f, 1_510L, minStep = 3f, subStep = 9f)
+        val (shown, dot) = frame(p, 1_518L)
+        assertFalse(p.holding)
         val ribbon = shown.filter { it.y1 == 300f }
-        assertEquals(80f, ribbon.last().x1, 1e-3f)
-        assertEquals(120f, dot!!.x, 0f)
+        assertEquals(120f, ribbon.last().x1, 1e-3f)
+        assertEquals(160f, dot!!.x, 0f)
         assertEquals(300f, dot.y, 0f)
         // Dropped (it typed nothing): no dot, the old stroke as it was.
         p.dropStroke()
-        assertEquals(null, frame(p, 1_517L).second)
+        assertEquals(null, frame(p, 1_534L).second)
+    }
+
+    /**
+     * The hold is timed from the frame of recognition, whenever it comes, and at any refresh rate lasts
+     * about one recorded frame: 33 ms at 60 Hz (two empty frames) and 90 Hz (three), 25 at 120 (three).
+     * A lift in it ends it: the next frame shows the whole stroke, with no dot.
+     */
+    @Test fun theNewStrokeIsHeldBackForAboutOneRecordedFrame() {
+        for ((hz, empty) in listOf(60 to 2, 90 to 3, 120 to 3)) {
+            for (phase in 0 until 8) {
+                val p = TrailPoints(256)
+                p.start()
+                stroke(p, 3, 1_000L, 40L)
+                var frames = 0
+                var k = 0
+                var now: Long
+                while (true) {
+                    now = 1_081L + phase + (k++ * 1000L + hz / 2) / hz
+                    val (drawn, _) = frame(p, now)
+                    if (drawn.isNotEmpty()) break
+                    frames++
+                }
+                assertEquals("$hz Hz phase $phase", empty, frames)
+                assertTrue("$hz Hz phase $phase: ${now - 1_081L - phase} ms", now - 1_081L - phase in 25L..34L)
+            }
+        }
+        val p = TrailPoints(256)
+        p.start()
+        stroke(p, 3, 1_000L, 40L)
+        assertTrue(frame(p, 1_081L).first.isEmpty())
+        p.finish(subStep = 9f)
+        assertFalse(p.holding)
+        val (lifted, dot) = frame(p, 1_090L)
+        assertEquals(80f, lifted.last().x1, 1e-3f)
+        assertEquals(null, dot)
     }
 
     /** No fingertip dot after the lift, whenever the frame comes, the ribbon whole. */
@@ -391,7 +436,11 @@ class TrailPointsTest {
         val first = p.size
         p.start()
         stroke(p, 4, end + 700L, 40L, x0 = 500f, y = 300f)
+        // Past the frames of recognition, which show none of it.
+        p.beginFrame(end + 830L)
+        p.beginFrame(end + 830L + TrailPoints.RECOGNITION_EMPTY_MS)
         val pieces = pieces(p)
+        assertTrue(pieces.any { it.y1 == 300f })
         // No piece from the old stroke's end (200, 0) to the new one's start (500, 300).
         assertTrue(pieces.none { it.x0 <= 200f && it.y0 == 0f && it.y1 == 300f })
         assertTrue(p.startsStroke(first))

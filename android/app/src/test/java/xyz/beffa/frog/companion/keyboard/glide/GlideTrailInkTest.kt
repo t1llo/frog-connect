@@ -215,8 +215,11 @@ class GlideTrailInkTest {
      * the trail shows; each of Gboard's recorded frames keeps the last frame drawn by its time.
      *
      * Gboard's dot stands apart from the ribbon's end in 5 of these frames; Frog's, averaged over the vsync
-     * phases, in as many within 2. The frame of recognition shows none of the trail and the next the ribbon
-     * through the samples there were then; no frame after the lift has a dot.
+     * phases, in as many within 2. The frame of recognition and those within
+     * [TrailPoints.RECOGNITION_EMPTY_MS] after it show none of the trail, the next the ribbon through the
+     * samples there were at the last of them; no frame after the lift has a dot. (This timeline is fitted
+     * to the ribbon's ageing and is an event late at the onset: Gboard's preview is already on 'g', the
+     * first move's key, at 0.757 s. [theOnsetHasOneEmptyRecordedFrameAsGboards] replays the onset itself.)
      */
     @Test fun theFingertipDotShowsInAsManyFramesAsGboards() {
         val hello = path("hello")
@@ -235,7 +238,8 @@ class GlideTrailInkTest {
             var lifted = false
             val drawn = ArrayList<Pair<Long, Shows>>()
             var firstDraw = -1
-            var newestAtFirstDraw: IntArray? = null
+            var firstDrawAt = 0L
+            var newestAtLastEmpty: IntArray? = null
             var j = 0
             while (true) {
                 val vsync = 600L + phase + (j++ * 1000L + 30L) / 60L
@@ -281,16 +285,21 @@ class GlideTrailInkTest {
                 }
                 if (firstDraw < 0) {
                     firstDraw = drawn.size
-                    newestAtFirstDraw = hello[next - 1]
-                } else if (drawn.size == firstDraw + 1 && shows != Shows.EMPTY) {
-                    // The frame after recognition: the ribbon ends where the finger was at the first.
-                    val n = newestAtFirstDraw!!
-                    if (abs(endX - n[0]) > 1e-3f || abs(endY - n[1]) > 1e-3f) wrong.add("phase $phase: second frame ends at $endX,$endY, not ${n.toList()}")
+                    firstDrawAt = vsync
+                }
+                if (vsync < firstDrawAt + TrailPoints.RECOGNITION_EMPTY_MS) {
+                    // The frame of recognition, or one just after it: none of the trail.
+                    if (shows != Shows.EMPTY) wrong.add("phase $phase: the frame at $vsync, recognised at $firstDrawAt, shows $shows")
+                    newestAtLastEmpty = hello[next - 1]
+                } else if (newestAtLastEmpty != null) {
+                    // The first frame after them: the ribbon ends where the finger was at the last of them.
+                    val n = newestAtLastEmpty
+                    if (shows == Shows.EMPTY) wrong.add("phase $phase: no ribbon at $vsync, after the empty frames")
+                    else if (abs(endX - n[0]) > 1e-3f || abs(endY - n[1]) > 1e-3f) wrong.add("phase $phase: the first ribbon ends at $endX,$endY, not ${n.toList()}")
+                    newestAtLastEmpty = null
                 }
                 drawn.add(vsync to shows)
             }
-            if (drawn[firstDraw].second != Shows.EMPTY) wrong.add("phase $phase: the frame of recognition shows ${drawn[firstDraw].second}")
-            if (drawn[firstDraw + 1].second == Shows.EMPTY) wrong.add("phase $phase: no ribbon the frame after recognition")
             // What each recorded frame kept: the last frame drawn by its time.
             val recorded = r08LightFrames.map { f -> drawn.last { it.first <= f }.second }
             counts[phase] = recorded.count { it == Shows.DOT_APART }
@@ -300,6 +309,107 @@ class GlideTrailInkTest {
         println("dot frames by phase ${counts.toList()}, mean $mean; Gboard ${r08LightDotFrames.size}")
         assertTrue("$wrong", wrong.isEmpty())
         assertTrue("mean $mean dot frames, Gboard ${r08LightDotFrames.size}", abs(mean - r08LightDotFrames.size) <= 2.0)
+    }
+
+    /**
+     * One of Gboard's rec_glide onsets ('hello'): its recorded frames (ms) from the last key preview, which
+     * frame that is ([lastPreview]) and which are the empty one ([empty]) and the first ribbon ([ribbon]);
+     * and the window the previews put the first move in ([firstMoveAfter], [firstMoveBy]: the frame before
+     * the preview moved to the first move's key, and the first showing it there).
+     */
+    private class Onset(
+        val name: String,
+        val frames: LongArray,
+        val firstMoveAfter: Long,
+        val firstMoveBy: Long,
+        val lastPreview: Long,
+        val empty: Long,
+        val ribbon: Long,
+    )
+
+    /**
+     * From the frame dumps (pts.txt and the frames themselves): r08 light shows no preview at 0.630 s and
+     * 'g' (the first move's key) at 0.757; r08 dark 'h' at 0.754, 'g' at 0.787 and 0.811; r09 light none
+     * at 0.680, 'g' at 0.803; r09 dark 'h' at 0.773, 't' at 0.803 and 0.834. Then one empty frame, then
+     * the ribbon, in each.
+     */
+    private val onsets = listOf(
+        Onset("r08 light", longArrayOf(757, 795, 826, 857, 886, 913), 630, 757, 757, 795, 826),
+        Onset("r08 dark", longArrayOf(811, 841, 867, 904, 932, 962), 754, 787, 811, 841, 867),
+        Onset("r09 light", longArrayOf(803, 838, 866, 896, 924, 952), 680, 803, 803, 838, 866),
+        Onset("r09 dark", longArrayOf(834, 861, 883, 921, 950, 971), 773, 803, 834, 861, 883),
+    )
+
+    /**
+     * The onset frame by frame against Gboard's four recordings: each shows the key preview until the
+     * glide is recognised, exactly one empty recorded frame, then the ribbon. 'hello' is replayed with an
+     * event every 41 ms, its second move (where [GestureStartDetector] recognises it) 41 ms after a first
+     * move anywhere in the window the recording's previews allow, and after its last preview frame (the
+     * preview stays until recognition); Frog draws a frame every 60 Hz vsync, at every phase, with the
+     * preview up until the first vsync after recognition and the trail drawn by [TrailPoints.drawFrame].
+     *
+     * Exactly one empty recorded frame in 3 cases of 4 or more over all four (no recording under 3 in 5),
+     * Gboard's own frames (preview, empty, ribbon) in more than half. One empty 60 Hz frame (17 ms) would
+     * give about 56% and 53%, and only 42% for r08 light.
+     */
+    @Test fun theOnsetHasOneEmptyRecordedFrameAsGboards() {
+        val hello = path("hello")
+        val recognised = 2
+        val wrong = ArrayList<String>()
+        var oneSum = 0.0
+        var sameSum = 0.0
+        for (o in onsets) {
+            var cases = 0
+            var one = 0
+            var same = 0
+            for (rec in max(o.firstMoveAfter + 41L, o.lastPreview) + 1..o.firstMoveBy + 41L) {
+                fun time(k: Int) = rec + 41L * (k - recognised)
+                for (phase in 0 until 17) {
+                    val p = TrailPoints(GlideTrail.CAPACITY)
+                    var next = 0
+                    val drawn = ArrayList<Pair<Long, Shows>>()
+                    var j = 0
+                    while (true) {
+                        val vsync = 700L + phase + (j++ * 1000L + 30L) / 60L
+                        if (vsync > o.frames.last()) break
+                        while (next < hello.size && time(next) <= vsync) {
+                            if (next == recognised) {
+                                p.start()
+                                for (k in 0..next) p.add(hello[k][0].toFloat(), hello[k][1].toFloat(), time(k), minStep, subStep)
+                            } else if (next > recognised) {
+                                p.add(hello[next][0].toFloat(), hello[next][1].toFloat(), time(next), minStep, subStep)
+                            }
+                            next++
+                        }
+                        if (next <= recognised) {
+                            drawn.add(vsync to Shows.PREVIEW)
+                            continue
+                        }
+                        var any = false
+                        p.drawFrame(vsync, head, Theme.LIGHT.headAlpha, piece = { _, _, _, _, _, _ -> any = true }, dot = { _, _, _, _ -> any = true })
+                        drawn.add(vsync to if (any) Shows.RIBBON else Shows.EMPTY)
+                    }
+                    val recorded = o.frames.map { f -> drawn.lastOrNull { it.first <= f }?.second ?: Shows.PREVIEW }
+                    cases++
+                    if (recorded.count { it == Shows.EMPTY } == 1) one++
+                    fun at(f: Long) = recorded[o.frames.indexOf(f)]
+                    if (at(o.lastPreview) == Shows.PREVIEW && at(o.empty) == Shows.EMPTY && at(o.ribbon) == Shows.RIBBON) same++
+                    if (recorded.last() != Shows.RIBBON) wrong.add("${o.name} recognised at $rec, phase $phase: no ribbon by ${o.frames.last()}")
+                }
+            }
+            val oneShare = one.toDouble() / cases
+            val sameShare = same.toDouble() / cases
+            println("${o.name}: one empty frame in ${"%.2f".format(oneShare)}, Gboard's frames in ${"%.2f".format(sameShare)} of $cases")
+            if (oneShare < 0.6) wrong.add("${o.name}: one empty frame in only $oneShare")
+            oneSum += oneShare
+            sameSum += sameShare
+        }
+        val one = oneSum / onsets.size
+        val same = sameSum / onsets.size
+        println("one empty frame in ${"%.2f".format(one)}, Gboard's frames in ${"%.2f".format(same)}")
+        assertTrue("$wrong", wrong.isEmpty())
+        assertTrue("one empty frame in $one", one >= 0.75)
+        assertTrue("Gboard's frames in $same", same > 0.5)
     }
 
     private companion object {

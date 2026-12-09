@@ -15,8 +15,10 @@ import kotlin.math.sqrt
  * were at the last frame ([markShown]), ending where the fingertip was then, and a sample that came
  * since shows only as the fingertip dot ([hasDot] at [headX], [headY]), apart from the ribbon's end
  * when the finger moved far enough. The next frame's ribbon reaches it; a resting finger is caught up
- * with at once. A stroke [start]ed since the last frame is not drawn at all in its first one (the
- * frame of recognition is empty); [finish] shows all of it, with no dot.
+ * with at once. A stroke [start]ed is not drawn at all in the frame of recognition nor in those within
+ * [RECOGNITION_EMPTY_MS] after it ([holding], [beginFrame]): two frames at 60 Hz, about one recorded
+ * frame, as Gboard's one empty recorded frame before its first ribbon; [finish] shows all of it, with
+ * no dot.
  *
  * Every point ages on its own from its sample's time, as on Gboard ([widthAt], [alphaAt] of the age),
  * whether the finger moves on, rests or has lifted. A sample within the minimum step of the one before
@@ -61,6 +63,19 @@ class TrailPoints(private val capacity: Int = 512) {
     /** The serial of the first sample of the stroke being drawn. */
     private var strokeFirst = 0
 
+    /**
+     * The stroke just [start]ed is held out of the frames ([holding]) until this time: [HOLD_UNSET] until
+     * the frame of recognition sets it ([beginFrame]), [NO_HOLD] once it shows.
+     */
+    private var holdUntil = NO_HOLD
+
+    /**
+     * The stroke being drawn shows nothing yet: the frame of recognition and those within
+     * [RECOGNITION_EMPTY_MS] after it ([beginFrame]). Older strokes still draw.
+     */
+    var holding = false
+        private set
+
     /** True while the newest sample is not yet among the smoothed points. */
     val hasHead: Boolean get() = pendingHead
     // The newest sample of the stroke being drawn (also while it is the stroke's only one).
@@ -101,10 +116,12 @@ class TrailPoints(private val capacity: Int = 512) {
      */
     val shownSize: Int
         get() {
-            if (shown >= serial) return drawnSize
-            // Only the newest points can be newer than the mark (serials grow along the ring).
+            if (shown >= serial && !holding) return drawnSize
+            // Only the newest points can be newer than the mark (serials grow along the ring); while the
+            // stroke is held back, none of it shows.
+            val limit = if (holding) minOf(shown, strokeFirst - 1) else shown
             var n = size
-            while (n > 0 && pn[(first + n - 1) % capacity] > shown) n--
+            while (n > 0 && pn[(first + n - 1) % capacity] > limit) n--
             return n
         }
 
@@ -114,7 +131,7 @@ class TrailPoints(private val capacity: Int = 512) {
      * ([headX], [headY]) as fresh as the finger is there ([dotTime]); where a frame's ribbon ends on that
      * sample too, they are one ribbon.
      */
-    val hasDot: Boolean get() = raw > 0 && shown >= strokeFirst
+    val hasDot: Boolean get() = raw > 0 && shown >= strokeFirst && !holding
 
     /** When the finger last touched the fingertip's spot: the newest sample's time, or a rest's on it since. */
     val dotTime: Long get() = if (raw > 0) rr[raw - 1] else headTime
@@ -122,6 +139,20 @@ class TrailPoints(private val capacity: Int = 512) {
     /** A frame was drawn with every sample there is now: the next one's ribbon reaches them. */
     fun markShown() {
         shown = serial
+    }
+
+    /**
+     * A frame at [now] begins: the first one after [start] (the frame of recognition) holds the new stroke
+     * back for [RECOGNITION_EMPTY_MS] ([holding]); a frame from then on shows it, through the samples the
+     * last frame had. Calling it again for the same frame changes nothing.
+     */
+    fun beginFrame(now: Long) {
+        if (holdUntil == NO_HOLD) return
+        if (holdUntil == HOLD_UNSET) holdUntil = now + RECOGNITION_EMPTY_MS
+        if (now >= holdUntil) {
+            holding = false
+            holdUntil = NO_HOLD
+        }
     }
 
     /**
@@ -145,7 +176,7 @@ class TrailPoints(private val capacity: Int = 512) {
             }
         }
         val rest = restTime
-        if (rest != NO_REST && headShown) piece(headX, headY, headX, headY, rest)
+        if (rest != NO_REST && headShown && !holding) piece(headX, headY, headX, headY, rest)
     }
 
     /**
@@ -153,7 +184,8 @@ class TrailPoints(private val capacity: Int = 512) {
      * up to the samples the last frame had ([forEachPiece]) at the width and opacity of its newer end's
      * age ([widthAt] of [headWidth], [alphaAt] of [headAlpha]), oldest first; then, while the finger is
      * down ([hasDot]), [dot] for the fingertip at the newest sample, as fresh as the finger is there
-     * ([dotTime]). Then the frame is marked shown ([markShown]). Nothing too old to see is passed on.
+     * ([dotTime]). Then the frame is marked shown ([markShown]). Nothing too old to see is passed on, nor
+     * anything of a stroke still held back ([beginFrame], called first).
      */
     inline fun drawFrame(
         now: Long,
@@ -162,6 +194,7 @@ class TrailPoints(private val capacity: Int = 512) {
         piece: (x0: Float, y0: Float, x1: Float, y1: Float, width: Float, alpha: Float) -> Unit,
         dot: (x: Float, y: Float, width: Float, alpha: Float) -> Unit,
     ) {
+        beginFrame(now)
         forEachPiece { x0, y0, x1, y1, time ->
             val width = widthAt(now - time, headWidth)
             if (width > 0f) piece(x0, y0, x1, y1, width, alphaAt(now - time, headAlpha))
@@ -184,17 +217,31 @@ class TrailPoints(private val capacity: Int = 512) {
         serial = 0
         shown = 0
         strokeFirst = 0
+        endHold()
+    }
+
+    private fun endHold() {
+        holding = false
+        holdUntil = NO_HOLD
     }
 
     /**
      * A new stroke: its first sample is not joined to what is left of the last one, which keeps ageing.
-     * The next frame shows nothing of it yet, the one after that what there was of it then.
+     * The next frame (the frame of recognition) and those within [RECOGNITION_EMPTY_MS] after it show
+     * nothing of it ([holding]); the one after them what there was of it at the last of them.
      */
     fun start() {
+        restart()
+        holding = true
+        holdUntil = HOLD_UNSET
+    }
+
+    private fun restart() {
         raw = 0
         pendingHead = false
         strokeStart = true
         shown = serial
+        strokeFirst = serial + 1
     }
 
     /** Drops the stroke being drawn (or the last one), leaving older strokes as they are. */
@@ -208,7 +255,8 @@ class TrailPoints(private val capacity: Int = 512) {
             }
             if (size == 0) first = 0
         }
-        start()
+        restart()
+        endHold()
     }
 
     /**
@@ -280,6 +328,7 @@ class TrailPoints(private val capacity: Int = 512) {
         raw = 0
         strokeStart = true
         shown = serial
+        endHold()
     }
 
     /**
@@ -370,5 +419,18 @@ class TrailPoints(private val capacity: Int = 512) {
 
         /** [restTime] when the finger has not rested on its newest sample. */
         const val NO_REST = Long.MIN_VALUE
+
+        /**
+         * How long after the frame of recognition a new stroke stays out of the frames: those before it
+         * show none of it. 33 ms at 60 Hz (two frames) and 90 Hz (three), 25 ms at 120 Hz (three), about
+         * one recorded frame (25 to 38 ms apart): Gboard's four rec_glide recordings each have exactly one empty
+         * recorded frame between the last key preview and the first ribbon, which one empty 60 Hz frame
+         * (17 ms) is caught in only about half the time (GlideTrailInkTest has the replay). Set halfway
+         * between two and three 60 Hz frames, so a late frame of a few ms does not add a third.
+         */
+        const val RECOGNITION_EMPTY_MS = 25L
+
+        private const val NO_HOLD = Long.MIN_VALUE
+        private const val HOLD_UNSET = Long.MAX_VALUE
     }
 }
