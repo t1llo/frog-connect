@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -249,93 +250,124 @@ class StripModeRulesTest {
         return DeleteSettle.after(holdText.substring(0, cursor), null, held = true, lastDeleted = holdText[cursor])
     }
 
-    @Test fun bothStopsOfTheHeldSentenceShowTheWordsAfterBrownFresh() {
-        // r08 rec_delete_hold: Gboard stopped at "The quick brown|" (72 deleted) on bag | is | and; Frog
-        // stopped at "The quick brown |" (71) and showed f | for | from, the completions of an "f" already
-        // gone. Both stops now show the words after "brown", for the text as it stands.
-        for (deleted in listOf(71, 72)) {
-            val settle = heldBack(deleted)
-            assertTrue("$deleted: $settle", settle is DeleteSettle.Predict)
-            settle as DeleteSettle.Predict
-            assertEquals("brown", settle.context.previous)
-            assertEquals("quick", settle.context.beforePrevious)
-            assertEquals("The", settle.context.third)
-            assertFalse(settle.context.sentenceStart)
-        }
-        // (a) after the space: as if "brown " had just been typed; (b) at the word's end: nothing composed,
-        // a pick puts its space first, a letter takes "brown" up again.
-        assertFalse((heldBack(71) as DeleteSettle.Predict).afterWord)
-        assertTrue((heldBack(72) as DeleteSettle.Predict).afterWord)
-        assertEquals(DeleteSettle.after("The quick brown ", null), heldBack(71))
+    @Test fun bothStopsOfTheHeldSentenceShowGboardsStripOneBehind() {
+        // 71 deleted, "The quick brown |", the last delete took the "f" of "fox": Gboard (r07c and r09, light
+        // and dark) shows f | for | fine, the completions of "f" after "The quick brown", nothing composed.
+        val f = heldBack(71)
+        assertEquals(DeleteSettle.Behind("f", TextRules.typingContext("The quick brown ")), f)
+        f as DeleteSettle.Behind
+        assertEquals("", f.left)
+        assertEquals("brown", f.context.previous)
+        assertEquals("quick", f.context.beforePrevious)
+        assertEquals("The", f.context.third)
+        assertFalse(f.context.sentenceStart)
+        // Never the words after "brown" for the text as it stands (r09's eyes | hair | is).
+        assertNotEquals(DeleteSettle.after("The quick brown ", null), f)
+        // 72 deleted, "The quick brown|", the last delete took the space: Gboard (r06, r07, r08) shows
+        // bag | is | and, the words after "brown"; a pick puts its space first, a letter takes "brown" up again.
+        val brown = heldBack(72)
+        assertTrue("$brown", brown is DeleteSettle.Predict)
+        brown as DeleteSettle.Predict
+        assertTrue(brown.afterWord)
+        assertEquals("brown", brown.context.previous)
+        assertEquals("quick", brown.context.beforePrevious)
+        assertEquals("The", brown.context.third)
+        assertFalse(brown.context.sentenceStart)
     }
 
-    @Test fun aHeldRunThatStopsInsideAWordCompletesWhatIsLeftOfIt() {
-        // (c) "The quick bro|", the "w" last: the completions of "bro" after "The quick", nothing composed.
+    @Test fun aHeldRunThatTookALetterLastCompletesTheWordAsItStood() {
+        // "The quick bro|", the "w" last: the completions of "brow" after "The quick", one behind; "bro" is
+        // what is left in the field, nothing composed.
         val settle = heldBack(holdText.length - "The quick bro".length)
-        assertEquals(DeleteSettle.Fragment("bro", TextRules.typingContext("The quick ")), settle)
-        settle as DeleteSettle.Fragment
+        assertEquals(DeleteSettle.Behind("brow", TextRules.typingContext("The quick ")), settle)
+        settle as DeleteSettle.Behind
+        assertEquals("bro", settle.left)
         assertEquals("quick", settle.context.previous)
-        // Its first letter alone, at a sentence start, or after an apostrophe: what is left, always.
-        assertEquals(DeleteSettle.Fragment("b", TextRules.typingContext("The quick ")), DeleteSettle.after("The quick b", null, held = true, lastDeleted = 'r'))
-        assertEquals(DeleteSettle.Fragment("Th", TypingContext.START), DeleteSettle.after("Th", null, held = true, lastDeleted = 'e'))
-        assertTrue((DeleteSettle.after("Hi. Th", null, held = true, lastDeleted = 'e') as DeleteSettle.Fragment).context.sentenceStart)
-        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Fragment
-        assertEquals("he", quoted.prefix)
+        // Its first letters, a word alone, at a sentence start, or after an apostrophe: as the word stood.
+        assertEquals(DeleteSettle.Behind("br", TextRules.typingContext("The quick ")), DeleteSettle.after("The quick b", null, held = true, lastDeleted = 'r'))
+        assertEquals(DeleteSettle.Behind("The", TypingContext.START), DeleteSettle.after("Th", null, held = true, lastDeleted = 'e'))
+        assertTrue((DeleteSettle.after("Hi. Th", null, held = true, lastDeleted = 'e') as DeleteSettle.Behind).context.sentenceStart)
+        val sentence = DeleteSettle.after("Hi. ", null, held = true, lastDeleted = 'H') as DeleteSettle.Behind
+        assertEquals("H", sentence.typed)
+        assertEquals("", sentence.left)
+        assertTrue(sentence.context.sentenceStart)
+        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Behind
+        assertEquals("hey", quoted.typed)
+        assertEquals("he", quoted.left)
         assertEquals("say", quoted.context.previous)
-        // Before a word character the cursor is inside a word: idle, as after a tap.
+        // At the field end the same with an empty "after"; before a word character the cursor is inside a
+        // word: idle, as after a tap.
+        assertEquals(settle, DeleteSettle.after("The quick bro", "", held = true, lastDeleted = 'w'))
         assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick bro", "wn", held = true, lastDeleted = 'x'))
-        // A token that is no word on its own is taken up again, as after a tap.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("The quick ", "brown", held = true, lastDeleted = 'f'))
+        // A token that is no word on its own: as after a tap.
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("me@gm", null, held = true, lastDeleted = 'a'))
         assertEquals(DeleteSettle.Recompose, DeleteSettle.after("abc12", null, held = true, lastDeleted = '3'))
-    }
-
-    @Test fun aHeldRunAtASentenceStartOrThatEmptiesTheFieldLeavesTheStripIdle() {
-        // (d) the whole sentence gone, or back to a sentence start: chip or toolbar.
-        assertEquals(DeleteSettle.Idle, heldBack(holdText.length))
-        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null, held = true, lastDeleted = ' '))
-        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Hi. ", null, held = true, lastDeleted = 'H'))
-        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Line one\n", null, held = true, lastDeleted = 'L'))
         assertEquals(DeleteSettle.Idle, DeleteSettle.after("me@", null, held = true, lastDeleted = 'g'))
     }
 
-    @Test fun noSettleShowsWordsForTextNoLongerInTheField() {
-        // Every stop of the hold, whatever its last delete took: the strip's words are for the text before
-        // the cursor as it stands, never for a character already deleted.
+    @Test fun aHeldRunThatEmptiesTheFieldOrTookASeparatorAfterOneFollowsTheTapRules() {
+        // The whole sentence gone: chip or toolbar.
+        assertEquals(DeleteSettle.Idle, heldBack(holdText.length))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null, held = true, lastDeleted = 'T'))
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("", null, held = true, lastDeleted = ' '))
+        // A separator after a separator ("Hi. |" after its second space): as after a tap.
+        assertEquals(DeleteSettle.Idle, DeleteSettle.after("Hi. ", null, held = true, lastDeleted = ' '))
+        assertEquals(DeleteSettle.after("The quick brown ", null), DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = ' '))
+    }
+
+    @Test fun everyStopOfTheHoldSettlesOnTheTextBeforeItsLastDelete() {
+        // Every stop of the hold, whatever its last delete took: the strip is Gboard's one behind, for the
+        // text before the cursor as it stood before the run's last delete ([before] + [gone]).
         for (deleted in 1..holdText.length) {
             val before = holdText.substring(0, holdText.length - deleted)
             val gone = holdText[holdText.length - deleted]
+            val stood = before + gone
             when (val settle = heldBack(deleted)) {
-                is DeleteSettle.Fragment -> {
-                    assertTrue("$deleted: $settle", before.endsWith(settle.prefix))
-                    assertEquals(TextRules.typingContext(before.substring(0, before.length - settle.prefix.length)), settle.context)
-                    // What is left of the word, never the word as it stood before the delete.
-                    assertEquals("$deleted", TextRules.wordBefore(before), settle.prefix)
-                    assertNotEquals("$deleted", TextRules.wordBefore(before + gone), settle.prefix)
+                is DeleteSettle.Behind -> {
+                    assertTrue("$deleted", TextRules.isWordChar(gone))
+                    // The word as it stood, and the words before it; what is left is in the field.
+                    assertEquals("$deleted", TextRules.wordBefore(stood), settle.typed)
+                    assertEquals("$deleted", TextRules.typingContext(stood.substring(0, stood.length - settle.typed.length)), settle.context)
+                    assertTrue("$deleted", before.endsWith(settle.left))
+                    assertEquals("$deleted", gone, settle.typed.last())
                 }
-                is DeleteSettle.Predict -> assertEquals("$deleted", TextRules.typingContext(before), settle.context)
-                DeleteSettle.Recompose -> assertTrue("$deleted", TextRules.isWordChar(before.last()))
-                DeleteSettle.Idle -> assertTrue("$deleted", before.isEmpty() || TextRules.showsToolbarAt(TextRules.typingContext(before)))
+                is DeleteSettle.Predict -> {
+                    // The words after the word the separator followed: what "brown " would predict.
+                    assertFalse("$deleted", TextRules.isWordChar(gone))
+                    assertTrue("$deleted", settle.afterWord)
+                    assertEquals("$deleted", TextRules.typingContext(stood), settle.context)
+                }
+                DeleteSettle.Recompose -> fail("$deleted: a held run in plain words never recomposes")
+                DeleteSettle.Idle -> assertEquals("$deleted", "", before)
             }
         }
     }
 
-    @Test fun aPickFromAFragmentsCompletionsReplacesTheFragment() {
-        // "The quick bro|": "bro" is in the field, so a pick ("brown") replaces it with its space, never
-        // goes in after it ("The quick brobrown ").
-        val fragment = DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w') as DeleteSettle.Fragment
-        assertEquals("The quick brown ", pickFragment("The quick bro", fragment, "brown"))
-        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Fragment
-        assertEquals("say 'hey ", pickFragment("say 'he", quoted, "hey"))
+    @Test fun aPickFromAFragmentsCompletionsReplacesWhatIsLeftOfTheWord() {
+        // "The quick bro|" held back from "brow": "bro" is still in the field, so a pick ("brown") replaces
+        // it with its space ("The quick brown "), never goes in after it ("The quick brobrown ").
+        val inWord = DeleteSettle.after("The quick bro", null, held = true, lastDeleted = 'w') as DeleteSettle.Behind
+        assertEquals("bro", inWord.left)
+        assertEquals("The quick brown ", pickBehind("The quick bro", inWord, "brown"))
+        // The whole fragment went ("f" of "fox"): nothing is left, the pick goes in at the cursor.
+        val gone = DeleteSettle.after("The quick brown ", null, held = true, lastDeleted = 'f') as DeleteSettle.Behind
+        assertEquals("", gone.left)
+        assertEquals("The quick brown for ", pickBehind("The quick brown ", gone, "for"))
+        // A word after an apostrophe: what is left still ends the text before the cursor.
+        val quoted = DeleteSettle.after("say 'he", null, held = true, lastDeleted = 'y') as DeleteSettle.Behind
+        assertEquals("say 'hey ", pickBehind("say 'he", quoted, "hey"))
     }
 
-    /** What FrogKeyboardService.pickAfterHeldDelete and onPick leave before the cursor: the prefix taken up and replaced. */
-    private fun pickFragment(before: String, fragment: DeleteSettle.Fragment, word: String): String {
-        assertTrue(before.endsWith(fragment.prefix))
-        return before.substring(0, before.length - fragment.prefix.length) + word + " "
+    /** What FrogKeyboardService.pickAfterHeldDelete and onPick leave before the cursor: [DeleteSettle.Behind.left] taken up and replaced. */
+    private fun pickBehind(before: String, behind: DeleteSettle.Behind, word: String): String {
+        assertTrue(before.endsWith(behind.left))
+        return before.substring(0, before.length - behind.left.length) + word + " "
     }
 
-    @Test fun theChipStaysThroughTheHoldThenTheStripShowsTheWordsAfterBrown() {
-        // rec_delete_hold: the clip chip during the whole 4 s hold, then the words after "brown" at the lift.
+    @Test fun theChipStaysThroughTheHoldThenTheStripSettlesOneBehind() {
+        // rec_delete_hold: the clip chip during the whole 4 s hold, then at the lift f | for | fine (71) or
+        // bag | is | and (72).
         for (deleted in listOf(71, 72)) {
             val clip = ClipChipState()
             clip.onLocalCopy("Call Anna back", historyOn = true, now = 0L)
@@ -353,8 +385,15 @@ class StripModeRulesTest {
             clip.deleteUndo.released(t)
             val settle = DeleteSettle.after(holdText.substring(0, cursor), null, held = clip.deleteUndo.heldPress, lastDeleted = clip.deleteUndo.lastDeleted)
             assertEquals(heldBack(deleted), settle)
-            assertEquals("brown", (settle as DeleteSettle.Predict).context.previous)
-            // Next-word predictions take the strip; the chip waits behind them, nothing composes.
+            if (deleted == 71) {
+                assertEquals(DeleteSettle.Behind("f", TextRules.typingContext("The quick brown ")), settle)
+                val word = HeldDeleteWord()
+                word.settled(cursor, settle as DeleteSettle.Behind)
+                assertEquals(settle, word.behindAt(cursor, cursor, composing = false))
+            } else {
+                assertEquals("brown", (settle as DeleteSettle.Predict).context.previous)
+            }
+            // The words take the strip; the chip waits behind them, nothing composes.
             val chip = clip.chip(t + 600, password = false, selStart = cursor, selEnd = cursor)?.kind
             assertEquals(Strip.ChipKind.CLIP, chip)
             assertEquals(StripMode.SUGGESTIONS, mode(text, StripModeRules.State(words = true, chip = chip)))
@@ -362,33 +401,37 @@ class StripModeRulesTest {
         // A fragment's completions are computed like a first letter's: the chip stays until they come.
         assertEquals(
             StripModeRules.Words.Hold,
-            StripModeRules.planWords("bro", typed = true, showing = StripMode.CHIP, settling = false, ready = { null as String? }),
+            StripModeRules.planWords("f", typed = true, showing = StripMode.CHIP, settling = false, ready = { null as String? }),
         )
     }
 
     @Test fun aFragmentsCompletionsEndWithAnyMoveAndNeverPutASpaceFirst() {
-        val fragment = DeleteSettle.Fragment("bro", TextRules.typingContext("The quick "))
+        val behind = DeleteSettle.Behind("f", TextRules.typingContext("The quick brown "))
         val word = HeldDeleteWord()
-        word.settled(13, fragment)
-        // A pick replaces the fragment: no space goes in before it.
-        assertFalse(word.showing(13, 13, composing = false, shown = null))
-        assertEquals(fragment, word.fragmentAt(13, 13, composing = false))
-        // A letter typed there takes the fragment up again ("bro" + "w" composes "brow").
+        word.settled(16, behind)
+        // A pick from these completions goes in at the cursor: no space before it.
+        assertFalse(word.showing(16, 16, composing = false, shown = null))
+        assertEquals(behind, word.behindAt(16, 16, composing = false))
+        // A letter typed there starts a new word: there is no word before the cursor to take up.
+        assertTrue(word.takeForLetter(16, 16))
+        assertEquals("", TextRules.wordBefore("The quick brown "))
+        assertNull(word.behindAt(16, 16, composing = false))
+        // Inside a word a letter takes up what is left ("bro" + "w" composes "brow").
+        word.settled(13, DeleteSettle.Behind("brow", TextRules.typingContext("The quick ")))
         assertTrue(word.takeForLetter(13, 13))
         assertEquals("brow", TextRules.wordBefore("The quick bro") + "w")
-        assertNull(word.fragmentAt(13, 13, composing = false))
         // A Delete tap (the cursor moved), a word composing or a selection ends it.
-        word.settled(13, fragment)
-        assertNull(word.fragmentAt(12, 12, composing = false))
-        assertNull(word.fragmentAt(13, 13, composing = false))
-        word.settled(13, fragment)
-        assertNull(word.fragmentAt(13, 13, composing = true))
-        word.settled(13, fragment)
-        assertNull(word.fragmentAt(11, 13, composing = false))
+        word.settled(16, behind)
+        assertNull(word.behindAt(15, 15, composing = false))
+        assertNull(word.behindAt(16, 16, composing = false))
+        word.settled(16, behind)
+        assertNull(word.behindAt(16, 16, composing = true))
+        word.settled(16, behind)
+        assertNull(word.behindAt(14, 16, composing = false))
         // After a whole word the r7 state is unchanged, and the two never mix.
         val context = TextRules.typingContext("The quick brown")
         word.settled(15, context)
-        assertNull(word.fragmentAt(15, 15, composing = false))
+        assertNull(word.behindAt(15, 15, composing = false))
         assertTrue(word.showing(15, 15, composing = false, shown = context))
     }
 
@@ -478,18 +521,25 @@ class StripModeRulesTest {
         assertEquals("The quick brown bag ", rig.editor.text.toString())
     }
 
-    @Test fun rigAfterTheSpaceAPickOrALetterStartsTheNextWord() {
+    @Test fun rigAtTheFStopAPickGoesInAtTheCursorAndALetterStartsANewWord() {
+        // 71 deleted: the completions of the "f" already gone, nothing composed, nothing underlined.
         val picked = heldRig(71)
-        assertEquals("", picked.stripAsks)
+        assertEquals(DeleteSettle.Behind("f", TextRules.typingContext("The quick brown ")), picked.settle)
+        assertEquals("f", picked.stripAsks)
         assertEquals("brown", picked.stripContext?.previous)
-        picked.pick("bag")
+        picked.pick("for")
+        assertNoUnderline(picked)
         picked.deliverAll()
-        assertEquals("The quick brown bag ", picked.editor.text.toString())
+        assertEquals("The quick brown for ", picked.editor.text.toString())
+        assertEquals("for", picked.nextWordContext?.previous)
+        assertEquals("brown", picked.nextWordContext?.beforePrevious)
+        // A letter there starts a new word: nothing is left of the "f" to take up.
         val typed = heldRig(71)
-        typed.letter('b')
+        typed.letter('x')
         typed.deliverAll()
-        assertEquals("The quick brown b", typed.editor.text.toString())
-        assertEquals("b", typed.editor.composingText)
+        assertEquals("The quick brown x", typed.editor.text.toString())
+        assertEquals("x", typed.editor.composingText)
+        assertEquals("x", typed.stripAsks)
         assertEquals("brown", typed.stripContext?.previous)
     }
 
@@ -506,10 +556,10 @@ class StripModeRulesTest {
         assertEquals("", spaced.editor.composingText)
     }
 
-    @Test fun rigInsideAWordThenAPickReplacesTheFragmentWithNoUnderline() {
+    @Test fun rigInsideAWordThenAPickReplacesWhatIsLeftWithNoUnderline() {
         val rig = heldRig(holdText.length - "The quick bro".length)
-        assertEquals(DeleteSettle.Fragment("bro", TextRules.typingContext("The quick ")), rig.settle)
-        assertEquals("bro", rig.stripAsks)
+        assertEquals(DeleteSettle.Behind("brow", TextRules.typingContext("The quick ")), rig.settle)
+        assertEquals("brow", rig.stripAsks)
         assertEquals("quick", rig.stripContext?.previous)
         rig.pick("brown")
         assertNoUnderline(rig)
@@ -541,7 +591,7 @@ class StripModeRulesTest {
 
     @Test fun rigSpaceOrAMarkEndsTheHeldStripBeforeTheEditorReportsIt() {
         // The strip is rebuilt in the next frame, before the editor's report of the key: the fragment's
-        // completions must already be gone, and a pick must not take a fragment that is no longer last.
+        // completions must already be gone, and a pick must not take up what is left of a word no longer last.
         val fragment = holdText.length - "The quick bro".length
         val spaced = heldRig(fragment)
         spaced.space()
@@ -565,7 +615,15 @@ class StripModeRulesTest {
         // A Delete tap ends it at its press, before its own release settles the strip again.
         val tapped = heldRig(fragment)
         tapped.delete()
-        assertNotEquals("bro", tapped.stripAsks)
+        assertNotEquals("brow", tapped.stripAsks)
+        assertEquals(-1, tapped.heldWord.cursor)
+        // The same at the "f" stop: Space, a mark or a Delete press ends the completions of the "f" at once.
+        for (key in listOf<(TypingRig) -> Unit>({ it.space() }, { it.symbol(",") }, { it.delete() })) {
+            val f = heldRig(71)
+            key(f)
+            assertNotEquals("f", f.stripAsks)
+            assertEquals(-1, f.heldWord.cursor)
+        }
     }
 
     @Test fun rigAHoldThatEmptiesTheFieldLeavesTheStripIdle() {
