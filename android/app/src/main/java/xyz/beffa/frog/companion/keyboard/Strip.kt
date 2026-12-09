@@ -949,11 +949,12 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     private companion object {
         /**
-         * Panel titles in the medium face: Gboard's "Clipboard" is 269 x 60 px at 3x, which the bundled
-         * medium face draws at 20.33 sp with 0.03 em less between letters.
+         * Panel titles in the medium face: Gboard's "Clipboard" inks x 159-428, y 1554-1614 at 3x
+         * (clipboard r08). The bundled medium face at 60.5 px with 0.02 em less between letters puts
+         * it within a pixel and 1.6 % ink of that; at 61 px and -0.03 em it was 2 px short and 3 % heavy.
          */
-        const val TITLE_TEXT_SP = 61f / 3f
-        const val TITLE_LETTER_SPACING = -0.03f
+        const val TITLE_TEXT_SP = 60.5f / 3f
+        const val TITLE_LETTER_SPACING = -0.02f
         /**
          * Extra room after a title's spaces: Gboard's "Text editing" spans x 157-480 at 3x, the bundled
          * face's 156-471. "Clipboard" and "editing" (189 px) measure alike; the space was 4 px short and
