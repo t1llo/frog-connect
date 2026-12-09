@@ -1158,7 +1158,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * already at 0.98 of full size).
      */
     private val prepPanel = MoreKeysPanel()
-    private var prepAt = KeyTouchMachine.NO_DEADLINE
+    private val prepSchedule = PanelPrepSchedule(PANEL_PREP_LEAD_MS)
     private val prepTick = Runnable {
         val slot = machine.layoutUpcomingMoreKeys(prepPanel) ?: return@Runnable
         overlay?.prepareChoices(prepPanel, overlayDx(), overlayDy(), slot.key.popup.map(::display))
@@ -1166,13 +1166,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     /** Keeps the panel preparation posted for the machine's next letter long-press, and drops a stale one. */
     private fun schedulePanelPrep() {
-        val at = machine.upcomingMoreKeysAt()
-        if (at == prepAt) return
-        handler.removeCallbacks(prepTick)
-        // The panel prepared is not the next one any more (opened, or the finger lifted or moved on).
-        if (prepAt != KeyTouchMachine.NO_DEADLINE) overlay?.dropPrepared()
-        prepAt = at
-        if (at != KeyTouchMachine.NO_DEADLINE) handler.postAtTime(prepTick, at - PANEL_PREP_LEAD_MS)
+        val action = prepSchedule.update(machine.upcomingMoreKeysAt())
+        if (action and PanelPrepSchedule.DROP != 0) {
+            // The panel prepared is not the next one any more (opened, or the finger lifted or moved on).
+            handler.removeCallbacks(prepTick)
+            overlay?.dropPrepared()
+        }
+        if (action and PanelPrepSchedule.POST != 0) handler.postAtTime(prepTick, prepSchedule.prepAt)
     }
 
     /** Keeps exactly one timer posted, at the machine's earliest long-press or repeat deadline. */
@@ -1228,7 +1228,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         handler.removeCallbacks(timerTick)
         scheduledAt = KeyTouchMachine.NO_DEADLINE
         handler.removeCallbacks(prepTick)
-        prepAt = KeyTouchMachine.NO_DEADLINE
+        prepSchedule.reset()
         overlay?.dropPrepared()
         invalidate()
     }
@@ -1507,11 +1507,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /**
      * The layers recorded ahead for the panel a held key is about to open ([prepareChoices]), drawn
      * invisibly in every frame until it opens so the RenderThread has them rasterised: the pop-in's
-     * first frame then only composites them. [prepGeometry] and [prepItems] say which panel they show.
+     * first frame then only composites them. [prepared] says which panel they show.
      */
-    private var prepared = false
-    private val prepGeometry = FloatArray(PREP_FIELDS)
-    private var prepItems: List<String> = emptyList()
+    private val prepared = PreparedPanel()
 
     /**
      * Debuggable builds log each pop-in's frames once it ends: each frame's time after the first (a
@@ -1596,8 +1594,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /** Shows [panel] (laid out in keyboard coordinates, offset by [dx], [dy] into this view) with the default selected. */
     fun showChoices(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>) {
         // The layers recorded ahead for this very panel are its pop-in's: its first frame only composites them.
-        val ready = prepared && popRecorded && isPrepared(panel, dx, dy, items)
-        prepared = false
+        val ready = prepared.open(panel, dx, dy, items, popRecorded)
         if (!ready && popRecorded) releasePopIn()
         choicesPanel = panel
         setChoices(panel, dx, dy, items)
@@ -1622,32 +1619,16 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         setChoices(panel, dx, dy, items)
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
         recordPopIn(panel)
-        prepGeometry[0] = panel.left
-        prepGeometry[1] = panel.top
-        prepGeometry[2] = panel.right
-        prepGeometry[3] = panel.bottom
-        prepGeometry[4] = panel.pivotX
-        prepGeometry[5] = panel.pivotY
-        prepGeometry[6] = dx
-        prepGeometry[7] = dy
-        prepGeometry[8] = panel.selected.toFloat()
-        prepItems = items
-        prepared = true
+        prepared.hold(panel, dx, dy, items)
         invalidate()
     }
 
     /** Forgets the layers [prepareChoices] recorded: the held key's panel will not open (or not that one). */
     fun dropPrepared() {
-        if (!prepared) return
-        prepared = false
+        if (!prepared.release()) return
         if (choicesPanel == null && popRecorded) releasePopIn()
         invalidate()
     }
-
-    private fun isPrepared(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>): Boolean =
-        prepGeometry[0] == panel.left && prepGeometry[1] == panel.top && prepGeometry[2] == panel.right &&
-            prepGeometry[3] == panel.bottom && prepGeometry[4] == panel.pivotX && prepGeometry[5] == panel.pivotY &&
-            prepGeometry[6] == dx && prepGeometry[7] == dy && prepGeometry[8] == panel.selected.toFloat() && prepItems == items
 
     private fun setChoices(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>) {
         choicesDx = dx
@@ -1726,9 +1707,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         text.alpha = 255
 
         val panel = choicesPanel
-        if (panel == null && prepared && canvas.isHardwareAccelerated) {
+        if (panel == null && prepared.isHeld && popRecorded && canvas.isHardwareAccelerated) {
             // Keeps the prepared layers in the tree (and so rasterised) until the panel opens.
-            drawPopNodes(canvas, prepGeometry[4] + prepGeometry[6], prepGeometry[5] + prepGeometry[7], MoreKeysStyle.POP_IN_FROM_SCALE, PREP_ALPHA)
+            drawPopNodes(canvas, prepared.pivotX, prepared.pivotY, MoreKeysStyle.POP_IN_FROM_SCALE, PREP_ALPHA)
         }
         if (panel != null && !panelClose.frame()) {
             dropChoices()
@@ -2028,8 +2009,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
          * no renderer skips them, and far below a visible step (half a level on the strongest contrast).
          */
         const val PREP_ALPHA = 1f / 512f
-        /** [prepGeometry]: the panel's left, top, right, bottom, pivot x and y, offsets x and y, and selection. */
-        const val PREP_FIELDS = 9
         /** Extra room around the shadow's reach in the pop-in layers, for rounding and the blur's tail. */
         const val POP_LAYER_SLACK_PX = 2
         /** Pop-in frames traced in debuggable builds (a 120 Hz pop-in has eight). */

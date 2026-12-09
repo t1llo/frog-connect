@@ -859,6 +859,65 @@ class KeyTouchMachineTest {
         assertEquals(null, machine.layoutUpcomingMoreKeys(ahead))
     }
 
+    /**
+     * The view's preparation ([PanelPrepSchedule], [PreparedPanel]) driven by the machine as
+     * KeyboardView drives it: prepared 50 ms before the long-press, dropped on a lift, reused by the
+     * panel that opens, and dropped and posted again when the finger slides onto another letter.
+     */
+    @Test fun thePanelPreparedAheadFollowsTheHeldKey() {
+        val schedule = PanelPrepSchedule(leadMs = 50L)
+        val prepared = PreparedPanel()
+        val ahead = MoreKeysPanel()
+        var recorded = false
+        var records = 0
+        fun prep() {
+            val slot = machine.layoutUpcomingMoreKeys(ahead) ?: return
+            recorded = true
+            records++
+            prepared.hold(ahead, 0f, 0f, board.keyOf(slot).popup)
+        }
+        fun reschedule(): Int {
+            val action = schedule.update(machine.upcomingMoreKeysAt())
+            if (action and PanelPrepSchedule.DROP != 0 && prepared.release()) recorded = false
+            return action
+        }
+
+        // Held until 50 ms before the deadline: prepared. Lifted: dropped, its layers released.
+        down(0, "e", 0)
+        assertEquals(PanelPrepSchedule.POST, reschedule())
+        assertEquals(250L, schedule.prepAt)
+        prep()
+        assertTrue(prepared.isHeld)
+        lift(0, 280)
+        assertEquals(PanelPrepSchedule.DROP, reschedule())
+        assertFalse(prepared.isHeld)
+        assertFalse(recorded)
+
+        // Held again until it fires: the opening panel reuses the layers, nothing is recorded again.
+        down(1, "e", 1_000)
+        assertEquals(PanelPrepSchedule.POST, reschedule())
+        prep()
+        machine.onTimer(1_300)
+        assertTrue(machine.isMoreKeysOpen)
+        assertTrue(prepared.open(moreKeysPanel!!, 0f, 0f, moreKeysItems, recorded))
+        assertEquals(2, records)
+        // Opened: no letter long-press is still to come, and the drop that follows finds nothing held.
+        assertEquals(PanelPrepSchedule.DROP, reschedule())
+        assertTrue(recorded)
+        lift(1, 1_400)
+        reschedule()
+
+        // Slid onto another letter before the deadline: dropped, and posted again for the new key.
+        down(2, "w", 2_000)
+        reschedule()
+        prep()
+        val (x, y) = center("e")
+        move(2, x, y, 2_100)
+        assertEquals(PanelPrepSchedule.DROP or PanelPrepSchedule.POST, reschedule())
+        assertFalse(prepared.isHeld)
+        assertEquals(2_350L, schedule.prepAt)
+    }
+
     @Test fun onlyAHeldLetterWithChoicesHasAnUpcomingPanel() {
         val ahead = MoreKeysPanel()
         down(0, "a", 0)
