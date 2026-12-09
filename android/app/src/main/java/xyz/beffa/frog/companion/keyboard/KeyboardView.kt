@@ -256,7 +256,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         val capM = capRatio(medium)
         val pad = layout.padStyle
         // Letters and symbols: 50 px caps on a 121 px face. Pad digits: 65 px caps on 131 px.
-        text.letterCap = min(if (pad) 65f * unit else 50f * unit, faceH * if (pad) 0.5f else 0.42f)
+        text.letterCap = KeyLabels.letterCap(unit, faceH, pad)
         text.letterSize = text.letterCap / capR
         text.letterX = xRatio(regular) * text.letterSize
         // Corner hints are medium digits.
@@ -265,7 +265,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         // One-handed, the letters and hints shrink like the rows ([KeyLabels.charLabelScale]); the pads keep theirs.
         text.areaScale = if (pad) 1f else KeyLabels.charLabelScale(keyArea)
         text.area = keyArea
-        text.charScale = if (pad) 1f else min(1f, 50f * unit * KeyLabels.charLetterScale(keyArea) / text.letterCap)
+        text.charScale = KeyLabels.charScale(unit, text.letterCap, keyArea, pad)
         text.charDy = if (pad) 0f else KeyLabels.charLabelDy(keyArea) * unit
         text.vectorDigitDy = if (pad) 0f else KeyLabels.vectorDigitDy(keyArea) * unit
         text.modCap = 33f * unit

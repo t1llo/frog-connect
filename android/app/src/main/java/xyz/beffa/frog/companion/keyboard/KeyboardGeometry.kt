@@ -324,6 +324,22 @@ object KeyLabels {
     const val ONE_HANDED_LETTER_SCALE = 0.948f
 
     /**
+     * The letters' and symbols' cap height (px) on a key face [faceH] px tall, [unit] px to the reference
+     * pixel: Gboard's 50 px caps on its 121 px face (the pads' 65 on 131), at most 0.42 (pads 0.5) of a
+     * shorter face.
+     */
+    fun letterCap(unit: Float, faceH: Float, pad: Boolean): Float =
+        min(if (pad) 65f * unit else 50f * unit, faceH * if (pad) 0.5f else 0.42f)
+
+    /**
+     * How large the character keys' labels are drawn against [letterCap] in [area]: [charLetterScale] of
+     * the 50 px caps, never larger than [letterCap] (1 on the pads). A move in the label tables
+     * ([letterGlyphDx]) lands at [unit] times this, one in [charLetterDx] at [unit] times [charLabelScale].
+     */
+    fun charScale(unit: Float, letterCap: Float, area: KeyArea, pad: Boolean): Float =
+        if (pad) 1f else min(1f, 50f * unit * charLetterScale(area) / letterCap)
+
+    /**
      * [letterGlyphDx] on top, one-handed (reference px): at the shrunk size these letters' ink lands
      * 1.5 px right of Gboard's (r09 panel_onehanded, both themes: "r" and "k" 2 px past its right
      * edge, "h" and "c" past its left). r10 panel_onehanded, both themes: "o" and "n" a pixel left
@@ -339,20 +355,30 @@ object KeyLabels {
             "o", "n" -> if (fittedFace) -1f else 0f
             else -> 0f
         }
-        KeyArea.FLOATING -> if (fittedFace) floatingLetterDx(label) * FLOATING_PX else 0f
+        KeyArea.FLOATING -> if (fittedFace) floatingLetterDx(label) * FLOATING_PX + floatingTableUndo(label) else 0f
     }
 
     /**
      * The floating card's letters (card pixels, [FLOATING_PX]): whole-pixel moves onto Gboard's ink
      * (r10 panel_floating, both themes, each 37-89% closer): "r", "i", "o", "k", "x", "b" and "n" a
-     * pixel left, "a" and "m" a pixel right, "c" a pixel left on top of the pixel [letterGlyphDx]'s
-     * docked "c" already gives it here (rendered; Gboard's is two left of r10's).
+     * pixel left, "a" and "m" a pixel right, "c" two left (Gboard's is two left of r10's; with
+     * [floatingTableUndo], the whole move is made here).
      */
     private fun floatingLetterDx(label: String): Float = when (label) {
-        "r", "i", "o", "k", "x", "c", "b", "n" -> -1f
+        "r", "i", "o", "k", "x", "b", "n" -> -1f
+        "c" -> -2f
         "a", "m" -> 1f
         else -> 0f
     }
+
+    /**
+     * What r11 took out of [letterGlyphDx] (reference px), given back on the floating card so that
+     * [floatingLetterDx] alone makes the measured move there: "c" went 1 -> 0 for the docked keys, which
+     * on the card is 0.7 of a screen pixel (the card's labels draw at [charScale] 1 and [charLabelScale] 1,
+     * so both tables share its reference pixel) and lands as a whole pixel only at some positions. The
+     * card's "c" thereby moves exactly two pixels from r10's.
+     */
+    private fun floatingTableUndo(label: String): Float = if (label == "c") 1f else 0f
 
     /**
      * One pixel of the floating card's screen in its own reference pixels: the card draws its labels at
@@ -365,7 +391,8 @@ object KeyLabels {
      * How far lower (reference px) the character keys' labels of row [row] ([rows] rows in all) of the
      * page [page] are drawn in [area]: the floating card's third letter row (z to m) a pixel higher,
      * Gboard's whole row sitting a pixel above Frog's (r10 panel_floating, both themes, 53-80% closer
-     * with the letters' own moves; the bundled face only, [fittedFace]).
+     * with the letters' own moves; the bundled face only, [fittedFace]). Shifted, the capitals take it
+     * too: the offset is the row's (its two upper rows sit on Gboard's), and its labels share its centre.
      */
     fun charRowDy(area: KeyArea, page: String, row: Int, rows: Int, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.FLOATING && page == "letters" && row == rows - 2) -FLOATING_PX else 0f
@@ -405,7 +432,8 @@ object KeyLabels {
     /**
      * The bottom row's comma and period moved from the [bottomSymbolDy] rule (reference px): on the
      * floating card both two pixels lower and the period a pixel right (r10 panel_floating, both
-     * themes: 65-88% closer to Gboard's ink; the bundled face only, [fittedFace]).
+     * themes: 65-88% closer to Gboard's ink; the bundled face only, [fittedFace]). On every page: Gboard
+     * draws these keys identically on the letters and symbols pages, and Frog's have the same faces there.
      */
     fun bottomPunctuationDx(label: String, area: KeyArea, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.FLOATING && label == ".") FLOATING_PX else 0f
@@ -731,7 +759,8 @@ object KeyLabels {
      * How far lower (reference px) a bottom-row symbol is drawn than its rule puts it, in the bundled
      * face on the docked keyboard (the only one measured): the URL field's "/" a pixel higher (r10
      * rest_url, both themes: a pixel up, its difference from Gboard's ink falls 4854 -> 922 light,
-     * 4905 -> 947 dark).
+     * 4905 -> 947 dark). The URL field's symbols page draws the same "/" on the same key face and takes
+     * it too, as Gboard draws its bottom-row keys identically on both pages.
      */
     fun bottomSymbolShiftDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.DOCKED && label == "/") -1f else 0f

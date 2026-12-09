@@ -450,7 +450,9 @@ class LabelMetricsTest {
         // One card pixel: the card's labels are 0.7 of the docked ones, its reference px 0.7 px.
         assertEquals(1f, KeyLabels.FLOATING_PX * FloatingGeometry.LABEL_SCALE, 1e-6f)
         val px = KeyLabels.FLOATING_PX
-        for (l in listOf("r", "i", "o", "k", "x", "c", "b", "n")) assertEquals(l, -px, KeyLabels.charLetterDx(l, fl, fitted), 1e-6f)
+        for (l in listOf("r", "i", "o", "k", "x", "b", "n")) assertEquals(l, -px, KeyLabels.charLetterDx(l, fl, fitted), 1e-6f)
+        // "c": two card pixels, less the reference pixel r11 took out of letterGlyphDx (cMovesOncePerArea).
+        assertEquals(-2f * px + 1f, KeyLabels.charLetterDx("c", fl, fitted), 1e-6f)
         for (l in listOf("a", "m")) assertEquals(l, px, KeyLabels.charLetterDx(l, fl, fitted), 1e-6f)
         for (l in listOf("q", "w", "e", "t", "z", "v", "R", "M")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, fl, fitted), 0f)
         // The third letter row (above the bottom row, with or without a number row), on the letters page only.
@@ -485,28 +487,69 @@ class LabelMetricsTest {
         assertEquals(0f, KeyLabels.hintAreaDy(fl, fittedFace = false), 0f)
     }
 
+    /** A key area's units at 1080 px and 480 dpi, as the captures were taken: px per reference px of the label tables. */
+    private class AreaUnits(m: KeyboardMetrics, keysWidth: Int, val area: KeyArea, oneHanded: Boolean = false) {
+        private val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), keysWidth, m, oneHanded = oneHanded)
+        val glyphUnit = m.glyph(1f / 3f)
+        private val faceH = grid.rows[grid.rows.size / 2][0].face.let { it.bottom - it.top }
+        val charScale = KeyLabels.charScale(glyphUnit, KeyLabels.letterCap(glyphUnit, faceH, pad = false), area, pad = false)
+
+        /** Screen px a letter moves by [table] reference px of [KeyLabels.glyphShiftDx] and [own] of [KeyLabels.charLetterDx] (KeyboardView.drawCharKey). */
+        fun px(table: Float, own: Float) = table * glyphUnit * charScale + own * glyphUnit * KeyLabels.charLabelScale(area)
+    }
+
+    private val docked = AreaUnits(KeyboardMetrics.forScreen(3f, 360f, 804f, 360f), 1080, KeyArea.DOCKED)
+    private val oneHanded = AreaUnits(
+        KeyboardMetrics.forScreen(3f, 360f, 804f, 360f, oneHandedWidthDp = OneHandedGeometry.layoutWidthDp(360)),
+        OneHandedGeometry.compute(1080, OneHandedSide.RIGHT, minRailPx = 90).keysWidth, KeyArea.ONE_HANDED, oneHanded = true,
+    )
+    private val floating = AreaUnits(FloatingGeometry.metrics(3f, 360f, 804f), 717, KeyArea.FLOATING)
+
     /**
      * The composition rule for "c", measured in all three areas on r10: docked a pixel left, one-handed a
-     * pixel left, floating two left. The letters page's table moves it in every area, so it is applied
-     * once there (letterGlyphDx 1 -> 0, rendered: exactly a pixel docked, one-handed and floating) and
-     * each area adds only what is still missing: one-handed nothing beyond its r09 -1.25, floating one
-     * card pixel. Final offsets per area (reference px of each area, before the ink centring):
+     * pixel left, floating two left. The letters page's table (letterGlyphDx 1 -> 0) moves it in every
+     * area, at each area's own scale, and each area's table adds only what is still missing. Asserted in
+     * screen pixels, each table at the scale KeyboardView draws it with:
+     * - docked: the table's reference pixel is a screen pixel, so exactly 1.
+     * - floating: both tables share the card's 0.7 px reference pixel, so the card's own table gives back
+     *   the table's 0.7 px and makes the whole move, exactly 2.
+     * - one-handed: the table's change is 0.9 px and the area adds nothing. One-handed labels are placed at
+     *   fractions of a pixel throughout (its r09 -1.25, the r11 "o" and "n" 0.87 px each) and drawn at whole
+     *   pixels; the Robolectric render of panel_onehanded shows the "c" exactly a pixel left.
      */
     @Test
     fun cMovesOncePerArea() {
         val fitted = true
-        val letters = KeyLabels.glyphShiftDx("c", "letters", pad = false, fittedFace = true)
-        assertEquals(0f, letters, 0f)
-        assertEquals(0f, letters + KeyLabels.charLetterDx("c", KeyArea.DOCKED, fitted), 0f)
-        assertEquals(-1.25f, letters + KeyLabels.charLetterDx("c", KeyArea.ONE_HANDED, fitted), 0f)
-        assertEquals(-KeyLabels.FLOATING_PX, letters + KeyLabels.charLetterDx("c", KeyArea.FLOATING, fitted), 1e-6f)
-        // "o" and "n": the letters table is unchanged (none for "o", r04's 0.5 for "n", already in the r10
+        // r10's tables: letterGlyphDx "c" 1, one-handed's own -1.25 (r09), none floating.
+        val r10Table = 1f
+        val r10Own = mapOf(KeyArea.DOCKED to 0f, KeyArea.ONE_HANDED to -1.25f, KeyArea.FLOATING to 0f)
+        val table = KeyLabels.glyphShiftDx("c", "letters", pad = false, fittedFace = true)
+        assertEquals(0f, table, 0f)
+        fun move(u: AreaUnits, label: String, table: Float, r10Table: Float, r10Own: Float) =
+            u.px(table - r10Table, KeyLabels.charLetterDx(label, u.area, fitted) - r10Own)
+
+        assertEquals(1f, docked.glyphUnit, 1e-6f)
+        assertEquals(1f, docked.charScale, 0f)
+        assertEquals(-1f, move(docked, "c", table, r10Table, r10Own.getValue(KeyArea.DOCKED)), 1e-5f)
+        // The card's labels: one 0.7 px reference pixel for both tables.
+        assertEquals(FloatingGeometry.LABEL_SCALE, floating.glyphUnit, 1e-6f)
+        assertEquals(1f, floating.charScale, 0f)
+        assertEquals(1f, KeyLabels.charLabelScale(KeyArea.FLOATING), 0f)
+        assertEquals(-2f, move(floating, "c", table, r10Table, r10Own.getValue(KeyArea.FLOATING)), 1e-5f)
+        // One-handed: its own table is r09's, untouched; only the letters' table moves it, 0.9 px.
+        assertEquals(r10Own.getValue(KeyArea.ONE_HANDED), KeyLabels.charLetterDx("c", KeyArea.ONE_HANDED, fitted), 0f)
+        assertEquals(-0.903f, move(oneHanded, "c", table, r10Table, r10Own.getValue(KeyArea.ONE_HANDED)), 1e-3f)
+
+        // "o" and "n": the letters' table is unchanged (none for "o", r04's 0.5 for "n", already in the r10
         // captures), so each area's own table carries the whole move measured there.
         assertEquals(0f, KeyLabels.glyphShiftDx("o", "letters", pad = false, fittedFace = true), 0f)
         assertEquals(0.5f, KeyLabels.glyphShiftDx("n", "letters", pad = false, fittedFace = true), 0f)
-        for (l in listOf("o", "n")) assertEquals(l, -1f, KeyLabels.charLetterDx(l, KeyArea.ONE_HANDED, fitted), 0f)
-        assertEquals(-KeyLabels.FLOATING_PX, KeyLabels.charLetterDx("o", KeyArea.FLOATING, fitted), 1e-6f)
-        assertEquals(-KeyLabels.FLOATING_PX, KeyLabels.charLetterDx("n", KeyArea.FLOATING, fitted), 1e-6f)
+        for (l in listOf("o", "n")) {
+            val t = KeyLabels.glyphShiftDx(l, "letters", pad = false, fittedFace = true)
+            assertEquals(l, 0f, move(docked, l, t, t, 0f), 0f)
+            assertEquals(l, -0.865f, move(oneHanded, l, t, t, 0f), 1e-3f)
+            assertEquals(l, -1f, move(floating, l, t, t, 0f), 1e-5f)
+        }
     }
 
     @Test
@@ -878,6 +921,40 @@ class LabelMetricsTest {
         for (l in listOf("@", "<", ">")) assertEquals(l, 0f, KeyLabels.bottomSymbolShiftDy(l, KeyArea.DOCKED, fittedFace = true), 0f)
         // Its size is the other bottom-row symbols' again (r10's 41/40 larger "/" was further from Gboard's).
         assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("/"), 0f)
+    }
+
+    /**
+     * The bottom row's comma, period and URL "/" moves ([KeyLabels.bottomPunctuationDx],
+     * [KeyLabels.bottomPunctuationDy], [KeyLabels.bottomSymbolShiftDy]) hold on the symbols page too, not
+     * only on the letters page where they were measured: Gboard draws these keys pixel-identically on both
+     * pages (r10 rest_text against symbols, docked, both themes: comma and period, difference 0), and so
+     * does Frog, its keys having the same faces there (below) and the same label sizes (the same
+     * middle-row face). Robolectric renders, both themes: the floating card's comma and period and the
+     * URL field's "/" are pixel-identical on the two pages; only the page key and the emoji/1234 key
+     * differ. Limited to the letters page, the glyphs would jump on a page switch where Gboard's do not.
+     */
+    @Test
+    fun bottomRowMovesHoldOnTheSymbolsPage() {
+        fun faces(m: KeyboardMetrics, width: Int, field: FieldKind, labels: List<String>) {
+            val letters = Layouts.letters(field, numberRow = false)
+            val symbols = Layouts.symbols(field)
+            val a = KeyboardGeometry.layout(letters, width, m, KeyboardGeometry.referenceWeights(letters, letters))
+            val b = KeyboardGeometry.layout(symbols, width, m, KeyboardGeometry.referenceWeights(symbols, letters))
+            assertEquals(a.rows[a.rows.size / 2][0].face.bottom - a.rows[a.rows.size / 2][0].face.top,
+                b.rows[b.rows.size / 2][0].face.bottom - b.rows[b.rows.size / 2][0].face.top, 0f)
+            for (l in labels) {
+                val i = letters.rows.last().indexOfFirst { it.type == KeyType.CHAR && it.text == l }
+                val j = symbols.rows.last().indexOfFirst { it.type == KeyType.CHAR && it.text == l }
+                assertTrue("$field $l", i >= 0 && j >= 0)
+                assertEquals("$field $l", a.rows.last()[i].face, b.rows.last()[j].face)
+            }
+        }
+        faces(KeyboardMetrics.forScreen(3f, 360f, 804f, 360f), 1080, FieldKind.URL, listOf("/", "."))
+        faces(KeyboardMetrics.forScreen(3f, 360f, 804f, 360f), 1080, FieldKind.TEXT, listOf(",", "."))
+        faces(FloatingGeometry.metrics(3f, 360f, 804f), 717, FieldKind.TEXT, listOf(",", "."))
+        // Neither move takes a page: the same key draws the same glyph on both.
+        assertEquals(-1f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.DOCKED, fittedFace = true), 0f)
+        assertEquals(2f * KeyLabels.FLOATING_PX, KeyLabels.bottomPunctuationDy(",", KeyArea.FLOATING, fittedFace = true), 1e-6f)
     }
 
     @Test
