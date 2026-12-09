@@ -1427,32 +1427,6 @@ object MoreKeysStyle {
         step <= 0 -> POP_IN_ALPHAS[0]
         else -> POP_IN_ALPHAS[step]
     }
-
-    /**
-     * y of the cubic Bézier from (0, 0) to (1, 1) with control points ([x1], [y1]) and ([x2], [y2]) at
-     * [x] in 0..1 (x1, x2 in 0..1, so x grows with the curve parameter). Bisection: allocation-free and
-     * exact to well under a thousandth after 20 steps.
-     */
-    fun cubicBezier(x: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
-        if (x <= 0f) return 0f
-        if (x >= 1f) return 1f
-        var lo = 0f
-        var hi = 1f
-        var t = x
-        repeat(BEZIER_STEPS) {
-            t = (lo + hi) / 2f
-            if (bezier(t, x1, x2) < x) lo = t else hi = t
-        }
-        return bezier((lo + hi) / 2f, y1, y2)
-    }
-
-    /** One coordinate of the curve at parameter [t], with the end points at 0 and 1. */
-    private fun bezier(t: Float, p1: Float, p2: Float): Float {
-        val u = 1f - t
-        return 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t
-    }
-
-    private const val BEZIER_STEPS = 20
 }
 
 /**

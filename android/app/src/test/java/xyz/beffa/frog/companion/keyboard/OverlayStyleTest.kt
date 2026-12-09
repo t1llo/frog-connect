@@ -111,15 +111,6 @@ class OverlayStyleTest {
         assertEquals(1f, MoreKeysStyle.popInScale(MoreKeysStyle.POP_IN_STEPS), 0f)
     }
 
-    @Test fun thePopInEasingIsTheCubicBezier() {
-        // Ends and a straight line.
-        assertEquals(0f, MoreKeysStyle.cubicBezier(0f, 0.55f, 0.6f, 0.5f, 1f), 0f)
-        assertEquals(1f, MoreKeysStyle.cubicBezier(1f, 0.55f, 0.6f, 0.5f, 1f), 0f)
-        for (x in listOf(0.1f, 0.37f, 0.8f)) assertEquals(x, MoreKeysStyle.cubicBezier(x, 1f / 3f, 1f / 3f, 2f / 3f, 2f / 3f), 0.001f)
-        // CSS "ease-out" (0, 0, 0.58, 1) at x = 0.5 is about 0.684.
-        assertEquals(0.684f, MoreKeysStyle.cubicBezier(0.5f, 0f, 0f, 0.58f, 1f), 0.005f)
-    }
-
     @Test fun thePanelPopsInFromThePressedKeysTopCentre() {
         // Gboard's selection circle centre runs 1624, 1604, 1567 and 1563 px at 0.43, 0.62, 0.95 and full
         // size: on the line from the full panel's to the "e" key's top centre (271, 1671).
