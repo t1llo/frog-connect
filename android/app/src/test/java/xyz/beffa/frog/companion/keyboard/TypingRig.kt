@@ -153,6 +153,10 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
         mirror.restart(selStart, selEnd)
     }
 
+    /** The service's cursorStart/cursorEnd: where the keyboard's own edits leave the cursor, reported or not. */
+    private val cursorStart: Int get() = if (mirror.tracking) mirror.expectedStart else selStart
+    private val cursorEnd: Int get() = if (mirror.tracking) mirror.expectedEnd else selEnd
+
     /** suggestionQuery(""): the context the strip predicts the next word in, or null for its toolbar. */
     val nextWordContext: TypingContext? get() = lastCommittedWord?.takeUnless(TextRules::showsToolbarAt)
 
@@ -169,7 +173,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     /** onText, word branch. */
     fun letter(c: Char) {
         // resumeWordAfterHeldDelete: right where a held Delete settled, the word before the cursor goes on.
-        if (heldWord.takeForLetter(selStart, selEnd) && composing.isEmpty()) recomposeWordBeforeCursor()
+        if (heldWord.takeForLetter(cursorStart, cursorEnd) && composing.isEmpty()) recomposeWordBeforeCursor()
         if (composing.isEmpty()) startWord()
         lastCommittedWord = null
         composing.append(c)
@@ -181,6 +185,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     /** onText, other branch (no pick's space to take). */
     fun symbol(text: String) {
+        heldWord.clear()
         if (composing.isEmpty()) mirror.notComposing()
         editor.beginBatchEdit()
         if (composing.isNotEmpty()) finishWord(separator = "")
@@ -192,6 +197,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     /** onSpace (no double-space period): it commits first; with the mirror cold, its read follows the commit. */
     fun space() {
+        heldWord.clear()
         editor.beginBatchEdit()
         if (composing.isNotEmpty()) {
             finishWord(separator = " ")
@@ -261,19 +267,19 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     val stripAsks: String?
         get() = when {
             composing.isNotEmpty() -> composing.toString()
-            else -> heldWord.fragmentAt(selStart, selEnd, composing = false)?.prefix ?: nextWordContext?.let { "" }
+            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.prefix ?: nextWordContext?.let { "" }
         }
 
     /** The context the strip's words are asked in: the word's, the fragment's or the next word's. */
     val stripContext: TypingContext?
         get() = when {
             composing.isNotEmpty() -> composingContext
-            else -> heldWord.fragmentAt(selStart, selEnd, composing = false)?.context ?: nextWordContext
+            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.context ?: nextWordContext
         }
 
     /** A suggestion tapped: Strip.spaceBeforePick, onSpaceBeforePick, onPick and pickAfterHeldDelete. */
     fun pick(word: String) {
-        if (heldWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord)) {
+        if (heldWord.showing(cursorStart, cursorEnd, composing.isNotEmpty(), lastCommittedWord)) {
             // Words after a word a held Delete stopped at: the space after it goes first, in one batch.
             heldWord.clear()
             editor.beginBatchEdit()
@@ -287,12 +293,13 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     }
 
     private fun onPick(word: String) {
-        val fragment = if (composing.isEmpty()) heldWord.fragmentAt(selStart, selEnd, composing = false) else null
+        val cursor = cursorStart
+        val fragment = if (composing.isEmpty()) heldWord.fragmentAt(cursor, cursorEnd, composing = false) else null
         if (fragment != null) {
             // pickAfterHeldDelete: the fragment is taken up and replaced in the pick's own batch.
             heldWord.clear()
             editor.beginBatchEdit()
-            editor.setComposingRegion(selStart - fragment.prefix.length, selStart)
+            editor.setComposingRegion(cursor - fragment.prefix.length, cursor)
             mirror.recomposed(fragment.prefix.length)
             composing.append(fragment.prefix)
             composingContext = fragment.context
@@ -326,6 +333,8 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     /** onDelete(0): the composing word's last letter, or one grapheme before the cursor. */
     fun delete() {
+        // A new press ends what the last held run left on the strip (holdDelete clears it too).
+        heldWord.clear()
         if (mirror.tracking) {
             selStart = mirror.expectedStart
             selEnd = mirror.expectedEnd

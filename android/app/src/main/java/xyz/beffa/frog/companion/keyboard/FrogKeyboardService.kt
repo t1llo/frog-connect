@@ -886,6 +886,8 @@ class FrogKeyboardService :
             ic.setComposingText(composingText(composing), 1)
             beforeCursor.composing(composing.length)
         } else {
+            // A mark ends what a held Delete left on the strip: the word it stopped at is no longer the last.
+            heldDeleteWord.clear()
             if (composing.isEmpty()) beforeCursor.notComposing()
             if (TextRules.attachesToWord(text)) separatorAfterUncomposedWord(ic, readAfter = true)
             ic.beginBatchEdit()
@@ -936,6 +938,8 @@ class FrogKeyboardService :
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
         clipChip.endDeleteRun()
+        // The space ends what a held Delete left on the strip, before the editor reports it.
+        heldDeleteWord.clear()
         if (settleGlide(null)) ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
@@ -1031,6 +1035,8 @@ class FrogKeyboardService :
         }
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
+        // A new press ends what the last held run left on the strip; its own release settles it again.
+        heldDeleteWord.clear()
         // The editor may not have reported the keyboard's latest edits yet (fast typing): delete where they
         // leave the cursor, not where the last report put it.
         if (beforeCursor.tracking) {
@@ -1295,11 +1301,18 @@ class FrogKeyboardService :
      * else, or after any other input, it starts a new word.
      */
     private fun resumeWordAfterHeldDelete() {
-        if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
+        if (!heldDeleteWord.takeForLetter(cursorStart(), cursorEnd()) || composing.isNotEmpty()) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return
         tryRecomposeWordBeforeCursor(before)
     }
+
+    /**
+     * Where the keyboard's own edits leave the cursor, reported or not: what a held Delete's strip is
+     * checked against, so a key the editor has not reported yet already ends it.
+     */
+    private fun cursorStart(): Int = if (beforeCursor.tracking) beforeCursor.expectedStart else selStart
+    private fun cursorEnd(): Int = if (beforeCursor.tracking) beforeCursor.expectedEnd else selEnd
 
     /**
      * A suggestion picked while the strip shows the completions of a fragment a held Delete stopped inside
@@ -1310,13 +1323,14 @@ class FrogKeyboardService :
      */
     private fun pickAfterHeldDelete(index: Int, word: String): Boolean {
         if (emojiSearchActive || composing.isNotEmpty()) return false
-        val fragment = heldDeleteWord.fragmentAt(selStart, selEnd, composing = false) ?: return false
+        val cursor = cursorStart()
+        val fragment = heldDeleteWord.fragmentAt(cursor, cursorEnd(), composing = false) ?: return false
         heldDeleteWord.clear()
         val prefix = fragment.prefix
         val ic = currentInputConnection ?: return false
-        if (selStart < prefix.length || beforeCursor.at(selStart, selEnd)?.endsWith(prefix) == false) return false
+        if (cursor < prefix.length || beforeCursor.at(cursor, cursor)?.endsWith(prefix) == false) return false
         ic.beginBatchEdit()
-        if (ic.setComposingRegion(selStart - prefix.length, selStart)) {
+        if (ic.setComposingRegion(cursor - prefix.length, cursor)) {
             beforeCursor.recomposed(prefix.length)
             composing.append(prefix)
             composingContext = fragment.context
@@ -1339,7 +1353,7 @@ class FrogKeyboardService :
      */
     override fun onSpaceBeforePick(pick: () -> Unit) {
         val ic = currentInputConnection
-        if (ic == null || !heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord)) {
+        if (ic == null || !heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord)) {
             pick()
             return
         }
@@ -1376,6 +1390,7 @@ class FrogKeyboardService :
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
         clipChip.endDeleteRun()
+        heldDeleteWord.clear()
         if (settleGlide(null)) ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
@@ -2053,7 +2068,7 @@ class FrogKeyboardService :
         // While the space bar is a trackpad the strip keeps what it showed: nothing is rebuilt.
         if (s.hold == StripHold.FROZEN) return
         // Words after a word a held Delete stopped at: a pick puts the space after that word first.
-        s.spaceBeforePick = heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
+        s.spaceBeforePick = heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING
         val showing = s.mode
         val chip = stripChip()
@@ -2069,7 +2084,7 @@ class FrogKeyboardService :
         if (typed.isEmpty()) composingContext = null
         val glided = glideStripSlots()
         // A held Delete that stopped inside a word: the completions of what is left of it, nothing composed.
-        val fragment = if (typed.isEmpty() && glided == null) heldDeleteWord.fragmentAt(selStart, selEnd, composing = false) else null
+        val fragment = if (typed.isEmpty() && glided == null) heldDeleteWord.fragmentAt(cursorStart(), cursorEnd(), composing = false) else null
         val query = when {
             fragment != null -> fragmentQuery(fragment)
             // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.

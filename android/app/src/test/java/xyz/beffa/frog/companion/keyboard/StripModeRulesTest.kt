@@ -539,6 +539,35 @@ class StripModeRulesTest {
         assertEquals("bro", spaced.stripContext?.previous)
     }
 
+    @Test fun rigSpaceOrAMarkEndsTheHeldStripBeforeTheEditorReportsIt() {
+        // The strip is rebuilt in the next frame, before the editor's report of the key: the fragment's
+        // completions must already be gone, and a pick must not take a fragment that is no longer last.
+        val fragment = holdText.length - "The quick bro".length
+        val spaced = heldRig(fragment)
+        spaced.space()
+        assertTrue(spaced.editor.reports.isNotEmpty())
+        assertEquals("", spaced.stripAsks)
+        assertEquals("bro", spaced.stripContext?.previous)
+        spaced.pick("brown")
+        spaced.deliverAll()
+        assertEquals("The quick bro brown ", spaced.editor.text.toString())
+        val marked = heldRig(fragment)
+        marked.symbol(",")
+        assertTrue(marked.editor.reports.isNotEmpty())
+        assertNull(marked.stripAsks)
+        marked.deliverAll()
+        assertEquals("The quick bro,", marked.editor.text.toString())
+        // At a word's end: after a mark the words after it go, and with them the space before a pick.
+        val ended = heldRig(72)
+        ended.symbol(",")
+        assertNull(ended.stripAsks)
+        assertEquals(-1, ended.heldWord.cursor)
+        // A Delete tap ends it at its press, before its own release settles the strip again.
+        val tapped = heldRig(fragment)
+        tapped.delete()
+        assertNotEquals("bro", tapped.stripAsks)
+    }
+
     @Test fun rigAHoldThatEmptiesTheFieldLeavesTheStripIdle() {
         val rig = heldRig(holdText.length)
         assertEquals(DeleteSettle.Idle, rig.settle)
