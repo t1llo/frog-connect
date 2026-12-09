@@ -331,4 +331,77 @@ class BeforeCursorMirrorTest {
         assertNull(BeforeCursorMirror.nextWordContext("me@"))
         assertNull(BeforeCursorMirror.nextWordContext("you"))
     }
+
+    // CommitFirst ------------------------------------------------------------------------------------------
+
+    /** A plain editor for [CommitFirst]: text before the cursor only, every read counted. */
+    private class PlainEditor(initial: String) : CommitFirst.Editor {
+        val text = StringBuilder(initial)
+        var reads = 0
+
+        override fun commitText(text: CharSequence) {
+            this.text.append(text)
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int) {
+            text.setLength(text.length - beforeLength)
+        }
+
+        override fun textBeforeCursor(length: Int): CharSequence {
+            reads++
+            return text.substring((text.length - length).coerceAtLeast(0))
+        }
+    }
+
+    @Test fun aSpaceWithTheCursorNotFollowedIsReadAsTheLastThingBeforeIt() {
+        val mirror = BeforeCursorMirror { 0L }
+        mirror.clear()
+        val editor = PlainEditor("see you")
+        val first = CommitFirst(mirror)
+        // A mark cannot wait for the read without a followed cursor: its caller reads now.
+        assertFalse(first.unread())
+        assertEquals(CommitFirst.Space.Unread, first.space(editor, doubleSpace = true))
+        assertEquals("see you ", editor.text.toString())
+        assertEquals(0, editor.reads)
+        val found = first.read(editor, composing = false)!!
+        assertTrue(found.wordEnded)
+        assertEquals("you", found.nextWord?.previous)
+        assertEquals(1, editor.reads)
+        assertFalse(first.pending)
+        assertNull(first.read(editor, composing = false))
+    }
+
+    @Test fun theReadFindsEachSeparatorWhereItWentIn() {
+        val mirror = BeforeCursorMirror { 0L }
+        mirror.restart(0, 0)
+        val editor = PlainEditor("")
+        val first = CommitFirst(mirror)
+        // "a-" then " b ": each separator after a word, the last one after a space.
+        editor.commitText("a")
+        mirror.committed("a")
+        assertTrue(first.unread())
+        editor.commitText("-")
+        mirror.committed("-")
+        first.space(editor, doubleSpace = false)
+        editor.commitText("b")
+        mirror.committed("b")
+        val found = first.read(editor, composing = false)!!
+        assertTrue(found.wordEnded)
+        // The cursor moved on from the space: no next-word context from it.
+        assertNull(found.nextWord)
+        // Nothing but separators: no word ended.
+        val m2 = BeforeCursorMirror { 0L }
+        m2.restart(0, 0)
+        val e2 = PlainEditor("")
+        val second = CommitFirst(m2)
+        second.space(e2, doubleSpace = false)
+        second.space(e2, doubleSpace = false)
+        val none = second.read(e2, composing = false)!!
+        assertFalse(none.wordEnded)
+        // A space at the field start predicts at a sentence start.
+        assertTrue(none.nextWord?.sentenceStart == true)
+        // Once read, the mirror knows the text: the next Space reads nothing.
+        assertTrue(second.space(e2, doubleSpace = false) is CommitFirst.Space.After)
+        assertEquals(1, e2.reads)
+    }
 }

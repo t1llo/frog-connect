@@ -455,3 +455,138 @@ class BeforeCursorMirror(clock: () -> Long = ::monotonicMillis) {
         fun startsWord(before: CharSequence): Boolean = before.isEmpty() || before.last().isWhitespace()
     }
 }
+
+/**
+ * Space with no word being composed commits before it reads anything, so a cold [BeforeCursorMirror]
+ * never puts an editor read in front of the commit (LatinIME's rule: a key's own edit goes first). What
+ * Space used to read the text for comes from one read after the commit ([read], posted by the service or
+ * done as the strip rebuilds): the context the next word is predicted in, and whether the space followed
+ * a word, which ends the clip on offer in a field that composes no words ([ClipChipState.separatorCommitsWord]).
+ * A mark typed with the mirror cold can wait for the same read ([unread]). The double-space period needs the
+ * text before the first space, so with a cold mirror it does not apply; the read after the first Space
+ * leaves the mirror warm for the second.
+ *
+ * Positions are absolute ([BeforeCursorMirror.expectedStart]), so the read still finds each separator when
+ * more keys went in before it ran.
+ */
+class CommitFirst(private val mirror: BeforeCursorMirror, private val readChars: Int = 64) {
+    /** The editor calls Space makes: the InputConnection in the service, a recording fake in tests. */
+    interface Editor {
+        fun commitText(text: CharSequence)
+        fun deleteSurroundingText(beforeLength: Int)
+        fun textBeforeCursor(length: Int): CharSequence?
+    }
+
+    /** What a Space press did ([space]). */
+    sealed interface Space {
+        /** ". " in place of the space before it (a double space after a word): a sentence starts. */
+        object Period : Space
+
+        /** A space after [before], the text before it as the mirror knew it. */
+        data class After(val before: CharSequence) : Space
+
+        /** A space after text nobody has read yet: [read] tells what it followed. */
+        object Unread : Space
+    }
+
+    /**
+     * What the read after the commit found: whether an unread separator followed a word ([wordEnded]),
+     * and the context after the unread space while the cursor is still right after it and nothing is
+     * being composed ([nextWord]; null otherwise).
+     */
+    class Found(val wordEnded: Boolean, val nextWord: TypingContext?)
+
+    /** Where unread separators went in, oldest first. */
+    private val at = IntArray(MAX_UNREAD)
+    private var count = 0
+
+    /** Where the latest unread space went in; [NONE], or [UNTRACKED] when the cursor was not followed. */
+    private var spaceAt = NONE
+
+    /** True while a separator waits for [read]. */
+    val pending: Boolean get() = count > 0 || spaceAt != NONE
+
+    /**
+     * Space with nothing being composed: a period in place of the space before it when [doubleSpace] (the
+     * second tap in time, the option on) and the mirror shows a word and a space; otherwise a space,
+     * committed before any read.
+     */
+    fun space(editor: Editor, doubleSpace: Boolean): Space {
+        mirror.notComposing()
+        val before = mirror.known()
+        if (before != null) {
+            if (doubleSpace && TextRules.doubleSpaceMakesPeriod(before)) {
+                editor.deleteSurroundingText(1)
+                editor.commitText(". ")
+                mirror.committed(". ", deletedBefore = 1)
+                return Space.Period
+            }
+            editor.commitText(" ")
+            mirror.committed(" ")
+            return Space.After(before)
+        }
+        spaceAt = if (unread()) at[count - 1] else UNTRACKED
+        editor.commitText(" ")
+        mirror.committed(" ")
+        return Space.Unread
+    }
+
+    /**
+     * A separator is about to go in at the cursor with the text before it unknown: [read] tells whether it
+     * followed a word. False when the cursor is not followed, and then the caller reads now.
+     */
+    fun unread(): Boolean {
+        if (!mirror.tracking || mirror.expectedStart != mirror.expectedEnd) return false
+        if (count == MAX_UNREAD) {
+            System.arraycopy(at, 1, at, 0, MAX_UNREAD - 1)
+            count--
+        }
+        at[count++] = mirror.expectedStart
+        return true
+    }
+
+    /**
+     * One read for the separators committed unread, made after their commit: the mirror's text when it
+     * knows it, else the editor's (which the mirror keeps, unless [keep] is false). [composing]: a word is
+     * being composed now. Null when nothing waits or the editor gave nothing.
+     */
+    fun read(editor: Editor, composing: Boolean, keep: Boolean = true): Found? {
+        if (!pending) return null
+        val space = spaceAt
+        val n = count
+        clear()
+        val tracked = mirror.tracking && mirror.expectedStart == mirror.expectedEnd
+        val cursor = mirror.expectedStart
+        val text = (if (tracked && !composing) mirror.at(cursor, cursor) else null)
+            ?: editor.textBeforeCursor(readChars)?.also { if (keep && tracked && !composing) mirror.remember(it, readChars, cursor) }
+            ?: return null
+        var wordEnded = false
+        var nextWord: TypingContext? = null
+        if (tracked) {
+            for (k in 0 until n) wordEnded = wordEnded || followsWord(text, text.length - (cursor - at[k]))
+            if (space >= 0 && !composing && cursor == space + 1 && text.endsWith(' ')) nextWord = TextRules.typingContext(text)
+        } else if (space == UNTRACKED && !composing && text.endsWith(' ')) {
+            // The cursor was not followed: the space is taken to be the last thing before it.
+            wordEnded = followsWord(text, text.length - 1)
+            nextWord = TextRules.typingContext(text)
+        }
+        return Found(wordEnded, nextWord)
+    }
+
+    /** Nothing waits any more (a new field). */
+    fun clear() {
+        count = 0
+        spaceAt = NONE
+    }
+
+    /** The separator at [i] in [text] (the text before the cursor) follows a word character. */
+    private fun followsWord(text: CharSequence, i: Int): Boolean = i in 1 until text.length && TextRules.isWordChar(text[i - 1])
+
+    private companion object {
+        const val NONE = -1
+        const val UNTRACKED = -2
+
+        /** Separators waiting for one read: far more than keys typed before a posted read runs. */
+        const val MAX_UNREAD = 8
+    }
+}

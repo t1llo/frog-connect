@@ -286,18 +286,31 @@ class SpaceNeverWaitsTest {
             engine.prefetch(query(composing.toString()))
         }
 
+        private val spaceEditor = object : CommitFirst.Editor {
+            override fun commitText(text: CharSequence) = editor.commitText(text)
+            override fun deleteSurroundingText(beforeLength: Int) = editor.deleteSurroundingText(beforeLength)
+            override fun textBeforeCursor(length: Int): CharSequence = editor.textBeforeCursor(length)
+        }
+        private val commitFirst = CommitFirst(mirror)
+
         private fun space() {
             correction = null
             editor.beginBatchEdit()
             if (composing.isNotEmpty()) {
                 finishWord(" ")
             } else {
-                mirror.notComposing()
-                val before = mirror.known() ?: editor.textBeforeCursor(64)
-                lastCommittedWord = TextRules.typingContext("$before ")
-                editor.commitText(" ")
-                mirror.committed(" ")
+                // onSpace's uncomposed branch: it commits first; a cold mirror's read is posted after it.
+                when (val press = commitFirst.space(spaceEditor, doubleSpace = false)) {
+                    is CommitFirst.Space.After -> lastCommittedWord = TextRules.typingContext("${press.before} ")
+                    else -> lastCommittedWord = null
+                }
                 corrector.followedBy(" ")
+                if (commitFirst.pending) {
+                    sim.deliver.execute {
+                        val found = commitFirst.read(spaceEditor, composing.isNotEmpty())
+                        if (found?.nextWord != null && lastCommittedWord == null) lastCommittedWord = found.nextWord
+                    }
+                }
             }
             editor.endBatchEdit()
         }
@@ -628,5 +641,202 @@ class SpaceNeverWaitsTest {
         k.idle(200)
         assertEquals("teh ", k.text)
         assertEquals(1, k.engine.spaceWaits.lost)
+    }
+
+    // Space commits before it reads ---------------------------------------------------------------------
+
+    /**
+     * An InputConnection that records its calls in order, over a [FakeEditor]: what Space sends the editor
+     * and when it reads. "latency" marks where onSpace calls KeyLatencyTrace.committed().
+     */
+    private class RecordingConnection(val editor: FakeEditor) : CommitFirst.Editor {
+        val calls = ArrayList<String>()
+
+        fun beginBatchEdit() {
+            calls += "begin"
+            editor.beginBatchEdit()
+        }
+
+        fun endBatchEdit() {
+            calls += "end"
+            editor.endBatchEdit()
+        }
+
+        override fun commitText(text: CharSequence) {
+            calls += "commit:$text"
+            editor.commitText(text)
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int) {
+            calls += "delete:$beforeLength"
+            editor.deleteSurroundingText(beforeLength)
+        }
+
+        override fun textBeforeCursor(length: Int): CharSequence {
+            calls += "read"
+            return editor.textBeforeCursor(length)
+        }
+    }
+
+    /**
+     * onSpace with nothing composing, call for call, in a field whose text the keyboard may not have read
+     * ([warm]): the batch around [CommitFirst.space], the latency mark right after it, and the posted read
+     * ([afterCommit]) with what the service does with it: the next word's context, and the clip on offer
+     * ended in a field that composes no words ([password]).
+     */
+    private class SpaceField(initial: String, warm: Boolean, val password: Boolean = false) {
+        val editor = FakeEditor(initial)
+        val ic = RecordingConnection(editor)
+        val mirror = BeforeCursorMirror { 0L }
+        val commitFirst = CommitFirst(mirror)
+        val clip = ClipChipState()
+        var lastCommittedWord: TypingContext? = null
+        var doubleSpaceUndo = false
+
+        init {
+            mirror.restart(initial.length, initial.length)
+            if (warm) mirror.remember(initial, 64, initial.length)
+            clip.onLocalCopy("Call Anna back", historyOn = true, now = 0L)
+            clip.onNewField(1_000L)
+        }
+
+        fun space(doubleSpace: Boolean = false): CommitFirst.Space {
+            ic.beginBatchEdit()
+            val press = commitFirst.space(ic, doubleSpace)
+            when (press) {
+                CommitFirst.Space.Period -> {
+                    doubleSpaceUndo = true
+                    lastCommittedWord = TypingContext.START
+                }
+                is CommitFirst.Space.After -> {
+                    if (password && ClipChipState.separatorCommitsWord(press.before)) clip.onWordCommitted()
+                    lastCommittedWord = TextRules.typingContext("${press.before} ")
+                }
+                CommitFirst.Space.Unread -> lastCommittedWord = null
+            }
+            ic.endBatchEdit()
+            ic.calls += "latency"
+            return press
+        }
+
+        /** A key in a field that composes no words (a password): its text goes in at once. */
+        fun key(text: String) {
+            ic.commitText(text)
+            mirror.committed(text)
+        }
+
+        /** readAfterCommit: the posted read, or the strip's rebuild, whichever runs first. */
+        fun afterCommit() {
+            val found = commitFirst.read(ic, composing = false) ?: return
+            if (found.wordEnded && password) clip.onWordCommitted()
+            if (found.nextWord != null && lastCommittedWord == null) lastCommittedWord = found.nextWord
+        }
+
+        fun offered(): Boolean = clip.chip(2_000L, password = password)?.kind == Strip.ChipKind.CLIP
+
+        fun deliverReports() {
+            while (editor.reports.isNotEmpty()) {
+                val r = editor.reports.removeFirst()
+                mirror.onSelection(r[2], r[3], r[4], r[5])
+            }
+        }
+    }
+
+    @Test fun aColdSpaceCommitsBeforeAnyRead() {
+        val f = SpaceField("Hello there", warm = false)
+        assertEquals(CommitFirst.Space.Unread, f.space())
+        // The editor sees the batch and the space first, the latency mark right after it, and no read.
+        assertEquals(listOf("begin", "commit: ", "end", "latency"), f.ic.calls)
+        assertEquals("Hello there ", f.editor.text.toString())
+        assertNull(f.lastCommittedWord)
+        // The read follows the commit, once.
+        f.afterCommit()
+        assertEquals(listOf("begin", "commit: ", "end", "latency", "read"), f.ic.calls)
+        f.afterCommit()
+        assertEquals(1, f.ic.calls.count { it == "read" })
+    }
+
+    @Test fun nextWordPredictionsAfterAColdSpaceUseTheTextBeforeIt() {
+        val f = SpaceField("I will see you", warm = false)
+        f.space()
+        f.deliverReports()
+        f.afterCommit()
+        val context = f.lastCommittedWord!!
+        assertEquals("you", context.previous)
+        assertEquals("see", context.beforePrevious)
+        assertEquals("will", context.third)
+        assertFalse(context.sentenceStart)
+        // As a warm mirror gives it, without the read.
+        val warm = SpaceField("I will see you", warm = true)
+        assertTrue(warm.space() is CommitFirst.Space.After)
+        assertEquals(context, warm.lastCommittedWord)
+        assertEquals(0, warm.ic.calls.count { it == "read" })
+        // A word typed before the read ran keeps its own context; the read changes nothing then.
+        val late = SpaceField("I will see you", warm = false)
+        late.space()
+        late.key("x")
+        late.afterCommit()
+        assertNull(late.lastCommittedWord)
+    }
+
+    @Test fun theDoubleSpacePeriodWorksOnAWarmMirror() {
+        val warm = SpaceField("See you", warm = true)
+        assertTrue(warm.space() is CommitFirst.Space.After)
+        assertEquals(CommitFirst.Space.Period, warm.space(doubleSpace = true))
+        assertEquals("See you. ", warm.editor.text.toString())
+        assertTrue(warm.doubleSpaceUndo)
+        assertEquals(TypingContext.START, warm.lastCommittedWord)
+        assertEquals(0, warm.ic.calls.count { it == "read" })
+        // A cold first Space warms the mirror with its read: the second tap still makes the period.
+        val cold = SpaceField("See you", warm = false)
+        cold.space()
+        cold.deliverReports()
+        cold.afterCommit()
+        assertEquals(CommitFirst.Space.Period, cold.space(doubleSpace = true))
+        assertEquals("See you. ", cold.editor.text.toString())
+        // A second tap before any read is a second space: nothing is read in front of it.
+        val fast = SpaceField("See you", warm = false)
+        fast.space()
+        assertEquals(CommitFirst.Space.Unread, fast.space(doubleSpace = true))
+        assertEquals("See you  ", fast.editor.text.toString())
+        assertEquals(0, fast.ic.calls.count { it == "read" })
+    }
+
+    @Test fun spaceAfterAWordInAPasswordFieldEndsTheOfferOnceItsReadLands() {
+        val f = SpaceField("", warm = false, password = true)
+        f.key("hunter2")
+        f.deliverReports()
+        assertTrue(f.offered())
+        f.space()
+        assertEquals(listOf("commit:hunter2", "begin", "commit: ", "end", "latency"), f.ic.calls)
+        f.afterCommit()
+        assertFalse(f.offered())
+        // A space after a space ends nothing; neither does one in an empty field.
+        val spaced = SpaceField("", warm = false, password = true)
+        spaced.space()
+        spaced.afterCommit()
+        assertTrue(spaced.offered())
+        // Keys typed before the read ran: the space is still found where it went in.
+        val fast = SpaceField("", warm = false, password = true)
+        fast.key("pass")
+        fast.space()
+        fast.key("word")
+        fast.afterCommit()
+        assertFalse(fast.offered())
+        assertEquals("pass word", fast.editor.text.toString())
+    }
+
+    @Test fun aMarkInAPasswordFieldWaitsForTheSameRead() {
+        val f = SpaceField("", warm = false, password = true)
+        f.key("abc")
+        f.deliverReports()
+        // separatorAfterUncomposedWord(readAfter = true): nothing is read before the mark goes in.
+        assertTrue(f.commitFirst.unread())
+        f.key("!")
+        assertTrue(f.commitFirst.pending)
+        assertEquals(0, f.ic.calls.count { it == "read" })
+        f.afterCommit()
+        assertFalse(f.offered())
+        assertFalse(f.commitFirst.pending)
     }
 }
