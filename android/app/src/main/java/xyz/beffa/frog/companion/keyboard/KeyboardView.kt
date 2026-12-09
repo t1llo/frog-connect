@@ -901,7 +901,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 val s = KeyLabels.bottomSymbolScale(label) * text.charScale
                 labelPaint.textSize = text.letterSize * s
                 val dy = if (label == "<" || label == ">") KeyLabels.ANGLE_BRACKET_DY * unit else 0f
-                canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, cy + text.letterCap / 2f * s + dy, labelPaint)
+                val baseline = cy + text.letterCap / 2f * KeyLabels.bottomSymbolBaselineScale(label) * text.charScale + dy
+                canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, baseline, labelPaint)
             }
         }
     }

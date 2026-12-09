@@ -238,7 +238,21 @@ object KeyLabels {
     const val BOTTOM_AT_SCALE = 0.815f
 
     /** Size of [label] on the bottom row, as a fraction of the letter size. */
-    fun bottomSymbolScale(label: String): Float = if (label == "@") BOTTOM_AT_SCALE else BOTTOM_SYMBOL_SCALE
+    fun bottomSymbolScale(label: String): Float = when (label) {
+        "@" -> BOTTOM_AT_SCALE
+        "/" -> BOTTOM_SLASH_SCALE
+        else -> BOTTOM_SYMBOL_SCALE
+    }
+
+    /**
+     * The URL field's bottom-row "/" is 41 px tall on Gboard (y 2167-2207 on r09 rest_url, both
+     * themes), a pixel taller than the other bottom-row symbols' size draws it, with 1.03x the ink:
+     * drawn 41/40 larger, its foot where it was ([bottomSymbolBaselineScale]).
+     */
+    const val BOTTOM_SLASH_SCALE = BOTTOM_SYMBOL_SCALE * 41f / 40f
+
+    /** The size whose cap-centred baseline [label] sits on: "/" grows from its foot, the others are centred at their own. */
+    fun bottomSymbolBaselineScale(label: String): Float = if (label == "/") BOTTOM_SYMBOL_SCALE else bottomSymbolScale(label)
 
     /** Corner hint digits' cap height (Gboard's "1" is 23 px tall, its round digits no taller). */
     const val HINT_CAP = 22.5f

@@ -353,7 +353,10 @@ class LabelMetricsTest {
 
     @Test
     fun emailAtIsLargerThanTheOtherBottomSymbols() {
-        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("/"), 0f)
+        // The URL field's "/" is a pixel taller than the others (Gboard: 41 px), grown from its foot.
+        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE * 41f / 40f, KeyLabels.bottomSymbolScale("/"), 1e-6f)
+        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolBaselineScale("/"), 0f)
+        for (l in listOf("@", "<", ">")) assertEquals(l, KeyLabels.bottomSymbolScale(l), KeyLabels.bottomSymbolBaselineScale(l), 0f)
         assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("<"), 0f)
         assert(KeyLabels.bottomSymbolScale("@") > KeyLabels.BOTTOM_SYMBOL_SCALE)
     }
