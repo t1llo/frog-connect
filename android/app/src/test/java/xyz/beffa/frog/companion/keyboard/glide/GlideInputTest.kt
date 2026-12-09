@@ -132,6 +132,8 @@ class GlideInputTest {
         glide.down(1, x0, cy('g'), 0L, letterKey = true)
         val t = slide(1, x0, cy('g'), cx('g') + kb.keyWidth * 0.15f, cy('g'), 0L, 40)
         assertTrue(glide.isGliding)
+        // It showed when recognised, as any glide; the lift in its key takes the trail and live word back.
+        assertTrue(glide.isShown)
         assertFalse(glide.up(1, cx('g') + kb.keyWidth * 0.15f, cy('g'), t + 8))
         assertEquals(1, listener.cancels)
         assertTrue(listener.ended.isEmpty())
@@ -386,46 +388,84 @@ class GlideInputTest {
     }
 
     /**
-     * A touch recognised before it leaves its key (a rolled tap so far) shows only once it does, however
-     * long it takes to get there; until then its preview follows the finger ([GlideInput.Host.onGlideFollow]).
+     * A touch recognised while still in its key shows at once, as any glide does (r8 held it back until
+     * it left the key, its preview following the finger); one that then leaves the key glides on.
      */
-    @Test fun aRolledTapShowsOnlyOnceItLeavesItsKey() {
-        // A quick roll inside g (recognised as a glide), held, then on to h.
+    @Test fun aGlideRecognisedInItsKeyShowsAtOnce() {
+        // A quick roll inside g (recognised as a glide), held, then on to h and k.
         val x0 = cx('g') - kb.keyWidth * 0.45f
         glide.down(1, x0, cy('g'), 0L, letterKey = true)
         var t = slide(1, x0, cy('g'), cx('g') + kb.keyWidth * 0.3f, cy('g'), 0L, 40)
         assertTrue(glide.isGliding)
-        assertFalse(glide.isShown)
-        assertTrue(host.followed.isNotEmpty())
+        assertTrue(glide.isShown)
+        assertEquals(1, host.shownAt.size)
+        assertEquals(1, host.trails)
+        assertTrue(listener.updates.isNotEmpty())
         clock(200L)
-        assertTrue(host.shownAt.isEmpty())
-        val followed = host.followed.size
-        val from = cx('g') + kb.keyWidth * 0.3f
-        t = slide(1, from, cy('g'), cx('h'), cy('h'), 200L, 64)
-        // Shown at the move that took the finger past LEAVE_KEYS, followed until then, never after.
-        var crossing = 208L
-        while (from + (cx('h') - from) * (crossing - 200L) / 64f - cx('g') <= kb.keyWidth * GlideInput.LEAVE_KEYS) crossing += 8
-        assertEquals(listOf(crossing), host.shownAt)
-        assertTrue(host.followed.size > followed)
-        val atShow = host.followed.size
+        t = slide(1, cx('g') + kb.keyWidth * 0.3f, cy('g'), cx('h'), cy('h'), 200L, 64)
         t = slide(1, cx('h'), cy('h'), cx('k'), cy('k'), t, 64)
-        assertEquals(atShow, host.followed.size)
+        assertEquals(1, host.shownAt.size)
+        assertTrue(host.followed.isEmpty())
         assertTrue(glide.up(1, cx('k'), cy('k'), t + 8))
+        assertEquals(1, listener.ended.size)
     }
 
-    /** A glide that leaves its key only as it lifts types its word with no trail flashed and no live word. */
-    @Test fun aGlideLiftedBeforeItShowsTypesWithoutATrail() {
+    /** A glide recognised in its key that leaves it only as it lifts types its word as any other. */
+    @Test fun aGlideLeavingItsKeyAsItLiftsTypesItsWord() {
         val x0 = cx('g') - kb.keyWidth * 0.45f
         glide.down(1, x0, cy('g'), 0L, letterKey = true)
         val t = slide(1, x0, cy('g'), cx('g') + kb.keyWidth * 0.3f, cy('g'), 0L, 40)
-        assertTrue(glide.isGliding)
-        assertFalse(glide.isShown)
+        assertTrue(glide.isShown)
         assertTrue(glide.up(1, cx('j'), cy('j'), t + 8))
         assertEquals(1, listener.ended.size)
-        assertEquals(0, host.trails)
-        assertTrue(host.shownAt.isEmpty())
-        assertTrue(listener.updates.isEmpty())
+        assertEquals(0, listener.cancels)
+        assertTrue(host.reverted.isEmpty())
         assertEquals(GlideInput.NO_TIMER, host.timer.at)
+    }
+
+    /**
+     * Over the eval's strokes, glided in 0.4, 0.7 and 1.2 s at 60 Hz, every glide shows at the very move
+     * it is recognised: r8's wait for the finger to leave its first key (LEAVE_KEYS) held 46 of 120
+     * back at 0.7 s, by 16 to 233 ms.
+     */
+    @Test fun everyEvalGlideShowsAtTheMoveItIsRecognised() {
+        val paths = GlideTestKit.evalPaths()
+        val board = GlideTestKit.captureKeyboard()
+        val late = ArrayList<String>()
+        var glided = 0
+        for (strokeMs in longArrayOf(400L, 700L, 1_200L)) for (path in paths) {
+            val h = FakeHost(board)
+            var recognisedAt = -1L
+            val g = GlideInput(h)
+            g.listener = object : GlideInput.Listener {
+                override fun onGlideStart() { recognisedAt = h.now }
+                override fun onGlideUpdate(stroke: GlideStroke) = Unit
+                override fun onGlideEnd(stroke: GlideStroke) = true
+                override fun onGlideCancel() = Unit
+            }
+            g.enabled = true
+            val cum = FloatArray(path.size)
+            for (i in 1 until path.size) cum[i] = cum[i - 1] + hypot(path.xs[i] - path.xs[i - 1], path.ys[i] - path.ys[i - 1])
+            g.down(1, path.xs[0], path.ys[0], 0L, letterKey = true)
+            var seg = 1
+            var frame = 1
+            while (frame * 1000L / 60 <= strokeMs) {
+                h.now = frame * 1000L / 60
+                val d = h.now.toFloat() / strokeMs * cum.last()
+                while (seg < path.size - 1 && cum[seg] < d) seg++
+                val f = ((d - cum[seg - 1]) / (cum[seg] - cum[seg - 1]).coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
+                if (g.startMove(1, blocked = false)) {
+                    g.sample(path.xs[seg - 1] + (path.xs[seg] - path.xs[seg - 1]) * f, path.ys[seg - 1] + (path.ys[seg] - path.ys[seg - 1]) * f, h.now)
+                    g.finishMove(h.now)
+                }
+                frame++
+            }
+            if (recognisedAt < 0) continue
+            glided++
+            if (h.shownAt != listOf(recognisedAt)) late.add("${path.set} ${path.word} in $strokeMs ms: recognised $recognisedAt, shown ${h.shownAt}")
+        }
+        assertTrue("$glided", glided >= 300)
+        assertTrue("$late", late.isEmpty())
     }
 
     /** A tap, and a slide to the neighbour, never show a trail. */

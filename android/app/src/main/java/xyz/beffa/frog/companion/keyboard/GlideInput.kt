@@ -18,16 +18,15 @@ class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKey
  * [Listener]. Everything else about the touch (taps, slides to a neighbour, accents) stays the view's.
  *
  * The glide shows the moment it is recognised, as on Gboard: [GestureStartDetector]'s LatinIME rule (a
- * fast move, then half a key from the touch-down 20 ms after it), with the finger out of its first key
- * ([LEAVE_KEYS]). From then on the touch is the glide's (no rollover, long-press or chord types its
- * key), its preview goes and the trail appears with the whole path since the touch-down
- * ([Host.onGlideShown]), then the live word ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before
- * that the touch is a slide, its preview on the key it went down on and at most the next one. Gboard's
- * r08 rec_glide at about 40 ms per injected event: the start key's preview, one hop ('g'), one frame
- * with nothing, then the trail at the second move event, 1.2 to 2.4 key widths from the touch-down;
- * a fixed delay after the touch-down instead would let more keys go by at a faster pace. A touch
- * recognised before it leaves its key (a rolled tap) shows only once it does, its preview following
- * the finger until then ([Host.onGlideFollow]).
+ * fast move, then half a key from the touch-down 20 ms after it). From then on the touch is the
+ * glide's (no rollover, long-press or chord types its key), its preview goes and the trail appears
+ * with the whole path since the touch-down ([Host.onGlideShown]), then the live word
+ * ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before that the touch is a slide, its preview on
+ * the key it went down on and at most the next one. Gboard's r08 rec_glide at about 40 ms per injected
+ * event: the start key's preview, one hop ('g'), one frame with nothing, then the trail at the second
+ * move event, 1.2 to 2.4 key widths from the touch-down; a fixed delay after the touch-down instead
+ * would let more keys go by at a faster pace. A glide that lifts without ever leaving its first key
+ * ([LEAVE_KEYS]) was a rolled tap: its trail and live word go and the view types its key.
  *
  * Only one glide runs at a time, on the newest letter touch.
  */
@@ -38,14 +37,14 @@ class GlideInput(private val host: Host) {
 
         /**
          * Touch [pointerId] was just recognised as a glide: drop its long-press and mark it done so
-         * nothing else types its key. Its press highlight and preview stay until [onGlideShown], which
-         * follows at once unless the finger is still in its first key.
+         * nothing else types its key. [onGlideShown] follows at the end of the same move.
          */
         fun onGlideStarted(pointerId: Int)
 
         /**
-         * Until the glide on [pointerId] shows (the finger is still in its first key), its key preview
-         * follows the finger, now at ([x], [y]), onto the next key as a slide's does.
+         * The key preview of the glide on [pointerId] follows the finger, now at ([x], [y]), onto the
+         * next key as a slide's does. Not called since round 9: a glide shows the moment it is
+         * recognised ([onGlideShown]), so there is no stretch between the two for a preview to follow.
          */
         fun onGlideFollow(pointerId: Int, x: Float, y: Float) = Unit
 
@@ -75,7 +74,7 @@ class GlideInput(private val host: Host) {
     }
 
     interface Listener {
-        /** A touch was recognised as a glide; [onGlideShown] follows at once unless the finger is still in its first key. */
+        /** A touch was recognised as a glide; [onGlideShown] follows at once. */
         fun onGlideStart()
 
         /** The glide shows: its trail appears now, its first live word comes next ([onGlideUpdate]). */
@@ -214,8 +213,9 @@ class GlideInput(private val host: Host) {
     fun finishMove(eventTime: Long): Boolean {
         if (!isGliding) return false
         if (!isShown) {
-            // Recognised: it shows now, unless the finger is still in its first key (a rolled tap so far).
-            if (leftStartKey) show(eventTime) else host.onGlideFollow(pointerId, lastX, lastY)
+            // Recognised in this move: it shows now, even with the finger still in its first key; a rolled
+            // tap that never leaves it is handed back at the lift ([up]).
+            show(eventTime)
             return true
         }
         host.invalidateTrail()
@@ -289,8 +289,7 @@ class GlideInput(private val host: Host) {
             host.onGlideReverted(pointerId, x, y, retarget = true)
             return false
         }
-        // A glide lifted before it showed (still in its first key) typed its word without a trail (trail
-        // is null). A lifted trail ages out on its own: the next touch or glide doesn't cut it short.
+        // A lifted trail ages out on its own: the next touch or glide doesn't cut it short.
         trail?.lift()
         trail = null
         host.invalidateTrail()
@@ -322,7 +321,7 @@ class GlideInput(private val host: Host) {
         }
     }
 
-    /** The touch is recognised as a glide: it is the glide's from now on; it shows at the end of this move ([finishMove]). */
+    /** The touch is recognised as a glide: it is the glide's from now on and shows at the end of this move ([finishMove]). */
     private fun begin() {
         isGliding = true
         isShown = false
@@ -409,8 +408,9 @@ class GlideInput(private val host: Host) {
         const val KEY_UPDATE_MS = 16L
         /**
          * How far from the start key's centre (in key widths / rows) counts as having left it: a glide
-         * shows only then. The detector's half a key after a fast move is past it on every replayed
-         * stroke (GlideInputTest), so it never holds back a glide, only a rolled tap.
+         * that lifts without ever doing so was a rolled tap and types its key. It does not hold back the
+         * show: r08 showed only past it, which on the eval's strokes glided in 0.7 s kept 46 of 120
+         * glides hidden 16 to 233 ms after they were recognised (GlideLiveTest).
          */
         const val LEAVE_KEYS = 0.65f
         /** Up to this path length (key widths) a glide that found no word falls back to typing a key. */
