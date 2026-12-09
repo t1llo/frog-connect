@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.TextPaint
@@ -14,6 +15,86 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.graphics.ColorUtils
+
+/**
+ * The text-editing panel's labels, kept free of Android so the fits are unit-tested. Gboard draws them
+ * in Google Sans Text; a phone with that face draws them so at [SYSTEM_SP]. Otherwise they are drawn
+ * in Frog Tile Sans ([clipTileFace], the bundled face whose glyph heights and spacing are fitted to
+ * Google Sans Text) at [FITTED_SP], each label with its own letter spacing and a pixel or so of
+ * centring ([fit]): measured against Gboard's panel_textedit captures (r08, 1080 px at 3 px per dp),
+ * every label's ink box is then within 1 px and its ink within 3 % in both themes, where the
+ * regular face at 16.5 sp left them 3-7 px narrower.
+ *
+ * A greyed label is drawn as its ink at [disabledAlpha] rather than as the opaque grey that mixes to:
+ * the same colour, but the text rasteriser picks its contrast from the paint's colour, and an opaque
+ * light grey in the light theme (dark grey in the dark one) inked up to 5 % off Gboard's, whose
+ * greyed labels are its ink at an alpha.
+ */
+object TextEditLabels {
+    /** A label's letter spacing (em) and its shift right in reference px (1080 px at 360 dp). */
+    class Fit(val letterSpacing: Float, val dxRef: Float)
+
+    /** Frog Tile Sans: 51.5 px at 3 px per dp. */
+    const val FITTED_SP = 51.5f / 3f
+    /** Google Sans Text, as Gboard draws them. */
+    const val SYSTEM_SP = 16f
+    /** Frog Sans Regular, the keys' bundled face, should Frog Tile Sans fail to load: 16.5 sp for Gboard's ink. */
+    const val BUNDLED_SP = 16.5f
+
+    /** The face the labels draw in: the phone's Google Sans Text, Frog Tile Sans, or the keys' bundled face. */
+    enum class Face { SYSTEM, FITTED, BUNDLED }
+
+    /** Which [Face] the labels get, from whether the phone has Google Sans Text and whether Frog Tile Sans loaded. */
+    fun face(systemFace: Boolean, tileFaceLoaded: Boolean): Face = when {
+        systemFace -> Face.SYSTEM
+        tileFaceLoaded -> Face.FITTED
+        else -> Face.BUNDLED
+    }
+
+    /** The labels' size in sp in [face]. */
+    fun sp(face: Face): Float = when (face) {
+        Face.SYSTEM -> SYSTEM_SP
+        Face.FITTED -> FITTED_SP
+        Face.BUNDLED -> BUNDLED_SP
+    }
+
+    private val NONE = Fit(0f, 0f)
+    private val SELECT = Fit(0f, -1f)
+    private val SELECT_ALL = Fit(0f, 1f)
+    private val COPY = Fit(-0.0175f, -1f)
+    private val PASTE = Fit(-0.0175f, -1f)
+
+    fun label(action: TextEditAction): String? = when (action) {
+        TextEditAction.SELECT -> "Select"
+        TextEditAction.SELECT_ALL -> "Select all"
+        TextEditAction.COPY -> "Copy"
+        TextEditAction.PASTE -> "Paste"
+        else -> null
+    }
+
+    /** [action]'s fit in the bundled face ([fitted]); the system face needs none. */
+    fun fit(action: TextEditAction, fitted: Boolean): Fit = if (!fitted) NONE else when (action) {
+        TextEditAction.SELECT -> SELECT
+        TextEditAction.SELECT_ALL -> SELECT_ALL
+        TextEditAction.COPY -> COPY
+        TextEditAction.PASTE -> PASTE
+        else -> NONE
+    }
+
+    /**
+     * A greyed label's alpha over its cell: 24 % of the ink, as the icons' mix (measured #CFD3D5 on
+     * white, #B6BDD2 on #DCE2F9, #5D5E64 on #33343A, #6A6B74 on #44464F), on the tonal cells. On a
+     * key a shade more: 25 % in the light theme, where Gboard's grey (#CFD3D5) is a shade darker than
+     * 24 % (#D1D3D7), and 24.7 % (alpha 63) in the dark one, where 24 % inked 'Select' 3.1 % light
+     * on a platform render against panel_textedit r08 dark (24.7 %: +0.7 %; 25 %: +2.1 %).
+     */
+    fun disabledAlpha(dark: Boolean, tonal: Boolean): Float = when {
+        tonal -> 0.24f
+        dark -> 0.247f
+        else -> 0.25f
+    }
+}
 
 /**
  * Gboard's Text editing panel, in the keys' place ([TextEditLayout]): tall Left and Right cells around
@@ -57,10 +138,17 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val labelFace = clipTileFace(context, theme, fitted = true)
+    private val labelFaceKind = TextEditLabels.face(
+        systemFace = Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT,
+        tileFaceLoaded = labelFace != theme.keyFace,
+    )
+    /** Whether the labels draw in Frog Tile Sans, with [TextEditLabels.fit]'s per-label fits. */
+    private val fittedLabels = labelFaceKind == TextEditLabels.Face.FITTED
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = theme.keyFace
-        textSize = theme.sp(LABEL_SP) * metrics.labelScale
+        typeface = labelFace
+        textSize = theme.sp(TextEditLabels.sp(labelFaceKind)) * metrics.labelScale
     }
     private val baselineDy = textPaint.fontMetrics.let { -(it.ascent + it.descent) / 2f }
 
@@ -141,32 +229,26 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
             canvas.drawRoundRect(r, radius, radius, paint)
             val ink = when {
                 on -> colors.onSelected
-                !live -> if (tonal) colors.tonalDisabledText else colors.keyDisabledText
+                !live -> if (tonal) colors.tonalDisabledLabel else colors.keyDisabledLabel
                 tonal -> colors.onTonal
                 else -> theme.ink
             }
             val cx = r.centerX()
             val cy = r.centerY()
-            when (val label = label(a)) {
+            when (val label = TextEditLabels.label(a)) {
                 null -> {
                     // Icons are thinner than text, so Gboard's grey reads lighter on them.
                     val iconInk = if (live || on) ink else if (tonal) colors.tonalDisabledIcon else colors.keyDisabledIcon
                     Glyphs.draw(canvas, a, cx, cy, unit, iconInk, paint, strokePaint)
                 }
                 else -> {
+                    val fit = TextEditLabels.fit(a, fittedLabels)
                     textPaint.color = ink
-                    canvas.drawText(label, cx, cy + baselineDy, textPaint)
+                    textPaint.letterSpacing = fit.letterSpacing
+                    canvas.drawText(label, cx + fit.dxRef * unit, cy + baselineDy, textPaint)
                 }
             }
         }
-    }
-
-    private fun label(action: TextEditAction): String? = when (action) {
-        TextEditAction.SELECT -> "Select"
-        TextEditAction.SELECT_ALL -> "Select all"
-        TextEditAction.COPY -> "Copy"
-        TextEditAction.PASTE -> "Paste"
-        else -> null
     }
 
     /** The cell under ([x], [y]), or the nearest one within a gap's width (taps in the gaps count). */
@@ -278,8 +360,8 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     /**
      * Gboard's tones: column 4 and Delete use the secondary container in light, the neutral-variant
      * container (#44464F on the baseline palette) in dark for the Material You palettes. A grey
-     * control is its colour mixed into the cell: 24 % for labels, 19 % for the thinner icons
-     * (measured: #CFD3D5 / #D9DCDD on white, #B6BDD2 / #BEC4DA on #DCE2F9, #5D5E64 / #54555B on
+     * control is its colour over the cell: 24 % for labels (an alpha, [TextEditLabels.disabledAlpha]),
+     * 19 % for the thinner icons, mixed in (measured: #CFD3D5 / #D9DCDD on white, #B6BDD2 / #BEC4DA on #DCE2F9, #5D5E64 / #54555B on
      * #33343A, #6A6B74 on #44464F).
      */
     private class Colors(theme: KeyboardTheme) {
@@ -293,10 +375,13 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
         val onSelected = theme.onPanelTonal
         val selectedPressed = theme.pressedPanelTonal
         private val greyBase = if (theme.dark) theme.ink else theme.onSpecialKey
-        val keyDisabledText = KeyboardPalettes.mix(theme.key, greyBase, DISABLED_TEXT)
         val keyDisabledIcon = KeyboardPalettes.mix(theme.key, greyBase, DISABLED_ICON)
-        val tonalDisabledText = KeyboardPalettes.mix(tonal, greyBase, DISABLED_TEXT)
         val tonalDisabledIcon = KeyboardPalettes.mix(tonal, greyBase, DISABLED_ICON)
+        /** Greyed labels: the same grey as an alpha over the cell ([TextEditLabels.disabledAlpha]). */
+        val keyDisabledLabel = ColorUtils.setAlphaComponent(greyBase, alpha(TextEditLabels.disabledAlpha(theme.dark, tonal = false)))
+        val tonalDisabledLabel = ColorUtils.setAlphaComponent(greyBase, alpha(TextEditLabels.disabledAlpha(theme.dark, tonal = true)))
+
+        private fun alpha(f: Float) = Math.round(f * 255f)
     }
 
     /**
@@ -398,9 +483,6 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     private companion object {
         const val REPEAT_START_MS = 400L
         const val REPEAT_MS = 50L
-        /** Gboard's labels: 16 sp Google Sans Text; the bundled Flex font needs 16.5 sp for the same ink. */
-        const val LABEL_SP = 16.5f
-        const val DISABLED_TEXT = 0.24f
         const val DISABLED_ICON = 0.19f
     }
 }

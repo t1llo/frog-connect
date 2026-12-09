@@ -103,12 +103,18 @@ object ClipPanelModel {
     const val LABEL_X_DP = 30f / 3f
 
     /**
-     * The labels' type: Gboard's caps are medium weight, 27 px tall and tightly tracked ("RECENT" inks
-     * x 33-171 with 5 px between R and E). The bundled medium face at 12.1 sp and 0.02 em matches its
-     * box within 1 px and its ink within 3 %; the regular face at 0.1 em had the width but 25 % less ink.
+     * The labels' type: Gboard's caps are medium weight, 28 px tall and tightly tracked ("RECENT" inks
+     * x 33-173, "TIPS" 31-108 on clipboard r08). The bundled medium face at 12.2 sp and 0.025 em puts
+     * RECENT within a pixel and 0.4 % ink of it; the regular face at 0.1 em had the width but 25 % less
+     * ink. "TIPS" is drawn wider ([labelLetterSpacing]): the bundled P and S are a pixel narrower than
+     * Gboard's, which left it 3 px short at the shared spacing.
      */
-    const val LABEL_SP = 12.1f
-    const val LABEL_LETTER_SPACING = 0.02f
+    const val LABEL_SP = 12.2f
+    const val LABEL_LETTER_SPACING = 0.025f
+    const val TIPS_LETTER_SPACING = 0.05f
+
+    /** [text]'s letter spacing as a section label. */
+    fun labelLetterSpacing(text: String): Float = if (text == "TIPS") TIPS_LETTER_SPACING else LABEL_LETTER_SPACING
 
     /**
      * A card's text: 14.8 sp, a clip's in Frog Tile Sans ([clipTileFace]; every word of the demo clips within
@@ -205,6 +211,21 @@ object ClipPanelModel {
             if (paired) "Copies from your Mac appear here too." else "Pair your Mac in the Frog app to see its copies here too.",
         ),
     )
+
+    /**
+     * A card's width in a [width] px panel with [margin] px each side and a [gutter] px between the two
+     * columns: one column's, or both columns and the gutter for a [wide] card (the Mac page's send card).
+     */
+    fun cardWidth(width: Int, margin: Float, gutter: Float, wide: Boolean): Int =
+        if (wide) {
+            ((width - margin).roundToInt() - margin.roundToInt()).coerceAtLeast(0)
+        } else {
+            ((width - 2 * margin - gutter) / 2f).toInt().coerceAtLeast(0)
+        }
+
+    /** A card's left edge: the left column's (and a [wide] card's) at the margin, the right column's ending at the other margin. */
+    fun cardLeft(width: Int, margin: Float, gutter: Float, column: Int, wide: Boolean): Int =
+        if (wide || column == 0) margin.roundToInt() else (width - margin).roundToInt() - cardWidth(width, margin, gutter, wide = false)
 
     /**
      * Gboard's staggered grid: each tile, in order, goes to the shorter column (the left one on a tie).
@@ -488,6 +509,7 @@ class ClipPanel(
                     if (tips) tipsGrid = g
                     content.addView(g)
                 }
+                is MacPageModel.Block.Wide -> content.addView(grid(listOf(macTile(block.tile)), labelled = true, wide = true))
             }
         }
     }
@@ -499,8 +521,8 @@ class ClipPanel(
     }
 
     /**
-     * "SEND TO MAC": a clip tile holding what is on the clipboard now (two lines at most) with the
-     * send glyph where a clip's badges go; a tap sends it. With nothing to send it is drawn disabled.
+     * "SEND TO MAC": a card across both columns holding what is on the clipboard now (two lines at most)
+     * with Frog's 24 dp send glyph at its right end; a tap sends it. With nothing to send it is drawn disabled.
      */
     private fun sendTile(tile: MacPageModel.Tile.Send): TileView {
         val tap = tile.tap
@@ -557,7 +579,7 @@ class ClipPanel(
 
     // region pieces
 
-    private fun grid(tiles: List<TileView>, labelled: Boolean): StaggeredGrid = StaggeredGrid().apply {
+    private fun grid(tiles: List<TileView>, labelled: Boolean, wide: Boolean = false): StaggeredGrid = StaggeredGrid(wide).apply {
         for (t in tiles) addView(t)
         // Under a label the cards start 27 px (9 dp) below its baseline; without one, 8 dp down.
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -769,8 +791,10 @@ class ClipPanel(
     private inner class LabelView(private val text: String, private val baselineFromTop: Float) : View(context) {
         /** [text], cut with an ellipsis when it is wider than the panel (a long Mac name). */
         private var shown = text
+        private val spacing = ClipPanelModel.labelLetterSpacing(text)
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            labelPaint.letterSpacing = spacing
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val avail = w - 2 * theme.dp(ClipPanelModel.LABEL_X_DP)
             shown = if (avail > 0f && labelPaint.measureText(text) > avail) {
@@ -782,23 +806,24 @@ class ClipPanel(
         }
 
         override fun onDraw(canvas: Canvas) {
+            labelPaint.letterSpacing = spacing
             canvas.drawText(shown, theme.dp(ClipPanelModel.LABEL_X_DP), baselineFromTop, labelPaint)
         }
     }
 
     /**
      * Gboard's two columns: 6.7 dp side margins, a 9.3 dp gutter and 8 dp between cards; each card goes
-     * to the shorter column ([ClipPanelModel.place]).
+     * to the shorter column ([ClipPanelModel.place]). A [wide] grid's cards span both columns, one under another.
      */
     @SuppressLint("ViewConstructor")
-    private inner class StaggeredGrid : ViewGroup(context) {
+    private inner class StaggeredGrid(private val wide: Boolean = false) : ViewGroup(context) {
         private var heights = IntArray(0)
         private var columns = IntArray(0)
         private var tops = IntArray(0)
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
-            val colW = ((w - 2 * gridMargin - gridGutter) / 2f).toInt().coerceAtLeast(0)
+            val colW = ClipPanelModel.cardWidth(w, gridMargin, gridGutter, wide)
             val n = childCount
             if (heights.size < n) {
                 heights = IntArray(n)
@@ -812,8 +837,19 @@ class ClipPanel(
                 c.measure(childW, childH)
                 heights[i] = c.measuredHeight
             }
-            val h = ClipPanelModel.place(heights, n, gridGap.roundToInt(), columns, tops)
+            val h = if (wide) stack(n) else ClipPanelModel.place(heights, n, gridGap.roundToInt(), columns, tops)
             setMeasuredDimension(w, h)
+        }
+
+        /** A wide grid: every card in the one full-width column, [gridGap] apart. */
+        private fun stack(n: Int): Int {
+            var y = 0
+            for (i in 0 until n) {
+                columns[i] = 0
+                tops[i] = y
+                y += heights[i] + gridGap.roundToInt()
+            }
+            return if (n > 0) y - gridGap.roundToInt() else 0
         }
 
         /** [MacPageModel.tipsGap] for these (measured) cards starting [cardsTop] down a [viewport] tall list. */
@@ -825,12 +861,9 @@ class ClipPanel(
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             val w = r - l
-            val colW = ((w - 2 * gridMargin - gridGutter) / 2f).toInt().coerceAtLeast(0)
-            val leftX = gridMargin.roundToInt()
-            val rightX = (w - gridMargin).roundToInt() - colW
             for (i in 0 until childCount) {
                 val c = getChildAt(i)
-                val x = if (columns[i] == 0) leftX else rightX
+                val x = ClipPanelModel.cardLeft(w, gridMargin, gridGutter, columns[i], wide)
                 c.layout(x, tops[i], x + c.measuredWidth, tops[i] + c.measuredHeight)
             }
         }
@@ -851,7 +884,7 @@ class ClipPanel(
         private val paint: TextPaint = tilePaint,
         /** A clip from the Mac carries the green Mac glyph (not on the Mac page, where all are). */
         private val macBadge: Boolean = true,
-        /** The Mac page's send tile: the send glyph where a clip's badges go. */
+        /** The Mac page's send card: Frog's 24 dp send glyph at its right end ([MacPageModel.SEND_ICON_DP]). */
         private val sendBadge: Boolean = false,
     ) : View(context) {
         var isSelectedClip = false
@@ -898,7 +931,7 @@ class ClipPanel(
                 return
             }
             val padStart = theme.dp(12f)
-            val padEnd = theme.dp(if (badges || editing) 34f else 12f)
+            val padEnd = theme.dp(if (sendBadge) MacPageModel.SEND_TEXT_END_DP else if (badges || editing) 34f else 12f)
             val avail = (w - padStart - padEnd).toInt().coerceAtLeast(1)
             if (layout == null || layoutWidth != avail) {
                 val fm = paint.fontMetricsInt
@@ -936,13 +969,16 @@ class ClipPanel(
                     canvas.restore()
                 }
             }
-            val cy = theme.dp(6f + 11f)
-            var cx = width - theme.dp(6f + 11f)
             if (sendBadge) {
-                val ink = if (isEnabled) theme.muted else disabledInk
-                ToolbarIcons.draw(canvas, ToolbarIcons.Kind.SEND_TO_MAC, cx, cy, theme.dp(16f), ink, fill)
+                // Frog's 24 dp send glyph, centred down the card's right end, in the bar icons' ink.
+                val box = theme.dp(MacPageModel.SEND_ICON_DP)
+                val ink = if (isEnabled) theme.ink else disabledInk
+                val x = width - theme.dp(MacPageModel.SEND_ICON_INSET_DP) - box / 2f
+                ToolbarIcons.draw(canvas, ToolbarIcons.Kind.SEND_TO_MAC, x, height / 2f, box, ink, fill)
                 return
             }
+            val cy = theme.dp(6f + 11f)
+            var cx = width - theme.dp(6f + 11f)
             val e = entry ?: return
             if (editing) {
                 drawSelectDot(canvas, cx, cy, isSelectedClip)

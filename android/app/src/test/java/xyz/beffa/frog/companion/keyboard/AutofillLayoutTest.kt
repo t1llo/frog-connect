@@ -35,4 +35,14 @@ class AutofillLayoutTest {
         // Never wider than the strip it sits in.
         assertTrue(AutofillLayout.maxChipWidth(743, 3f, k) + 2 * AutofillLayout.side(3f, k) <= 743)
     }
+
+    @Test fun chipTextIsTheClipChipsStyleInAFamilyTheServiceCanResolve() {
+        // The clip chip's 14.9 sp.
+        assertEquals(StripGeometry.CHIP_TEXT_SP, AutofillLayout.TITLE_SP, 0f)
+        assertEquals(14.9f, AutofillLayout.TITLE_SP, 0f)
+        // Google Sans Text where the phone has it (the clip chip's face on a Pixel), else the system
+        // sans: the service cannot load Frog's bundled faces.
+        assertEquals("google-sans-text", AutofillLayout.chipFamily(systemHasClipChipFace = true))
+        assertEquals("sans-serif", AutofillLayout.chipFamily(systemHasClipChipFace = false))
+    }
 }

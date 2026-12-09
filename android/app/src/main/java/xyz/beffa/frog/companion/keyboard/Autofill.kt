@@ -121,7 +121,7 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
                 .setChipStyle(chip)
                 .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, (theme.dp(6f) * k).toInt(), 0).build())
                 .setTitleStyle(
-                    TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(TITLE_SP * k)
+                    TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(AutofillLayout.TITLE_SP * k)
                         .setTypeface(chipFamily, Typeface.NORMAL).build(),
                 )
                 .setSubtitleStyle(
@@ -169,24 +169,36 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
         }
 
         private const val MAX = 6
-        /** The clip chip's text size (Gboard's 14.9 sp chip text). */
-        private const val TITLE_SP = 14.9f
 
-        /**
-         * The font family the autofill service draws the chip text in: the clip chip's face when the
-         * phone has it as a system font (Pixel's Google Sans Text), else the system sans. The service
-         * cannot see Frog's bundled fallback face.
-         */
+        /** [AutofillLayout.chipFamily] for this phone. */
         private val chipFamily: String by lazy {
-            if (Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT) "google-sans-text" else "sans-serif"
+            AutofillLayout.chipFamily(Typeface.create(AutofillLayout.CLIP_CHIP_FAMILY, Typeface.NORMAL) != Typeface.DEFAULT)
         }
         /** Space between two chips. */
         private const val CHIP_GAP_DP = 8f
     }
 }
 
-/** The password-manager row's placement, pure so it is tested on the JVM. */
+/** The password-manager row's placement and text style, pure so they are tested on the JVM. */
 object AutofillLayout {
+    /** The chip text's size: the clip chip's ([StripGeometry.CHIP_TEXT_SP], Gboard's 14.9 sp). */
+    const val TITLE_SP = StripGeometry.CHIP_TEXT_SP
+
+    /** The clip chip's face as a system family: Google Sans Text, on Pixels. */
+    const val CLIP_CHIP_FAMILY = "google-sans-text"
+    const val SYSTEM_SANS = "sans-serif"
+
+    /**
+     * The font family the autofill service draws the chip text in: the clip chip's face when the phone
+     * has it as a system font ([CLIP_CHIP_FAMILY]), else the system sans. The service draws the chip in
+     * its own process and resolves the family there, so Frog's bundled faces (Frog Strip Sans, the clip
+     * chip's face elsewhere) cannot reach it, and a family name is all the style can carry (no font
+     * file, no variation settings). Without Google Sans Text, as on the Play emulator, whose
+     * fonts.xml has only Roboto, Roboto Flex, Noto, Source Sans Pro and the like, the chip text stays in
+     * Roboto: a won't-fix (docs/gboard-parity.md, R9-22).
+     */
+    fun chipFamily(systemHasClipChipFace: Boolean): String = if (systemHasClipChipFace) CLIP_CHIP_FAMILY else SYSTEM_SANS
+
     /** The row's inset from each side of the strip, clear of its side buttons, before [scale]. */
     const val SIDE_DP = 46f
 
