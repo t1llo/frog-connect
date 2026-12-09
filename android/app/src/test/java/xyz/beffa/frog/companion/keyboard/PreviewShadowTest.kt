@@ -132,6 +132,17 @@ class PreviewShadowTest {
         val onArea = render(old, background = 237, fill = 255)
         assertProfile("old left", intArrayOf(255, 255, 255, 255, 254, 254, 254, 253, 253, 252, 252, 251, 250, 249, 248, 245, 242, 247), left(onKeys), 2)
         assertProfile("old above", IntArray(12) { 237 }, above(onArea), 1)
+        assertProfile("old right", intArrayOf(247, 242, 245, 248, 249, 250, 251, 252, 252, 253, 253, 254, 254, 254, 255, 255, 255), right(onKeys), 2)
+    }
+
+    @Test fun theModelReproducesFrogsOldDarkBubble() {
+        // The same old layers against Frog's r09 preview_g, dark (keys and bubble 52, key area 31).
+        val old = listOf(Layer(0.7f * PX_PER_DP, 1.2f * PX_PER_DP, 20), Layer(4f * PX_PER_DP, 5f * PX_PER_DP, 31))
+        val onKeys = render(old, background = 52, fill = 52)
+        val onArea = render(old, background = 31, fill = 52)
+        assertProfile("old dark left", intArrayOf(52, 52, 52, 52, 52, 52, 52, 52, 52, 51, 51, 51, 51, 51, 51, 50, 49, 50), left(onKeys), 1)
+        assertProfile("old dark right", intArrayOf(50, 49, 50, 51, 51, 51, 51, 51, 51, 52, 52, 52, 52, 52, 52, 52, 52), right(onKeys), 1)
+        assertProfile("old dark above", IntArray(12) { 31 }, above(onArea), 1)
     }
 
     private companion object {
