@@ -112,11 +112,6 @@ class TouchConfig(
         fun nextRepeatAt(due: Long, handledAt: Long): Long =
             maxOf(due + REPEAT_INTERVAL_MS + REPEAT_LAG_MS, handledAt + REPEAT_INTERVAL_MS)
         /**
-         * Unused by the keys: a held Delete never speeds up to whole words ([TouchRules.deletesWord] is
-         * always false). Kept for the emoji panel's Delete, which still asks.
-         */
-        const val REPEAT_WORD_INTERVAL_MS = 180L
-        /**
          * Two spaces this close together end the sentence. Gboard 15.1 (Hex's black-box test): a 0.87 s
          * gap gave "word. ", a 1.07 s gap did not; 1 s sits inside that bracket (LatinIME's is 1.1 s).
          */
@@ -137,8 +132,8 @@ object TouchRules {
     /**
      * Whether Delete's [repeat] is the first delete of its press: a tap's (0, on release) or a hold's
      * first repeat (1, at [TouchConfig.REPEAT_START_MS]). Only that one undoes an autocorrection or a
-     * double-space period and takes a whole glided word, as LatinIME's first backspace does. (The emoji
-     * panel's Delete still sends 0 on touch-down and then 1: by its 1 the 0 has already done that work.)
+     * double-space period and takes a whole glided word, as LatinIME's first backspace does. The emoji
+     * panel's Delete sends the same ([DeleteHold]).
      */
     fun isFirstOfPress(repeat: Int): Boolean = repeat <= 1
 
