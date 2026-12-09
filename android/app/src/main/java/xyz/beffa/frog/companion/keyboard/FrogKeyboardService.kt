@@ -1253,12 +1253,12 @@ class FrogKeyboardService :
     }
 
     /**
-     * Gboard's strip after deleting ([DeleteSettle]): after a tap, the word right before the cursor taken
-     * up again for its completions, the next word predicted after a word and its space, or the idle strip.
-     * After a held run, one behind, for the text before its last delete: the words after a word it stopped
-     * right after ("The quick brown|": bag, is, and), or the completions of the fragment whose letter it
-     * took last ("The quick brown |" after the "f": f, for, fine), nothing composed. Reads only what the
-     * mirror does not know.
+     * Gboard's strip after deleting ([DeleteSettle]), always for the text as it stands: after a tap, the
+     * word right before the cursor taken up again for its completions, the next word predicted after a
+     * word and its space, or the idle strip. After a held run, nothing composed: the words after a word
+     * and its space ("The quick brown |") or a word it stopped right at the end of ("The quick brown|":
+     * bag, is, and), or the completions of what is left of a word it stopped inside ("The quick bro|":
+     * those of "bro"). Reads only what the mirror does not know.
      */
     private fun settleAfterDelete() {
         val held = deleteSettleHeld
@@ -1279,8 +1279,8 @@ class FrogKeyboardService :
                 lastCommittedWord = settle.context
                 if (settle.afterWord) heldDeleteWord.settled(selStart, settle.context)
             }
-            is DeleteSettle.Behind -> {
-                // The fragment's completions ([rebuildStrip]); nothing goes back into the field.
+            is DeleteSettle.Fragment -> {
+                // The fragment's completions ([rebuildStrip]), nothing composed until a letter or a pick.
                 lastCommittedWord = null
                 heldDeleteWord.settled(selStart, settle)
             }
@@ -1290,9 +1290,9 @@ class FrogKeyboardService :
     }
 
     /**
-     * A letter right where a held Delete stopped after a word takes that word up again, as Gboard does
-     * ("brown" + "s" composes "browns"); after a space (a fragment's completions showing), anywhere else,
-     * or after any other input, it starts a new word.
+     * A letter right where a held Delete stopped at a word's end or inside it takes that word up again, as
+     * Gboard does ("brown" + "s" composes "browns", "bro" + "w" composes "brow"); after a space, anywhere
+     * else, or after any other input, it starts a new word.
      */
     private fun resumeWordAfterHeldDelete() {
         if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
@@ -1302,28 +1302,35 @@ class FrogKeyboardService :
     }
 
     /**
-     * A suggestion picked while the strip shows a held Delete's fragment completions ([DeleteSettle.Behind]):
-     * [onPick] puts it in with its space, as a word after the words before the fragment. What is left of
-     * the word in the field ([DeleteSettle.Behind.left], "bro" when the run stopped at "The quick bro|") is
-     * taken up as the word being typed first, so the pick replaces it ("The quick brown ", never
-     * "The quick brobrown "); when the run took the whole fragment ("f") it replaces nothing. Unconfirmed
-     * against Gboard: no capture picks there (lead coverage L3).
+     * A suggestion picked while the strip shows the completions of a fragment a held Delete stopped inside
+     * ([DeleteSettle.Fragment]): the fragment ("bro" at "The quick bro|") is taken up as the word being
+     * typed and [onPick] replaces it with the pick and its space ("The quick brown "), all in one editor
+     * batch, so the fragment is never shown underlined. True when it made the pick. The fragment came from
+     * the text the settle read, and the cursor has not moved since, so nothing is read here.
      */
-    private fun pickAfterHeldDelete() {
-        if (emojiSearchActive || composing.isNotEmpty()) return
-        val behind = heldDeleteWord.behindAt(selStart, selEnd, composing = false) ?: return
+    private fun pickAfterHeldDelete(index: Int, word: String): Boolean {
+        if (emojiSearchActive || composing.isNotEmpty()) return false
+        val fragment = heldDeleteWord.fragmentAt(selStart, selEnd, composing = false) ?: return false
         heldDeleteWord.clear()
-        lastCommittedWord = behind.context
-        val left = behind.left
-        if (left.isEmpty() || selStart < left.length) return
-        val ic = currentInputConnection ?: return
-        val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(left.length, 0) ?: return
-        if (!before.endsWith(left) || !ic.setComposingRegion(selStart - left.length, selStart)) return
-        beforeCursor.recomposed(left.length)
-        composing.append(left)
-        composingContext = behind.context
-        composingAfterSpace = false
-        composingResumed = true
+        val prefix = fragment.prefix
+        val ic = currentInputConnection ?: return false
+        if (selStart < prefix.length || beforeCursor.at(selStart, selEnd)?.endsWith(prefix) == false) return false
+        ic.beginBatchEdit()
+        if (ic.setComposingRegion(selStart - prefix.length, selStart)) {
+            beforeCursor.recomposed(prefix.length)
+            composing.append(prefix)
+            composingContext = fragment.context
+            composingAfterSpace = false
+            composingResumed = true
+        } else {
+            // An editor without composing regions: the fragment goes, and the pick follows its words.
+            ic.deleteSurroundingText(prefix.length, 0)
+            beforeCursor.deleted(prefix.length)
+            lastCommittedWord = fragment.context
+        }
+        onPick(index, word)
+        ic.endBatchEdit()
+        return true
     }
 
     /**
@@ -1931,7 +1938,7 @@ class FrogKeyboardService :
     }
 
     override fun onPick(index: Int, word: String) {
-        pickAfterHeldDelete()
+        if (pickAfterHeldDelete(index, word)) return
         if (emojiSearchActive) {
             pickEmojiSearchWord(word)
             return
@@ -2061,10 +2068,10 @@ class FrogKeyboardService :
         val typed = composing.toString()
         if (typed.isEmpty()) composingContext = null
         val glided = glideStripSlots()
-        // One behind after a held Delete: the completions of the fragment its last delete took a letter of.
-        val behind = if (typed.isEmpty() && glided == null) heldDeleteWord.behindAt(selStart, selEnd, composing = false) else null
+        // A held Delete that stopped inside a word: the completions of what is left of it, nothing composed.
+        val fragment = if (typed.isEmpty() && glided == null) heldDeleteWord.fragmentAt(selStart, selEnd, composing = false) else null
         val query = when {
-            behind != null -> behindQuery(behind)
+            fragment != null -> fragmentQuery(fragment)
             // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
             glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO) -> suggestionQuery(typed)
             else -> null
@@ -2102,11 +2109,11 @@ class FrogKeyboardService :
     }
 
     /**
-     * The question for the completions of a held Delete's fragment ([DeleteSettle.Behind]): the fragment
-     * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
+     * The question for the completions of a fragment a held Delete stopped inside ([DeleteSettle.Fragment]),
+     * after the words before it. Nothing in the field changes, so nothing is corrected.
      */
-    private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
-        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
+    private fun fragmentQuery(fragment: DeleteSettle.Fragment): SuggestionEngine.Query? =
+        if (suggestionsOff) null else SuggestionEngine.Query(fragment.prefix, fragment.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
     /** The strip's words, without a way to wait for them ([StripModeRules.WordSource]). */
     private val stripWords = object : StripModeRules.WordSource<SuggestionEngine.Query, SuggestionEngine.Answer> {
