@@ -39,7 +39,11 @@ object EmojiPanelLayout {
 
     // Header: ← Emoji [Search] tabs ------------------------------------------------------------------
 
-    const val BACK_CX_DP = 80.5f / 3f
+    /**
+     * The back arrow's centre: x 81, a whole pixel, as Gboard draws it (ink x 57-105 on emoji__gboard).
+     * At 80.5 the arrow's arms straddled pixel edges and carried 2.4% more ink.
+     */
+    const val BACK_CX_DP = 81f / 3f
     /** Drawing x of the title ("Emoji" glyphs start 1.7 dp further right, at 167 px). */
     const val TITLE_X_DP = 54f
     const val PILL_LEFT_DP = 376f / 3f
@@ -51,6 +55,19 @@ object EmojiPanelLayout {
     const val TAB_RADIUS_DP = 17f
     /** Smallest gap between a long (translated or large-font) title and the Search pill. */
     const val MIN_TITLE_GAP_DP = 12f
+
+    /**
+     * The pill's "Search" in the bundled regular face, fitted to emoji__gboard (both themes): Gboard's
+     * letters are narrower and its h 2 px taller than the bundled face's at 16 sp. Drawn from
+     * [HINT_X_DP] into the pill, [HINT_DROP_DP] under the font's centred baseline, [HINT_WIDTH] wide
+     * (was 1.08) and the h [HINT_H_STRETCH] tall: ink (490,1189)-(637,1227) against Gboard's
+     * (489,1188)-(637,1227), was (489,1190)-(639,1226); every letter within 1 px. Ink 1-2% over
+     * Gboard's in both themes (was 2%).
+     */
+    const val HINT_X_DP = 112.5f / 3f
+    const val HINT_DROP_DP = 1f / 3f
+    const val HINT_WIDTH = 1.05f
+    const val HINT_H_STRETCH = 1.05f
 
     class Header(
         val backCx: Float,
@@ -138,6 +155,14 @@ object EmojiPanelLayout {
     // Bottom bar: ABC · search · emoji · :-) · delete --------------------------------------------------
 
     const val ABC_CX_DP = 74.5f / 3f
+    /**
+     * "ABC" in the bundled medium face, fitted to emoji__gboard (both themes): Gboard's letters are
+     * narrower and heavier. At [ABC_WIDTH] and emboldened by [ABC_STROKE_EM] (of the text size) its
+     * letters land within 1 px of Gboard's (A 31-60, B 64-87, C 91-119; were 29-59 and 91-121) and its
+     * ink comes within 1.5% (was 3% light).
+     */
+    const val ABC_WIDTH = 0.97f
+    const val ABC_STROKE_EM = 0.25f / 45f
     /** Delete's centre from the right edge (1001.5 px). */
     const val DELETE_CX_FROM_RIGHT_DP = 78.5f / 3f
     /** Selected tab: Gboard's filled accent stadium, 115 x 108 px, fully rounded. */
@@ -227,6 +252,13 @@ object EmojiPanelLayout {
     const val PRESSED_RADIUS_DP = 11.5f
     /** The pressed cell's tone: Gboard's state layer, a quarter of the ink over the surface. */
     const val PRESSED_INK = 0.25f
+    /**
+     * The popup's emoji are drawn this far right of their cells' centres. Gboard's 🙇 forms sit on the
+     * centres (ink centres x 106, 222, ... 686 on skin_tone__gboard, every row, both themes); the
+     * bundled glyphs centred by their advance landed 1 px right (107, 223, ... 687). The cells, their
+     * 116 px pitch and the popup's size stay as they are.
+     */
+    const val POPUP_GLYPH_DX_DP = -1f / 3f
 
     /** Popup cells are a whole number of pixels wide: 116 px at 1080 for the grid's 116.7 px cells. */
     fun popupCellWidth(gridCellW: Float): Float = floor(gridCellW)

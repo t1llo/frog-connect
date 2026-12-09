@@ -449,6 +449,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             textScaleX = EmojiGlyphs.regularWidth(EmojiGlyphs.SEARCH_HINT_WIDTH)
             color = theme.hintInk
         }
+        /** The bundled face's h is drawn taller ([EmojiPanelLayout.HINT_H_STRETCH]); this is where it starts. */
+        private val fitHint = EmojiGlyphs.bundledRegular
+        private val hintHeadX = hintPaint.measureText(HINT_HEAD)
         /** "Emoji" fitted to Gboard's letters ([EmojiPanelLayout.TitleFit]) when the bundled face draws it. */
         private val fitTitle = EmojiGlyphs.bundledMedium
         private val fitUnit = titlePaint.textSize / EmojiPanelLayout.TitleFit.SIZE_PX
@@ -522,9 +525,19 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             pill.bottom = cy + pillH / 2f
             paint.color = if (pressed == SEARCH) theme.pressedKey else theme.key
             canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, paint)
-            // Magnifier 52 px centred 50 px into the pill and "Search" from 113 px, as Gboard draws them.
+            // Magnifier 52 px centred 50 px into the pill and "Search" as Gboard draws them.
             EmojiGlyphs.drawMagnifier(canvas, pill.left + dp(50f / 3f), cy - glyphUnit, glyphUnit, theme.hintInk, iconPaint)
-            canvas.drawText("Search", pill.left + dp(37f), baseline(hintPaint, cy), hintPaint)
+            val hintX = pill.left + dp(EmojiPanelLayout.HINT_X_DP)
+            val hintBase = baseline(hintPaint, cy) + dp(EmojiPanelLayout.HINT_DROP_DP)
+            if (fitHint) {
+                canvas.drawText(HINT_HEAD, hintX, hintBase, hintPaint)
+                val saved = canvas.save()
+                canvas.scale(1f, EmojiPanelLayout.HINT_H_STRETCH, 0f, hintBase)
+                canvas.drawText(HINT_TAIL, hintX + hintHeadX, hintBase, hintPaint)
+                canvas.restoreToCount(saved)
+            } else {
+                canvas.drawText("Search", hintX, hintBase, hintPaint)
+            }
             // Tabs
             val r = dp(EmojiPanelLayout.TAB_RADIUS_DP)
             for (i in 0 until TABS) {
@@ -929,6 +942,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         }
         /** Gboard's popup glyphs are the grid's size: 🙇 is 94 x 99 px at 1080 px on skin_tone__gboard. */
         private val fullTextSize = emojiTextSize(glyphPx)
+        private val glyphDx = dp(EmojiPanelLayout.POPUP_GLYPH_DX_DP)
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = fullTextSize
@@ -1115,7 +1129,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                EmojiFont.drawInCell(canvas, items[i], r.centerX(), r.centerY() + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, items[i], r.centerX() + glyphDx, r.centerY() + dy, emojiPaint)
             }
         }
     }
@@ -1136,6 +1150,13 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             typeface = theme.keyMediumFace
             textSize = theme.sp(15f)
             color = iconColor
+            // The bundled medium face narrowed and emboldened to Gboard's letters ([EmojiPanelLayout.ABC_WIDTH]).
+            textScaleX = EmojiGlyphs.mediumWidth(EmojiPanelLayout.ABC_WIDTH)
+            if (EmojiGlyphs.bundledMedium) {
+                style = Paint.Style.FILL_AND_STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = textSize * EmojiPanelLayout.ABC_STROKE_EM
+            }
         }
         private val emoticonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -1415,6 +1436,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         const val TITLE_M = "m"
         /** o, dotless j and dotless i: their dots are drawn as Gboard's ([EmojiPanelLayout.TitleFit]). */
         const val TITLE_REST = "o\u0237\u0131"
+        /** The pill's "Search" as drawn with the bundled face: the h on its own, taller. */
+        const val HINT_HEAD = "Searc"
+        const val HINT_TAIL = "h"
         const val TABS = 10
         const val NONE = -1
         const val BACK = -2
@@ -1437,7 +1461,7 @@ internal object EmojiGlyphs {
      */
     const val TITLE_WIDTH = 0.96f
     const val SEARCH_TITLE_WIDTH = 0.98f
-    const val SEARCH_HINT_WIDTH = 1.08f
+    const val SEARCH_HINT_WIDTH = EmojiPanelLayout.HINT_WIDTH
 
     private val systemRegular by lazy { Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT }
     private val systemMedium by lazy { Typeface.create("google-sans-text-medium", Typeface.NORMAL) != Typeface.DEFAULT }
