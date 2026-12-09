@@ -93,6 +93,18 @@ class NextWordEvalTest {
     }
 
     /**
+     * The side slots already come from the longest context first: after "how are " the three words are the
+     * trigram's own best three in its order (you 0.13, we 3.19, things 3.94), the bigram "are _" (the 3.44)
+     * only backing off for words the trigram lacks.
+     */
+    @Test fun howAreRanksByTheTrigramBeforeTheBigram() {
+        val lex = Dictionaries.lexicon("en")
+        val trigram = lex.followers(lex.find("how"), lex.find("are"))!!
+        val byTrigram = (0 until trigram.count).sortedBy { trigram.cost(it) }.map { lex.display(trigram.word(it)) }
+        assertEquals(byTrigram.take(3), predictions(english(), "how are ").take(3))
+    }
+
+    /**
      * No message written for Frog (CURATED_CHAT in tools/build_dictionaries.py) contains an [EVAL] or
      * [HOLD_OUT] context followed by a word, nor a context's last word followed by an expected word
      * ("you later"): the list may neither teach the two sets their answers nor push other words into them.
