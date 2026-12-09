@@ -278,7 +278,7 @@ object ThemeCardSpec {
 /**
  * The Theme page's scrollbar, after Gboard's (1080 x 2412 px capture, 3 px per dp): a 4 dp thumb flush
  * with the right edge and no track, in the page's label tone over its background (#96969F light,
- * #414249 dark, as captured). It runs from 88 dp under the scrolling area's top (y = 588 px, under the
+ * #70717A dark, the least faded Gboard capture). It runs from 88 dp under the scrolling area's top (y = 588 px, under the
  * large title) to its bottom. Android's timing, from the first frame the person sees: shown on open for
  * [INITIAL_MS], shown while the page moves, and faded out over 250 ms once it has been still for
  * 300 ms. Sizes are in px.
@@ -306,9 +306,14 @@ object ThemeScrollbar {
     const val SHOW_WAIT_MS = 1000L
     const val DELAY_MS = 300L
     const val FADE_MS = 250
-    /** The thumb's colour: this share of the way from the page's background to its label tone. */
+    /**
+     * The thumb's colour: this share of the way from the page's background to its label tone. Gboard's
+     * light thumb sits 0.512 of the way; its dark one is caught mid-fade in every capture, (111,112,119)
+     * in r09, (94,96,104) r08, (89,89,97) r07c, so the least faded, at least 0.485 of the way, is the
+     * whole thumb: dark takes about the light share too, (112,113,121) over #1E1F25.
+     */
     const val LIGHT_MIX = 0.52f
-    const val DARK_MIX = 0.21f
+    const val DARK_MIX = 0.49f
 
     /**
      * The thumb's length in a [viewport] px tall showing [content] px: its share of the track, at most
