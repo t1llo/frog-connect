@@ -154,8 +154,28 @@ class SuggestionEngine(
         }
     }
 
-    /** Loads [languages] ahead of the first keystroke. */
-    fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue("prepare") { predictorFor(languages, keyLayout) }
+    /**
+     * Loads [languages] ahead of the first keystroke. A predictor built or rebuilt here answers one
+     * throwaway question at once ([warm]), so the field's first real one does not pay for its first use.
+     */
+    fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue("prepare") {
+        val before = predictor
+        val built = predictorFor(languages, keyLayout)
+        if (built != null && built !== before) warm(built)
+    }
+
+    /**
+     * One question to a predictor [prepare] just built, its answer thrown away: "t" at a sentence start,
+     * which walks the dictionaries, the error model, the sentence-start context and the person's words, so
+     * a field's first letter pays no class loading, first-use allocation or page faults (r16: the first
+     * words came 95-139 ms after the first key on the device, the predictor itself a few ms on the JVM). It
+     * sets nothing the strip reads ([last], [requested], [applied]) and delivers nothing.
+     */
+    private fun warm(p: Predictor) {
+        StripTrace.task("warm", StripTrace.stamp()) {
+            runCatching { suggest(p, WARM_TYPED, TypingContext.START, true, null) }
+        }
+    }
 
     /** Logs the worker thread's priority from the worker, when [StripTrace] is on. */
     fun tracePriority() {
@@ -498,6 +518,8 @@ class SuggestionEngine(
         private const val NANOS_PER_MS = 1_000_000L
         private const val SAVE_EVERY = 20
         private const val PREDICTIONS = 3
+        /** [warm]'s question: a common first letter. */
+        private const val WARM_TYPED = "t"
     }
 }
 

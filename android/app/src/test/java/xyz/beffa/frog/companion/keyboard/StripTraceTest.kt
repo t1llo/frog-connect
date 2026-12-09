@@ -244,7 +244,8 @@ class StripTraceTest {
         assertEquals("he", answered?.query?.typed)
 
         assertEquals("worker", field(lines().first { field(it, "ev") == "prio" && field(it, "thread") == "worker" }, "thread"))
-        assertEquals("prepare", field(line("task"), "name"))
+        // The field start's prepare built the predictor and warmed it (step E) before the first key.
+        assertEquals(listOf("warm", "prepare"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
         val asks = lines().filter { field(it, "ev") == "ask" }
         assertEquals(listOf("prefetch", "request"), asks.map { field(it, "kind") })
         assertEquals(listOf("h", "he"), asks.map { field(it, "typed") })
@@ -260,7 +261,7 @@ class StripTraceTest {
         assertEquals("5.00", field(line("drain"), "age"))
         assertEquals("2.00", field(line("deliver"), "delay"))
         assertEquals(
-            listOf("field", "prio", "prio", "task", "ask", "ask", "coalesced", "drain", "done", "deliver"),
+            listOf("field", "prio", "prio", "task", "task", "ask", "ask", "coalesced", "drain", "done", "deliver"),
             events(),
         )
         // A learn, a glide and a late answer are tasks of their own.
@@ -268,6 +269,6 @@ class StripTraceTest {
         e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> }
         e.answerLate(set) {}
         worker.runAll()
-        assertEquals(listOf("prepare", "learn", "glideWords", "late"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+        assertEquals(listOf("warm", "prepare", "learn", "glideWords", "late"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
     }
 }

@@ -111,6 +111,60 @@ class SuggestionEngineTest {
         assertEquals(5, handed)
     }
 
+    /**
+     * A predictor the field start's [SuggestionEngine.prepare] builds answers one throwaway question ("t" at a
+     * sentence start) on the worker, and nothing the strip reads changes: the answer in hand still answers its
+     * word and its prefixes, nothing is delivered, nothing is computed again. An unchanged prepare warms nothing.
+     */
+    @Test fun aPredictorPrepareBuildsIsWarmedWithoutAnAnswer() {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        var builds = 0
+        var delivered = 0
+        val e = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = MemoryStore(),
+            deliver = Executor {
+                delivered++
+                it.run()
+            },
+            worker = worker,
+            newPredictor = { lexicons, history, layout ->
+                builds++
+                val inner = WordPredictor(lexicons, history, layout)
+                object : SuggestionEngine.Predictor by inner {
+                    override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): WordPredictor.Result {
+                        asked.add("$typed ${context.sentenceStart}")
+                        return inner.suggest(typed, context, allowAutoCorrect)
+                    }
+                }
+            },
+        )
+        fun drain() = worker.submit {}.get(10, TimeUnit.SECONDS)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        drain()
+        assertEquals(1, builds)
+        assertEquals(listOf("t true"), asked)
+        val h = query("h", TypingContext.START)
+        val a = e.await(h, timeoutMs = 5_000)!!
+        assertEquals(listOf("t true", "h true"), asked)
+        // The next field: nothing rebuilt, nothing warmed.
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        drain()
+        assertEquals(1, builds)
+        assertEquals(2, asked.size)
+        // Another language: rebuilt and warmed, and the strip's answer is still the one in hand.
+        e.prepare(listOf("de", "en"), KeyLayout.QWERTY)
+        drain()
+        assertEquals(2, builds)
+        assertEquals(listOf("t true", "h true", "t true"), asked)
+        assertTrue(e.latest(h) === a)
+        assertTrue(e.latestPrefixOf(query("hel", TypingContext.START)) === a)
+        assertTrue(e.await(h, timeoutMs = 5_000) === a)
+        assertEquals(3, asked.size)
+        assertEquals(0, delivered)
+        finish(e)
+    }
+
     @Test fun answersOnTheWorkerAndCachesTheAnswer() {
         val e = engine()
         val done = CountDownLatch(1)
@@ -412,6 +466,7 @@ class SuggestionEngineTest {
             },
         )
         ready(e)
+        calls.set(0) // the prepared predictor's warm-up
         e.prefetch(query("teh"))
         e.prefetch(query("teh"))
         Thread.sleep(30) // the worker is on it
