@@ -95,6 +95,15 @@ object StripModeRules {
         mode != StripMode.PANEL_HEADER && mode != StripMode.AUTOFILL && mode != StripMode.EMPTY
 
     /**
+     * The chip a password manager's row leads with ([AutofillRow.setLeadingChip]): the strip's [chip]
+     * while its logins are [autofillShowing], whatever its kind (a clip, link, Mac clip or Undo) and
+     * masked as it is (in password fields), else none. [resolve] still puts the logins above the chip;
+     * the row draws the chip with the strip's own renderer before them, so a login never takes the
+     * place of the chip Gboard shows there (extras_autofill, r03 to r11: the masked clip chip).
+     */
+    fun autofillLead(chip: Strip.Chip?, autofillShowing: Boolean): Strip.Chip? = if (autofillShowing) chip else null
+
+    /**
      * Whether a rebuild keeps the strip as it is while words not computed yet come ([Words.Hold]): only
      * for a word being [typed] while the strip [showing] is something its words replace, so the first
      * letter never shows a frame of another state (Undo, then the toolbar, then words). Suggestions

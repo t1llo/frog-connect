@@ -407,7 +407,7 @@ class FrogKeyboardService :
         val menu = FeaturesMenu(this, theme, this).apply { visibility = View.GONE }
         val textEdit = TextEditPanel(this, theme, this).apply { visibility = View.GONE }
         val resize = ResizePanel(this, theme, this).apply { visibility = View.GONE }
-        val autofillRow = AutofillRow(this, theme)
+        val autofillRow = AutofillRow(this, theme, stripField.password)
         val overlay = KeyOverlay(this, theme)
         // A rebuilt keyboard (a new theme, say) closes the dialog its predecessor opened.
         changeKeyboard?.dismiss()
@@ -441,7 +441,7 @@ class FrogKeyboardService :
         // Password-manager chips sit on the strip's content row between left grid and right clipboard pill.
         val stripBox = FrameLayout(this).apply {
             addView(stripView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(autofillRow, AutofillRow.layoutParams(theme))
+            addView(autofillRow, AutofillRow.layoutParams(theme, stripField.password))
         }
         stripBoxRef = stripBox
         val column = LinearLayout(this).apply {
@@ -2294,6 +2294,7 @@ class FrogKeyboardService :
         s.linkTone = linkTone()
         s.passwordField = stripField.password
         s.chip = chip
+        autofill?.setLeadingChip(StripModeRules.autofillLead(chip, s.autofillShowing), s)
         s.removeCallbacks(chipTimer)
         clipChip.msUntilChange(SystemClock.elapsedRealtime())?.let { s.postDelayed(chipTimer, it) }
     }
@@ -2843,6 +2844,8 @@ class FrogKeyboardService :
         val show = autofillCount > 0 && strip?.activePanel == Strip.ActivePanel.NONE && !emojiSearchActive
         autofill?.visibility = if (show) View.VISIBLE else View.GONE
         strip?.autofillShowing = show
+        // The logins come after the chip on offer, which they never take the place of (extras_autofill).
+        strip?.let { autofill?.setLeadingChip(StripModeRules.autofillLead(stripChip(), show), it) }
     }
 
     override fun onClipboardButton() {
@@ -3736,7 +3739,11 @@ class FrogKeyboardService :
     // Password managers ----------------------------------------------------------------------------
 
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
-        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme, strip?.width ?: 0) }.getOrNull() else null
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching { AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password) }.getOrNull()
+        } else {
+            null
+        }
 
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
@@ -3746,6 +3753,8 @@ class FrogKeyboardService :
     }
 
     private fun showAutofill(views: List<View>) {
+        // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
+        autofill?.passwordField = stripField.password
         autofill?.show(views)
         autofillCount = views.size
         syncAutofillVisibility()

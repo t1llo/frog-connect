@@ -32,6 +32,31 @@ class StripModeRulesTest {
     private val autofill = StripModeRules.State(autofill = true)
     private val both = StripModeRules.State(autofill = true, chip = Strip.ChipKind.CLIP)
 
+    // The chip an autofill row leads with (R12-01) --------------------------------------------------------
+
+    @Test fun anAutofillRowLeadsWithTheStripsChipAsItIs() {
+        // extras_autofill: Gboard shows its masked clip chip in the password field in every round (r03 to
+        // r11); Frog's logins come after that same chip instead of taking its place.
+        val masked = Strip.Chip("••••••••••••••", Strip.ChipKind.CLIP, masked = true)
+        assertEquals(masked, StripModeRules.autofillLead(masked, autofillShowing = true))
+        assertTrue(StripModeRules.autofillLead(masked, autofillShowing = true)!!.masked)
+        // Any kind: a link, the Mac's clip, Undo after a paste from the row.
+        for (kind in Strip.ChipKind.entries) {
+            val chip = Strip.Chip("Call Anna back", kind)
+            assertEquals(chip, StripModeRules.autofillLead(chip, autofillShowing = true))
+        }
+        assertNull(StripModeRules.autofillLead(null, autofillShowing = true))
+        assertNull(StripModeRules.autofillLead(masked, autofillShowing = false))
+    }
+
+    @Test fun theLoginsStillOutrankTheChipInTheStripsOwnMode() {
+        // The row draws the chip; the strip's own state order is unchanged.
+        assertEquals(StripMode.AUTOFILL, mode(password, both))
+        assertEquals(StripMode.AUTOFILL, mode(text, both))
+        assertEquals(StripMode.CHIP, mode(password, clip))
+        assertEquals(StripMode.CHIP, mode(text, clip))
+    }
+
     // Field x clip x autofill -----------------------------------------------------------------------------
 
     @Test fun everyFieldWithAndWithoutClipAndAutofill() {

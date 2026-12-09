@@ -36,6 +36,49 @@ class AutofillLayoutTest {
         assertTrue(AutofillLayout.maxChipWidth(743, 3f, k) + 2 * AutofillLayout.side(3f, k) <= 743)
     }
 
+    @Test fun aPasswordFieldsRowReachesCloserToTheEdges() {
+        // No side buttons in a password field (StripModeRules.showsSideButtons): a 4 dp inset there.
+        assertEquals(4f, AutofillLayout.side(passwordField = true), 0f)
+        assertEquals(46f, AutofillLayout.side(passwordField = false), 0f)
+        assertEquals(12, AutofillLayout.side(3f, 1f, passwordField = true))
+        assertEquals(138, AutofillLayout.side(3f, 1f, passwordField = false))
+        // The request still caps a login at 320 dp, now of the wider row.
+        assertEquals(960, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = true))
+        assertEquals(804, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = false))
+    }
+
+    @Test fun theLeadingChipAndTheLoginsAreCentredAsAGroup() {
+        // extras_autofill: the masked clip chip, the 24 px gap, then the 584 px login, centred on 1080 px.
+        assertEquals(51, AutofillLayout.rowStart(1080, intArrayOf(370, 584), 24, 12))
+        // Frog's 14-dot chip is 372 px (Gboard's x 354 to 725): the group starts at x 50.
+        assertEquals(50, AutofillLayout.rowStart(1080, intArrayOf(372, 584), 24, 12))
+        assertEquals(50, AutofillLayout.rowStart(1080, 372 + 24 + 584, 12))
+        // A login alone stays where it was: centred.
+        assertEquals((1080 - 584) / 2, AutofillLayout.rowStart(1080, intArrayOf(584), 24, 12))
+        // Too wide for the strip: from the row's inset, scrolling from there.
+        assertEquals(12, AutofillLayout.rowStart(1080, intArrayOf(370, 700), 24, 12))
+        assertEquals(138, AutofillLayout.rowStart(1080, intArrayOf(389, 584), 24, 138))
+    }
+
+    @Test fun theRowSitsOnTheRowsTheStripDrawsItsChipOn() {
+        // The leading chip is drawn by the strip's renderer inside the row's cell: the row's band must be
+        // the CHIP mode's chip band, or its face would be cut. Docked, one-handed and floating at 3x, and
+        // docked on a 411 dp phone.
+        val docked = KeyboardGeometry.STRIP_ROW_CENTER_DP * 3f
+        val cases = listOf(
+            Triple(3f, docked, 1f),
+            Triple(3f, OneHandedGeometry.barRowCenter(docked, oneHanded = true), OneHandedGeometry.STRIP_CONTROL_SCALE),
+            Triple(3f, FloatingGeometry.BAR_ROW_CENTER_REF * FloatingGeometry.unit(3f, 360f), FloatingGeometry.BAR_CONTROL_SCALE),
+            Triple(2.625f, KeyboardGeometry.STRIP_ROW_CENTER_DP * 2.625f, 1f),
+        )
+        for ((density, rowCenter, scale) in cases) {
+            val g = StripGeometry(1080f, 156f, density, 1f, rowCenter, 6f, controlScale = scale)
+            val h = AutofillLayout.chipHeight(density, scale)
+            assertEquals("top at $rowCenter x $scale", g.chipTop.toInt(), AutofillLayout.chipTop(rowCenter, h))
+            assertEquals("height at $rowCenter x $scale", (g.chipBottom - g.chipTop).toInt(), h)
+        }
+    }
+
     @Test fun chipTextIsTheClipChipsStyleInAFamilyTheServiceCanResolve() {
         // The clip chip's 14.9 sp.
         assertEquals(StripGeometry.CHIP_TEXT_SP, AutofillLayout.TITLE_SP, 0f)

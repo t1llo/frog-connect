@@ -128,12 +128,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         set(value) {
             if (field != value) {
                 field = value
-                chipLabel = when {
-                    value == null -> ""
-                    value.kind == ChipKind.UNDO -> UNDO_LABEL
-                    else -> WHITESPACE.replace(value.text, " ").trim()
-                }
-                chipLabelWidth = -1f
+                if (value != null) labelFor(value)
                 invalidate()
             }
         }
@@ -256,7 +251,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     private val sugFitShown = arrayOfNulls<String>(3)
     private val sugFitScale = FloatArray(3)
 
-    // Chip label, set with the chip; its width is measured once per chip.
+    // Chip label of [labelChip] (the strip's chip, or the one an autofill row leads with: the same chip);
+    // its width is measured once per chip.
+    private var labelChip: Chip? = null
     private var chipLabel = ""
     private var chipLabelWidth = -1f
     // The size and spacing [chipLabelWidth] was measured at; the paint's own spacing is the drawn one.
@@ -383,18 +380,26 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** The chip's bounds into [out]; false when there is no chip or no room for one. */
     private fun chipBounds(out: RectF): Boolean {
-        val w = geometry.chipWidth(chipLabelWidth() ?: return false) ?: return false
+        val w = geometry.chipWidth(chipLabelWidth(chip ?: return false)) ?: return false
         val left = geometry.chipLeft(w)
         out.set(left, geometry.chipTop, left + round(w), geometry.chipBottom)
         return true
     }
 
+    /** Takes [c]'s label as the one drawn and measured; nothing when it already is. */
+    private fun labelFor(c: Chip) {
+        if (c === labelChip || c == labelChip) return
+        labelChip = c
+        chipLabel = if (c.kind == ChipKind.UNDO) UNDO_LABEL else WHITESPACE.replace(c.text, " ").trim()
+        chipLabelWidth = -1f
+    }
+
     /**
-     * Width of the chip's label at the chip's text size: a masked label's dots, or the text at
-     * [StripGeometry.chipLetterSpacing], measured once per chip, size and spacing. Null without a chip.
+     * Width of [c]'s label at the chip's text size: a masked label's dots, or the text at
+     * [StripGeometry.chipLetterSpacing], measured once per chip, size and spacing.
      */
-    private fun chipLabelWidth(): Float? {
-        val c = chip ?: return null
+    private fun chipLabelWidth(c: Chip): Float {
+        labelFor(c)
         if (c.masked) return geometry.maskLabelWidth(chipLabel.length)
         val size = geometry.chipTextSize(theme.sp(StripGeometry.CHIP_TEXT_SP))
         val spacing = geometry.chipLetterSpacing
@@ -600,6 +605,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             StripMode.CHIP, StripMode.UNDO -> drawChip(canvas, cy)
             StripMode.NUMBER_ROW -> drawNumberRow(canvas, cy)
             StripMode.TOOLBAR -> drawToolbarIcons(canvas, cy)
+            // The logins' row covers the middle and leads with the chip, drawn through [drawChipFace].
             StripMode.AUTOFILL, StripMode.PANEL_HEADER, StripMode.EMPTY -> Unit
         }
     }
@@ -791,15 +797,48 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     private fun drawChip(canvas: Canvas, cy: Float) {
         val c = chip ?: return
         if (!chipBounds(rect)) return
+        drawChipFace(canvas, c, rect.left, rect.centerY(), pressedArea == Area.CHIP)
+    }
+
+    // The chip's face, for the strip and for a password manager's row that leads with it ([AutofillRow]).
+
+    /** The face's bounds while drawn by [drawChipFace]; [rect] stays the strip's own. */
+    private val faceRect = RectF()
+
+    /**
+     * Width in whole px of [chip]'s face as the strip draws it ([drawChipFace]); 0 when the strip, not
+     * laid out yet or too narrow, has no room for a chip.
+     */
+    fun chipFaceWidth(chip: Chip): Float = geometry.chipWidth(chipLabelWidth(chip))?.let { round(it) } ?: 0f
+
+    /** Height in px of the chip's face: the rows CHIP mode draws it on ([chipFaceCenterY]). */
+    val chipFaceHeight: Float get() = geometry.chipBottom - geometry.chipTop
+
+    /** The centre line of the chip's face in CHIP mode, below the strip's top. */
+    val chipFaceCenterY: Float get() = (geometry.chipTop + geometry.chipBottom) / 2f
+
+    /**
+     * Draws [chip]'s face, [chipFaceWidth] wide and [chipFaceHeight] tall, from [left] and centred on
+     * [cy], [pressed] or not: the pill, its kind's glyph and its label (cut, or a masked label's dots).
+     * The strip's CHIP mode draws through here, and so does a password manager's row leading with the
+     * chip, so both are the same pixels on whole-pixel [left] and [cy] - [chipFaceHeight] / 2.
+     */
+    fun drawChipFace(canvas: Canvas, chip: Chip, left: Float, cy: Float, pressed: Boolean) {
+        val c = chip
+        val labelWidth = chipLabelWidth(c)
+        val w = geometry.chipWidth(labelWidth) ?: return
+        val half = chipFaceHeight / 2f
+        val rect = faceRect
+        rect.set(left, cy - half, left + round(w), cy + half)
         val rad = geometry.chipRadius
-        paint.color = if (pressedArea == Area.CHIP) theme.pressedKey else theme.key
+        paint.color = if (pressed) theme.pressedKey else theme.key
         canvas.drawRoundRect(rect, rad, rad, paint)
 
         val iconTint = if (c.kind == ChipKind.MAC) theme.good else theme.ink
         ChipGlyphs.draw(canvas, ChipGlyphs.forChip(c.kind), geometry.chipIconCenterX(rect.left), rect.centerY(), geometry.chipIconBox, iconTint, iconPaint)
 
         val textX = geometry.chipTextX(rect.left)
-        val fits = geometry.chipFits(chipLabelWidth() ?: return)
+        val fits = geometry.chipFits(labelWidth)
         val limit = geometry.chipTextLimit(rect.right, fits)
         if (c.masked) {
             // Gboard's masked label: round dots on a fixed pitch, as many as fit, never the text.
@@ -818,6 +857,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         val baseline = geometry.chipTextBaseline(rect.centerY(), fontMetrics.ascent, fontMetrics.descent)
         canvas.drawText(shown, geometry.chipLabelX(rect.left, fits), baseline, chipPaint)
     }
+
+    /** A tap on the chip's face where a password manager's row draws it: as a tap on the strip's chip. */
+    fun tapChipFace() = listener.onChip()
 
     // The chip label as drawn, cut once per label, room and size ([StripGeometry.cutLabel]).
     private var cutSource: String? = null
