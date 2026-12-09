@@ -81,13 +81,13 @@ class EmojiSearchLayoutTest {
     @Test fun resultsFillTwoRowsColumnByColumn() {
         val cardLeft = EmojiSearchLayout.cardLeft(d)
         val cardTop = top + EmojiSearchLayout.cardTop(d)
-        // Gboard's first column is centred on x 92.5, the next ones 137 px apart; rows on y 1154.25 and 1314.75.
+        // Gboard's first column is centred on x 92.5, the next ones 137 px apart; rows on y 1154.25 and 1313.75.
         assertEquals(92.5f, cardLeft + EmojiSearchLayout.resultCenterX(0, d), eps)
         assertEquals(92.5f, cardLeft + EmojiSearchLayout.resultCenterX(1, d), eps)
         assertEquals(229.5f, cardLeft + EmojiSearchLayout.resultCenterX(2, d), eps)
         assertEquals(914.5f, cardLeft + EmojiSearchLayout.resultCenterX(12, d), eps)
         assertEquals(1154.25f, cardTop + EmojiSearchLayout.resultCenterY(0, d), 0.01f)
-        assertEquals(1314.75f, cardTop + EmojiSearchLayout.resultCenterY(1, d), 0.01f)
+        assertEquals(1313.75f, cardTop + EmojiSearchLayout.resultCenterY(1, d), 0.01f)
         assertEquals(1154.25f, cardTop + EmojiSearchLayout.resultCenterY(2, d), 0.01f)
         assertEquals(0, EmojiSearchLayout.resultColumn(1))
         assertEquals(1, EmojiSearchLayout.resultRow(1))
@@ -152,24 +152,32 @@ class EmojiSearchLayoutTest {
 
     @Test fun resultRowsLandOnGboardsInk() {
         // Same glyphs, same font: Frog's 159 px rows drew the second row's cat faces at 1265-1355 and the
-        // first row's yarn ball at 1104-1202; Gboard's are at 1267-1357 and 1104-1203.
+        // first row's yarn ball at 1104-1202, 160.5 px rows the cats at 1268-1358; Gboard's are at
+        // 1267-1357 and 1104-1203.
         val cardTop = top + EmojiSearchLayout.cardTop(d)
         val oldRow = EmojiSearchLayout.RESULT_ROW_DP * d
         val yarnShift = cardTop + EmojiSearchLayout.resultCenterY(0, d) - (cardTop + 0.5f * oldRow)
         val catShift = cardTop + EmojiSearchLayout.resultCenterY(1, d) - (cardTop + 1.5f * oldRow)
         assertEquals(0.5f, yarnShift, 0.5f)
-        assertEquals(2f, catShift, 0.5f)
+        assertEquals(1.25f, catShift, 0.01f)
+        // At density 3 the row centres are 80.25 and 239.75 px from the card's top: the second row a
+        // pixel above the 160.5 px pitch's 240.75 (cats at 1268-1358), the first row where it was.
+        assertEquals(80.25f, EmojiSearchLayout.resultCenterY(0, d), 0.001f)
+        assertEquals(239.75f, EmojiSearchLayout.resultCenterY(1, d), 0.001f)
+        assertEquals(80.25f, EmojiSearchLayout.resultCenterY(14, d), 0.001f)
+        assertEquals(239.75f, EmojiSearchLayout.resultCenterY(15, d), 0.001f)
         // The rows still end above the divider at y 1392.
         assertTrue(cardTop + EmojiSearchLayout.resultCenterY(1, d) + 46f < top + EmojiSearchLayout.dividerTop(d))
     }
 
     @Test fun thePressedHighlightCoversTheRowATapPicks() {
-        // Rows are 160.5 px apart; the highlight follows the hit-test bands and stays inside the 318 px strip.
+        // Bands split halfway between the row centres (160 px); the highlight follows the hit-test bands
+        // and stays inside the 318 px strip.
         val strip = EmojiSearchLayout.resultsDp(2) * d
         assertEquals(318f, strip, 0.01f)
         assertEquals(0f, EmojiSearchLayout.resultTop(0, d), 0.01f)
-        assertEquals(160.5f, EmojiSearchLayout.resultBottom(0, d), 0.01f)
-        assertEquals(160.5f, EmojiSearchLayout.resultTop(1, d), 0.01f)
+        assertEquals(160f, EmojiSearchLayout.resultBottom(0, d), 0.01f)
+        assertEquals(160f, EmojiSearchLayout.resultTop(1, d), 0.01f)
         assertEquals(318f, EmojiSearchLayout.resultBottom(1, d), 0.01f)
         assertTrue(EmojiSearchLayout.resultBottom(3, d) <= strip)
         // Each row's glyph centre sits inside its band, and a tap anywhere in the band picks that result.
@@ -181,7 +189,16 @@ class EmojiSearchLayoutTest {
             assertEquals(i, EmojiSearchLayout.resultAt(x, top + 0.01f, 16, d))
             assertEquals(i, EmojiSearchLayout.resultAt(x, bottom - 0.01f, 16, d))
         }
-        // The one-row fit: the band is the whole 159 px strip, not the 160.5 px pitch.
+        // Contiguous bands: a tap on each side of the 160 px edge picks the row the highlight covers.
+        for (col in 0 until 8) {
+            val x = EmojiSearchLayout.resultCenterX(col * 2, d)
+            assertEquals(EmojiSearchLayout.resultBottom(col * 2, d), EmojiSearchLayout.resultTop(col * 2 + 1, d), 0f)
+            assertEquals(col * 2, EmojiSearchLayout.resultAt(x, 159.99f, 16, d))
+            assertEquals(col * 2 + 1, EmojiSearchLayout.resultAt(x, 160f, 16, d))
+            assertEquals(col * 2 + 1, EmojiSearchLayout.resultAt(x, 317.99f, 16, d))
+            assertEquals(-1, EmojiSearchLayout.resultAt(x, 318f, 16, d))
+        }
+        // The one-row fit: the band is the whole 159 px strip.
         assertEquals(0f, EmojiSearchLayout.resultTop(3, d, rows = 1), 0.01f)
         assertEquals(159f, EmojiSearchLayout.resultBottom(3, d, rows = 1), 0.01f)
     }

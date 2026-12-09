@@ -439,12 +439,15 @@ object EmojiSearchLayout {
      */
     const val RESULT_PITCH_DP = 137f / 3f
     /**
-     * Result rows are drawn 160.5 px apart from the card's top, not the 159 px of [RESULT_ROW_DP] that
-     * the card leaves them: on both captures the same cat faces sit 1-2 px lower in Gboard's second row
-     * than in a 159 px grid (ink 1267-1357 against 1265-1355), and the first row's yarn ball half a pixel
-     * lower (centre 1153.5 against 1153). Centres at 80.25 and 240.75 px fit both within half a pixel.
+     * Result rows are not on the 159 px grid of [RESULT_ROW_DP] that the card leaves them. The first
+     * row's centre is 80.25 px below the card's top (the yarn ball half a pixel under a 159 px grid's
+     * 79.5), and the next rows follow [RESULT_ROW_STEP_DP] apart: Gboard's second-row cat faces are
+     * inked at 1267-1357 on both captures, 1 px under 160.5 px rows' 1268-1358 and 2 px over 159 px
+     * rows' 1265-1355. Centres at 80.25 and 239.75 px fit both rows within half a pixel.
      */
-    const val RESULT_ROW_PITCH_DP = 160.5f / 3f
+    const val RESULT_ROW1_CENTER_DP = 80.25f / 3f
+    /** Distance between result row centres; see [RESULT_ROW1_CENTER_DP]. */
+    const val RESULT_ROW_STEP_DP = 159.5f / 3f
     /**
      * Gboard centres the column its strip's end edge cuts on that edge, so exactly half of it peeks
      * out: at 360 dp the eighth column's crying cat and caterpillar start 4-5 px right of a plain
@@ -604,17 +607,27 @@ object EmojiSearchLayout {
     fun resultCenterX(index: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)) =
         columns.centerX(resultColumn(index, rows))
     fun resultCenterY(index: Int, density: Float, rows: Int = RESULT_ROWS) =
-        (resultRow(index, rows) + 0.5f) * RESULT_ROW_PITCH_DP * density
+        (RESULT_ROW1_CENTER_DP + resultRow(index, rows) * RESULT_ROW_STEP_DP) * density
+
+    /**
+     * Where row [row]'s band starts, in dp from the strip's top: the first at 0, the next ones halfway
+     * between two row centres (160 px at density 3), and [rows] at the results' end ([resultsDp]), so
+     * the bands are contiguous and the last never runs past the strip into the divider.
+     */
+    private fun rowEdgeDp(row: Int, rows: Int): Float = when {
+        row <= 0 -> 0f
+        row >= rows -> resultsDp(rows)
+        else -> RESULT_ROW1_CENTER_DP + (row - 0.5f) * RESULT_ROW_STEP_DP
+    }
 
     /**
      * Top and bottom of result [index]'s row band: the rows [resultAt] hit-tests, so a pressed highlight
-     * covers exactly what a tap there picks. The last row ends with the results ([resultsDp]), 157.5 px
-     * under the first row's 160.5 at density 3, and never runs past the strip into the divider.
+     * covers exactly what a tap there picks. At density 3 the bands are 0-160 and 160-318 px.
      */
     fun resultTop(index: Int, density: Float, rows: Int = RESULT_ROWS) =
-        resultRow(index, rows) * RESULT_ROW_PITCH_DP * density
+        rowEdgeDp(resultRow(index, rows), rows) * density
     fun resultBottom(index: Int, density: Float, rows: Int = RESULT_ROWS) =
-        minOf((resultRow(index, rows) + 1) * RESULT_ROW_PITCH_DP, resultsDp(rows)) * density
+        rowEdgeDp(resultRow(index, rows) + 1, rows) * density
 
     /** Width of the scrolling strip for [count] results. */
     fun contentWidth(count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)) =
@@ -628,7 +641,9 @@ object EmojiSearchLayout {
     fun resultAt(x: Float, y: Float, count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)): Int {
         if (x < 0f || y < 0f || y >= resultsDp(rows) * density) return -1
         val col = columns.columnAt(x)
-        val row = (y / (RESULT_ROW_PITCH_DP * density)).toInt().coerceAtMost(rows - 1)
+        val yDp = y / density
+        var row = 0
+        while (row < rows - 1 && yDp >= rowEdgeDp(row + 1, rows)) row++
         val i = col * rows + row
         return if (i < count) i else -1
     }
