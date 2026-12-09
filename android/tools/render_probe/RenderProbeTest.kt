@@ -1,0 +1,82 @@
+package xyz.beffa.frog.companion.keyboard
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Renders keyboard scenes with Robolectric's native graphics (as on a 1080 px, 480 dpi device) into
+ * PNGs under PROBE_OUT; does nothing without it. Not part of the build: tools/render_probe/render.sh
+ * copies it in for a run (see tools/render_probe/README.md).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h804dp-xxhdpi")
+class RenderProbeTest {
+    private val out = System.getenv("PROBE_OUT")
+
+    private object L : KeyboardView.Listener {
+        override fun onKeyFeedback(kind: KeyFeedback) {}
+        override fun onText(text: String) {}
+        override fun onDelete(repeat: Int) {}
+        override fun onDeleteSwipeUpdate(wordCount: Int) {}
+        override fun onDeleteSwipeCommit(commit: Boolean) {}
+        override fun onSpace() {}
+        override fun onEnter() {}
+        override fun onShift(state: ShiftState, held: Boolean) {}
+        override fun onSwitch(type: KeyType) {}
+        override fun onSymbolChordEnd() {}
+        override fun onCursor(delta: Int) {}
+        override fun onSpaceLongPress() {}
+        override fun onDeleteRelease() {}
+    }
+
+    private enum class Area(val width: Int) { DOCKED(1080), ONE_HANDED(948), FLOATING(717) }
+
+    private fun render(name: String, dark: Boolean, area: Area = Area.DOCKED, setup: KeyboardView.() -> Unit) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        val ctx = RuntimeEnvironment.getApplication()
+        val theme = KeyboardTheme(
+            ctx, KeyboardThemeStyle.valueOf(System.getenv("PROBE_STYLE") ?: "CLEAN"),
+            widthDpOverride = if (area == Area.ONE_HANDED) OneHandedGeometry.layoutWidthDp(360) else null,
+            floating = area == Area.FLOATING,
+        )
+        val v = KeyboardView(ctx, theme, L)
+        v.setup()
+        v.measure(View.MeasureSpec.makeMeasureSpec(area.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        v.layout(0, 0, area.width, v.measuredHeight)
+        v.setup()
+        val bmp = Bitmap.createBitmap(area.width, v.measuredHeight, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(out).mkdirs()
+        FileOutputStream(File(out, "${name}__${if (dark) "dark" else "light"}.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun scenes() {
+        if (out == null) return
+        for (dark in listOf(false, true)) {
+            render("rest_text", dark) { layout = Layouts.letters(FieldKind.TEXT, false) }
+            render("shift", dark) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.ON }
+            render("rest_url", dark) { layout = Layouts.letters(FieldKind.URL, false) }
+            render("url_symbols", dark) { layout = Layouts.symbols(FieldKind.URL) }
+            render("symbols", dark) { layout = Layouts.symbols(FieldKind.TEXT) }
+            render("symbols2", dark) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
+            render("rest_number", dark) { layout = Layouts.numbers(phone = false) }
+            render("rest_phone", dark) { layout = Layouts.numbers(phone = true) }
+            render("panel_onehanded", dark, Area.ONE_HANDED) { layout = Layouts.letters(FieldKind.TEXT, false) }
+            render("oh_shift", dark, Area.ONE_HANDED) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.ON }
+            render("panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false) }
+            render("fl_shift", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.ON }
+            render("fl_symbols", dark, Area.FLOATING) { layout = Layouts.symbols(FieldKind.TEXT) }
+        }
+    }
+}
