@@ -184,6 +184,29 @@ class ToolbarModelTest {
         }
     }
 
+    @Test fun theStripsRoundTapCallsTheRightListener() {
+        // What Strip runs for a tap on its right end: the Mac page for the Mac, the tool itself for
+        // anything else, nothing while the slot's tool cannot work in the field.
+        val calls = mutableListOf<String>()
+        val listener = java.lang.reflect.Proxy.newProxyInstance(
+            Strip.Listener::class.java.classLoader,
+            arrayOf(Strip.Listener::class.java),
+        ) { _, method, args ->
+            calls += method.name + (args?.joinToString(",", "(", ")") ?: "")
+            null
+        } as Strip.Listener
+        dispatchRoundTap(listener, ToolbarTool.MAC, available = true)
+        assertEquals(listOf("onMacButton"), calls)
+        calls.clear()
+        val replaced = default.drop(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT)
+        dispatchRoundTap(listener, replaced.round, available = true)
+        assertEquals(listOf("onTool(RESIZE)"), calls)
+        calls.clear()
+        dispatchRoundTap(listener, ToolbarTool.RESIZE, available = false)
+        dispatchRoundTap(listener, ToolbarTool.MAC, available = false)
+        assertEquals(emptyList<String>(), calls)
+    }
+
     @Test fun languagesIsNoLongerATileAndSavedBarsDropIt() {
         // Gboard's menu has no Languages tile; the globe and the space long-press switch languages.
         assertFalse(ToolbarTool.LANGUAGES.inMenu)

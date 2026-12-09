@@ -544,11 +544,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                     when (area) {
                         Area.BACK -> listener.onBackFromPanel()
                         Area.MENU -> listener.onMenuButton()
-                        Area.MAC -> when (ToolbarConfig.roundTap(roundTool, roundAvailable)) {
-                            ToolbarConfig.RoundTap.MAC_PAGE -> listener.onMacButton()
-                            ToolbarConfig.RoundTap.TOOL -> listener.onTool(roundTool)
-                            ToolbarConfig.RoundTap.NOTHING -> Unit
-                        }
+                        Area.MAC -> dispatchRoundTap(listener, roundTool, roundAvailable)
                         Area.TOOL -> tools.getOrNull(index)?.let(listener::onTool)
                         Area.DIGIT -> if (index in 0..9) listener.onStripText(DIGIT_LABELS[index])
                         Area.GEAR -> listener.onSettings()
@@ -990,5 +986,18 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         const val UNDO_LABEL = "Undo"
         val DIGIT_LABELS = arrayOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         val WHITESPACE = Regex("\\s+")
+    }
+}
+
+/**
+ * Runs a tap on the strip's round slot holding [tool]: the Mac opens its page ([Strip.Listener.onMacButton]),
+ * any other tool runs ([Strip.Listener.onTool]), and nothing happens where [available] is false. Kept out of
+ * [Strip] so a plain JVM test can check the dispatch.
+ */
+internal fun dispatchRoundTap(listener: Strip.Listener, tool: ToolbarTool, available: Boolean) {
+    when (ToolbarConfig.roundTap(tool, available)) {
+        ToolbarConfig.RoundTap.MAC_PAGE -> listener.onMacButton()
+        ToolbarConfig.RoundTap.TOOL -> listener.onTool(tool)
+        ToolbarConfig.RoundTap.NOTHING -> Unit
     }
 }
