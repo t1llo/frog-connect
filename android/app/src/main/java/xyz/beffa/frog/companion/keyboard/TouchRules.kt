@@ -130,6 +130,13 @@ object TouchRules {
     fun deletesWord(repeat: Int): Boolean = false
 
     /**
+     * Whether a held Delete's [repeat] (1, 2, …) clicks or buzzes: every other one, 1, 3, 5, …, as
+     * LatinIME thins it (PERIOD_FOR_AUDIO_AND_HAPTIC_FEEDBACK_IN_KEY_REPEAT, 2). The emoji panel's
+     * Delete ([DeleteHold]) asks; the keys' ([KeyTouchMachine]) apply the same period.
+     */
+    fun repeatFeedback(repeat: Int): Boolean = repeat % 2 == 1
+
+    /**
      * Whether Delete's [repeat] is the first delete of its press: a tap's (0, on release) or a hold's
      * first repeat (1, at [TouchConfig.REPEAT_START_MS]). Only that one undoes an autocorrection or a
      * double-space period and takes a whole glided word, as LatinIME's first backspace does. The emoji

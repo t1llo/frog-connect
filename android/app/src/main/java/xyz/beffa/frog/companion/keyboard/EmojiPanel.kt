@@ -57,6 +57,10 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         fun onDelete(repeat: Int)
         fun onDeleteRelease()
         fun onKeyFeedback()
+        /** The keys' Delete feedback, for the bar's held Delete. */
+        fun onKeyFeedback(kind: KeyFeedback)
+        /** Whether a held Delete still has something to remove (no buzz when not, as on the keys). */
+        fun canDeleteBeforeCursor(): Boolean
     }
 
     private enum class Mode { EMOJI, EMOTICON }
@@ -1177,6 +1181,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 val r = deleteHold.fire(android.os.SystemClock.uptimeMillis())
                 if (r == DeleteHold.NO_DELETE) return
                 handler.postAtTime(this, deleteHold.nextAt)
+                // Every other repeat, as the keys' held Delete (KeyboardView.deleteRepeatFeedback).
+                if (DeleteHold.feedback(r) && listener.canDeleteBeforeCursor()) listener.onKeyFeedback(KeyFeedback.DELETE)
                 listener.onDelete(r)
             }
         }
@@ -1236,9 +1242,10 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                     pressed = NONE
                     invalidate()
                     if (target == EmojiPanelLayout.BAR_DELETE) {
-                        // A tap deletes now, on its release; after a hold nothing more.
+                        // A tap deletes now, on its release wherever it lifts (as the keys' Delete);
+                        // after a hold nothing more.
                         val r = if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            deleteHold.up(onButton = targetAt(event.x) == target)
+                            deleteHold.up()
                         } else {
                             deleteHold.cancel()
                             DeleteHold.NO_DELETE

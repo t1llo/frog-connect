@@ -10,8 +10,8 @@ import org.junit.Test
  */
 class DeleteHoldTest {
 
-    /** Down at [down], timers run [lateMs] late, up at [up] ([onButton]); the deletes sent, as (time, repeat). */
-    private fun press(down: Long, up: Long, lateMs: Long = 0L, onButton: Boolean = true): List<Pair<Long, Int>> {
+    /** Down at [down], timers run [lateMs] late, up at [up]; the deletes sent, as (time, repeat). */
+    private fun press(down: Long, up: Long, lateMs: Long = 0L): List<Pair<Long, Int>> {
         val hold = DeleteHold()
         val sent = ArrayList<Pair<Long, Int>>()
         hold.down(down)
@@ -20,7 +20,7 @@ class DeleteHoldTest {
             val r = hold.fire(at)
             sent += at to r
         }
-        val r = hold.up(onButton)
+        val r = hold.up()
         if (r != DeleteHold.NO_DELETE) sent += up to r
         return sent
     }
@@ -30,8 +30,6 @@ class DeleteHoldTest {
         assertEquals(listOf(1_080L to 0), press(down = 1_000L, up = 1_080L))
         // Released just before the first repeat: still a tap.
         assertEquals(listOf(1_399L to 0), press(down = 1_000L, up = 1_399L))
-        // Slid off the button: nothing.
-        assertEquals(emptyList<Pair<Long, Int>>(), press(down = 1_000L, up = 1_080L, onButton = false))
     }
 
     @Test
@@ -64,10 +62,19 @@ class DeleteHoldTest {
         hold.cancel()
         assertEquals(DeleteHold.NONE, hold.nextAt)
         assertEquals(DeleteHold.NO_DELETE, hold.fire(500L))
-        assertEquals(DeleteHold.NO_DELETE, hold.up(onButton = true))
+        assertEquals(DeleteHold.NO_DELETE, hold.up())
         hold.down(1_000L)
         assertEquals(0, hold.repeats)
         assertEquals(1_000L + TouchConfig.REPEAT_START_MS, hold.nextAt)
-        assertEquals(0, hold.up(onButton = true))
+        assertEquals(0, hold.up())
+    }
+
+    @Test
+    fun heldRepeatsClickEveryOtherOneAsTheKeysDo() {
+        val sent = press(down = 1_000L, up = 2_000L).map { it.second }
+        // The keys' rule (KeyTouchMachine.fireRepeat): repeats 1, 3, 5, … play the Delete feedback.
+        assertEquals(listOf(1, 3, 5, 7, 9, 11), sent.filter { DeleteHold.feedback(it) })
+        // A tap's delete clicked on the touch-down already; it plays none of its own.
+        assertEquals(false, DeleteHold.feedback(0))
     }
 }

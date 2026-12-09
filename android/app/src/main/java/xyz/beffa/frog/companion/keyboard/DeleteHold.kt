@@ -5,8 +5,10 @@ package xyz.beffa.frog.companion.keyboard
  * ([KeyTouchMachine], [TouchConfig]): a tap deletes on its release (repeat 0); a hold deletes its
  * first at [TouchConfig.REPEAT_START_MS] after the handled touch-down (repeat 1), then as
  * [TouchConfig.nextRepeatAt] says (51 ms apart), one character each ([TouchRules.deletesWord] never
- * speeds up); a release after a hold deletes nothing more. Times on one monotonic clock; the caller
- * posts [nextAt] and calls [fire] when it comes.
+ * speeds up), every other one with the keys' click or buzz ([feedback]); a release after a hold deletes
+ * nothing more. As on the keys, a tap deletes wherever the finger lifts (the keys' Delete has no
+ * slide-off; only its leftward word swipe, which the bar has not, takes the tap back). Times on one
+ * monotonic clock; the caller posts [nextAt] and calls [fire] when it comes.
  */
 class DeleteHold {
     /** Repeats sent in this press so far. */
@@ -33,9 +35,9 @@ class DeleteHold {
         return repeats
     }
 
-    /** The finger lifted, [onButton] or not: the delete to send (0 for a tap there), else [NO_DELETE]. */
-    fun up(onButton: Boolean): Int {
-        val tap = nextAt != NONE && repeats == 0 && onButton
+    /** The finger lifted: the delete to send (0 for a tap), else [NO_DELETE]. */
+    fun up(): Int {
+        val tap = nextAt != NONE && repeats == 0
         nextAt = NONE
         return if (tap) 0 else NO_DELETE
     }
@@ -46,6 +48,9 @@ class DeleteHold {
     }
 
     companion object {
+        /** Whether repeat [repeat], as [fire] returned it, plays the keys' Delete feedback. */
+        fun feedback(repeat: Int): Boolean = repeat > 0 && TouchRules.repeatFeedback(repeat)
+
         const val NONE = Long.MAX_VALUE
         const val NO_DELETE = -1
     }
