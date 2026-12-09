@@ -139,15 +139,19 @@ object OverlayStyle {
 
     /**
      * After a text choice is typed the panel stays for this many frames, the first frame after the lift
-     * and the one after it, and is gone in the third. The strip keeps what it showed meanwhile
-     * ([ChoiceCloseGate]) and shows the typed text's words in that third frame, the panel's removal and
-     * the strip's rebuild running as callbacks of the same frame. Gboard 15.1 (r09 rec_accent_cursor,
-     * releasing on "é"): light, the commit at 2.303 s and the frame after it show the panel over the old
-     * strip (the clip chip), and at 2.359 s the panel is gone and the new words show; dark the same,
-     * 2.276 and 2.297 s. (r06 had suggested the strip changes under the panel; Frog doing so in r09 showed
-     * the new words under the panel for two frames.) A shortcut choice (emoji, one-handed, settings) and
-     * a panel left without a choice close at once. The key under it is back at full strength at once.
-     * Nothing types or hit-tests meanwhile.
+     * and the one after it, and is gone in the third. The strip keeps what it showed in the first
+     * ([ChoiceCloseGate]) and shows the typed text's words in the second, under the panel: its gate
+     * opens in that frame's callbacks, before it is drawn ([PanelClose.takeLastFrame]); the panel's
+     * removal runs in the third frame's callbacks. Gboard 15.1 (rec_accent_cursor, releasing on "é"),
+     * 15 of 20 runs r07c to r15c (both themes): one frame of the panel over the old strip (the clip
+     * chip), one of the panel over the new words, then the words alone; r15c light 2.262, 2.296 and
+     * 2.329 s. The other five (r09 light and dark, r10 dark, r12 light, r15c dark) skip the middle
+     * frame, which is what r09 measured and Frog showed r09 to r15 (old strip under the panel in both
+     * frames, words in the third); before that Frog (r06, r07) rebuilt the strip under the panel in the
+     * lift's own frame and so showed the words under it for two. Words not in hand by the second frame
+     * keep the old strip until they come (the strip's own hold). A shortcut choice (emoji, one-handed,
+     * settings) and a panel left without a choice close at once. The key under it is back at full
+     * strength at once. Nothing types or hit-tests meanwhile.
      */
     const val CLOSE_LINGER_FRAMES = 2
 
@@ -337,18 +341,24 @@ object OverlayStyle {
 /**
  * The close of a long-press panel whose text choice was typed, counted in drawn frames instead of
  * time ([OverlayStyle.CLOSE_LINGER_FRAMES]): [choiceTyped] on the lift, then [frame] once per frame
- * the overlay draws, which says whether the panel is in that frame. Allocation-free.
+ * the overlay draws, which says whether the panel is in that frame, and [takeLastFrame] after it, which
+ * says once that the next frame is the panel's last. Allocation-free.
  */
 class PanelClose {
     /** Frames the closing panel is still drawn in, or [OverlayStyle.NOT_CLOSING]. */
     var framesLeft = OverlayStyle.NOT_CLOSING
         private set
 
+    /** The last [frame] left the panel exactly one more frame and [takeLastFrame] has not said so yet. */
+    private var lastFrameDue = false
+
     val isClosing: Boolean get() = framesLeft != OverlayStyle.NOT_CLOSING
 
     /** The panel's text choice was just typed: it stays for [OverlayStyle.CLOSE_LINGER_FRAMES] more frames. */
     fun choiceTyped() {
-        if (!isClosing) framesLeft = OverlayStyle.CLOSE_LINGER_FRAMES
+        if (isClosing) return
+        framesLeft = OverlayStyle.CLOSE_LINGER_FRAMES
+        lastFrameDue = false
     }
 
     /**
@@ -359,14 +369,31 @@ class PanelClose {
         if (!isClosing) return true
         if (framesLeft == 0) {
             framesLeft = OverlayStyle.NOT_CLOSING
+            lastFrameDue = false
             return false
         }
         framesLeft--
+        // Only a frame that leaves one of two or more: a single linger frame is the lift's own, which
+        // must not change the strip, so it has none before it.
+        lastFrameDue = framesLeft == 1
+        return true
+    }
+
+    /**
+     * True exactly once per close, right after the [frame] that left the panel one more frame: the next
+     * frame is its last, and whatever is told in that frame's callbacks (before it is drawn) shows under
+     * the panel in it. Never after the last frame itself, with [OverlayStyle.CLOSE_LINGER_FRAMES] 1, or
+     * after [reset].
+     */
+    fun takeLastFrame(): Boolean {
+        if (!lastFrameDue) return false
+        lastFrameDue = false
         return true
     }
 
     /** The panel went (closed at once, replaced, or the keyboard was reset). */
     fun reset() {
         framesLeft = OverlayStyle.NOT_CLOSING
+        lastFrameDue = false
     }
 }

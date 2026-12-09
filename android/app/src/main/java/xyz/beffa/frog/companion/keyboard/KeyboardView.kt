@@ -75,9 +75,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         fun onShortcut(kind: ShortcutKind) {}
         /**
          * A long-press panel's text choice is about to be typed and its panel lingers on screen a moment
-         * ([PanelClose]): the strip keeps what it shows until [onChoicesClosed], as Gboard's does.
+         * ([PanelClose]): the strip keeps what it shows until [onChoicesLastFrame] (or [onChoicesClosed],
+         * should the panel go first), as Gboard's does.
          */
         fun onChoicesClosing() {}
+        /**
+         * The lingering panel is about to be drawn for the last time: called from that frame's callback,
+         * before it is drawn, so a strip rebuilt here shows under the panel in that frame. Not called
+         * when the panel is dropped or replaced first; [onChoicesClosed] follows either way.
+         */
+        fun onChoicesLastFrame() {}
         /**
          * That panel is gone (or was dropped): called from the frame callback that removes it, before the
          * frame is drawn, so a strip rebuilt here changes in the same frame as the panel goes.
@@ -1150,9 +1157,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             overlay?.hideChoices()
         }
         override fun closeMoreKeysAfterChoice() {
-            // Before the choice's text: the strip refresh that text asks for waits for the panel to go.
-            if (overlay?.hideChoices(linger = true, onClosed = choicesClosed) == true) listener.onChoicesClosing()
+            // Before the choice's text: the strip refresh that text asks for waits for the panel's last frame.
+            val lingers = overlay?.hideChoices(linger = true, onClosed = choicesClosed, onLastFrame = choicesLastFrame) == true
+            if (lingers) listener.onChoicesClosing()
         }
+        private val choicesLastFrame = Runnable { listener.onChoicesLastFrame() }
         private val choicesClosed = Runnable { listener.onChoicesClosed() }
     }
 
@@ -1623,8 +1632,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      */
     private val popIn = MoreKeysStyle.PopInClock()
     /**
-     * A typed choice closed the panel: it is drawn in the next two frames, the strip under it unchanged,
-     * then removed by [closeFrame] before the third is drawn, when [choicesClosed] lets the strip change.
+     * A typed choice closed the panel: it is drawn in the next two frames, the strip under it unchanged
+     * in the first; [lastFrame] lets the strip change before the second is drawn ([choicesLastFrame]),
+     * and [closeFrame] removes the panel before the third ([choicesClosed]).
      */
     private val panelClose = PanelClose()
     /** Told once the lingering panel is gone, or dropped any other way ([hideChoices] with linger). */
@@ -1632,6 +1642,14 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /** Removes the lingering panel at the start of the frame it is gone in ([finishClose]). */
     private val closeFrame = Choreographer.FrameCallback { finishClose() }
     private var closeFramePosted = false
+    /**
+     * Told at the start of the lingering panel's last frame, before it is drawn ([hideChoices] with
+     * linger); forgotten when the panel is dropped or replaced first.
+     */
+    private var choicesLastFrame: Runnable? = null
+    /** Runs [choicesLastFrame] in the callbacks of the panel's last lingering frame ([runLastFrame]). */
+    private val lastFrame = Choreographer.FrameCallback { runLastFrame() }
+    private var lastFramePosted = false
     private var choicesDx = 0f
     private var choicesDy = 0f
     private var choices: List<String> = emptyList()
@@ -1841,15 +1859,17 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /**
      * Closes the panel: at once, or with [linger] (its choice is being typed) after the next two
      * frames, still drawn as it was meanwhile, and removed by a frame callback at the start of the
-     * third ([PanelClose], [finishClose]), which then runs [onClosed]: a strip rebuilt there changes in
-     * the frame the panel goes. True when this call started such a linger ([onClosed] then runs once,
-     * also when the panel is dropped or replaced first).
+     * third ([PanelClose], [finishClose]), which then runs [onClosed]. [onLastFrame] runs at the start of
+     * the second, before it is drawn ([runLastFrame]): a strip rebuilt there shows under the panel in that
+     * frame. True when this call started such a linger ([onClosed] then runs once, also when the panel is
+     * dropped or replaced first; [onLastFrame] then never does).
      */
-    fun hideChoices(linger: Boolean = false, onClosed: Runnable? = null): Boolean {
+    fun hideChoices(linger: Boolean = false, onClosed: Runnable? = null, onLastFrame: Runnable? = null): Boolean {
         if (choicesPanel == null) return false
         if (linger && !panelClose.isClosing) {
             panelClose.choiceTyped()
             choicesClosed = onClosed
+            choicesLastFrame = onLastFrame
             invalidate()
             return true
         } else if (!linger) {
@@ -1876,6 +1896,25 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         Choreographer.getInstance().postFrameCallback(closeFrame)
     }
 
+    /** The frame before the lingering panel's last was drawn: the next frame's callbacks tell [choicesLastFrame]. */
+    private fun postLastFrame() {
+        if (lastFramePosted) return
+        lastFramePosted = true
+        Choreographer.getInstance().postFrameCallback(lastFrame)
+    }
+
+    /**
+     * The lingering panel's last frame, before it is drawn: [choicesLastFrame] runs once, so anything it
+     * invalidates (the strip) is drawn under the panel in this frame; the panel goes in the next
+     * ([finishClose]). A panel dropped or replaced meanwhile has forgotten it ([closeDone]).
+     */
+    private fun runLastFrame() {
+        lastFramePosted = false
+        val last = choicesLastFrame ?: return
+        choicesLastFrame = null
+        if (choicesPanel != null && panelClose.isClosing) last.run()
+    }
+
     /**
      * The frame the lingering panel is gone in, before it is drawn: the panel is dropped and
      * [choicesClosed] runs, so anything it invalidates (the strip) is drawn in this same frame.
@@ -1887,12 +1926,20 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         invalidate()
     }
 
-    /** The lingering panel is gone, dropped or replaced: its pending frame callback goes, [choicesClosed] runs once. */
+    /**
+     * The lingering panel is gone, dropped or replaced: its pending frame callbacks go, [choicesLastFrame]
+     * is forgotten unrun, [choicesClosed] runs once.
+     */
     private fun closeDone() {
         if (closeFramePosted) {
             closeFramePosted = false
             Choreographer.getInstance().removeFrameCallback(closeFrame)
         }
+        if (lastFramePosted) {
+            lastFramePosted = false
+            Choreographer.getInstance().removeFrameCallback(lastFrame)
+        }
+        choicesLastFrame = null
         val closed = choicesClosed ?: return
         choicesClosed = null
         closed.run()
@@ -1931,6 +1978,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             // callback, never dropped here, where the strip could not change with it and its listener
             // would rebuild the strip inside this draw.
             if (panelClose.framesLeft != 0) panelClose.frame()
+            // Its next frame is its last: that frame's callbacks let the strip change before it is drawn,
+            // so the typed text's words show under the panel for one frame ([runLastFrame]).
+            if (panelClose.takeLastFrame() && choicesLastFrame != null) postLastFrame()
             // The pop-in steps on the frame clock (this frame's vsync time, as view animations do): one
             // step per drawn frame, however late its draw starts ([MoreKeysStyle.PopInClock]).
             val frameTime = drawingTime.takeIf { it > 0L } ?: now

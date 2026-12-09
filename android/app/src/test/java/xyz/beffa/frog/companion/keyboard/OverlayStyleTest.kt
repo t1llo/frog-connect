@@ -495,107 +495,279 @@ class OverlayStyleTest {
     }
 
     /**
-     * A fake frame clock for the long-press panel's close: frame callbacks posted before a frame run in
-     * it, in order (Choreographer's animation callbacks), then the overlay draws if it was invalidated
-     * or asked for the frame, as [KeyOverlay] does: after the lingering panel's last frame it posts a
-     * frame callback that removes it and opens the strip's gate ([ChoiceCloseGate]). Returns, per frame,
-     * whether the strip showed its new words and whether the panel was drawn.
+     * A fake frame clock for the long-press panel's close, wired as [KeyOverlay] and the service wire it.
+     * Frame callbacks posted before a frame run in it, in order (Choreographer's animation callbacks; one
+     * removed before the frame does not run), then the overlay draws if it was invalidated or asked for
+     * the frame. Its draw counts the lingering frames ([PanelClose]): after the first it posts the last
+     * frame's callback, which opens the strip's gate ([ChoiceCloseGate]) and rebuilds the strip before
+     * that frame is drawn (onChoicesLastFrame); after the last it posts the callback that removes the
+     * panel (onChoicesClosed). Records per frame what is on screen, P for the panel, then C for the old
+     * strip (the clip chip) or W for the new words, and in [log] what ran, by frame number.
      */
-    private class CloseTimeline {
+    private class CloseTimeline(private var wordsIn: Boolean = true) {
         val panel = PanelClose()
         val gate = ChoiceCloseGate()
         var now = 1_000L
+        private var frameNo = 0
         var panelOpen = true
-        var overlayDirty = false
-        var stripWords = "old"
+        private var overlayDirty = false
+        private var stripWords = false
+        /** The strip's own hold: a rebuild found no words in hand and shows them when they come. */
+        private var waitingForWords = false
         var rebuilds = 0
-        private val callbacks = ArrayList<() -> Unit>()
-        /** The service's rebuildStrip: held while the gate holds. */
+        var lastFrameRuns = 0
+        var closedRuns = 0
+        val log = ArrayList<String>()
+        val frames = ArrayList<String>()
+        private val callbacks = ArrayList<Runnable>()
+
+        /** The service's rebuildStrip: held while the gate holds; without words in hand it keeps what it shows. */
         private fun rebuild() {
-            if (gate.holds(now)) return
+            if (gate.holds(now)) {
+                log += "$frameNo held"
+                return
+            }
+            if (!wordsIn) {
+                waitingForWords = true
+                return
+            }
+            waitingForWords = false
             rebuilds++
-            stripWords = "new"
-        }
-        val strip: FrameCoalescer = FrameCoalescer(schedule = { callbacks += { strip.frame() } }, unschedule = {}, action = { rebuild() })
-        val frames = ArrayList<Pair<String, Boolean>>()
-
-        /**
-         * The lift: the close starts (onChoicesClosing), then the choice is typed (the service asks for
-         * the strip's refresh).
-         */
-        fun liftOnChoice() {
-            panel.choiceTyped()
-            overlayDirty = true
-            gate.closing(now)
-            strip.request()
+            stripWords = true
+            log += "$frameNo rebuild"
         }
 
-        /** KeyOverlay.finishClose: the panel goes, onChoicesClosed rebuilds the strip at once (runNow). */
-        private fun finishClose() {
-            panelOpen = false
-            overlayDirty = true
+        val strip: FrameCoalescer = FrameCoalescer(schedule = { callbacks += Runnable { strip.frame() } }, unschedule = {}, action = { rebuild() })
+
+        /** The service's onChoicesLastFrame and onChoicesClosed: the gate opens and the strip is rebuilt at once. */
+        private val onLastFrame = Runnable {
+            lastFrameRuns++
+            log += "$frameNo lastFrame"
+            if (gate.release()) strip.runNow()
+        }
+        private val onClosed = Runnable {
+            closedRuns++
+            log += "$frameNo closed"
             if (gate.release()) strip.runNow()
         }
 
+        // KeyOverlay's close state.
+        private var choicesClosed: Runnable? = null
+        private var choicesLastFrame: Runnable? = null
         private var closePosted = false
+        private var lastPosted = false
 
-        /** KeyOverlay.onDraw: a lingering frame is used up; after the last, the close's callback is posted once. */
+        /** KeyOverlay.finishClose. */
+        private val closeFrame = Runnable {
+            closePosted = false
+            if (panelOpen && panel.framesLeft == 0) dropChoices()
+        }
+
+        /** KeyOverlay.runLastFrame. */
+        private val lastFrame = Runnable {
+            lastPosted = false
+            val last = choicesLastFrame ?: return@Runnable
+            choicesLastFrame = null
+            if (panelOpen && panel.isClosing) last.run()
+        }
+
+        /** KeyOverlay.hideChoices; [hook] false passes no onLastFrame. */
+        private fun hideChoices(linger: Boolean, hook: Boolean = true): Boolean {
+            if (!panelOpen) return false
+            if (linger && !panel.isClosing) {
+                panel.choiceTyped()
+                choicesClosed = onClosed
+                choicesLastFrame = if (hook) onLastFrame else null
+                overlayDirty = true
+                return true
+            } else if (!linger) {
+                dropChoices()
+            }
+            return false
+        }
+
+        /** KeyOverlay.dropChoices with closeDone: pending callbacks go, the hook is forgotten, onClosed runs once. */
+        fun dropChoices() {
+            panelOpen = false
+            overlayDirty = true
+            panel.reset()
+            if (closePosted) {
+                closePosted = false
+                callbacks.removeAll { it === closeFrame }
+            }
+            if (lastPosted) {
+                lastPosted = false
+                callbacks.removeAll { it === lastFrame }
+            }
+            choicesLastFrame = null
+            val closed = choicesClosed ?: return
+            choicesClosed = null
+            closed.run()
+        }
+
+        /**
+         * The lift on a text choice: closeMoreKeysAfterChoice (the linger, then onChoicesClosing), then the
+         * choice's commit asks for the strip's refresh.
+         */
+        fun liftOnChoice(hook: Boolean = true) {
+            if (hideChoices(linger = true, hook = hook)) gate.closing(now)
+            strip.request()
+        }
+
+        /** The lift on a shortcut cell or off the panel: hideMoreKeys closes it at once, nothing is typed. */
+        fun liftOnShortcut() {
+            hideChoices(linger = false)
+        }
+
+        /** The typed text's words come in (the service's onWordsAnswer): a strip waiting for them shows them. */
+        fun wordsArrive() {
+            wordsIn = true
+            if (waitingForWords) rebuild()
+        }
+
+        /** KeyOverlay.onDraw's panel block. */
         private fun draw() {
+            log += "$frameNo draw"
             if (panel.framesLeft != 0) panel.frame()
+            if (panel.takeLastFrame() && choicesLastFrame != null && !lastPosted) {
+                lastPosted = true
+                callbacks += lastFrame
+            }
             if (!panel.isClosing) return
             if (panel.framesLeft != 0) {
                 overlayDirty = true
             } else if (!closePosted) {
                 closePosted = true
-                callbacks += {
-                    closePosted = false
-                    finishClose()
-                }
+                callbacks += closeFrame
             }
         }
 
         fun frame() {
+            frameNo++
             now += 16L
             val due = ArrayList(callbacks)
             callbacks.clear()
-            for (c in due) c()
-            if (overlayDirty && panelOpen) {
+            for (c in due) c.run()
+            if (overlayDirty) {
                 overlayDirty = false
-                draw()
+                if (panelOpen) draw()
             }
-            frames += stripWords to panelOpen
+            record()
         }
 
         /** The overlay drawn outside the frame clock (before the next frame's callbacks run). */
         fun strayDraw() {
             if (panelOpen) draw()
-            frames += stripWords to panelOpen
+            record()
+        }
+
+        private fun record() {
+            frames += (if (panelOpen) "P" else "") + (if (stripWords) "W" else "C")
         }
     }
 
-    @Test fun aTypedChoiceKeepsTheOldStripUnderThePanelAndChangesItInTheFrameThePanelGoes() {
-        // Gboard 15.1 (r09 rec_accent_cursor, "é"): the commit's frame and the next show the panel over the
-        // old strip; in the third the panel is gone and the new words show, in both themes.
+    @Test fun aTypedChoiceShowsThePanelOverTheOldStripThenOverTheNewWordsThenGoes() {
+        // Gboard 15.1 rec_accent_cursor, releasing on "é", 15 of 20 runs r07c-r15c (r15c light 2.262,
+        // 2.296, 2.329 s): the panel over the clip chip, then over the new words, then the words alone.
         val t = CloseTimeline()
-        t.frame()
+        // The panel open over the chip while "é" is held; then the lift.
         t.frame()
         t.liftOnChoice()
-        repeat(5) { t.frame() }
-        val stripChanged = t.frames.indexOfFirst { it.first == "new" }
-        val panelGone = t.frames.indexOfFirst { !it.second }
-        assertEquals(4, panelGone)
-        assertEquals(panelGone, stripChanged)
-        // Two frames of the panel over the old strip, never one with the panel over the new words.
-        assertTrue(t.frames[2].second && t.frames[3].second)
-        assertTrue(t.frames.none { it.first == "new" && it.second })
-        // The refresh asked for at the commit was held, and the close rebuilt the strip exactly once.
+        // L1, the lift's frame: the commit's refresh is held, the panel drawn over the old strip.
+        t.frame()
+        assertEquals(listOf("PC", "PC"), t.frames)
+        assertTrue(t.gate.isClosing)
+        assertEquals(0, t.rebuilds)
+        // L2: the last frame's callback opens the gate and rebuilds the strip before the panel is drawn.
+        t.frame()
+        assertEquals("PW", t.frames[2])
+        assertFalse(t.gate.isClosing)
+        assertFalse(t.gate.holds(t.now))
+        // L3: the close's callback removes the panel before the draw, and rebuilds nothing more.
+        t.frame()
+        t.frame()
+        assertEquals(listOf("PC", "PC", "PW", "W", "W"), t.frames)
+        assertEquals(listOf("2 held", "2 draw", "3 lastFrame", "3 rebuild", "3 draw", "4 closed"), t.log)
         assertEquals(1, t.rebuilds)
+        assertEquals(1, t.lastFrameRuns)
+        assertEquals(1, t.closedRuns)
         assertEquals(2, OverlayStyle.CLOSE_LINGER_FRAMES)
     }
 
-    @Test fun aDrawAfterTheLastLingeringFrameKeepsThePanelAndLeavesTheStripToTheCloseCallback() {
+    @Test fun wordsNotInHandByThePanelsLastFrameKeepTheOldStripUnderIt() {
+        // The strip's own hold keeps the chip; the panel still goes in the third frame, as before r16.
+        val early = CloseTimeline(wordsIn = false)
+        early.frame()
+        early.liftOnChoice()
+        early.frame()
+        early.frame()
+        // In before the third frame: they show as the panel goes, never the chip alone.
+        early.wordsArrive()
+        early.frame()
+        early.frame()
+        assertEquals(listOf("PC", "PC", "PC", "W", "W"), early.frames)
+        assertEquals(1, early.rebuilds)
+        assertEquals(1, early.closedRuns)
+
+        // Later still: the chip until they come, as any rebuild waiting for words.
+        val late = CloseTimeline(wordsIn = false)
+        late.frame()
+        late.liftOnChoice()
+        repeat(3) { late.frame() }
+        late.wordsArrive()
+        late.frame()
+        assertEquals(listOf("PC", "PC", "PC", "C", "W"), late.frames)
+        assertEquals(1, late.rebuilds)
+    }
+
+    @Test fun aLingerWithoutTheLastFrameHookChangesTheStripAsThePanelGoes() {
+        // No onLastFrame (the pre-r16 path): the close's callback opens the gate, in the third frame.
+        val t = CloseTimeline()
+        t.frame()
+        t.liftOnChoice(hook = false)
+        repeat(4) { t.frame() }
+        assertEquals(listOf("PC", "PC", "PC", "W", "W"), t.frames)
+        assertEquals(listOf("2 held", "2 draw", "3 draw", "4 closed", "4 rebuild"), t.log)
+        assertEquals(0, t.lastFrameRuns)
+        assertEquals(1, t.rebuilds)
+    }
+
+    @Test fun aPanelDroppedBeforeItsLastFrameNeverRunsTheHook() {
+        // A key typed (or a new panel, a reset) after the lift's frame drops the lingering panel: its close
+        // runs once then, the last frame's callback is removed unrun.
+        val t = CloseTimeline()
+        t.frame()
+        t.liftOnChoice()
+        t.frame()
+        t.dropChoices()
+        assertEquals(1, t.closedRuns)
+        assertEquals(1, t.rebuilds)
+        repeat(3) { t.frame() }
+        assertEquals(listOf("PC", "PC", "W", "W", "W"), t.frames)
+        assertEquals(0, t.lastFrameRuns)
+        assertEquals(1, t.closedRuns)
+        assertEquals(1, t.rebuilds)
+        assertFalse(t.gate.isClosing)
+    }
+
+    @Test fun aShortcutChoiceClosesAtOnceWithoutTheHook() {
+        // The comma panel's emoji, one-handed and settings cells, and a lift off the panel: gone in the
+        // next frame, nothing typed, nothing held.
+        val t = CloseTimeline()
+        t.frame()
+        t.liftOnShortcut()
+        assertFalse(t.panelOpen)
+        repeat(3) { t.frame() }
+        assertEquals(listOf("PC", "C", "C", "C"), t.frames)
+        assertEquals(0, t.lastFrameRuns)
+        assertEquals(0, t.closedRuns)
+        assertFalse(t.gate.isClosing)
+        assertTrue(t.log.none { it.endsWith("draw") })
+    }
+
+    @Test fun aDrawAfterTheLastLingeringFrameKeepsThePanelAndRebuildsNothingMore() {
         // A draw outside the frame clock after the panel's last lingering frame neither drops the panel
-        // nor rebuilds the strip inside the draw: both still change together, in the close's frame.
+        // nor rebuilds the strip inside the draw: the close's callback removes it in the next frame.
         val t = CloseTimeline()
         t.frame()
         t.liftOnChoice()
@@ -603,34 +775,56 @@ class OverlayStyleTest {
         t.frame()
         t.strayDraw()
         t.strayDraw()
-        assertTrue(t.frames.takeLast(2).all { it.first == "old" && it.second })
-        assertEquals(0, t.rebuilds)
+        assertTrue(t.frames.takeLast(2).all { it == "PW" })
+        assertEquals(1, t.rebuilds)
         repeat(3) { t.frame() }
-        val stripChanged = t.frames.indexOfFirst { it.first == "new" }
-        val panelGone = t.frames.indexOfFirst { !it.second }
-        assertEquals(panelGone, stripChanged)
-        assertEquals(5, panelGone)
-        assertTrue(t.frames.none { it.first == "new" && it.second })
+        assertEquals(listOf("PC", "PC", "PW", "PW", "PW", "W", "W", "W"), t.frames)
+        assertEquals(1, t.rebuilds)
+        assertEquals(1, t.closedRuns)
+    }
+
+    @Test fun aDrawBetweenTheLiftsFrameAndTheNextChangesStripAndPanelTogether() {
+        // A stray draw uses up the last lingering frame early: the last frame's callback and the close's
+        // run in the same frame, so the words show as the panel goes, never under it for two frames.
+        val t = CloseTimeline()
+        t.frame()
+        t.liftOnChoice()
+        t.frame()
+        t.strayDraw()
+        repeat(2) { t.frame() }
+        assertEquals(listOf("PC", "PC", "PC", "W", "W"), t.frames)
+        assertEquals(1, t.lastFrameRuns)
+        assertEquals(1, t.closedRuns)
         assertEquals(1, t.rebuilds)
     }
 
     @Test fun aClosingPanelCountsFramesAndCanBeReset() {
         val close = PanelClose()
-        // An open panel is in every frame.
+        // An open panel is in every frame, and has no last frame to tell.
         assertTrue(close.frame())
         assertTrue(close.frame())
+        assertFalse(close.takeLastFrame())
         close.choiceTyped()
         assertTrue(close.isClosing)
+        assertFalse(close.takeLastFrame())
         // A second close while closing changes nothing.
         close.choiceTyped()
+        // The lift's frame: the next is the last, told once.
         assertTrue(close.frame())
+        assertTrue(close.takeLastFrame())
+        assertFalse(close.takeLastFrame())
+        // The last frame itself tells nothing more.
         assertTrue(close.frame())
+        assertFalse(close.takeLastFrame())
         assertFalse(close.frame())
         assertFalse(close.isClosing)
-        // A new panel, or one closed at once, drops a pending close.
+        assertFalse(close.takeLastFrame())
+        // A new panel, or one closed at once, drops a pending close and its untold last frame.
         close.choiceTyped()
+        assertTrue(close.frame())
         close.reset()
         assertFalse(close.isClosing)
+        assertFalse(close.takeLastFrame())
         assertTrue(close.frame())
     }
 
