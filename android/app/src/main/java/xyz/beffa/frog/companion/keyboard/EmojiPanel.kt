@@ -452,6 +452,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         /** The bundled face's h is drawn taller ([EmojiPanelLayout.HINT_H_STRETCH]); this is where it starts. */
         private val fitHint = EmojiGlyphs.bundledRegular
         private val hintHeadX = hintPaint.measureText(HINT_HEAD)
+        private val hintDx = dp(EmojiPanelLayout.hintXDp(fitHint))
+        private val hintDrop = dp(EmojiPanelLayout.hintDropDp(fitHint))
         /** "Emoji" fitted to Gboard's letters ([EmojiPanelLayout.TitleFit]) when the bundled face draws it. */
         private val fitTitle = EmojiGlyphs.bundledMedium
         private val fitUnit = titlePaint.textSize / EmojiPanelLayout.TitleFit.SIZE_PX
@@ -527,8 +529,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, paint)
             // Magnifier 52 px centred 50 px into the pill and "Search" as Gboard draws them.
             EmojiGlyphs.drawMagnifier(canvas, pill.left + dp(50f / 3f), cy - glyphUnit, glyphUnit, theme.hintInk, iconPaint)
-            val hintX = pill.left + dp(EmojiPanelLayout.HINT_X_DP)
-            val hintBase = baseline(hintPaint, cy) + dp(EmojiPanelLayout.HINT_DROP_DP)
+            val hintX = pill.left + hintDx
+            val hintBase = baseline(hintPaint, cy) + hintDrop
             if (fitHint) {
                 canvas.drawText(HINT_HEAD, hintX, hintBase, hintPaint)
                 val saved = canvas.save()

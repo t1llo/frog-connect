@@ -66,6 +66,14 @@ object EmojiPanelLayout {
      */
     const val HINT_X_DP = 112.5f / 3f
     const val HINT_DROP_DP = 1f / 3f
+    /** The system Google Sans Text keeps its own place: 111 px in, on the font's centred baseline. */
+    const val HINT_X_SYSTEM_DP = 37f
+
+    /** Where "Search" starts in the pill: the fitted [HINT_X_DP] only for the bundled face. */
+    fun hintXDp(bundled: Boolean): Float = if (bundled) HINT_X_DP else HINT_X_SYSTEM_DP
+
+    /** How far "Search" sits under the font's centred baseline: [HINT_DROP_DP] only for the bundled face. */
+    fun hintDropDp(bundled: Boolean): Float = if (bundled) HINT_DROP_DP else 0f
     const val HINT_WIDTH = 1.05f
     const val HINT_H_STRETCH = 1.05f
 
@@ -413,6 +421,11 @@ object EmojiSearchLayout {
     const val TITLE_X_DP = 52f
     /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
     const val TITLE_BASELINE_DP = 100.5f / 3f
+    /** The system Google Sans Text Medium keeps its baseline at 101.5 px. */
+    const val TITLE_BASELINE_SYSTEM_DP = 101.5f / 3f
+
+    /** The title's baseline: the fitted [TITLE_BASELINE_DP] only when the bundled medium face draws it. */
+    fun titleBaselineDp(bundled: Boolean): Float = if (bundled) TITLE_BASELINE_DP else TITLE_BASELINE_SYSTEM_DP
 
     const val CARD_MARGIN_DP = 8f
     const val CARD_TOP_DP = HEADER_DP
@@ -449,6 +462,11 @@ object EmojiSearchLayout {
     const val QUERY_X_DP = 40f
     /** The query's baseline below the field's centre: Gboard's 'cat' ink ends on y 1465, 1 px above 17 px. */
     const val QUERY_BASELINE_DP = 16f / 3f
+    /** The system Google Sans Text keeps its baseline 17 px under the field's centre. */
+    const val QUERY_BASELINE_SYSTEM_DP = 17f / 3f
+
+    /** The query's baseline: the fitted [QUERY_BASELINE_DP] only when the bundled regular face draws it. */
+    fun queryBaselineDp(bundled: Boolean): Float = if (bundled) QUERY_BASELINE_DP else QUERY_BASELINE_SYSTEM_DP
     /**
      * The query in the bundled regular face is this much wider: Gboard's 'cat' is c 146-169, a 172-193,
      * t from 195 on emoji_search__gboard, the bundled face's 146-167, 170-190, 193 at 16 sp. At 1.03 it

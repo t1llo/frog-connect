@@ -365,6 +365,24 @@ class EmojiPanelLayoutTest {
         assertEquals(1.05f, EmojiPanelLayout.HINT_WIDTH, 0f)
         // The h rises 35 px over the baseline in the bundled face, 37 px in Gboard's: 1.05 gives 36.75.
         assertEquals(37f, 35f * EmojiPanelLayout.HINT_H_STRETCH, 0.3f)
+        // Those apply to the bundled face only; the system Google Sans Text keeps 111 px, undropped.
+        assertEquals(EmojiPanelLayout.HINT_X_DP, EmojiPanelLayout.hintXDp(bundled = true), 0f)
+        assertEquals(EmojiPanelLayout.HINT_DROP_DP, EmojiPanelLayout.hintDropDp(bundled = true), 0f)
+        assertEquals(111f, EmojiPanelLayout.hintXDp(bundled = false) * 3f, 0.01f)
+        assertEquals(0f, EmojiPanelLayout.hintDropDp(bundled = false), 0f)
+    }
+
+    @Test fun skinTonePopupCellsAre116PxApartInEveryRow() {
+        // skin_tone__gboard: the tone forms' ink centres step 116 px, both themes. Frog's cells keep
+        // that pitch for every row length a variant shape uses, full rows and short centred ones.
+        for (cols in 1..6) {
+            val p = topRowPopup(cols = cols)
+            for (rowSize in 1..cols) {
+                for (col in 0 until rowSize - 1) {
+                    assertEquals("cols $cols row $rowSize col $col", 116f, p.cellCenterX(col + 1, rowSize, cols) - p.cellCenterX(col, rowSize, cols), 0.01f)
+                }
+            }
+        }
     }
 
     @Test fun abcIsGboardsNarrowerHeavierLabel() {

@@ -333,4 +333,12 @@ class EmojiSearchLayoutTest {
         assertEquals(60, EmojiSearchLayout.dockedTop(60, 294, bar))
     }
 
+    @Test fun titleAndQueryBaselinesAreFittedOnlyForTheBundledFaces() {
+        // The bundled faces take the baselines fitted to emoji_search__gboard; the system Google Sans
+        // Text keeps the ones it had (101.5 px title, 17 px under the field's centre).
+        assertEquals(EmojiSearchLayout.TITLE_BASELINE_DP, EmojiSearchLayout.titleBaselineDp(bundled = true), 0f)
+        assertEquals(101.5f, EmojiSearchLayout.titleBaselineDp(bundled = false) * d, 0.01f)
+        assertEquals(EmojiSearchLayout.QUERY_BASELINE_DP, EmojiSearchLayout.queryBaselineDp(bundled = true), 0f)
+        assertEquals(17f, EmojiSearchLayout.queryBaselineDp(bundled = false) * d, 0.01f)
+    }
 }
