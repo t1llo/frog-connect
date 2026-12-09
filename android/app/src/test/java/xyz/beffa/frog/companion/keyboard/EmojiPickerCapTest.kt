@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,8 +59,18 @@ class EmojiPickerCapTest {
         for (e in removedCells) assertNull(e, catalog.cellOf(e))
         val above = catalog.allEmoji().filter(::aboveCap)
         assertTrue(above.joinToString(" "), above.isEmpty())
-        // The newest it keeps: Emoji 16.0, with Gboard 15.1.
-        for (e in listOf("🫩", "🫆", "🪾", "🫜", "🇨🇶")) {
+        // The newest it keeps: the eight Emoji 16.0 cells, with Gboard 15.1.
+        val kept = listOf(
+            "🫩", // face with bags under eyes U+1FAE9
+            "🫆", // fingerprint U+1FAC6
+            "🪾", // leafless tree U+1FABE
+            "🫜", // root vegetable U+1FADC
+            "🫟", // splatter U+1FADF
+            "🪉", // harp U+1FA89
+            "🪏", // shovel U+1FA8F
+            "🇨🇶", // flag: Sark U+1F1E8 U+1F1F6
+        )
+        for (e in kept) {
             assertEquals(e, catalog.cellOf(e)?.emoji)
         }
     }
@@ -101,6 +112,11 @@ class EmojiPickerCapTest {
         // Only removed ones: nothing, even where the font could draw them.
         assertNull(StripEmoji.pick(listOf(trombone, orca), emptyList(), order) { true })
         // The dictionary still names the trombone for "trombone"; the strip does not show it.
-        assertTrue(ShippedEmoji.pick("trombone", Dictionaries.lexicon("en").emojiFor("trombone")) != trombone)
+        val listed = Dictionaries.lexicon("en").emojiFor("trombone")
+        assertTrue(listed.toString(), trombone in listed)
+        val picked = ShippedEmoji.pick("trombone", listed)
+        assertNotEquals(trombone, picked)
+        // Whatever it shows instead is in the catalog.
+        if (picked != null) assertTrue(picked, order.indexOf(picked) >= 0)
     }
 }
