@@ -422,6 +422,20 @@ class LabelMetricsTest {
         assertEquals(0f, KeyLabels.bottomSymbolShiftDx("/", KeyArea.DOCKED, fittedFace = true), 0f)
     }
 
+    /**
+     * r10 preview_g and preview_q, both themes: the bubble's "g" a pixel right of its ink-centred place,
+     * its "q" a pixel left. A Robolectric render moves exactly these bubble glyphs by exactly a pixel;
+     * the keys' own labels and every other preview stay.
+     */
+    @Test
+    fun previewGAndQMoveAPixel() {
+        assertEquals(1f, OverlayStyle.previewGlyphShiftDx("g", fittedFace = true, area = KeyArea.DOCKED), 0f)
+        assertEquals(-1f, OverlayStyle.previewGlyphShiftDx("q", fittedFace = true, area = KeyArea.DOCKED), 0f)
+        for (s in listOf("G", "Q", "c", "a", "1", "")) assertEquals(s, 0f, OverlayStyle.previewGlyphShiftDx(s, true, KeyArea.DOCKED), 0f)
+        for (area in listOf(KeyArea.ONE_HANDED, KeyArea.FLOATING)) assertEquals(0f, OverlayStyle.previewGlyphShiftDx("g", true, area), 0f)
+        assertEquals(0f, OverlayStyle.previewGlyphShiftDx("q", fittedFace = false, area = KeyArea.DOCKED), 0f)
+    }
+
     @Test
     fun onlyTheBundledFacesQTailIsCut() {
         // r06 shift: the bundled face's Q tail reached 2 px below Gboard's, whose ink ends 2.7 px

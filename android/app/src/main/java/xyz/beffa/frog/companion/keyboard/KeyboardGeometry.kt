@@ -1102,14 +1102,17 @@ object MoreKeysStyle {
         else -> 0f
     }
 
-    /** How far below where the font sets it [glyph] is drawn in a wide panel (reference px). */
+    /**
+     * How far below where the font sets it [glyph] is drawn in a wide panel (reference px). r10
+     * accent_period, both themes: "?" a pixel lower and "/" a pixel higher than before (their ink 69-70%
+     * and 55% closer to Gboard's).
+     */
     fun wideGlyphDy(glyph: String): Float = when (glyph) {
-        "&", "%", "/", "#", "!" -> 1f
-        "+" -> 1.25f
+        "&", "%", "#", "!" -> 1f
+        "+", "?" -> 1.25f
         "(", ")" -> 1.5f
         "@" -> 1.75f
         ":", ";" -> 0.5f
-        "?" -> 0.25f
         else -> 0f
     }
 

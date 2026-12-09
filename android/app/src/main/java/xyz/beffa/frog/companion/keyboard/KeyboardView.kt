@@ -995,7 +995,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             !shifted && label == slot.label -> inkDxOf(slot, upper = false)
             else -> 0f
         }
-        val dx = OverlayStyle.previewGlyphDx(labelInkDx, PREVIEW_SCALE)
+        val dx = OverlayStyle.previewGlyphDx(labelInkDx, PREVIEW_SCALE) +
+            OverlayStyle.previewGlyphShiftDx(label, theme.keyLabelsFitted, keyArea) * text.glyphUnit
         val keyId = slot.row * PREVIEW_KEY_ROW_STRIDE + slot.col
         o.showPreview(pointerId, faceInOverlay(slot), label, KeyOverlay.PreviewStyle(size, baseline, dots, centreInk, dx), keyId, newTouch)
     }

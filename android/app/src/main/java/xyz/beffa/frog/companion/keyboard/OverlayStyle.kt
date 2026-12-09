@@ -169,6 +169,19 @@ object OverlayStyle {
     fun previewGlyphDx(labelInkDx: Float, scale: Float): Float = labelInkDx * scale
 
     /**
+     * Whole reference pixels a preview glyph is drawn right of [previewGlyphDx], in the bundled face
+     * on the docked keyboard (where it was measured); the key's own label stays. r10 preview_g and
+     * preview_q, both themes: the bubble's "g" a pixel right (its ink 38-39% closer to Gboard's), its
+     * "q" a pixel left (61%).
+     */
+    fun previewGlyphShiftDx(label: String, fittedFace: Boolean, area: KeyArea): Float = when {
+        !fittedFace || area != KeyArea.DOCKED -> 0f
+        label == "g" -> 1f
+        label == "q" -> -1f
+        else -> 0f
+    }
+
+    /**
      * Preview glyphs of lower-case letters with a descender and no long-press choices (no dots row: "g"
      * and "j" on QWERTY) are centred by their ink, this far below the bubble centre, so "g" fills the
      * band "h" does (Gboard preview_g, r03: both 62 px tall at rows 1689..1753 in a bubble centred at

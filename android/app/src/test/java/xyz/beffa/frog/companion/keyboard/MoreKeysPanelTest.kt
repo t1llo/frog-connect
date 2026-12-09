@@ -353,7 +353,10 @@ class MoreKeysPanelTest {
      * 3% after); the ones it draws a pixel short are bars of Gboard's size.
      */
     @Test fun periodPanelGlyphsSitOnGboards() {
-        for (g in listOf("&", "%", "/", "#", "!")) assertEquals(g, 1f, MoreKeysStyle.wideGlyphDy(g), 0f)
+        for (g in listOf("&", "%", "#", "!")) assertEquals(g, 1f, MoreKeysStyle.wideGlyphDy(g), 0f)
+        // r10: "/" a pixel higher and "?" a pixel lower than r08's fit (rendered: exactly a pixel each, nothing else moves).
+        assertEquals(0f, MoreKeysStyle.wideGlyphDy("/"), 0f)
+        assertEquals(1.25f, MoreKeysStyle.wideGlyphDy("?"), 0f)
         assertEquals(1.75f, MoreKeysStyle.wideGlyphDy("@"), 0f)
         assertEquals(1.5f, MoreKeysStyle.wideGlyphDy("("), 0f)
         assertEquals(1.5f, MoreKeysStyle.wideGlyphDy(")"), 0f)
