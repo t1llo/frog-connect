@@ -237,8 +237,12 @@ object ThemeCardSpec {
     const val CHEVRON_BUTTON_DP = 24f
     /** From the screen's right edge to the collapse button's right edge (x = 971 px). */
     const val CHEVRON_END_DP = 36f
-    /** The button's centre above the Colors title's baseline (y = 1905.5 px). */
-    const val CHEVRON_ABOVE_BASELINE_DP = 15.5f / 3f
+    /**
+     * The button's centre above the Colors title's baseline (y = 1907.5 px). r11's theme_panel had
+     * Frog's chevron 2 px above Gboard's (ink 1893-1916 against 1895-1917; 46 % better moved
+     * (0, +2) in both themes), so it sits 13.5 px over the baseline, not 15.5.
+     */
+    const val CHEVRON_ABOVE_BASELINE_DP = 13.5f / 3f
     /** The chevron's ink: 40 x 23 px with 2 dp strokes. */
     const val CHEVRON_HALF_WIDTH_DP = 17f / 3f
     const val CHEVRON_HALF_HEIGHT_DP = 8.5f / 3f
@@ -263,6 +267,23 @@ object ThemeCardSpec {
      * (the regular's -0.02 em, opened by the book's narrower letters) brings both within 2 px and 3 %.
      */
     const val FLEX_SECTION_TRACKING_EM = -0.01f
+
+    /**
+     * Where the bundled faces draw the "Colors" title against its layout: r11's theme_panel had it best
+     * moved 2 px left and 1 px down (38 %, both themes; "My themes" and "Default" are within a pixel
+     * and stay). A draw offset, so the row and the cards under it do not move.
+     */
+    const val FLEX_COLORS_TITLE_DX_DP = -2f / 3f
+    const val FLEX_COLORS_TITLE_DY_DP = 1f / 3f
+
+    /**
+     * A card label's draw offset across its centred line in the bundled face. Only "Default" is off:
+     * on r11's theme_panel it inked 810-913 against Gboard's 809-912 (50 % better a pixel left, both
+     * themes). The other labels already fit as whole lines (Dynamic Color, System Auto and Default
+     * Dark are 16-60 % worse moved a pixel left: their per-word offsets are the face's letter widths,
+     * not their placement), so they stay.
+     */
+    fun flexLabelDxDp(label: String): Float = if (label == "Default") -1f / 3f else 0f
 
     /** Card width in dp on a screen [screenWidthDp] wide. */
     fun cardWidthDp(screenWidthDp: Float): Float =

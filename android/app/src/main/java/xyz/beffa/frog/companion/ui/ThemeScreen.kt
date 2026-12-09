@@ -296,7 +296,16 @@ fun ThemeScreen(onBack: () -> Unit) {
                     fonts.section,
                     page.accent,
                     Spec.NEXT_SECTION_BASELINE_DP.dp,
-                    Modifier.padding(start = Spec.PAGE_PADDING_DP.dp).semantics { heading() },
+                    Modifier
+                        .padding(start = Spec.PAGE_PADDING_DP.dp)
+                        .then(
+                            if (fonts.bundled) {
+                                Modifier.offset(x = Spec.FLEX_COLORS_TITLE_DX_DP.dp, y = Spec.FLEX_COLORS_TITLE_DY_DP.dp)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .semantics { heading() },
                 )
                 CollapseButton(
                     open = colorsOpen,
@@ -369,7 +378,14 @@ private fun rememberThemePageColors(context: Context, dark: Boolean, dynamic: Bo
     }
 }
 
-internal class ThemeFonts(val barTitle: TextStyle, val title: TextStyle, val section: TextStyle, val label: TextStyle)
+internal class ThemeFonts(
+    val barTitle: TextStyle,
+    val title: TextStyle,
+    val section: TextStyle,
+    val label: TextStyle,
+    /** The bundled Frog Sans draws the page: its fitted draw offsets apply ([ThemeCardSpec.flexLabelDxDp]). */
+    val bundled: Boolean,
+)
 
 /**
  * The phone's Google Sans when it has one (Pixel), at the sizes Gboard's page uses. Otherwise the
@@ -393,6 +409,7 @@ private fun rememberThemeFonts(preview: Boolean): ThemeFonts = remember {
             title = TextStyle(fontFamily = display, fontSize = Spec.TITLE_SP.sp),
             section = TextStyle(fontFamily = display, fontSize = Spec.SECTION_SP.sp),
             label = TextStyle(fontFamily = text, fontSize = Spec.LABEL_SP.sp),
+            bundled = false,
         )
     } else {
         val flex = FontFamily(Font(R.font.frog_sans_regular))
@@ -405,6 +422,7 @@ private fun rememberThemeFonts(preview: Boolean): ThemeFonts = remember {
                 letterSpacing = Spec.FLEX_SECTION_TRACKING_EM.em,
             ),
             label = TextStyle(fontFamily = flex, fontSize = Spec.FLEX_LABEL_SP.sp, letterSpacing = Spec.FLEX_LABEL_TRACKING_EM.em),
+            bundled = true,
         )
     }
 }
@@ -477,7 +495,9 @@ private fun CardRow(
                             fonts.label,
                             page.label,
                             Spec.LABEL_BASELINE_DP.dp,
-                            Modifier.fillMaxWidth(),
+                            Modifier
+                                .then(if (fonts.bundled) Modifier.offset(x = Spec.flexLabelDxDp(card.label).dp) else Modifier)
+                                .fillMaxWidth(),
                             textAlign = TextAlign.Center,
                         )
                     }
