@@ -6,9 +6,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.SuggestionEngine
 import xyz.beffa.frog.companion.keyboard.TextRules
+import xyz.beffa.frog.companion.keyboard.TypingContext
 import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class GlideSessionTest {
     @Test fun leadingSpaceOnlyAfterAWordOrClosingPunctuation() {
@@ -79,36 +85,175 @@ class GlideSessionTest {
     }
 
     /**
-     * r08 removed a rule that left a glided word alone on the strip once the person had written it after
-     * the word before it twice (CONFIDENT_PAIRS): the capture and the eval repeat "hello world", so it
-     * tripped on every run, where Gboard kept "works | 🌍 | worlds" (or "would", "wood", "workforce") in
-     * seven of eight glides. Five "hello world" glides, each glided word committed through the session and
-     * learned as the service learns it: the strip after "world" always has its alternatives either side
-     * of its globe.
+     * Gboard after the third "hello world" glided (glide_hello_world dark): only 🌍, centred. A word the
+     * person writes there often stands alone: its emoji, or else itself, no alternatives.
      */
-    @Test fun aWordGlidedOftenAfterTheSameWordKeepsItsAlternatives() {
+    @Test fun aConfidentWordStandsAloneOnTheStrip() {
+        val world = GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = true)
+        assertEquals(TextRules.StripSlots(listOf("", "", ""), -1, "🌍"), world)
+        assertEquals(listOf("", "would", ""), GlideRules.afterGlideSlots("would", listOf("would", "wold", "world"), null, confident = true).words)
+        // Not confident: as ever.
+        assertEquals(listOf("works", "", "worlds"), GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = false).words)
+    }
+
+    @Test fun aWordIsConfidentOnceWrittenTwiceAfterTheWordBeforeIt() {
+        assertFalse(GlideRules.confident("world", null))
+        assertFalse(GlideRules.confident("world", emptyMap()))
+        assertFalse(GlideRules.confident("world", mapOf("world" to 1, "works" to 5)))
+        assertTrue(GlideRules.confident("world", mapOf("world" to 2)))
+        // History keys are in small letters: "World" glided with Shift is the same word.
+        assertTrue(GlideRules.confident("World", mapOf("world" to 3)))
+        assertEquals(2, GlideRules.CONFIDENT_PAIRS)
+    }
+
+    /**
+     * Glide typing as the service does it, with the history it keeps: the followers of the word before
+     * the glide read as the glide starts (on the suggestion worker), the glided word committed through
+     * the session with [GlideRules.confident] counted then, and learned after the word before it; one
+     * backspace right after it deletes it and unlearns it.
+     */
+    private inner class Glider {
         val kb = GlideTestKit.captureKeyboard()
         val decoder = GestureDecoder(GlideIndex.build(kb.chars.concatToString(), listOf(GlideTestKit.shippedEnglish())))
         val history = UserHistory()
-        val editor = FakeEditor("")
         val session = GlideSession()
-        for (glide in 1..5) {
-            val learned = history.followers("hello").keys.toList()
-            // The next-word bonus after "hello" grows as the pair is learned, as the service's predictions do.
-            val context = GlideRules.contextOf(learned + listOf("there", "and"))
-            for ((word, before) in listOf("hello" to null, "world" to "hello")) {
-                val path = GlideTestKit.recGlidePath(word)
-                val words = decoder.decodeWithAlternatives(kb, path.xs, path.ys, path.size, if (before == null) null else context).map { it.word }
-                assertEquals(word, words.first())
-                session.commit(editor, words.first(), words)
-                history.learn(word, before, sentenceStart = before == null)
-            }
-            val strip = GlideRules.afterGlideSlots(session.word!!, session.alternatives, "🌍")
-            assertEquals("glide $glide: ${strip.words}", "", strip.words[1])
-            assertEquals("🌍", strip.emoji)
-            assertTrue("glide $glide: ${strip.words}", strip.words[0].isNotEmpty() && strip.words[2].isNotEmpty())
+        private var wordContext = TextRules.typingContext("")
+
+        /** Glides [word] into [editor]; returns the strip after it. */
+        fun glide(editor: FakeEditor, word: String, emoji: String): TextRules.StripSlots {
+            // The glide starts: no lookup without a word before it (a field's first word).
+            val previous = TextRules.typingContext(editor.text).previous
+            val followers = previous?.let { HashMap(history.followers(it)) }
+            // The next-word bonus grows as the pair is learned, as the service's predictions do.
+            val context = previous?.let { GlideRules.contextOf(history.followers(it).keys.toList() + listOf("there", "and")) }
+            val path = GlideTestKit.recGlidePath(word)
+            val words = decoder.decodeWithAlternatives(kb, path.xs, path.ys, path.size, context).map { it.word }
+            assertEquals(word, words.first())
+            // The lift: the space before it, then the word, counted before it is learned.
+            if (GlideRules.needsLeadingSpace(editor.text)) editor.commit(" ")
+            wordContext = TextRules.typingContext(editor.text)
+            val confident = wordContext.previous != null && GlideRules.confident(word, followers)
+            session.clear()
+            session.commit(editor, word, words, confident)
+            history.learn(word, wordContext.previous, sentenceStart = wordContext.sentenceStart)
+            return GlideRules.afterGlideSlots(session.word!!, session.alternatives, emoji, session.confident)
         }
-        assertTrue(history.followers("hello").getValue("world") >= 5)
+
+        /** One backspace right after the glide: the word goes and is unlearned. */
+        fun backspace(editor: FakeEditor) {
+            val word = session.word
+            assertTrue(session.deleteWord(editor, 0))
+            history.unlearn(word!!, wordContext.previous)
+        }
+    }
+
+    /**
+     * Gboard after "hello world" glided in a new field each time (learning reset before the capture,
+     * which glides it twice per theme, light then dark): "works | 🌍 | worlds" after the first two
+     * worlds, only 🌍 from the third on (r09 in all four scenes, r08 in three of four); "helo | 🤗 |
+     * help" after every hello, the field's first word.
+     */
+    @Test fun worldStandsAloneFromTheThirdHelloWorldGlided() {
+        val g = Glider()
+        val strips = ArrayList<String>()
+        for (n in 1..5) {
+            val field = FakeEditor("")
+            val hello = g.glide(field, "hello", "🤗")
+            val world = g.glide(field, "world", "🌍")
+            assertEquals("hello world", field.text)
+            strips.add("$n: ${hello.words} ${world.words}")
+            assertTrue("$strips", hello.words[0].isNotEmpty() && hello.words[2].isNotEmpty())
+            assertEquals("🌍", world.emoji)
+            if (n <= 2) {
+                assertEquals("$strips", listOf("works", "", "worlds"), world.words)
+            } else {
+                assertEquals("$strips", listOf("", "", ""), world.words)
+            }
+            assertEquals(n, g.history.followers("hello")["world"])
+        }
+        println(strips)
+    }
+
+    /** "hello" first in its field has no word before it: never alone, however often it was glided. */
+    @Test fun aFieldsFirstWordNeverStandsAlone() {
+        val g = Glider()
+        for (n in 1..5) {
+            val hello = g.glide(FakeEditor(""), "hello", "🤗")
+            assertFalse(g.session.confident)
+            assertTrue("$n: ${hello.words}", hello.words[0].isNotEmpty() && hello.words[2].isNotEmpty())
+        }
+    }
+
+    /**
+     * One backspace right after a glided "world" deletes it and unlearns the pair, so the next glide counts
+     * one fewer: deleted after the second glide, the third still has its alternatives, the fourth not.
+     */
+    @Test fun aGlidedWordDeletedAtOnceIsNotCounted() {
+        val g = Glider()
+        val alone = ArrayList<Boolean>()
+        for (n in 1..4) {
+            val field = FakeEditor("")
+            g.glide(field, "hello", "🤗")
+            val world = g.glide(field, "world", "🌍")
+            alone.add(world.words.all { it.isEmpty() })
+            if (n == 2) {
+                g.backspace(field)
+                assertEquals("hello ", field.text)
+                assertEquals(1, g.history.followers("hello")["world"])
+            }
+        }
+        assertEquals(listOf(false, false, false, true), alone)
+    }
+
+    /**
+     * The lookup the service makes as a glide starts (once per glide, never per keystroke) reads the
+     * history on the suggestion worker, after the changes asked for before it, and hands a copy of the
+     * counts to the deliver executor (the main thread in the service): the caller never touches it.
+     */
+    @Test fun theFollowerLookupReadsTheHistoryOnTheWorker() {
+        val readOn = LinkedBlockingQueue<Thread>()
+        val store = object : SuggestionEngine.HistoryStore {
+            override fun load(): UserHistory {
+                readOn.add(Thread.currentThread())
+                return UserHistory()
+            }
+            override fun save(history: UserHistory) = Unit
+        }
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "suggestions") }
+        val delivered = LinkedBlockingQueue<Map<String, Int>>()
+        val deliveredOn = LinkedBlockingQueue<Thread>()
+        val deliver = Executor {
+            deliveredOn.add(Thread.currentThread())
+            it.run()
+        }
+        val engine = SuggestionEngine({ null }, store, deliver, worker)
+        repeat(2) { engine.learn("world", TypingContext("hello")) }
+        engine.followers("hello") { delivered.add(it) }
+        val counts = delivered.poll(5, TimeUnit.SECONDS)!!
+        assertEquals(2, counts["world"])
+        assertEquals("suggestions", readOn.poll(5, TimeUnit.SECONDS)!!.name)
+        assertEquals("suggestions", deliveredOn.poll(5, TimeUnit.SECONDS)!!.name)
+        // A copy: what is learned later does not change what the glide was handed.
+        engine.learn("world", TypingContext("hello"))
+        engine.followers("hello") { delivered.add(it) }
+        assertEquals(3, delivered.poll(5, TimeUnit.SECONDS)!!["world"])
+        assertEquals(2, counts["world"])
+        engine.close()
+        worker.shutdown()
+        assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun theSessionForgetsConfidenceOnAPickOrClear() {
+        val s = GlideSession()
+        s.glided("world", listOf("world", "works", "worlds"), confident = true)
+        assertTrue(s.confident)
+        s.replaced("works")
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"), confident = true)
+        s.clear()
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"))
+        assertFalse(s.confident)
     }
 
     @Test fun neverMoreThanThreeSlotsNorTheWordBesideItsEmoji() {

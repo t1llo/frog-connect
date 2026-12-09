@@ -1322,7 +1322,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         override fun onGlideFollow(pointerId: Int, x: Float, y: Float) = machine.glideFollow(pointerId, x, y)
 
         override fun onGlideShown(pointerId: Int) {
-            // The key lets go silently: Gboard gives no haptic, sound or preview once the trail shows.
+            // The key lets go silently: Gboard gives no haptic, sound or preview once the trail shows. Its
+            // preview goes at once (no linger), so the next frame, which shows none of the new trail yet
+            // (GlideTrail.start), is empty, as Gboard's frame of recognition is; nothing shows it again
+            // during the glide (KeyTouchMachine.glideFollow stops once the glide shows).
             machine.glideShown(pointerId)
         }
 
