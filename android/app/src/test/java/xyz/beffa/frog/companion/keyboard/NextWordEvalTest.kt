@@ -105,6 +105,17 @@ class NextWordEvalTest {
     }
 
     /**
+     * rec_delete_hold ends at "The quick brown ", where Gboard puts "fox" in the centre. The corpora never
+     * continue "quick brown" with "fox" (they give hair, eyes, is): the pangram line of tools/phrases_en.tsv does.
+     */
+    @Test fun quickBrownPredictsFox() {
+        for (typed in listOf("The quick brown ", "quick brown ")) {
+            val got = predictions(english(), typed)
+            assertEquals("'$typed' -> $got", "fox", got.firstOrNull())
+        }
+    }
+
+    /**
      * No message written for Frog (CURATED_CHAT in tools/build_dictionaries.py) contains an [EVAL] or
      * [HOLD_OUT] context followed by a word, nor a context's last word followed by an expected word
      * ("you later"): the list may neither teach the two sets their answers nor push other words into them.

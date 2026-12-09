@@ -18,7 +18,7 @@
   },
   "en": {
    "bigram_contexts": 20843,
-   "bytes": 3594449,
+   "bytes": 3594452,
    "chat_corpora": {
     "multiwoz": "fe0c8e65cfcd8462bd33c86e35f21addc84ca82b",
     "taskmaster": "d92cb6af3005f1dc09c39e75e7daf4a04905e00b"
@@ -51,7 +51,7 @@
     "multiwoz train/dialogues_015.json": "d895c0439bc2ad89ef1689896e3be630eadebc33dae77b42a426fd16a271718e",
     "multiwoz train/dialogues_016.json": "3e6bc0bca4262022ccbce0d5ce3150e536e7d21aeb9fbdef9e83cced4dfd124b",
     "multiwoz train/dialogues_017.json": "b6ab2cd9b6e8983364526845b7cbec1749338209bf7ac2313c25e1e2226ebab5",
-    "phrases_en.tsv": "66ddd86f5284d87114ff8eaa97a3d7a04eab3f482d537f08f487381ca55725b2",
+    "phrases_en.tsv": "9664e05acbe66c1a69bc848dd71375acf3324b9e60e65244236c4134932739a0",
     "taskmaster TM-1-2019/self-dialogs.json": "1e590ed0ccee279e40c2fb9e083d3b9417477c6bfe35ce5b2277167698dd858d",
     "taskmaster TM-1-2019/woz-dialogs.json": "cd3bc4e968487315d412c044d30af2bf0a4b33c3ef8b74c589f1e1fa832bf72f",
     "taskmaster TM-2-2020/data/flights.json": "86b37b5ae25f530fd18ced78800d30c3b54f7b34bb208ecb51842718f04e760b",
@@ -82,8 +82,8 @@
     "taskmaster TM-3-2020/data/data_18.json": "28dfe3f65c1cd7bab8ed9da0e667ee1aec1561cf41237531f30c889cafb0997d",
     "taskmaster TM-3-2020/data/data_19.json": "7ae99d1237c25519269c3e6969ab0ecd88509828c436cbecb8a86831007c3868"
    },
-   "quadgram_contexts": 49742,
-   "trigram_contexts": 92727,
+   "quadgram_contexts": 49739,
+   "trigram_contexts": 92731,
    "words": 100003
   },
   "es": {

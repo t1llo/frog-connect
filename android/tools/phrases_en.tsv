@@ -282,3 +282,6 @@ good and you	1
 so excited	1
 dinner is ready	1
 we should hang out soon	1
+# The pangram is not a chat message: it is the one well-known typing sentence every keyboard completes, so
+# "the quick brown" goes on with "fox".
+the quick brown fox jumps over the lazy dog	1
