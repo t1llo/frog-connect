@@ -849,7 +849,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             else -> cy + (text.letterCap / 2f + KeyLabels.CAP_DY * unit) * scale
         }
         val sub = key.sub
-        val inkDx = inkDxOf(slot, shifted) * scale + KeyLabels.charLetterDx(label, text.area) * unit
+        val inkDx = inkDxOf(slot, shifted) * scale + KeyLabels.charLetterDx(label, text.area, theme.keyLabelsFitted) * unit
         if (label == "©") {
             // Small and raised like ® and ™ (the font's © is full size).
             labelPaint.textSize = text.letterSize * text.copyrightScale * scale

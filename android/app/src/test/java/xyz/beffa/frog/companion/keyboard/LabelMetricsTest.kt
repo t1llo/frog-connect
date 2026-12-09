@@ -720,7 +720,7 @@ class LabelMetricsTest {
             assertEquals(0f, KeyLabels.vectorDigitDy(area), 0f)
             assertEquals(0f, KeyLabels.bottomSymbolDy(area), 0f)
             assertEquals(0f, KeyLabels.periodWeight(area), 0f)
-            for (l in listOf("r", "k", "h", "c", "e")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area), 0f)
+            for (l in listOf("r", "k", "h", "c", "e", "o")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area, fittedFace = true), 0f)
             for (h in listOf("1", "3", "4", "5", "7", "8", "0")) {
                 assertEquals(h, KeyLabels.hintStroke(h, fittedFace = true), KeyLabels.hintStroke(h, true, area), 0f)
                 assertEquals(h, KeyLabels.hintScaleX(h, fittedFace = true), KeyLabels.hintScaleX(h, true, area), 0f)
@@ -744,8 +744,13 @@ class LabelMetricsTest {
     fun oneHandedHintsAndLettersTakeTheirOwnCorrections() {
         val oh = KeyArea.ONE_HANDED
         // Shrunk, "r", "k", "h" and "c" sat 1.5 px right of Gboard's; the other letters stay.
-        for (l in listOf("r", "k", "h", "c")) assert(KeyLabels.charLetterDx(l, oh) in -2f..-1f) { l }
-        for (l in listOf("q", "e", "o", "R", "K")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, oh), 0f)
+        for (l in listOf("r", "k", "h", "c")) assert(KeyLabels.charLetterDx(l, oh, fittedFace = true) in -2f..-1f) { l }
+        // r10 panel_onehanded, both themes: "o" and "n" a pixel left (rendered: exactly a pixel each).
+        for (l in listOf("o", "n")) assertEquals(l, -1f, KeyLabels.charLetterDx(l, oh, fittedFace = true), 0f)
+        // Measured with the bundled face: Gboard's own face takes none of the r10 moves (r09's stay as they were).
+        for (l in listOf("o", "n")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, oh, fittedFace = false), 0f)
+        assertEquals(-2f, KeyLabels.charLetterDx("k", oh, fittedFace = false), 0f)
+        for (l in listOf("q", "e", "b", "R", "K", "O", "N")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, oh, fittedFace = true), 0f)
         // The small 8 drew 1.16x Gboard's ink with its docked outline, the 5 1.07x, the 0 0.97x.
         assertEquals(0f, KeyLabels.hintStroke("8", true, oh), 0f)
         assert(KeyLabels.hintScaleX("8", true, oh) < KeyLabels.hintScaleX("8", fittedFace = true))

@@ -326,11 +326,15 @@ object KeyLabels {
     /**
      * [letterGlyphDx] on top, one-handed (reference px): at the shrunk size these letters' ink lands
      * 1.5 px right of Gboard's (r09 panel_onehanded, both themes: "r" and "k" 2 px past its right
-     * edge, "h" and "c" past its left).
+     * edge, "h" and "c" past its left). r10 panel_onehanded, both themes: "o" and "n" a pixel left
+     * (58% and 43-53% closer to Gboard's ink); its "c" a pixel left too, which [letterGlyphDx]'s
+     * docked "c" already gives here (rendered), so it takes nothing more. The r10 moves were measured
+     * with the bundled face ([fittedFace]); Gboard's own face takes none of them.
      */
-    fun charLetterDx(label: String, area: KeyArea): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
+    fun charLetterDx(label: String, area: KeyArea, fittedFace: Boolean): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
         "k" -> -2f
         "r", "h", "c" -> -1.25f
+        "o", "n" -> if (fittedFace) -1f else 0f
         else -> 0f
     }
 
