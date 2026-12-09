@@ -1,5 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
+import kotlin.math.abs
+
 /**
  * How [KeyOverlay] draws the long-press panel and key previews around them, measured on Gboard
  * 15.1 (r03 captures, 1080 px wide at 480 dpi: 3 px per dp). Lengths are dp at Gboard's 360 dp
@@ -16,23 +18,51 @@ object OverlayStyle {
 
     /**
      * The panel's shadow, two layers like a Material elevation shadow: a tight key shadow just under
-     * the edge and a soft ambient one well below it. Blur radius and drop in dp, alpha 0..255 of black,
-     * fitted together over every pixel around Gboard's accent and punctuation panels in both themes
-     * (light: 188 right under the bottom edge on the 238 strip, 221 at +18 px, back by +33 px; 210 just
-     * beside the sides; dark: 25 under the edge on 30).
+     * the edge and a soft ambient one well below it, cast from a light over the top centre of the
+     * screen ([shadowLightDx], [shadowLightDy]): the ambient layer falls away from that light, so it
+     * leans left under a panel left of the screen's centre, right under one right of it, and drops
+     * further the lower the panel sits; the key layer does not move with it. Blur radius and drop in
+     * dp, alpha 0..255 of black, fitted together over every pixel around Gboard's accent and
+     * punctuation panels and its "q" and "g" bubbles in both themes (r11 accent_e, accent_period,
+     * preview_q, preview_g, 1080 px; light strip 237 in green). "e" panel, centred at x 271, y 1503:
+     * 208 just left of it and 216 just right (its ambient layer 2.1 px left), 227 just above, 192 right
+     * under it, 218 at +12 px, 226 at +17, back by +33. The old fixed layers (1.83 / 0.7 / 24 and
+     * 5.2 / 5.3 / 39, no sideways shift) read 211 and 210 beside it, 230 above and 214, 221 below, and
+     * left 17184 pixels around the "e" panel more than a level off Gboard's (now about 5200).
      */
-    const val SHADOW_KEY_RADIUS_DP = 1.83f
-    const val SHADOW_KEY_DY_DP = 0.7f
-    const val SHADOW_KEY_ALPHA = 24
-    const val SHADOW_AMBIENT_RADIUS_DP = 5.2f
-    const val SHADOW_AMBIENT_DY_DP = 5.3f
-    const val SHADOW_AMBIENT_ALPHA = 39
+    const val SHADOW_KEY_RADIUS_DP = 1.56f
+    const val SHADOW_KEY_DY_DP = 0.26f
+    const val SHADOW_KEY_DX_DP = 0f
+    const val SHADOW_KEY_ALPHA = 20
+    const val SHADOW_AMBIENT_RADIUS_DP = 4.97f
+    const val SHADOW_AMBIENT_ALPHA = 46
 
     /**
-     * How far the shadow reaches beyond the panel on each side, in dp: the ambient layer's drop plus
-     * three blur sigmas.
+     * How far a shadow that moves with the light ([SHADOW_AMBIENT_RADIUS_DP], [PREVIEW_SHADOW_FAR_RADIUS_DP])
+     * falls from its shape, as a fraction of the shape's distance from the light: 0.0079 px per px.
+     * The light sits at the top centre of the screen. Fitted on Gboard's panels and bubbles at four
+     * places (r11): fitted one place at a time with the old blurs, the ambient layer's best drop and
+     * sideways shift were 13.2, 13.8, 15.1 and 17.2 px down for centres at y 1503, 1572, 1723 and
+     * 1975, and 2.4 px left, 3.8 px left, none and 1.7 px right for centres at x 271, 81, 538 and 604
+     * on the 1080 px screen (the wide punctuation panel's least sure): close to one line through the
+     * screen's top centre for both. Fitted jointly with the blurs and alphas, the slope is this (the
+     * drops come out about 1.4 px shorter, the wider blur making up the rest). A ratio, so it holds
+     * at any density.
      */
-    fun shadowExtentDp(): Float = SHADOW_AMBIENT_DY_DP + 3f * blurSigma(SHADOW_AMBIENT_RADIUS_DP)
+    const val SHADOW_LIGHT_SHIFT = 0.0079f
+
+    /** The light-cast layer's sideways shift in px for a shape centred [centreX] px across a screen [screenWidth] px wide. */
+    fun shadowLightDx(centreX: Float, screenWidth: Float): Float = SHADOW_LIGHT_SHIFT * (centreX - screenWidth / 2f)
+
+    /** The light-cast layer's drop in px for a shape centred [centreY] px below the screen's top. */
+    fun shadowLightDy(centreY: Float): Float = SHADOW_LIGHT_SHIFT * centreY
+
+    /**
+     * How far a shadow layer of blur [radius] moved by ([dx], [dy]) (all px) can reach beyond its
+     * shape on any side: the whole move plus three blur sigmas. Layers around the panel are recorded
+     * with this much room on every side, so none is clipped.
+     */
+    fun shadowExtent(radius: Float, dx: Float, dy: Float): Float = abs(dx) + abs(dy) + 3f * blurSigma(radius)
 
     /** The Gaussian sigma Android blurs a shadow layer of [radius] with (Skia's radius-to-sigma rule). */
     fun blurSigma(radius: Float): Float = if (radius > 0f) 0.57735f * radius + 0.5f else 0f
@@ -142,19 +172,21 @@ object OverlayStyle {
     /**
      * The bubble's shadow, two layers (blur radius and drop in dp, alpha 0..255 of black, scaled with
      * the bubble's own alpha) like the panel's ([SHADOW_KEY_RADIUS_DP], which keeps its own values):
-     * a tight one that also shows above the bubble and a wide one further down. Fitted together to
-     * Gboard's "g" bubble (r09 preview_g, 1080 px): light, beside the bubble at its centre row on a
-     * white key 235 two px out, 245 at 5, 250 at 9, 254 by 16; above it on the 237 key area 228, 231,
-     * 233, 234, 236 for the first five px; below it 190 at the edge, 224 by 18 px; dark (key 52, area
-     * 31) the same alphas: 48 two px out, 30 just above. The old values (0.7 / 1.2 / 20 and 4 / 5 / 31)
-     * left nothing above the bubble and only 242 beside it.
+     * a tight one that also shows above the bubble and a wide one further down, cast from the same
+     * light as the panel's ambient layer ([shadowLightDx], [shadowLightDy]: under the "q" bubble at the
+     * screen's left edge it falls 3.6 px left, under the "g" bubble at the centre straight down).
+     * Fitted with the panel's over r11 preview_q and preview_g, both themes (1080 px), the tight
+     * layer then eased to 19 so the "g" bubble's sides stay within 2 levels: "q", light, on the 237
+     * strip right of the bubble 221, 223, 227, 229, 231 for the first five px (the fixed layers before
+     * read 216, 220, 223, 226, 228), 228, 230, 232 for the three px above it; "g" (r09) beside it on a
+     * white key 235 two px out, 245 at 5, 250 at 9, above it on the 237 key area 228, 231, 233; dark
+     * (key 52, area 31) within a level.
      */
-    const val PREVIEW_SHADOW_NEAR_RADIUS_DP = 1.4f
-    const val PREVIEW_SHADOW_NEAR_DY_DP = 0.5f / 3f
-    const val PREVIEW_SHADOW_NEAR_ALPHA = 21
-    const val PREVIEW_SHADOW_FAR_RADIUS_DP = 4.6f
-    const val PREVIEW_SHADOW_FAR_DY_DP = 4.9f
-    const val PREVIEW_SHADOW_FAR_ALPHA = 40
+    const val PREVIEW_SHADOW_NEAR_RADIUS_DP = 1.3f
+    const val PREVIEW_SHADOW_NEAR_DY_DP = 0.07f
+    const val PREVIEW_SHADOW_NEAR_ALPHA = 19
+    const val PREVIEW_SHADOW_FAR_RADIUS_DP = 4.9f
+    const val PREVIEW_SHADOW_FAR_ALPHA = 44
 
     /** The bubble's centre x for a key centred at [keyCenterX] in an overlay [width] wide: over the key, kept on screen. */
     fun previewCentreX(keyCenterX: Float, diameter: Float, width: Float): Float =

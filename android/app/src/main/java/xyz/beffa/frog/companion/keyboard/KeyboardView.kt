@@ -1618,6 +1618,16 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private val cellRect = RectF()
 
     /**
+     * This view's top-left corner on the screen and the screen's width, px: the shadows' light sits
+     * over the screen's top centre ([OverlayStyle.shadowLightDx]). Read when a bubble or a panel is
+     * shown ([updateLight]), so the floating keyboard's shadows follow it too.
+     */
+    private val onScreen = IntArray(2)
+    private var screenLeft = 0f
+    private var screenTop = 0f
+    private var screenWidth = 0f
+
+    /**
      * The pop-in's layers ([recordPopIn]): the shadows and the body, each rendered once into its own
      * cached layer that the pop-in frames only scale and fade. Drawn under [popBounds] (panel plus the
      * shadow's reach); [popRecorded] is false until recorded for the current panel and selection.
@@ -1690,6 +1700,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     ) {
         val now = SystemClock.uptimeMillis()
         val m = theme.metrics
+        updateLight()
         val d = m.glyph(OverlayStyle.PREVIEW_DIAMETER_DP)
         val cx = OverlayStyle.previewCentreX(key.centerX(), d, width.toFloat())
         val cy = key.centerY() - m.glyph(OverlayStyle.PREVIEW_RISE_DP)
@@ -1756,6 +1767,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     private fun setChoices(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>) {
+        updateLight()
         choicesDx = dx
         choicesDy = dy
         choices = items
@@ -1897,15 +1909,15 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         canvas.scale(scale, scale, r.centerX(), r.bottom)
         bg.color = theme.key
         bg.alpha = alpha
-        // Gboard's bubble casts two soft shadows: a tight one all round and a wider one further down
-        // ([OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP]).
+        // Gboard's bubble casts two soft shadows: a tight one all round and a wider one further down,
+        // falling away from the light over the screen's top centre ([OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP]).
         bg.setShadowLayer(
             m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP), 0f, m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_DY_DP),
             ((OverlayStyle.PREVIEW_SHADOW_NEAR_ALPHA * alpha) / 255) shl 24,
         )
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
         bg.setShadowLayer(
-            m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_RADIUS_DP), 0f, m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_DY_DP),
+            m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_RADIUS_DP), lightDx(r.centerX()), lightDy(r.centerY()),
             ((OverlayStyle.PREVIEW_SHADOW_FAR_ALPHA * alpha) / 255) shl 24,
         )
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
@@ -2001,7 +2013,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * composited from its own cached layer. Recorded again only when the selection changes mid-pop-in.
      */
     private fun recordPopIn(panel: MoreKeysPanel) {
-        val margin = ceil(theme.metrics.glyph(OverlayStyle.shadowExtentDp())).toInt() + POP_LAYER_SLACK_PX
+        val m = theme.metrics
+        val reach = maxOf(
+            OverlayStyle.shadowExtent(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), lightDx(panelRect.centerX()), lightDy(panelRect.centerY())),
+            OverlayStyle.shadowExtent(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), m.glyph(OverlayStyle.SHADOW_KEY_DX_DP), m.glyph(OverlayStyle.SHADOW_KEY_DY_DP)),
+        )
+        val margin = ceil(reach).toInt() + POP_LAYER_SLACK_PX
         popBounds.set(
             floor(panelRect.left).toInt() - margin, floor(panelRect.top).toInt() - margin,
             ceil(panelRect.right).toInt() + margin, ceil(panelRect.bottom).toInt() + margin,
@@ -2069,14 +2086,32 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         val full = shadowAlpha >= 1f
         if (fillAlpha != FILL_AS_IS) bg.alpha = fillAlpha
         val ambient = if (full) OverlayStyle.SHADOW_AMBIENT_ALPHA else (OverlayStyle.SHADOW_AMBIENT_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
-        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_AMBIENT_DY_DP), ambient shl 24)
+        bg.setShadowLayer(
+            m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), lightDx(panelRect.centerX()), lightDy(panelRect.centerY()), ambient shl 24,
+        )
         canvas.drawRoundRect(panelRect, radius, radius, bg)
         val key = if (full) OverlayStyle.SHADOW_KEY_ALPHA else (OverlayStyle.SHADOW_KEY_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
-        bg.setShadowLayer(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0f, m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), key shl 24)
+        bg.setShadowLayer(
+            m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), m.glyph(OverlayStyle.SHADOW_KEY_DX_DP), m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), key shl 24,
+        )
         canvas.drawRoundRect(panelRect, radius, radius, bg)
         bg.clearShadowLayer()
         if (fillAlpha != FILL_AS_IS) bg.alpha = 255
     }
+
+    /** Reads where this view and the screen are, for the shadows' light ([screenLeft]). */
+    private fun updateLight() {
+        getLocationOnScreen(onScreen)
+        screenLeft = onScreen[0].toFloat()
+        screenTop = onScreen[1].toFloat()
+        screenWidth = resources.displayMetrics.widthPixels.toFloat()
+    }
+
+    /** The light-cast shadow layer's sideways shift for a shape centred at [x] in this view. */
+    private fun lightDx(x: Float): Float = OverlayStyle.shadowLightDx(screenLeft + x, screenWidth)
+
+    /** The light-cast shadow layer's drop for a shape centred at [y] in this view. */
+    private fun lightDy(y: Float): Float = OverlayStyle.shadowLightDy(screenTop + y)
 
     /** The cells' selection circle and glyphs, at full size in this view's coordinates. */
     private fun drawCells(canvas: Canvas, panel: MoreKeysPanel) {
