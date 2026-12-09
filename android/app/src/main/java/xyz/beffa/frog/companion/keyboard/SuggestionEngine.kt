@@ -118,6 +118,10 @@ class SuggestionEngine(
     @Volatile private var computingGeneration = 0
     /** When the last drain task was queued ([StripTrace.stamp]), for its `drain` line's wait. */
     @Volatile private var drainQueuedAt = 0L
+    /** What [glideWords] last queued, with the history changes asked for by then ([requested]). Main thread. */
+    private var glideAsked: GlideAsk? = null
+
+    private data class GlideAsk(val languages: List<String>, val keyLayout: KeyLayout, val minLearned: Int, val generation: Int)
 
     /**
      * A question waiting for the worker; [direct] answers on the worker instead of on [deliver]. A strip
@@ -301,19 +305,32 @@ class SuggestionEngine(
      * Glide typing's words: loads [languages] like [prepare], then hands [onReady] (on [deliver]) each
      * loaded language's dictionary as a [GlideLexicon] (immutable, safe to read on any thread) and the
      * person's words typed at least [minLearned] times, as written, with their counts.
+     *
+     * [unlessUnchanged]: the caller still has the words the last call handed it (glide is prepared), so
+     * nothing is queued when [languages], [keyLayout], [minLearned] and the person's words are what that
+     * call was for, no learn, keep, unlearn or block asked for since. Every field start asks (r16: the
+     * task, a walk over the whole history, sat in the worker's queue ahead of the first letter's question).
+     * Returns whether a task was queued.
      */
     fun glideWords(
         languages: List<String>,
         keyLayout: KeyLayout,
         minLearned: Int,
+        unlessUnchanged: Boolean = false,
         onReady: (lexicons: Map<String, GlideLexicon>, learned: List<Pair<String, Int>>) -> Unit,
-    ) = enqueue("glideWords") {
-        predictorFor(languages, keyLayout)
-        val glide = HashMap<String, GlideLexicon>()
-        for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
-        val learned = ArrayList<Pair<String, Int>>()
-        history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
-        deliver.execute { onReady(glide, learned) }
+    ): Boolean {
+        val ask = GlideAsk(languages, keyLayout, minLearned, requested)
+        if (unlessUnchanged && ask == glideAsked) return false
+        val queued = enqueue("glideWords") {
+            predictorFor(languages, keyLayout)
+            val glide = HashMap<String, GlideLexicon>()
+            for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
+            val learned = ArrayList<Pair<String, Int>>()
+            history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
+            deliver.execute { onReady(glide, learned) }
+        }
+        glideAsked = ask.takeIf { queued }
+        return queued
     }
 
     /** Writes the history if anything changed. */

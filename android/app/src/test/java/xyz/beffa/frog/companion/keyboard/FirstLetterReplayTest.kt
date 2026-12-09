@@ -246,10 +246,10 @@ class FirstLetterReplayTest {
 
         private val nowMs: Long get() = Math.floorDiv(sim.time, 1_000L)
 
-        /** onStartInputView: the dictionaries ([FrogKeyboardService.syncLexicons]) and glide's words. */
+        /** onStartInputView: the dictionaries ([FrogKeyboardService.syncLexicons]) and glide's words (updateGlide). */
         fun fieldStart() {
             engine.prepare(languages, KeyLayout.QWERTY)
-            engine.glideWords(languages, KeyLayout.QWERTY, GLIDE_LEARNED_MIN) { _, _ ->
+            engine.glideWords(languages, KeyLayout.QWERTY, GLIDE_LEARNED_MIN, unlessUnchanged = glideReady) { _, _ ->
                 glideTasks++
                 glideReady = true
             }
@@ -536,6 +536,26 @@ class FirstLetterReplayTest {
         assertEquals(drain, "90.00", field(drain, "wait"))
         // The questions for h, he, hel and the first l replaced one another while they waited.
         assertTrue(traced().count { field(it, "ev") == "coalesced" } >= 4)
+    }
+
+    /**
+     * Step C: a second field start with the same languages, layout and learned words queues no glide task
+     * ahead of its first letter's question; a learned word in between does.
+     */
+    @Test fun anUnchangedSecondFieldStartQueuesNoGlideTask() {
+        val k = Keyboard(sim, workUs = 5_000)
+        fun tasks(name: String) = traced().count { field(it, "ev") == "task" && field(it, "name") == name }
+        sim.at(-900_000L) { k.fieldStart() }
+        sim.at(-500_000L) { k.fieldStart() }
+        sim.runUntil(-400_000L)
+        assertEquals(1, k.glideTasks)
+        assertEquals(1, tasks("glideWords"))
+        assertEquals(2, tasks("prepare"))
+        sim.at(-300_000L) { k.engine.learn("hello", TypingContext.START) }
+        sim.at(-200_000L) { k.fieldStart() }
+        sim.runUntil(-100_000L)
+        assertEquals(2, tasks("glideWords"))
+        assertEquals(2, k.glideTasks)
     }
 
     private companion object {

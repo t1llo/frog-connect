@@ -80,6 +80,37 @@ class SuggestionEngineTest {
         refused.close()
     }
 
+    /**
+     * Glide's words are asked for at every field start: once glide has them, a field start with the same
+     * languages, layout and learned words queues nothing; a learn, another layout or glide not prepared
+     * asks again.
+     */
+    @Test fun anUnchangedFieldStartQueuesNoGlideTask() {
+        val e = engine()
+        var handed = 0
+        fun fieldStart(prepared: Boolean, layout: KeyLayout = KeyLayout.QWERTY) =
+            e.glideWords(listOf("en"), layout, 3, unlessUnchanged = prepared) { _, _ -> handed++ }
+        fun drain() = worker.submit {}.get(10, TimeUnit.SECONDS)
+        assertTrue(fieldStart(prepared = false))
+        drain()
+        assertFalse(fieldStart(prepared = true))
+        drain()
+        assertEquals(1, handed)
+        // A learned word in between: the learned words may have changed.
+        e.learn("hello", TypingContext.START)
+        assertTrue(fieldStart(prepared = true))
+        assertFalse(fieldStart(prepared = true))
+        // Another layout, or glide not prepared (its index still building, or none for these languages).
+        assertTrue(fieldStart(prepared = true, layout = KeyLayout.QWERTZ))
+        assertTrue(fieldStart(prepared = false, layout = KeyLayout.QWERTZ))
+        drain()
+        assertEquals(4, handed)
+        // Without the flag (another caller) it always asks.
+        assertTrue(e.glideWords(listOf("en"), KeyLayout.QWERTZ, 3) { _, _ -> handed++ })
+        finish(e)
+        assertEquals(5, handed)
+    }
+
     @Test fun answersOnTheWorkerAndCachesTheAnswer() {
         val e = engine()
         val done = CountDownLatch(1)
