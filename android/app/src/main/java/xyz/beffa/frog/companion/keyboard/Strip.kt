@@ -889,7 +889,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         val wordSize = textPaint.textSize
         textPaint.textSize = StripGeometry.emojiTextSize(theme.density, s, geometry.textScale)
         textPaint.getFontMetrics(fontMetrics)
-        val baseline = cy - (fontMetrics.ascent + fontMetrics.descent) / 2f
+        // Gboard's emoji sits one reference pixel below the centred text box ([StripGeometry.EMOJI_DY_DP]).
+        val baseline = cy - (fontMetrics.ascent + fontMetrics.descent) / 2f + theme.dp(StripGeometry.EMOJI_DY_DP)
         EmojiFont.drawCentered(canvas, emoji, (left + right) / 2f, baseline, textPaint)
         textPaint.textSize = wordSize
     }

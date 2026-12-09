@@ -860,6 +860,14 @@ class StripGeometry(
         /** Emoji suggestions in px; [scale] is the floating card's ([textScale]). */
         fun emojiTextSize(density: Float, widthScale: Float, scale: Float = 1f): Float = EMOJI_TEXT_DP * widthScale * density * scale
 
+        /**
+         * How far below the centred baseline (the text box centred on the row) a strip emoji is drawn: one
+         * reference pixel. In r11's emoji_suggest (🍕), emoji_search (😺) and glide_hello_world (🌍) Gboard's
+         * emoji inks 1 px lower than Frog's in both themes (63 to 75 % of its ink matches better moved
+         * (0, +1)); its size and x were already Gboard's.
+         */
+        const val EMOJI_DY_DP = 1f / 3f
+
         /** Gboard's ellipsis after a cut chip label. */
         const val ELLIPSIS = "…"
 
