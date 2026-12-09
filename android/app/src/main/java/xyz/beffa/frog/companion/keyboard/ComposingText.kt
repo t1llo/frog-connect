@@ -7,9 +7,9 @@ import android.text.SpannableString
  * app draws no underline under it, as on Gboard 15. Given text that is not Spannable (a String, the
  * keyboard's StringBuilder) the editor's BaseInputConnection adds its default composing underline; a
  * Spannable keeps only the spans it carries, here none. A Spanned crosses to another process as a
- * SpannableString (TextUtils.writeToParcel), and in the keyboard's own process (the debug playground)
- * the editor gets this very object. It is a copy, too, so the next key's change to the StringBuilder never
- * reaches text an editor still holds.
+ * SpannableString (TextUtils.writeToParcel); every editor, the debug playground included (its own
+ * :playground process), gets such a copy. It is a copy here too, so the next key's change to the
+ * StringBuilder never reaches text an editor still holds, whichever process it is in.
  */
 fun composingText(word: CharSequence): SpannableString = SpannableString(word.toString())
 
