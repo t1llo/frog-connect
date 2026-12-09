@@ -358,6 +358,11 @@ class MoreKeysPanelTest {
         assertEquals(10.4f, (quote[4] + quote[6]) / 2f - (quote[0] + quote[2]) / 2f, 0.01f)
         assertEquals(tick[1], quote[1], 0f)
         // The dark theme's bars are a little heavier, as Gboard's (18.2 x 4.2 and 4.5 x 12.7 px).
+        // Checked in dark against r08 accent_period__gboard__dark.png on a render of the panel (its
+        // ink scaled by the two images' glyph contrast, 175 against the render's 157; on the glyphs
+        // this branch did not reweigh it agrees with r08's own Frog capture within 0.2%): every box
+        // within 1 px, and ink & 1.000, % 1.001, + 1.015, " 0.987, - 0.983, : 1.007, ' 0.993,
+        // @ 1.003, ; 0.975, / 1.019, ( 0.997, ) 0.999, # 1.011, ! 0.991, , 0.975, ? 0.994.
         assertTrue(MoreKeysStyle.WIDE_BAR_DARK_GROW in 0.2f..0.4f)
     }
 
