@@ -3,6 +3,7 @@ package xyz.beffa.frog.companion.keyboard
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -17,6 +18,7 @@ import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import androidx.core.graphics.ColorUtils
 import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
 import java.util.Locale
@@ -1618,14 +1620,22 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private val cellRect = RectF()
 
     /**
-     * This view's top-left corner on the screen and the screen's width, px: the shadows' light sits
-     * over the screen's top centre ([OverlayStyle.shadowLightDx]). Read when a bubble or a panel is
-     * shown ([updateLight]), so the floating keyboard's shadows follow it too.
+     * This view's top-left corner on the screen and the display's full width, px: the shadows' light
+     * sits over the display's top centre ([OverlayStyle.SHADOW_LIGHT_SHIFT_X]). The corner is read
+     * when a bubble or a panel is shown ([updateLight]), so the floating keyboard's shadows follow it
+     * too; the width when attached and on a configuration or size change ([readScreenWidth]).
      */
     private val onScreen = IntArray(2)
+    private val realSize = android.graphics.Point()
     private var screenLeft = 0f
     private var screenTop = 0f
     private var screenWidth = 0f
+
+    /** The overlay's shadow layers for this theme ([OverlayStyle.panelKeyShadow]); dark keeps the r11 ones. */
+    private val panelKeyShadow = OverlayStyle.panelKeyShadow(theme.dark)
+    private val panelAmbientShadow = OverlayStyle.panelAmbientShadow(theme.dark)
+    private val previewNearShadow = OverlayStyle.previewNearShadow(theme.dark)
+    private val previewFarShadow = OverlayStyle.previewFarShadow(theme.dark)
 
     /**
      * The pop-in's layers ([recordPopIn]): the shadows and the body, each rendered once into its own
@@ -1911,15 +1921,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         bg.alpha = alpha
         // Gboard's bubble casts two soft shadows: a tight one all round and a wider one further down,
         // falling away from the light over the screen's top centre ([OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP]).
-        bg.setShadowLayer(
-            m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP), 0f, m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_DY_DP),
-            ((OverlayStyle.PREVIEW_SHADOW_NEAR_ALPHA * alpha) / 255) shl 24,
-        )
+        setShadow(previewNearShadow, r.centerX(), r.centerY(), (previewNearShadow.alpha * alpha) / 255)
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
-        bg.setShadowLayer(
-            m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_RADIUS_DP), lightDx(r.centerX()), lightDy(r.centerY()),
-            ((OverlayStyle.PREVIEW_SHADOW_FAR_ALPHA * alpha) / 255) shl 24,
-        )
+        setShadow(previewFarShadow, r.centerX(), r.centerY(), (previewFarShadow.alpha * alpha) / 255)
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
         bg.clearShadowLayer()
         text.color = theme.ink
@@ -2013,12 +2017,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * composited from its own cached layer. Recorded again only when the selection changes mid-pop-in.
      */
     private fun recordPopIn(panel: MoreKeysPanel) {
-        val m = theme.metrics
-        val reach = maxOf(
-            OverlayStyle.shadowExtent(m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), lightDx(panelRect.centerX()), lightDy(panelRect.centerY())),
-            OverlayStyle.shadowExtent(m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), m.glyph(OverlayStyle.SHADOW_KEY_DX_DP), m.glyph(OverlayStyle.SHADOW_KEY_DY_DP)),
-        )
-        val margin = ceil(reach).toInt() + POP_LAYER_SLACK_PX
+        val margin = OverlayStyle.popInMargin(
+            theme.metrics, theme.dark, screenLeft + panelRect.centerX(), screenTop + panelRect.centerY(), screenWidth,
+        ) + POP_LAYER_SLACK_PX
         popBounds.set(
             floor(panelRect.left).toInt() - margin, floor(panelRect.top).toInt() - margin,
             ceil(panelRect.right).toInt() + margin, ceil(panelRect.bottom).toInt() + margin,
@@ -2082,36 +2083,64 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * of their strength.
      */
     private fun drawPanelShadows(canvas: Canvas, radius: Float, fillAlpha: Int, shadowAlpha: Float) {
-        val m = theme.metrics
         val full = shadowAlpha >= 1f
         if (fillAlpha != FILL_AS_IS) bg.alpha = fillAlpha
-        val ambient = if (full) OverlayStyle.SHADOW_AMBIENT_ALPHA else (OverlayStyle.SHADOW_AMBIENT_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
-        bg.setShadowLayer(
-            m.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), lightDx(panelRect.centerX()), lightDy(panelRect.centerY()), ambient shl 24,
-        )
+        val ambient = if (full) panelAmbientShadow.alpha else (panelAmbientShadow.alpha * shadowAlpha).toInt().coerceAtLeast(1)
+        setShadow(panelAmbientShadow, panelRect.centerX(), panelRect.centerY(), ambient)
         canvas.drawRoundRect(panelRect, radius, radius, bg)
-        val key = if (full) OverlayStyle.SHADOW_KEY_ALPHA else (OverlayStyle.SHADOW_KEY_ALPHA * shadowAlpha).toInt().coerceAtLeast(1)
-        bg.setShadowLayer(
-            m.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), m.glyph(OverlayStyle.SHADOW_KEY_DX_DP), m.glyph(OverlayStyle.SHADOW_KEY_DY_DP), key shl 24,
-        )
+        val key = if (full) panelKeyShadow.alpha else (panelKeyShadow.alpha * shadowAlpha).toInt().coerceAtLeast(1)
+        setShadow(panelKeyShadow, panelRect.centerX(), panelRect.centerY(), key)
         canvas.drawRoundRect(panelRect, radius, radius, bg)
         bg.clearShadowLayer()
         if (fillAlpha != FILL_AS_IS) bg.alpha = 255
     }
 
-    /** Reads where this view and the screen are, for the shadows' light ([screenLeft]). */
+    /** Reads where this view is on the screen, for the shadows' light ([screenLeft]). */
     private fun updateLight() {
         getLocationOnScreen(onScreen)
         screenLeft = onScreen[0].toFloat()
         screenTop = onScreen[1].toFloat()
-        screenWidth = resources.displayMetrics.widthPixels.toFloat()
+        if (screenWidth <= 0f) readScreenWidth()
     }
 
-    /** The light-cast shadow layer's sideways shift for a shape centred at [x] in this view. */
-    private fun lightDx(x: Float): Float = OverlayStyle.shadowLightDx(screenLeft + x, screenWidth)
+    /**
+     * The display's full width, px, where the framework puts its own shadows' light (the display's
+     * real size, not this window's or the app's bounds, which are narrower in multi-window or beside a
+     * landscape navigation bar).
+     */
+    private fun readScreenWidth() {
+        val wm = context.getSystemService(WindowManager::class.java)
+        screenWidth = when {
+            wm == null -> resources.displayMetrics.widthPixels.toFloat()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> wm.maximumWindowMetrics.bounds.width().toFloat()
+            else -> {
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealSize(realSize)
+                realSize.x.toFloat()
+            }
+        }
+    }
 
-    /** The light-cast shadow layer's drop for a shape centred at [y] in this view. */
-    private fun lightDy(y: Float): Float = OverlayStyle.shadowLightDy(screenTop + y)
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        readScreenWidth()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        readScreenWidth()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        readScreenWidth()
+    }
+
+    /** Sets [bg]'s shadow to [layer] at [alpha] for a shape centred at ([x], [y]) in this view. */
+    private fun setShadow(layer: OverlayStyle.ShadowLayer, x: Float, y: Float, alpha: Int) {
+        val m = theme.metrics
+        bg.setShadowLayer(layer.radius(m), layer.dx(m, screenLeft + x, screenWidth), layer.dy(m, screenTop + y), alpha shl 24)
+    }
 
     /** The cells' selection circle and glyphs, at full size in this view's coordinates. */
     private fun drawCells(canvas: Canvas, panel: MoreKeysPanel) {

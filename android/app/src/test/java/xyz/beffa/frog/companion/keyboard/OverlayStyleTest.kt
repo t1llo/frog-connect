@@ -300,98 +300,169 @@ class OverlayStyleTest {
     }
 
     @Test fun panelShadowIsGboardsTwoLayers() {
-        // Fitted to Gboard's accent and punctuation panels and its bubbles, both themes (3 px per dp).
-        assertEquals(4.7f, ref.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0.1f)
-        assertEquals(0.8f, ref.glyph(OverlayStyle.SHADOW_KEY_DY_DP), 0.1f)
-        assertEquals(0f, OverlayStyle.SHADOW_KEY_DX_DP)
-        assertEquals(20, OverlayStyle.SHADOW_KEY_ALPHA)
-        assertEquals(14.9f, ref.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0.1f)
-        assertEquals(46, OverlayStyle.SHADOW_AMBIENT_ALPHA)
+        // Light: fitted to Gboard's accent and punctuation panels and its bubbles (r11, 3 px per dp).
+        assertEquals(7.0f, ref.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), 0.1f)
+        assertEquals(-0.29f, ref.glyph(OverlayStyle.SHADOW_KEY_DX_DP), 0.05f)
+        assertEquals(1.5f, ref.glyph(OverlayStyle.SHADOW_KEY_DY_DP), 0.1f)
+        assertEquals(17, OverlayStyle.SHADOW_KEY_ALPHA)
+        assertEquals(15.4f, ref.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP), 0.1f)
+        assertEquals(44, OverlayStyle.SHADOW_AMBIENT_ALPHA)
+        // The key layer leans a little left of the panel, like Gboard's, wherever the panel is.
+        assertTrue(OverlayStyle.panelKeyShadow(dark = false).dx(ref, 900f, 1_080f) < 0f)
+        assertEquals(0f, OverlayStyle.panelKeyShadow(dark = false).lightShiftX)
+    }
+
+    @Test fun lightPanelShadowMeetsGboardsEdgePixels() {
         // r11 accent_e, light (strip 237 in green), the "e" panel centred at (271, 1503) on a 1080 px
-        // screen: straight under its bottom edge 192, 207 at +6, 218 at +12, 226 at +17, back by +33.
-        val e = EdgeShadow(centreX = 271f, centreY = 1_503f)
-        near(192f, 237f * e.below(0.5f), 3f, "light strip right under the panel")
-        near(207f, 237f * e.below(6.5f), 3f, "light strip 6 px under the panel")
-        near(218f, 237f * e.below(12.5f), 3f, "light strip 12 px under the panel")
-        near(226f, 237f * e.below(17.5f), 3f, "light strip 17 px under the panel")
-        near(237f, 237f * e.below(33.5f), 1f, "light strip 33 px under the panel")
-        // 227 just above it (the old layers gave 230), dark 25 under the edge on 30.
-        near(227f, 237f * e.above(0.5f), 2f, "light strip just above the panel")
-        near(25f, 30f * e.below(0.5f), 1f, "dark strip right under the panel")
-        // Gboard's shadow leans left under this panel, left of the screen's centre: 208 just left of it and
-        // 216 just right. The old layers, cast straight down, read 211 and 210.
+        // screen, Gboard's pixels within 2 levels. Row 1460: 208 just left of the panel and 216 just right
+        // (the r11 layers, cast straight down, read 211 and 210).
+        val e = EdgeShadow(dark = false, centreX = 271f, centreY = 1_503f)
         val left = 237f * e.beside(0.5f, right = false)
         val right = 237f * e.beside(0.5f, right = true)
-        near(208f, left, 4f, "light strip just left of the panel")
-        near(216f, right, 4f, "light strip just right of the panel")
+        near(208f, left, 2f, "light strip just left of the panel")
+        near(216f, right, 2f, "light strip just right of the panel")
         near(216f - 208f, right - left, 1.5f, "how much darker the left side is")
+        // Column 270: 227 just above it (r11 230); 192 right under it, 218 at +12, back to the strip
+        // (within half a level) 33 rows down (r11 37).
+        near(227f, 237f * e.above(0.5f), 2f, "light strip just above the panel")
+        near(192f, 237f * e.below(0.5f), 2f, "light strip right under the panel")
+        near(218f, 237f * e.below(12.5f), 2f, "light strip 12 px under the panel")
+        val back = (0 until 80).first { 237f * e.below(it + 0.5f) > 236.5f } + 1
+        assertTrue("back to the strip after $back rows", back in 32..34)
+    }
+
+    @Test fun darkPanelShadowStaysOnR11() {
+        // Dark keeps the r11 layers, which sit within a level of Gboard's dark panels: every sampled
+        // pixel within a level of the r11 profile, on the 31 strip beside, above and below the panel.
+        val key = OverlayStyle.panelKeyShadow(dark = true)
+        val ambient = OverlayStyle.panelAmbientShadow(dark = true)
+        assertEquals(1.83f, key.radiusDp, 0f)
+        assertEquals(0.7f, key.dyDp, 0f)
+        assertEquals(0f, key.dxDp, 0f)
+        assertEquals(24, key.alpha)
+        assertEquals(5.2f, ambient.radiusDp, 0f)
+        assertEquals(5.3f, ambient.dyDp, 0f)
+        assertEquals(39, ambient.alpha)
+        assertEquals(0f, ambient.lightShiftX, 0f)
+        assertEquals(0f, ambient.lightShiftY, 0f)
+        val r11 = EdgeShadow.fixed(ks = 1.83f, kdy = 0.7f, ka = 24, aS = 5.2f, ady = 5.3f, aa = 39)
+        // Anywhere on the screen: dark does not follow the light.
+        for ((cx, cy) in listOf(271f to 1_503f, 604f to 1_975f, 1_000f to 2_300f)) {
+            val now = EdgeShadow(dark = true, centreX = cx, centreY = cy)
+            for (i in 0 until 40) {
+                val d = i + 0.5f
+                for ((what, a, b) in listOf(
+                    Triple("left", now.beside(d, right = false), r11.beside(d, right = false)),
+                    Triple("right", now.beside(d, right = true), r11.beside(d, right = true)),
+                    Triple("above", now.above(d), r11.above(d)),
+                    Triple("below", now.below(d), r11.below(d)),
+                )) near(31f * b, 31f * a, 1f, "dark $what $i px out at ($cx, $cy)")
+            }
+        }
+        // Gboard, dark: 25 right under the edge on 30.
+        near(25f, 30f * r11.below(0.5f), 1f, "dark strip right under the panel")
     }
 
     @Test fun theAmbientShadowFallsAwayFromALightAtTheScreensTopCentre() {
         // The ambient layer's best shift at four places on Gboard, each fitted on its own with the old
         // blurs (r11, 1080 x 2412 px): "e" panel (271, 1503) 2.4 px left, 13.2 down; "q" bubble (81, 1572)
         // 3.8 left, 13.8 down; "g" bubble (538.5, 1723) none, 15.1 down; punctuation panel (604, 1975)
-        // 17.2 down. The joint fit's wider blur takes about 1.4 px off every drop, in proportion.
-        near(-2.4f, OverlayStyle.shadowLightDx(271f, 1_080f), 0.4f, "e panel dx")
-        near(-3.8f, OverlayStyle.shadowLightDx(81f, 1_080f), 0.4f, "q bubble dx")
-        near(0f, OverlayStyle.shadowLightDx(538.5f, 1_080f), 0.1f, "g bubble dx")
-        near(13.2f - 1.4f, OverlayStyle.shadowLightDy(1_503f), 0.4f, "e panel dy")
-        near(13.8f - 1.4f, OverlayStyle.shadowLightDy(1_572f), 0.4f, "q bubble dy")
-        near(15.1f - 1.4f, OverlayStyle.shadowLightDy(1_723f), 0.4f, "g bubble dy")
-        near(17.2f - 1.4f, OverlayStyle.shadowLightDy(1_975f), 0.4f, "punctuation panel dy")
-        // Lower on the screen, a longer drop: the four fitted drops grow with the centre's height.
-        near(13.2f / 17.2f, OverlayStyle.shadowLightDy(1_503f) / OverlayStyle.shadowLightDy(1_975f), 0.03f, "drop ratio")
+        // 1.7 right, 17.2 down. The joint fit's wider blur takes about 1.2 px off every drop.
+        val a = OverlayStyle.panelAmbientShadow(dark = false)
+        fun dx(x: Float) = a.dx(ref, x, 1_080f)
+        fun dy(y: Float) = a.dy(ref, y)
+        near(-2.4f, dx(271f), 0.4f, "e panel dx")
+        near(-3.8f, dx(81f), 0.5f, "q bubble dx")
+        near(0f, dx(538.5f), 0.1f, "g bubble dx")
+        assertTrue("punctuation panel leans right", dx(604f) > 0f)
+        near(13.2f - 1.2f, dy(1_503f), 0.4f, "e panel dy")
+        near(13.8f - 1.2f, dy(1_572f), 0.4f, "q bubble dy")
+        near(15.1f - 1.2f, dy(1_723f), 0.4f, "g bubble dy")
+        near(17.2f - 1.2f, dy(1_975f), 0.4f, "punctuation panel dy")
         // Mirrored about the centre, and a shape right of it leans right.
-        assertEquals(-OverlayStyle.shadowLightDx(271f, 1_080f), OverlayStyle.shadowLightDx(809f, 1_080f), 1e-4f)
-        // A ratio of distances: the same place on a screen of 2.625 instead of 3 px per dp shifts in proportion.
-        assertEquals(OverlayStyle.shadowLightDx(271f, 1_080f) * 0.875f, OverlayStyle.shadowLightDx(271f * 0.875f, 1_080f * 0.875f), 1e-4f)
+        assertEquals(-dx(271f), dx(809f), 1e-4f)
+        // Ratios of distances: the same place on a screen of 2.625 instead of 3 px per dp shifts in proportion.
+        val dense = KeyboardMetrics(density = 2.625f, widthDp = 360f, heightDp = 804f)
+        assertEquals(dx(271f) * 0.875f, a.dx(dense, 271f * 0.875f, 1_080f * 0.875f), 1e-4f)
+        // The bubble's wide layer follows the same light.
+        val far = OverlayStyle.previewFarShadow(dark = false)
+        assertEquals(dx(81f), far.dx(ref, 81f, 1_080f), 1e-4f)
+        assertEquals(dy(1_572f), far.dy(ref, 1_572f), 1e-4f)
     }
 
-    @Test fun shadowExtentCoversTheMoveAndTheBlur() {
-        val radius = ref.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP)
-        for ((dx, dy) in listOf(0f to 0f, -2.1f to 11.9f, 3.6f to 17f, -4.3f to 19f)) {
-            val extent = OverlayStyle.shadowExtent(radius, dx, dy)
-            assertTrue("extent $extent for ($dx, $dy)", extent >= abs(dx) + dy + 3f * OverlayStyle.blurSigma(radius))
-        }
-        // The "e" panel's ambient layer reaches about 33 px below it, as Gboard's does; the key layer far less.
-        val e = OverlayStyle.shadowExtent(radius, OverlayStyle.shadowLightDx(271f, 1_080f), OverlayStyle.shadowLightDy(1_503f))
-        assertTrue("e panel's reach $e", e >= 33f)
-        val key = OverlayStyle.shadowExtent(
-            ref.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP), ref.glyph(OverlayStyle.SHADOW_KEY_DX_DP), ref.glyph(OverlayStyle.SHADOW_KEY_DY_DP),
+    @Test fun landscapeShiftsFollowTheSameLight() {
+        // Landscape, 2412 x 1080 px: the light still over the display's top centre (x 1206), as the
+        // framework's own shadow light. A panel at the far right of the board, centred (2300, 800),
+        // leans right 10 px and drops 6.4; one at the far left leans as far left; one in the middle
+        // drops straight.
+        val a = OverlayStyle.panelAmbientShadow(dark = false)
+        near(9.96f, a.dx(ref, 2_300f, 2_412f), 0.05f, "landscape far right dx")
+        near(-9.96f, a.dx(ref, 112f, 2_412f), 0.05f, "landscape far left dx")
+        near(0f, a.dx(ref, 1_206f, 2_412f), 1e-4f, "landscape centre dx")
+        near(6.4f, a.dy(ref, 800f), 0.05f, "landscape dy")
+    }
+
+    @Test fun popInMarginHoldsEveryShadowLayersReach() {
+        // The pop-in's cached layers keep this much room round the panel. Beyond it, each layer must
+        // leave less than half a level on white, sideways and down, wherever the panel sits: the far
+        // left and right of the board, its lowest row, the floating keyboard high up, and landscape.
+        val places = listOf(
+            Triple(60f, 2_300f, 1_080f), Triple(1_020f, 2_300f, 1_080f), Triple(271f, 1_503f, 1_080f),
+            Triple(540f, 2_380f, 1_080f), Triple(300f, 400f, 1_080f), Triple(2_350f, 1_000f, 2_412f), Triple(60f, 1_000f, 2_412f),
         )
-        assertTrue(key < e)
+        for (dark in listOf(false, true)) for ((cx, cy, w) in places) {
+            val margin = OverlayStyle.popInMargin(ref, dark, cx, cy, w)
+            for (layer in listOf(OverlayStyle.panelKeyShadow(dark), OverlayStyle.panelAmbientShadow(dark))) {
+                val s = OverlayStyle.blurSigma(layer.radius(ref))
+                val dx = abs(layer.dx(ref, cx, w))
+                val dy = abs(layer.dy(ref, cy))
+                val leftX = layer.alpha * tail(margin - dx, s)
+                val leftY = layer.alpha * tail(margin - dy, s)
+                assertTrue("dark=$dark ($cx, $cy) on $w: $leftX levels past the side margin $margin", leftX < 0.5f)
+                assertTrue("dark=$dark ($cx, $cy) on $w: $leftY levels past the bottom margin $margin", leftY < 0.5f)
+            }
+        }
+        // And not wastefully large: within the layers' reach plus a few px.
+        val e = OverlayStyle.popInMargin(ref, false, 271f, 1_503f, 1_080f)
+        assertTrue("e panel margin $e", e in 33..50)
     }
 
     /**
-     * What is left of the background d px beyond a long straight edge of a panel centred at
-     * ([centreX], [centreY]) on a 1080 px screen at 480 dpi, both layers blurred across that edge and
-     * moved out from it (or in) by their offsets.
+     * What is left of the background d px beyond a long straight edge of a panel, both layers blurred
+     * across that edge and moved out from it (or in) by their offsets: the key layer's ([ks], [kdx],
+     * [kdy], [ka]) and the ambient one's ([aS], [adx], [ady], [aa]), radii and offsets px.
      */
-    private inner class EdgeShadow(centreX: Float, centreY: Float) {
-        private val kdx = ref.glyph(OverlayStyle.SHADOW_KEY_DX_DP)
-        private val kdy = ref.glyph(OverlayStyle.SHADOW_KEY_DY_DP)
-        private val adx = OverlayStyle.shadowLightDx(centreX, 1_080f)
-        private val ady = OverlayStyle.shadowLightDy(centreY)
-        private val ks = OverlayStyle.blurSigma(ref.glyph(OverlayStyle.SHADOW_KEY_RADIUS_DP))
-        private val aS = OverlayStyle.blurSigma(ref.glyph(OverlayStyle.SHADOW_AMBIENT_RADIUS_DP))
+    private class EdgeShadow(
+        ks: Float, private val kdx: Float, private val kdy: Float, private val ka: Int,
+        aS: Float, private val adx: Float, private val ady: Float, private val aa: Int,
+    ) {
+        private val kSigma = OverlayStyle.blurSigma(ks)
+        private val aSigma = OverlayStyle.blurSigma(aS)
 
-        /** [kOut] and [aOut]: how far each layer is moved out past this edge. */
         private fun remaining(d: Float, kOut: Float, aOut: Float): Float =
-            (1f - OverlayStyle.SHADOW_KEY_ALPHA / 255f * tail(d - kOut, ks)) *
-                (1f - OverlayStyle.SHADOW_AMBIENT_ALPHA / 255f * tail(d - aOut, aS))
+            (1f - ka / 255f * tail(d - kOut, kSigma)) * (1f - aa / 255f * tail(d - aOut, aSigma))
 
         fun below(d: Float) = remaining(d, kdy, ady)
         fun above(d: Float) = remaining(d, -kdy, -ady)
         fun beside(d: Float, right: Boolean) = if (right) remaining(d, kdx, adx) else remaining(d, -kdx, -adx)
-    }
 
-    /** Fraction of a Gaussian (sigma [s]) past [d]: a blurred edge's shadow [d] px beyond it. */
-    private fun tail(d: Float, s: Float): Float {
-        // Abramowitz-Stegun erf approximation, ample for a few levels of 255.
-        val z = d / (s * kotlin.math.sqrt(2f))
-        val t = 1f / (1f + 0.3275911f * abs(z))
-        val y = 1f - (((((1.061405429f * t - 1.453152027f) * t) + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t * kotlin.math.exp(-z * z)
-        return 0.5f * (1f - if (z >= 0f) y else -y)
+        companion object {
+            private val ref = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = 804f)
+
+            /** Frog's layers for a panel centred at ([centreX], [centreY]) on a 1080 px screen at 480 dpi. */
+            operator fun invoke(dark: Boolean, centreX: Float, centreY: Float): EdgeShadow {
+                val k = OverlayStyle.panelKeyShadow(dark)
+                val a = OverlayStyle.panelAmbientShadow(dark)
+                return EdgeShadow(
+                    k.radius(ref), k.dx(ref, centreX, 1_080f), k.dy(ref, centreY), k.alpha,
+                    a.radius(ref), a.dx(ref, centreX, 1_080f), a.dy(ref, centreY), a.alpha,
+                )
+            }
+
+            /** Fixed layers given in dp, cast straight down. */
+            fun fixed(ks: Float, kdy: Float, ka: Int, aS: Float, ady: Float, aa: Int) =
+                EdgeShadow(ks * 3f, 0f, kdy * 3f, ka, aS * 3f, 0f, ady * 3f, aa)
+        }
     }
 
     @Test fun nothingBehindALongPressPanelIsDimmed() {
@@ -606,4 +677,13 @@ class OverlayStyleTest {
         assertEquals(shared, OverlayStyle.previewBaseline(shared, inkTop = -44f, inkBottom = 1f, textSize = size, dy = dy), 0f)
         assertEquals(shared, OverlayStyle.previewBaseline(shared, inkTop = -44f, inkBottom = 2f, textSize = size, dy = dy), 0f)
     }
+}
+
+/** Fraction of a Gaussian (sigma [s]) past [d]: a blurred edge's shadow [d] px beyond it. */
+private fun tail(d: Float, s: Float): Float {
+    // Abramowitz-Stegun erf approximation, ample for a few levels of 255.
+    val z = d / (s * kotlin.math.sqrt(2f))
+    val t = 1f / (1f + 0.3275911f * abs(z))
+    val y = 1f - (((((1.061405429f * t - 1.453152027f) * t) + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t * kotlin.math.exp(-z * z)
+    return 0.5f * (1f - if (z >= 0f) y else -y)
 }
