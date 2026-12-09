@@ -299,6 +299,8 @@ class FrogKeyboardService :
     private var stripField = StripModeRules.FieldInfo(0)
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
+    /** Holds a response's logins off the strip until their surfaces exist and are drawn (R14-06). */
+    private val autofillReveal = AutofillReveal()
 
     override fun onCreate() {
         super.onCreate()
@@ -2361,12 +2363,12 @@ class FrogKeyboardService :
     }
 
     /** The chip on offer now: a recent clip, or Undo ([ClipChipState.chip]). */
-    private fun stripChip(): Strip.Chip? {
+    private fun stripChip(password: Boolean = field == FieldKind.PASSWORD): Strip.Chip? {
         // While a swipe across Delete selects its words, the selection is the swipe's own.
         val swiping = swipeDeleteAnchorEnd >= 0
         return clipChip.chip(
             SystemClock.elapsedRealtime(),
-            password = field == FieldKind.PASSWORD,
+            password = password,
             selStart = if (swiping) DeleteUndo.UNCHECKED else selStart,
             selEnd = if (swiping) DeleteUndo.UNCHECKED else selEnd,
         )
@@ -2929,7 +2931,8 @@ class FrogKeyboardService :
     private fun syncAutofillVisibility() {
         // Nor emoji search: a chip there would fill the host field, not the query.
         val show = autofillCount > 0 && strip?.activePanel == Strip.ActivePanel.NONE && !emojiSearchActive
-        autofill?.visibility = if (show) View.VISIBLE else View.GONE
+        // Kept off the strip, the logins stay laid out off the window, so they come back in one frame.
+        autofill?.onStrip = show
         strip?.autofillShowing = show
         // The logins come after the chip on offer, which they never take the place of (extras_autofill).
         strip?.let { autofill?.setLeadingChip(StripModeRules.autofillLead(stripChip(), show), it) }
@@ -3861,9 +3864,12 @@ class FrogKeyboardService :
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
         if (Build.VERSION.SDK_INT >= 30) {
             runCatching {
+                // Sized for the field input is starting in, which the strip may not be set up for yet.
+                val f = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField)
+                val masked = if (f == stripField) field == FieldKind.PASSWORD else f.password
                 // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
-                val lead = strip?.let { s -> stripChip()?.let { s.chipFaceWidth(it).toInt() } } ?: 0
-                AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password, lead)
+                val lead = strip?.let { s -> stripChip(password = masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+                AutofillRow.request(this, theme, strip?.width ?: 0, f.password, lead)
             }.getOrNull()
         } else {
             null
@@ -3872,17 +3878,74 @@ class FrogKeyboardService :
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         val generation = ++autofillGeneration
-        AutofillRow.inflate(this, response.inlineSuggestions) { views -> if (generation == autofillGeneration) showAutofill(views) }
+        AutofillRow.inflate(this, response.inlineSuggestions) { views -> if (generation == autofillGeneration) showAutofill(views, generation) }
         return true
     }
 
-    private fun showAutofill(views: List<View>) {
+    /**
+     * A response's logins ([views]; none take the row away at once). They are laid out off the strip
+     * until their surfaces exist, then come on with the lead chip and the strip's AUTOFILL mode in one
+     * frame ([AutofillReveal]); until then the strip keeps what it shows and [autofillCount] its count.
+     */
+    private fun showAutofill(views: List<View>, generation: Int = autofillGeneration) {
+        val row = autofill
         // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
-        autofill?.passwordField = stripField.password
-        autofill?.show(views)
-        autofillCount = views.size
-        syncAutofillVisibility()
-        updatePadStrip()
+        row?.passwordField = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField).password
+        val step = autofillReveal.onLogins(generation, views.size, SystemClock.uptimeMillis())
+        if (row == null || step != AutofillReveal.Step.HOLD) {
+            autofillReveal.cancel()
+            row?.clear()
+            autofillCount = 0
+            syncAutofillVisibility()
+            updatePadStrip()
+            return
+        }
+        // Laid out behind the chip they will show with (StripModeRules.autofillLead once they show).
+        val s = strip
+        row.stage(views, s?.let { StripModeRules.autofillLead(stripChip(), autofillShowing = true) }, s) { i ->
+            stepAutofill(autofillReveal.onSurfaceCreated(generation, i), generation)
+        }
+        mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
+    }
+
+    private fun autofillTimeout(generation: Int) {
+        val shown = autofill?.isShown == true
+        stepAutofill(autofillReveal.onTimeout(generation, SystemClock.uptimeMillis(), shown), generation)
+    }
+
+    /** Does what [AutofillReveal] answered for the logins of [generation]. */
+    private fun stepAutofill(step: AutofillReveal.Step, generation: Int) {
+        when (step) {
+            AutofillReveal.Step.HOLD -> mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
+            AutofillReveal.Step.AWAIT_FRAME -> Choreographer.getInstance().postFrameCallback {
+                stepAutofill(autofillReveal.onFrame(generation), generation)
+            }
+            AutofillReveal.Step.SYNC -> awaitAutofillFrames(generation)
+            AutofillReveal.Step.REVEAL -> {
+                // One frame: the logins in place (already drawn off the window, where that can be told),
+                // the lead chip, and the strip's AUTOFILL mode.
+                autofillCount = autofill?.reveal() ?: 0
+                syncAutofillVisibility()
+                updatePadStrip()
+            }
+            AutofillReveal.Step.NONE, AutofillReveal.Step.HIDE -> Unit
+        }
+    }
+
+    /** Waits for the staged logins' next frames to be drawn, off the window ([AutofillRow.awaitFrames]). */
+    private fun awaitAutofillFrames(generation: Int) {
+        val contents = autofill?.stagedContents()
+        if (Build.VERSION.SDK_INT < 36 || contents == null) {
+            // Nothing to wait for (or no way to tell): the surfaces being made decides.
+            stepAutofill(autofillReveal.onSynced(generation), generation)
+            return
+        }
+        if (contents.isEmpty()) {
+            // A login's content is still on its way to it: look again next frame (the timeout still holds).
+            Choreographer.getInstance().postFrameCallback { if (autofillReveal.holds(generation)) awaitAutofillFrames(generation) }
+            return
+        }
+        AutofillRow.awaitFrames(contents, mainHandler) { stepAutofill(autofillReveal.onSynced(generation), generation) }
     }
 
     private fun commitImage(ic: InputConnection, uri: Uri, mime: String, label: String): Boolean {

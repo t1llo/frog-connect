@@ -107,4 +107,15 @@ class AutofillLayoutTest {
         assertEquals("google-sans-text", AutofillLayout.chipFamily(systemHasClipChipFace = true))
         assertEquals("sans-serif", AutofillLayout.chipFamily(systemHasClipChipFace = false))
     }
+
+    @Test fun theRequestIsSizedForTheFieldInputStartsIn() {
+        // The request comes as input starts, before the strip is set up for the field: the password
+        // field's login is sized without side buttons even while the strip still holds the text field.
+        val text = StripModeRules.FieldInfo(android.text.InputType.TYPE_CLASS_TEXT)
+        val password = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        assertTrue(AutofillLayout.requestField(password, text).password)
+        assertEquals(StripModeRules.FieldInfo(password), AutofillLayout.requestField(password, text))
+        // No field started (no EditorInfo yet): the strip's own.
+        assertEquals(text, AutofillLayout.requestField(null, text))
+    }
 }
