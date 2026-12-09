@@ -227,120 +227,82 @@ class MoreKeysPanelTest {
 
     // endregion
 
-    // region pop-in clock
+    // region pop-in steps
 
-    /** Drives the pop-in clock through frames drawn at [frames] (ms), as the overlay does; the clock per frame. */
-    private fun clock(frames: LongArray, frameMs: Long = 17L): LongArray {
-        var elapsed = 0L
-        var last = MoreKeysStyle.POP_IN_NOT_DRAWN
-        return LongArray(frames.size) { i ->
-            elapsed = MoreKeysStyle.popInElapsed(elapsed, last, frames[i], frameMs)
-            last = frames[i]
-            elapsed
+    /** The pop-in step each frame drawn at [frames] (frame clock, ms) shows, as the overlay drives it. */
+    private fun steps(vararg frames: Long): List<Int> {
+        val clock = MoreKeysStyle.PopInClock()
+        return frames.map { clock.frame(it) }
+    }
+
+    /** Frames on time at [hz] from 1 000 ms on, each on its vsync rounded down to whole ms as the frame clock reads. */
+    private fun vsyncs(hz: Int, count: Int): LongArray = LongArray(count) { 1_000L + it * 1_000L / hz }
+
+    @Test fun at60HzEachDrawnFrameShowsTheNextStep() {
+        val frames = vsyncs(60, 6)
+        val s = steps(*frames)
+        assertEquals(listOf(0, 1, 2, 3, 3, 3), s)
+        // Gboard's four stages, one per drawn frame, full and at rest in the fourth.
+        assertEquals(listOf(0.43f, 0.64f, 0.96f, 1f, 1f, 1f), s.map { MoreKeysStyle.popInScale(it) })
+        assertEquals(listOf(0.4f, 0.6f, 0.94f, 1f, 1f, 1f), s.map { MoreKeysStyle.popInAlpha(it) })
+    }
+
+    @Test fun at120HzEachStepIsHeldForTwoFrames() {
+        assertEquals(listOf(0, 0, 1, 1, 2, 2, 3, 3), steps(*vsyncs(120, 8)))
+        // 90 Hz: 11 ms between frames, under the 12 ms a step is held, so two frames each as well.
+        assertEquals(listOf(0, 0, 1, 1, 2, 2, 3), steps(*vsyncs(90, 7)))
+    }
+
+    @Test fun aLateFrameAdvancesOneStepOnly() {
+        // The second frame 50 ms late (two vsyncs dropped): the next step, not full.
+        assertEquals(listOf(0, 1, 2, 3), steps(1_000, 1_050, 1_067, 1_083))
+        // A stall after the second step: still each step in turn (Frog r12 light on the old time
+        // curve: 1498, the same 1498, then 1428, past Gboard's 0.64 step).
+        assertEquals(listOf(0, 1, 2, 3), steps(1_000, 1_017, 1_067, 1_083))
+        // Gboard's own irregular frames (r12: 0, 28, 48, 89 ms; r11: 0, 43, 84, 110) give its four stages.
+        assertEquals(listOf(0, 1, 2, 3), steps(1_000, 1_028, 1_048, 1_089))
+        assertEquals(listOf(0, 1, 2, 3), steps(1_000, 1_043, 1_084, 1_110))
+    }
+
+    @Test fun aFrameDrawnTwiceInOneVsyncDoesNotMoveIt() {
+        // Drawn twice at the same frame time, or with a clock read behind the step's frame: held.
+        assertEquals(listOf(0, 0, 1, 1, 1, 2), steps(1_000, 1_000, 1_017, 1_017, 1_010, 1_033))
+    }
+
+    @Test fun thePanelIsFull150msAfterItsFirstFrame() {
+        assertEquals(listOf(0, 3), steps(1_000, 1_150))
+        assertEquals(listOf(0, 1, 2, 3), steps(1_000, 1_100, 1_149, 1_150))
+        assertEquals(listOf(0, 1, 3), steps(1_000, 1_100, 1_160))
+        // Frames 5 ms apart (closer than a step's hold): a step every third frame, never backwards.
+        val crowded = steps(*LongArray(12) { 1_000L + it * 5L })
+        assertEquals(listOf(0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3), crowded)
+    }
+
+    @Test fun theFirstDrawnFrameShowsTheFirstStepHoweverLate() {
+        val clock = MoreKeysStyle.PopInClock()
+        assertEquals(0, clock.step)
+        assertEquals(0, clock.frame(5_016L))
+        assertEquals(1, clock.frame(5_033L))
+        assertEquals(2, clock.frame(5_050L))
+        assertEquals(3, clock.frame(5_066L))
+        assertEquals(3, clock.frame(9_000L))
+        // The next panel starts over.
+        clock.reset()
+        assertEquals(0, clock.step)
+        assertEquals(0, clock.frame(9_500L))
+        assertEquals(1, clock.frame(9_517L))
+    }
+
+    @Test fun stepsOutsideTheTableAreItsEnds() {
+        assertEquals(MoreKeysStyle.POP_IN_FROM_SCALE, MoreKeysStyle.popInScale(-1), 0f)
+        assertEquals(MoreKeysStyle.POP_IN_FROM_ALPHA, MoreKeysStyle.popInAlpha(-1), 0f)
+        assertEquals(1f, MoreKeysStyle.popInScale(MoreKeysStyle.POP_IN_STEPS), 0f)
+        assertEquals(1f, MoreKeysStyle.popInAlpha(99), 0f)
+        // Growing and fading in every step, never backwards.
+        for (i in 1..MoreKeysStyle.POP_IN_STEPS) {
+            assertTrue(MoreKeysStyle.popInScale(i) > MoreKeysStyle.popInScale(i - 1))
+            assertTrue(MoreKeysStyle.popInAlpha(i) > MoreKeysStyle.popInAlpha(i - 1))
         }
-    }
-
-    /** The first frame (index into [frames]) at which the panel is full size. */
-    private fun fullAt(frames: LongArray, frameMs: Long = 17L): Int =
-        clock(frames, frameMs).indexOfFirst { MoreKeysStyle.popInScale(it) >= 1f }
-
-    @Test fun onlyThePopInsFirstStepIsHeldToAFrame() {
-        // Frames on time: the frame clock (vsyncs 16 and 17 ms apart at 60 Hz).
-        assertEquals(listOf(0L, 17L, 33L, 50L, 67L), clock(longArrayOf(1_000, 1_017, 1_033, 1_050, 1_067)).toList())
-        // The first frame presented late (r08: Frog's light panel, recording the layers in it): the
-        // next frame comes two vsyncs on but shows the next step, not one already at 0.98.
-        val late = clock(longArrayOf(1_000, 1_033, 1_050, 1_067, 1_083, 1_100))
-        assertEquals(listOf(0L, 17L, 34L, 51L, 67L, 84L), late.toList())
-        near(0.543f, MoreKeysStyle.popInScale(late[1]), 0.01f, "second frame")
-        // A frame drawn twice in one vsync does not move it; a clock read before the last frame never runs it back.
-        assertEquals(listOf(0L, 17L, 17L, 17L), clock(longArrayOf(1_000, 1_017, 1_017, 1_010)).toList())
-        // A first step of no time (drawn twice in its first vsync) leaves the cap for the next real step.
-        assertEquals(listOf(0L, 0L, 17L, 34L), clock(longArrayOf(1_000, 1_000, 1_033, 1_050)).toList())
-        // At 120 Hz the first step is at most 9 ms; the later ones are real time.
-        val fast = clock(longArrayOf(1_000, 1_025, 1_033, 1_042), frameMs = MoreKeysStyle.frameIntervalMs(120f))
-        assertEquals(listOf(0L, 9L, 17L, 26L), fast.toList())
-    }
-
-    /**
-     * A frame that stalls after the first step (r09 pop, Frog light: 1.124 mid, 1.173 the same mid, 49 ms
-     * on) advances the clock by the 49 ms that passed, as Gboard's dark panel jumps to the real-time size
-     * after its own repeated frame, instead of resuming where it stalled (Frog then took 154 ms to full).
-     */
-    @Test fun aStallAfterTheFirstStepAdvancesByTheTimeThatPassed() {
-        val c = clock(longArrayOf(1_000, 1_017, 1_066))
-        assertEquals(listOf(0L, 17L, 66L), c.toList())
-        assertEquals(49L, c[2] - c[1])
-        assertEquals(1f, MoreKeysStyle.popInScale(c[2]), 0f)
-        // The same 49 ms as the first step is still held to one frame (the costly first frame).
-        assertEquals(listOf(0L, 17L), clock(longArrayOf(1_000, 1_049)).toList())
-    }
-
-    /**
-     * At 60 Hz with one 49 ms stall anywhere after the first step, the panel is full in the frame where
-     * real time since its first frame passes [MoreKeysStyle.POP_IN_MS] plus what the first step's cap
-     * held back, never more than one frame later.
-     */
-    @Test fun aStalledPopInIsFullOnRealTime() {
-        for (stallAfter in 1..4) for (firstStep in listOf(17L, 33L, 50L)) {
-            val frames = ArrayList<Long>()
-            var t = 1_000L
-            frames += t
-            t += firstStep
-            frames += t
-            for (i in 2 until 12) {
-                t += if (i == stallAfter + 1) 49L else 17L
-                frames += t
-            }
-            val f = frames.toLongArray()
-            val full = fullAt(f)
-            val heldBack = firstStep - 17L
-            val due = f.indexOfFirst { it - f[0] >= MoreKeysStyle.POP_IN_MS + heldBack }
-            assertEquals("stall after step $stallAfter, first step $firstStep", due, full)
-            // Never more than a frame after real time reached the pop-in's length.
-            assertTrue(f[full] - f[0] - (MoreKeysStyle.POP_IN_MS + heldBack) < 49L)
-        }
-    }
-
-    /**
-     * With frames on time the panel is full in the fourth frame after its first, 67 ms at 60 Hz: in
-     * step with Gboard's, full 73 (light) and 77 ms (dark) after its first frame on r08, within a frame;
-     * the frames are the same as before only the first step was capped.
-     */
-    @Test fun thePopInIsFullWithinAFrameOfGboards() {
-        val frames = LongArray(8) { it * 50L / 3L }
-        val c = clock(frames)
-        assertEquals(listOf(0L, 16L, 33L, 50L, 66L, 83L, 100L, 116L), c.toList())
-        val full = c.indexOfFirst { MoreKeysStyle.popInScale(it) >= 1f }
-        assertEquals(4, full)
-        for (gboard in listOf(73L, 77L)) assertTrue("$gboard", kotlin.math.abs(frames[full] - gboard) <= 17L)
-        // r09 Gboard light went from its first frame to full in 84 ms: Frog without a stall within 100.
-        assertTrue(frames[full] <= 100L)
-    }
-
-    /**
-     * A display that reports 120 Hz while the window is drawn at 60 (a frame-rate override, power
-     * saving): only the first step is held to the reported 9 ms; from the second on the clock runs on
-     * real time, so the pop-in is full at most one window frame after real time plus that held-back 8 ms.
-     */
-    @Test fun aWindowSlowerThanTheReportedRateRunsOnRealTime() {
-        val frames = LongArray(10) { 1_000L + it * 50L / 3L }
-        val c = clock(frames, frameMs = MoreKeysStyle.frameIntervalMs(120f))
-        assertEquals(listOf(0L, 9L, 26L, 43L, 59L, 76L), c.take(6))
-        for (i in 1 until c.size) assertTrue("behind real time at $i", (frames[i] - frames[0]) - c[i] <= 9L)
-        assertEquals(5, c.indexOfFirst { MoreKeysStyle.popInScale(it) >= 1f })
-        // A late frame after the first step jumps to real time.
-        val late = clock(longArrayOf(1_000, 1_017, 1_034, 1_068, 1_085), frameMs = 9L)
-        assertEquals(listOf(0L, 9L, 26L, 60L, 77L), late.toList())
-    }
-
-    @Test fun frameIntervalRoundsUp() {
-        assertEquals(17L, MoreKeysStyle.frameIntervalMs(60f))
-        assertEquals(17L, MoreKeysStyle.frameIntervalMs(59.94f))
-        assertEquals(12L, MoreKeysStyle.frameIntervalMs(90f))
-        assertEquals(9L, MoreKeysStyle.frameIntervalMs(120f))
-        // A display that reports nothing usable counts as 60 Hz.
-        assertEquals(17L, MoreKeysStyle.frameIntervalMs(0f))
-        assertEquals(17L, MoreKeysStyle.frameIntervalMs(Float.NaN))
     }
 
     // endregion

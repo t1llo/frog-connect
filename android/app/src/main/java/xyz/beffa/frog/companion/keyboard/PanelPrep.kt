@@ -105,3 +105,51 @@ class PanelPrepSchedule(private val leadMs: Long) {
         const val POST = 2
     }
 }
+
+/**
+ * What the pop-in's two cached layers need before a frame draws them ([KeyOverlay.recordPopIn]): the
+ * shadows depend only on the panel's shape, the body also on its selection. A selection made during
+ * the pop-in therefore re-records the body alone, so the RenderThread never re-blurs the shadows
+ * mid pop-in (a costly frame there can show the same stage twice on screen).
+ */
+class PopInLayers {
+    /** Both layers are recorded for the current panel. */
+    var isRecorded = false
+        private set
+    private var bodyStale = false
+
+    /** Both layers were just recorded. */
+    fun recorded() {
+        isRecorded = true
+        bodyStale = false
+    }
+
+    /** The body alone was just recorded again. */
+    fun bodyRecorded() {
+        bodyStale = false
+    }
+
+    /** The selection changed: the body shows the old one (the shadows are still right). */
+    fun selectionChanged() {
+        if (isRecorded) bodyStale = true
+    }
+
+    /** The layers were freed. */
+    fun released() {
+        isRecorded = false
+        bodyStale = false
+    }
+
+    /** What a pop-in frame must record before drawing the layers: [NONE], [BODY] or [ALL]. */
+    fun needed(): Int = when {
+        !isRecorded -> ALL
+        bodyStale -> BODY
+        else -> NONE
+    }
+
+    companion object {
+        const val NONE = 0
+        const val BODY = 1
+        const val ALL = 2
+    }
+}
