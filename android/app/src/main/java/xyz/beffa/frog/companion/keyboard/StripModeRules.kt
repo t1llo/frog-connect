@@ -691,9 +691,10 @@ class StripGeometry(
     // 960-1062 (the switch's 810-912), y 1530-1632, with no partial edge pixel in r11 or r12, both
     // themes. That is 23 dp in from each edge and half a pixel under the row centre at 3x. The anchors
     // above, 22.83 and 23.17 dp in on a row centre that falls on a half pixel, put Frog's discs at
-    // x 17.5-119.5 with every edge pixel half covered; they stay the glyphs' centres. One-handed and
-    // floating Gboard's own disc edges fall on fractions (one-handed x 143.2-238.1, floating
-    // 364.9-443.9), so the discs keep the anchors there.
+    // x 17.5-119.5 with every edge pixel half covered. The docked ⊞ glyph follows its disc
+    // ([menuGlyphX]); the Mac and header glyphs keep the anchors. One-handed and floating Gboard's own
+    // disc edges fall on fractions (one-handed x 143.2-238.1, floating 364.9-443.9), so the discs keep
+    // the anchors there.
 
     private val wholePixelDiscs: Boolean get() = layout == StripLayout.DOCKED
 
@@ -722,11 +723,14 @@ class StripGeometry(
      * The ⊞ glyph's centre. Floating, Gboard's disc and ⊞ sit [FLOATING_MENU_DISC_NUDGE_DP] right of and
      * below the bar's anchor and row centre: on r10's panel_floating its disc edges are 0.2 px right and
      * 0.6 px lower than Frog's, its ⊞ ink 1 px right and 0.5 px lower, and the pair matches best moved
-     * (0.75, 0.75) px in both themes. Docked and one-handed it is the anchor and the row centre.
+     * (0.75, 0.75) px in both themes. Elsewhere it is the disc's centre, [leftDiscX] and [discY]: docked,
+     * Gboard's ⊞ (x 45-93, y 1557-1605 at 3x) is centred on its whole-pixel disc at (69, 1581), where the
+     * anchor and row centre put Frog's half a pixel up and left, every edge smeared over two pixels.
+     * One-handed those are still the anchor and the row centre.
      */
-    val menuGlyphX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftAnchorX
+    val menuGlyphX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftDiscX
     fun menuGlyphY(rowCenterY: Float): Float =
-        if (floatingStrip) rowCenterY + dp(FLOATING_MENU_DISC_NUDGE_DP) else rowCenterY
+        if (floatingStrip) rowCenterY + dp(FLOATING_MENU_DISC_NUDGE_DP) else discY(rowCenterY)
 
     /** The disc's centre: floating, the glyph's (nudged with it); elsewhere [leftDiscX], [discY]. */
     val menuDiscCenterX: Float get() = if (floatingStrip) menuGlyphX else leftDiscX

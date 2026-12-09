@@ -87,16 +87,17 @@ object ToolbarIcons {
         }
         when (kind) {
             Kind.GRID -> {
-                // Four outlined rounded squares 17.1 units across: on Gboard's 34 dp disc a 48 px
-                // glyph at 3x, each square 21 px with a 5 px outline and 6 px between them.
-                val half = GRID_STROKE / 2f
-                val a = 3.43f + half
-                val b = 10.93f - half
-                val c = 13.07f + half
-                val d = 20.57f - half
-                rr(a, a, b, b, GRID_RADIUS); rr(c, a, d, b, GRID_RADIUS)
-                rr(a, c, b, d, GRID_RADIUS); rr(c, c, d, d, GRID_RADIUS)
-                units = GRID_STROKE
+                // Four rounded square rings, each filled as its outer rounded square minus its hole (an
+                // even-odd fill), so the outer and hole corners take their own radii: a stroke's inner
+                // radius is always its outer one less the width.
+                val grid = Path()
+                grid.fillType = Path.FillType.EVEN_ODD
+                val q = FloatArray(5)
+                for (i in 0 until 4) {
+                    gridSquare(i, hole = false, q); rr(q[0], q[1], q[2], q[3], q[4], grid)
+                    gridSquare(i, hole = true, q); rr(q[0], q[1], q[2], q[3], q[4], grid)
+                }
+                return Glyph(grid, null, units)
             }
             Kind.CLIPBOARD -> {
                 // Fitted to Gboard's toolbar clipboard (r06 sentence, 47 x 55 px at 3x): a 1.78 unit
@@ -425,11 +426,36 @@ object ToolbarIcons {
     }
 
     /**
-     * Outline of the ⊞ grid's squares (4.8 px at 3x in the 22.4 dp box, which gives Gboard's ink for
-     * its 5 px outline once anti-aliased) and their corner radius.
+     * The strip's ⊞ in box units (2.8 px each at 3x in the 22.4 dp box), fitted to Gboard's on r14c
+     * rest_text, both themes (48 px across at x 45-93, y 1557-1605): four rounded squares whose centres
+     * sit [GRID_OFFSET] from the box centre on both axes, [GRID_OUTER_SIDE] across with
+     * [GRID_OUTER_RADIUS] corners, each with a [GRID_HOLE_SIDE] hole with [GRID_HOLE_RADIUS] corners
+     * (a 4.69 px wall). The sides are the fit's widened by 0.01 unit a side, which brings the ink to
+     * Gboard's coverage (about 1120 px). A fit of the top-left square alone (outer 7.371, radius 1.875,
+     * hole 4.086, radius 0.825, offset 4.821) renders lighter and further off: offline, docked SAD 8805
+     * and coverage 1099 against these values' 6729 and 1113, one-handed 15928 against 14628, floating
+     * 12000 against 11606, the same in both themes.
      */
-    private const val GRID_STROKE = 1.72f
-    private const val GRID_RADIUS = 0.95f
+    internal const val GRID_OFFSET = 4.822f
+    internal const val GRID_OUTER_SIDE = 7.397f
+    internal const val GRID_OUTER_RADIUS = 2.002f
+    internal const val GRID_HOLE_SIDE = 4.046f
+    internal const val GRID_HOLE_RADIUS = 0.85f
+
+    /**
+     * Writes the ⊞'s square [i] (0 top left, 1 top right, 2 bottom left, 3 bottom right), its outer
+     * rounded square or its [hole], into [out] as left, top, right, bottom and corner radius, in units.
+     */
+    internal fun gridSquare(i: Int, hole: Boolean, out: FloatArray) {
+        val cx = if (i % 2 == 0) 12f - GRID_OFFSET else 12f + GRID_OFFSET
+        val cy = if (i < 2) 12f - GRID_OFFSET else 12f + GRID_OFFSET
+        val half = (if (hole) GRID_HOLE_SIDE else GRID_OUTER_SIDE) / 2f
+        out[0] = cx - half
+        out[1] = cy - half
+        out[2] = cx + half
+        out[3] = cy + half
+        out[4] = if (hole) GRID_HOLE_RADIUS else GRID_OUTER_RADIUS
+    }
 
     /**
      * The toolbar clipboard's outline: half its 1.78 unit width (5 px at 3x, as Gboard's), the corner

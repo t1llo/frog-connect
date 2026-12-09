@@ -237,8 +237,8 @@ class StripGeometryTest {
         assertEquals(scaledDocked.chipTextX(578f), scaledDocked.chipLabelX(578f, fits = false), 0f)
         assertEquals(scaledDocked.discY(51f), scaledDocked.menuDiscCenterY(51f), 0f)
         assertEquals(scaledDocked.leftDiscX, scaledDocked.menuDiscCenterX, 0f)
-        assertEquals(scaledDocked.leftAnchorX, scaledDocked.menuGlyphX, 0f)
-        assertEquals(51f, scaledDocked.menuGlyphY(51f), 0f)
+        assertEquals(scaledDocked.menuDiscCenterX, scaledDocked.menuGlyphX, 0f)
+        assertEquals(scaledDocked.menuDiscCenterY(51f), scaledDocked.menuGlyphY(51f), 0f)
         assertEquals(0f, scaledDocked.chipTextLetterSpacing(fits = false))
         // A floating card whose controls were not scaled still takes its nudges.
         val unscaledCard = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, layout = StripLayout.FLOATING)
@@ -272,15 +272,16 @@ class StripGeometryTest {
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipLetterSpacing)
         // The docked label room is unchanged: 389 - 84 - 32 px.
         assertEquals(273f, g.chipTextLimit(734f, fits = false) - g.chipTextX(345f), 0.01f)
-        // Its text, baseline and ⊞ glyph are where they were: the text 84 px in, centred on the chip.
+        // Its text and baseline are where they were: the text 84 px in, centred on the chip; the ⊞ glyph
+        // is on its disc's centre.
         assertEquals(345f + 84f, g.chipTextX(345f), 0f)
         assertEquals(g.chipTextX(345f), g.chipLabelX(345f, fits = false), 0f)
         assertEquals(g.chipTextX(345f), g.chipLabelX(345f, fits = true), 0f)
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipTextLetterSpacing(fits = false))
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipTextLetterSpacing(fits = true))
         assertEquals(80.5f - (-41f + 11f) / 2f, g.chipTextBaseline(80.5f, -41f, 11f), 0f)
-        assertEquals(g.leftAnchorX, g.menuGlyphX, 0f)
-        assertEquals(65.5f, g.menuGlyphY(65.5f), 0f)
+        assertEquals(g.menuDiscCenterX, g.menuGlyphX, 0f)
+        assertEquals(g.menuDiscCenterY(65.5f), g.menuGlyphY(65.5f), 0f)
     }
 
     // The masked chip ----------------------------------------------------------------------------------------
@@ -423,11 +424,9 @@ class StripGeometryTest {
     @Test fun menuDiscMatchesGboards() {
         // Gboard's ⊞ disc: 102 px at x 18-120, y 1530-1632 (centre 69, 1581), in every bar state.
         assertEquals(51f, g.menuDiscRadius, 0.01f)
-        // On Gboard's whole-pixel centre; the glyph keeps the bar's left anchor and row centre.
+        // On Gboard's whole-pixel centre, and the glyph with it.
         assertEquals(69f, g.menuDiscCenterX, 1e-4f)
         assertEquals(1581f, stripTop + g.menuDiscCenterY(g.rowCenter), 1e-4f)
-        assertEquals(g.leftAnchorX, g.menuGlyphX, 0f)
-        assertEquals(g.rowCenter, g.menuGlyphY(g.rowCenter), 0f)
         // One-handed it follows the bar's control scale: Gboard's 95-96 px disc centred 64.5 px in.
         val s = OneHandedGeometry.STRIP_CONTROL_SCALE
         val oh = StripGeometry(948f, 143f, 3f, 330f / 411f, 60f, 6f, controlScale = s)
@@ -437,6 +436,20 @@ class StripGeometryTest {
     }
 
     // Round buttons' discs ----------------------------------------------------------------------------------
+
+    @Test fun dockedMenuGlyphIsCentredOnItsDisc() {
+        // r11-r14c rest_text (both themes): Gboard's ⊞ inks x 45-93, y 1557-1605, centred on its disc's
+        // whole-pixel centre (69, 1581); Frog's sat on the anchor and row centre, (68.5, 1580.5).
+        assertEquals(69f, g.menuGlyphX, 1e-4f)
+        assertEquals(1581f, stripTop + g.menuGlyphY(g.rowCenter), 1e-4f)
+        assertEquals(g.menuDiscCenterX, g.menuGlyphX, 0f)
+        assertEquals(g.menuDiscCenterY(g.rowCenter), g.menuGlyphY(g.rowCenter), 0f)
+        // Floating keeps the nudged anchor for disc and glyph; one-handed is still the anchor and row centre.
+        assertEquals(floating.leftAnchorX + 0.75f, floating.menuGlyphX, 1e-4f)
+        assertEquals(51.75f, floating.menuGlyphY(51f), 1e-4f)
+        assertEquals(oneHanded.leftAnchorX, oneHanded.menuGlyphX, 0f)
+        assertEquals(51f, oneHanded.menuGlyphY(51f), 0f)
+    }
 
     @Test fun dockedDiscsSitOnGboardsWholePixels() {
         // r11/r12 rest_text, clip_strip, typing_partial, clipboard (both themes): Gboard's discs at
@@ -486,6 +499,9 @@ class StripGeometryTest {
             assertTrue(abs(s.leftDiscX - 23f * d) <= 0.5f)
             assertTrue(abs(s.rightDiscX - (945f - 23f * d)) <= 0.5f)
             assertTrue(abs(s.discY(rowCenter) - (rowCenter + d / 6f)) <= 0.5f)
+            // The docked ⊞ glyph stays on its disc's snapped centre at every density.
+            assertEquals(s.menuDiscCenterX, s.menuGlyphX, 0f)
+            assertEquals(s.menuDiscCenterY(rowCenter), s.menuGlyphY(rowCenter), 0f)
         }
         // 2x with a whole radius (34 px): a row centre already on a whole pixel keeps its disc crisp,
         // where the bare 1/6 dp drop would have put both edges a third of a pixel off.
