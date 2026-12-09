@@ -853,7 +853,8 @@ object KeyLabels {
         KeyGlyphs.Glyph.PAD_COMMA -> if (dark) 0.35f else 0f
         // The underscore on dark is drawn taller instead ([underscoreScaleY]).
         KeyGlyphs.Glyph.PAD_DASH -> if (dark) 0.3f else 0f
-        KeyGlyphs.Glyph.CHECK -> if (dark) 0.45f else 0.2f
+        // Grown all round, its flat ends too ([KeyGlyphs.CheckMark.points]): fitted to r14c symbols2.
+        KeyGlyphs.Glyph.CHECK -> if (dark) 0.5f else 0.2f
         KeyGlyphs.Glyph.SEMICOLON -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.PI -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.DELTA -> if (dark) 0.2f else 0f
