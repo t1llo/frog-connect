@@ -2363,12 +2363,12 @@ class FrogKeyboardService :
     }
 
     /** The chip on offer now: a recent clip, or Undo ([ClipChipState.chip]). */
-    private fun stripChip(): Strip.Chip? {
+    private fun stripChip(password: Boolean = field == FieldKind.PASSWORD): Strip.Chip? {
         // While a swipe across Delete selects its words, the selection is the swipe's own.
         val swiping = swipeDeleteAnchorEnd >= 0
         return clipChip.chip(
             SystemClock.elapsedRealtime(),
-            password = field == FieldKind.PASSWORD,
+            password = password,
             selStart = if (swiping) DeleteUndo.UNCHECKED else selStart,
             selEnd = if (swiping) DeleteUndo.UNCHECKED else selEnd,
         )
@@ -3864,9 +3864,12 @@ class FrogKeyboardService :
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
         if (Build.VERSION.SDK_INT >= 30) {
             runCatching {
+                // Sized for the field input is starting in, which the strip may not be set up for yet.
+                val f = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField)
+                val masked = if (f == stripField) field == FieldKind.PASSWORD else f.password
                 // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
-                val lead = strip?.let { s -> stripChip()?.let { s.chipFaceWidth(it).toInt() } } ?: 0
-                AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password, lead)
+                val lead = strip?.let { s -> stripChip(password = masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+                AutofillRow.request(this, theme, strip?.width ?: 0, f.password, lead)
             }.getOrNull()
         } else {
             null
@@ -3887,7 +3890,7 @@ class FrogKeyboardService :
     private fun showAutofill(views: List<View>, generation: Int = autofillGeneration) {
         val row = autofill
         // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
-        row?.passwordField = stripField.password
+        row?.passwordField = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField).password
         val step = autofillReveal.onLogins(generation, views.size, SystemClock.uptimeMillis())
         if (row == null || step != AutofillReveal.Step.HOLD) {
             autofillReveal.cancel()

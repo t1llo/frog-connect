@@ -615,6 +615,15 @@ object AutofillLayout {
     /** The row's inset in dp before scaling: [PASSWORD_SIDE_DP] in a [passwordField], else [SIDE_DP]. */
     fun side(passwordField: Boolean): Float = if (passwordField) PASSWORD_SIDE_DP else SIDE_DP
 
+    /**
+     * The field a login request is sized for: the one input is starting in ([started], its EditorInfo's
+     * input type), else the one the strip was last set up for ([shown]). The framework asks for the
+     * request as input starts, before onStartInputView sets the strip up, so [shown] can still be the
+     * field before: a text field's side insets would narrow a password field's login (C53).
+     */
+    fun requestField(started: Int?, shown: StripModeRules.FieldInfo): StripModeRules.FieldInfo =
+        started?.let { StripModeRules.FieldInfo(it) } ?: shown
+
     /** Top of a [chipHeight] chip centred on a row centre [rowCenter] px below the strip top. */
     fun chipTop(rowCenter: Float, chipHeight: Int): Int = Math.round(rowCenter - chipHeight / 2f)
 
