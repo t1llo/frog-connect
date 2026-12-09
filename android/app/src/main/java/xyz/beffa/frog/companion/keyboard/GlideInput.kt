@@ -125,6 +125,8 @@ class GlideInput(private val host: Host) {
     private var lastLetterUpTime = Long.MIN_VALUE / 2
     private var xs = FloatArray(256)
     private var ys = FloatArray(256)
+    /** When each point of the path was sampled (the touch events' clock), for the trail's ageing. */
+    private var ts = LongArray(256)
     private var count = 0
     private var minStep = 1f
     private var pathLength = 0f
@@ -159,7 +161,7 @@ class GlideInput(private val host: Host) {
         pathLength = 0f
         minStep = kb.keyWidth / 12f
         detector.down(x, y, time, kb.keyWidth, lastLetterUpTime)
-        record(x, y, force = true)
+        record(x, y, time, force = true)
     }
 
     /**
@@ -192,11 +194,11 @@ class GlideInput(private val host: Host) {
 
     /** One sample of the current move; see [startMove]. */
     fun sample(x: Float, y: Float, time: Long) {
-        record(x, y, force = false)
+        record(x, y, time, force = false)
         lastX = x
         lastY = y
         if (isShown) {
-            trail?.add(x + trailOffset[0], y + trailOffset[1])
+            trail?.add(x + trailOffset[0], y + trailOffset[1], time)
         } else if (!isGliding && detector.move(x, y, time)) {
             begin(time)
         }
@@ -257,10 +259,11 @@ class GlideInput(private val host: Host) {
         isShown = false
         updatePending = false
         schedule(NO_TIMER)
-        record(x, y, force = true)
+        record(x, y, time, force = true)
         val kb = keyboard
         if (!leftStartKey || kb == null) {
-            trail?.clear()
+            trail?.cancelStroke()
+            trail = null
             host.invalidateTrail()
             listener?.onGlideCancel()
             host.onGlideReverted(pointerId, x, y, retarget = false)
@@ -269,7 +272,8 @@ class GlideInput(private val host: Host) {
         }
         val typed = listener?.onGlideEnd(snapshot(kb)) ?: false
         if (!typed) {
-            trail?.clear()
+            trail?.cancelStroke()
+            trail = null
             host.invalidateTrail()
             lastLetterUpTime = time
             // A short slide with no word for it types the letter it ended on, as a slide to the
@@ -279,8 +283,8 @@ class GlideInput(private val host: Host) {
             return false
         }
         // A glide lifted before its onset typed its word without showing a trail (trail is null). A
-        // lifted trail fades out on its own: the next touch going down doesn't cut it short.
-        trail?.lift(time)
+        // lifted trail ages out on its own: the next touch or glide doesn't cut it short.
+        trail?.lift()
         trail = null
         host.invalidateTrail()
         return true
@@ -302,7 +306,7 @@ class GlideInput(private val host: Host) {
         isShown = false
         updatePending = false
         pointerId = NO_POINTER
-        trail?.clear()
+        trail?.cancelStroke()
         trail = null
         if (timerAt != NO_TIMER) schedule(NO_TIMER)
         if (was) {
@@ -316,7 +320,7 @@ class GlideInput(private val host: Host) {
         isGliding = true
         isShown = false
         updatePending = false
-        // The trail of the last glide may still be fading; this one gets its own at its onset.
+        // The trail of the last glide may still be ageing out; this one starts a stroke of its own at its onset.
         trail = null
         host.onGlideStarted(pointerId)
         listener?.onGlideStart()
@@ -335,7 +339,8 @@ class GlideInput(private val host: Host) {
         trail = if (showTrail) host.glideTrail(trailOffset) else null
         trail?.let { tr ->
             tr.start()
-            for (i in 0 until count) tr.add(xs[i] + trailOffset[0], ys[i] + trailOffset[1])
+            // Each point as old as its sample: the first ones are a few tens of ms old by now.
+            for (i in 0 until count) tr.add(xs[i] + trailOffset[0], ys[i] + trailOffset[1], ts[i])
         }
         host.invalidateTrail()
         listener?.onGlideShown()
@@ -356,7 +361,7 @@ class GlideInput(private val host: Host) {
         host.scheduleGlideTimer(time)
     }
 
-    private fun record(x: Float, y: Float, force: Boolean) {
+    private fun record(x: Float, y: Float, time: Long, force: Boolean) {
         val kb = keyboard ?: return
         if (count > 0) {
             val dx = x - xs[count - 1]
@@ -368,9 +373,11 @@ class GlideInput(private val host: Host) {
         if (count == xs.size) {
             xs = xs.copyOf(count * 2)
             ys = ys.copyOf(count * 2)
+            ts = ts.copyOf(count * 2)
         }
         xs[count] = x
         ys[count] = y
+        ts[count] = time
         count++
         // Leaving the start key's cell (by a margin): a "glide" that never does is a rolled tap.
         if (!leftStartKey && (abs(x - startX) > kb.keyWidth * LEAVE_KEYS || abs(y - startY) > kb.rowHeight * LEAVE_KEYS)) {
