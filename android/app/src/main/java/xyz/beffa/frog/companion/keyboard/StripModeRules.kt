@@ -685,19 +685,52 @@ class StripGeometry(
     val rightAnchorX: Float get() = width - dp(23.17f) * controlScale
     val sideHit: Float get() = dp(46f * widthScale)
 
+    // Round buttons' discs ----------------------------------------------------------------------------
+    // Docked, Gboard draws the discs of its round buttons (⊞, the mic where Frog has its Mac button, a
+    // panel header's back, switch and pencil circles) on whole pixels: 102 px across at x 18-120 and
+    // 960-1062 (the switch's 810-912), y 1530-1632, with no partial edge pixel in r11 or r12, both
+    // themes. That is 23 dp in from each edge and half a pixel under the row centre at 3x. The anchors
+    // above, 22.83 and 23.17 dp in on a row centre that falls on a half pixel, put Frog's discs at
+    // x 17.5-119.5 with every edge pixel half covered; they stay the glyphs' centres. One-handed and
+    // floating Gboard's own disc edges fall on fractions (one-handed x 143.2-238.1, floating
+    // 364.9-443.9), so the discs keep the anchors there.
+
+    private val wholePixelDiscs: Boolean get() = layout == StripLayout.DOCKED
+
+    /** Centre of the left disc (⊞, a header's back circle): [dockedLeftDiscX] docked, else the anchor. */
+    val leftDiscX: Float get() = if (wholePixelDiscs) dockedLeftDiscX(density, controlScale) else leftAnchorX
+
+    /** Centre of the right disc (the Mac button, a header's pencil or settings circle). */
+    val rightDiscX: Float get() = if (wholePixelDiscs) dockedRightDiscX(width, density, controlScale) else rightAnchorX
+
+    /** Centre line of the discs on a row centred on [rowCenterY]: [dockedDiscY] docked. */
+    fun discY(rowCenterY: Float): Float = if (wholePixelDiscs) dockedDiscY(rowCenterY, density, controlScale) else rowCenterY
+
+    /**
+     * Centre of a header switch's circle: docked, [clipToggleX] moved as the right disc is (Gboard's
+     * x 810-912 at 3x) and put on the pixel grid ([wholePixelDiscCenter]).
+     */
+    val clipToggleDiscX: Float get() = if (!wholePixelDiscs) clipToggleX else
+        wholePixelDiscCenter(clipToggleX + (width - dp(DISC_INSET_DP) * controlScale - rightAnchorX), menuDiscRadius)
+
     // Features (⊞) button ----------------------------------------------------------------------------
 
-    /** Gboard's accent disc behind the ⊞ glyph: 102 px (x 18-119) at 3x, 96 px one-handed. */
+    /** Gboard's accent disc behind the ⊞ glyph: 102 px (x 18-120) at 3x, 96 px one-handed. */
     val menuDiscRadius: Float get() = dp(MENU_DISC_DP) * controlScale
+
     /**
-     * The disc's centre. Floating, Gboard's disc and ⊞ sit [FLOATING_MENU_DISC_NUDGE_DP] right of and
+     * The ⊞ glyph's centre. Floating, Gboard's disc and ⊞ sit [FLOATING_MENU_DISC_NUDGE_DP] right of and
      * below the bar's anchor and row centre: on r10's panel_floating its disc edges are 0.2 px right and
      * 0.6 px lower than Frog's, its ⊞ ink 1 px right and 0.5 px lower, and the pair matches best moved
      * (0.75, 0.75) px in both themes. Docked and one-handed it is the anchor and the row centre.
      */
-    val menuDiscCenterX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftAnchorX
-    fun menuDiscCenterY(rowCenterY: Float): Float =
+    val menuGlyphX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftAnchorX
+    fun menuGlyphY(rowCenterY: Float): Float =
         if (floatingStrip) rowCenterY + dp(FLOATING_MENU_DISC_NUDGE_DP) else rowCenterY
+
+    /** The disc's centre: floating, the glyph's (nudged with it); elsewhere [leftDiscX], [discY]. */
+    val menuDiscCenterX: Float get() = if (floatingStrip) menuGlyphX else leftDiscX
+    fun menuDiscCenterY(rowCenterY: Float): Float = if (floatingStrip) menuGlyphY(rowCenterY) else discY(rowCenterY)
 
     // Chip ------------------------------------------------------------------------------------------
     // Gboard scales the whole chip (height, radius, glyph, text and its paddings) like its round side
@@ -888,8 +921,8 @@ class StripGeometry(
     fun digitAt(x: Float): Char = DIGITS[digitSlotAt(x)]
 
     // Panel header ----------------------------------------------------------------------------------------
-    // The back circle sits on [leftAnchorX] and the switch circle on [clipToggleX]; their glyphs and the
-    // title are drawn a reference pixel off: on r10's clipboard, panel_textedit and menu captures
+    // The back arrow and the switch are placed from [leftAnchorX] and [clipToggleX] (their circles on
+    // [leftDiscX] and [clipToggleDiscX]); the back arrow's glyph and the title are drawn a reference pixel off: on r10's clipboard, panel_textedit and menu captures
     // Gboard's back arrow inks 1 px right of Frog's (44 % better moved) and its "Clipboard" title
     // 1 px right (30 %; "Text editing" 2 px), in both themes. The 1 px drop r10 measured on the
     // right-hand icons belongs to the pencil (r09-r11: (0, +1), 34 %), not the switch, which r11's
@@ -900,6 +933,12 @@ class StripGeometry(
 
     /** Where a panel title starts: [HEADER_TITLE_DP] past the back circle's centre. */
     val headerTitleX: Float get() = leftAnchorX + dp(HEADER_TITLE_DP)
+
+    /**
+     * How far run [run] of a title drawn in runs ([splitsTitle]) moves from its place in the one run:
+     * [TEXT_EDIT_TITLE_RUN_DX_DP].
+     */
+    fun titleRunDx(run: Int): Float = dp(TEXT_EDIT_TITLE_RUN_DX_DP[run])
 
     /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's): its circle's [cy]. */
     fun headerToggleGlyphY(cy: Float): Float = cy
@@ -936,12 +975,56 @@ class StripGeometry(
     }
 
     companion object {
+        /**
+         * "Text editing" in the bundled medium face (r10-r12 panel_textedit, both themes, ink columns):
+         * Gboard's e starts at x 190, its t ends at 272 and "editing" starts at 292; the face's one run
+         * (its "Te" kerning and advances) puts "Text" 3 px short (e from 187, t to 269) and "editing" at
+         * 293. Drawn as the runs "T", "ext " and "editing" ([TEXT_EDIT_TITLE_RUN_STARTS]) at their
+         * one-run places, "ext " 3 px right: e from 190, t to 272, "editing" kept at 293 (1 px left put
+         * its later letters further off). Over the title box (x 150-490, y 1545-1625) that takes the
+         * difference to Gboard from 403k to 267k light and 372k to 246k dark; +2 px gave 297k and 274k,
+         * +4 px 290k and 268k. The device's Google Sans Text medium keeps the one run ([splitsTitle]).
+         */
+        const val TEXT_EDIT_TITLE = "Text editing"
+        val TEXT_EDIT_TITLE_RUN_STARTS = intArrayOf(0, 1, 5)
+        val TEXT_EDIT_TITLE_RUN_DX_DP = floatArrayOf(0f, 1f, 0f)
+
+        /** Whether [title] is drawn in runs ([TEXT_EDIT_TITLE_RUN_STARTS]): "Text editing" in the bundled face. */
+        fun splitsTitle(title: String, bundledFace: Boolean): Boolean = bundledFace && title == TEXT_EDIT_TITLE
+
         /** One reference pixel (1080 px at 360 dp) that the header's glyphs and title sit off their circles. */
         const val HEADER_NUDGE_DP = 1f / 3f
         /** The title's start from the back circle's centre: 29 dp, and Gboard's one reference pixel more. */
         const val HEADER_TITLE_DP = 29f + HEADER_NUDGE_DP
 
         const val MENU_DISC_DP = 17f
+        /** Docked, the round buttons' discs' centres from the strip's sides: Gboard's 69 px at 3x. */
+        const val DISC_INSET_DP = 23f
+        /** Docked, how far the discs sit under the row centre: Gboard's half pixel at 3x. */
+        const val DISC_DY_DP = 1f / 6f
+
+        /**
+         * [c] moved by under half a pixel so a disc of [radius] around it starts on a whole pixel, and so
+         * ends on one when the radius is whole (Gboard's 51 px at 3x, where [DISC_INSET_DP] and
+         * [DISC_DY_DP] already land there). At other densities the dp offsets alone fall on fractions
+         * (23 dp is 60.375 px at 2.625x), and a row centre already on a whole pixel would be pushed off it.
+         */
+        fun wholePixelDiscCenter(c: Float, radius: Float): Float = floor(c - radius + 0.5f) + radius
+
+        /** Docked discs' radius at [density] px per dp: [MENU_DISC_DP] scaled by [controlScale]. */
+        private fun dockedDiscRadius(density: Float, controlScale: Float): Float = density * MENU_DISC_DP * controlScale
+
+        /** Docked, the left disc's centre: [DISC_INSET_DP] in, on the pixel grid. Shared with [FeaturesMenu]. */
+        fun dockedLeftDiscX(density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(density * DISC_INSET_DP * controlScale, dockedDiscRadius(density, controlScale))
+
+        /** Docked, the right disc's centre in a [width] px row: [DISC_INSET_DP] in from the right, on the grid. */
+        fun dockedRightDiscX(width: Float, density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(width - density * DISC_INSET_DP * controlScale, dockedDiscRadius(density, controlScale))
+
+        /** Docked, the discs' centre line on a row centred on [rowCenterY]: [DISC_DY_DP] lower, on the grid. */
+        fun dockedDiscY(rowCenterY: Float, density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(rowCenterY + density * DISC_DY_DP, dockedDiscRadius(density, controlScale))
         /** How far a pressed ⊞ disc is blended toward the ink. */
         const val MENU_DISC_PRESSED_TINT = 0.12f
 

@@ -238,4 +238,32 @@ class FeaturesMenuLayoutTest {
         }
         assertEquals(ToolbarTool.FLOATING, FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT).first())
     }
+
+    @Test fun dockedDiscsSitOnGboardsWholePixels() {
+        // r12 menu, both themes: Gboard's back circle at x 18-120 and its mic at 960-1062, y 1530-1632,
+        // no partial edge pixel; Frog's anchors had them at 17.5-119.5, 959.5-1061.5, 1529.5-1631.5.
+        val left = FeaturesMenuLayout.LEFT_ANCHOR_DP * density
+        val right = 1080f - FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP * density
+        val cy = FeaturesMenuLayout.rowCenterY(KeyboardGeometry.STRIP_ROW_CENTER_DP * density)
+        val r = 17f * density
+        val lx = FeaturesMenuLayout.leftDiscX(docked = true, leftAnchor = left, density = density, controlScale = 1f)
+        val rx = FeaturesMenuLayout.rightDiscX(docked = true, rightAnchor = right, width = 1080f, density = density, controlScale = 1f)
+        val y = keyboardTop + FeaturesMenuLayout.discCenterY(docked = true, rowCenter = cy, density = density, controlScale = 1f)
+        assertEquals(18f, lx - r, 1e-3f)
+        assertEquals(120f, lx + r, 1e-3f)
+        assertEquals(960f, rx - r, 1e-3f)
+        assertEquals(1062f, rx + r, 1e-3f)
+        assertEquals(1530f, y - r, 1e-3f)
+        assertEquals(1632f, y + r, 1e-3f)
+        // The same centres as the bar's, so opening the menu moves neither disc.
+        val bar = StripGeometry(1080f, 156f, density, 360f / 411f, cy, 6f)
+        assertEquals(bar.leftDiscX, lx, 0f)
+        assertEquals(bar.rightDiscX, rx, 0f)
+        assertEquals(bar.discY(cy), y - keyboardTop, 0f)
+        // One-handed and floating keep the anchors.
+        val s = OneHandedGeometry.STRIP_CONTROL_SCALE
+        assertEquals(left * s, FeaturesMenuLayout.leftDiscX(docked = false, leftAnchor = left * s, density = density, controlScale = s), 0f)
+        assertEquals(900f, FeaturesMenuLayout.rightDiscX(docked = false, rightAnchor = 900f, width = 948f, density = density, controlScale = s), 0f)
+        assertEquals(60f, FeaturesMenuLayout.discCenterY(docked = false, rowCenter = 60f, density = density, controlScale = s), 0f)
+    }
 }

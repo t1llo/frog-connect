@@ -92,6 +92,8 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val controlScale get() = theme.stripControlScale
     private val leftAnchorX get() = theme.dp(FeaturesMenuLayout.LEFT_ANCHOR_DP) * controlScale
     private val rightAnchorX get() = width - theme.dp(FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP) * controlScale
+    // The back circle's and Mac button's discs: docked on the bar's whole-pixel centres, the glyphs on the anchors.
+    private val docked get() = !theme.floating && theme.widthDpOverride == null
     // The row's tiles: docked and one-handed as measured, floating scaled with the card's bar.
     private val rowScale get() = FeaturesMenuLayout.rowScale(theme.floating, controlScale)
     // The grid: docked and one-handed as measured, floating Gboard's docked grid shrunk into the card.
@@ -265,7 +267,8 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
 
         // Back circle where ⊞ was, in the ?123 key's colours (Gboard: #C0C6DC with a #151B2C arrow in both themes).
         paint.color = if (pressed == Target.Back) theme.pressedModeKey else theme.modeKey
-        canvas.drawCircle(leftAnchorX, cy, theme.dp(17f) * controlScale, paint)
+        val discY = FeaturesMenuLayout.discCenterY(docked, cy, theme.density, controlScale)
+        canvas.drawCircle(FeaturesMenuLayout.leftDiscX(docked, leftAnchorX, theme.density, controlScale), discY, theme.dp(17f) * controlScale, paint)
         ToolbarIcons.draw(canvas, ToolbarIcons.Kind.BACK, leftAnchorX, cy, theme.dp(22.4f) * controlScale, theme.onModeKey, iconPaint)
 
         // The bar's tools on tiles.
@@ -314,7 +317,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             connected -> ColorUtils.blendARGB(theme.key, theme.good, if (theme.dark) 0.26f else 0.16f)
             else -> theme.key
         }
-        canvas.drawCircle(rightAnchorX, cy, theme.dp(17f) * controlScale, paint)
+        canvas.drawCircle(FeaturesMenuLayout.rightDiscX(docked, rightAnchorX, width.toFloat(), theme.density, controlScale), discY, theme.dp(17f) * controlScale, paint)
         ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, rightAnchorX, cy, theme.dp(21f) * controlScale, if (connected) theme.good else theme.ink, iconPaint)
 
         // Scrolling area: hint and the grid.
@@ -640,6 +643,20 @@ object FeaturesMenuLayout {
     /** The top row's ends: the back circle's centre from the left, the Mac button's from the right. */
     const val LEFT_ANCHOR_DP = 22.83f
     const val RIGHT_ANCHOR_INSET_DP = 23.17f
+
+    /**
+     * The back circle's and Mac button's disc centres. Docked, Gboard's menu draws them as its bar does,
+     * on whole pixels (r12 menu, both themes: x 18-120 and 960-1062, y 1530-1632), so they take the
+     * bar's ([StripGeometry.leftDiscX], [StripGeometry.discY]); one-handed and floating, the anchors.
+     */
+    fun leftDiscX(docked: Boolean, leftAnchor: Float, density: Float, controlScale: Float): Float =
+        if (docked) StripGeometry.dockedLeftDiscX(density, controlScale) else leftAnchor
+
+    fun rightDiscX(docked: Boolean, rightAnchor: Float, width: Float, density: Float, controlScale: Float): Float =
+        if (docked) StripGeometry.dockedRightDiscX(width, density, controlScale) else rightAnchor
+
+    fun discCenterY(docked: Boolean, rowCenter: Float, density: Float, controlScale: Float): Float =
+        if (docked) StripGeometry.dockedDiscY(rowCenter, density, controlScale) else rowCenter
 
     /** Centre x of pinned [slot]: the bar's 7-position pitch between the two anchors, as in the strip. */
     fun slotCenterX(slot: Int, leftAnchor: Float, rightAnchor: Float): Float =
