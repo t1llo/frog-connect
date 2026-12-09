@@ -83,8 +83,9 @@ class GlideInput(private val host: Host) {
 
         /**
          * The glide so far, for live suggestions: the moment it shows (right after [onGlideShown]), then
-         * about every [UPDATE_MS] while it grows, and once more for the last stretch the finger drew
-         * when the moves stop coming. Gboard has its first live word up a frame or two after the trail.
+         * at most every [UPDATE_MS] while it grows ([UPDATE_KEYS] of path, or a key the path has newly
+         * reached), and once more for the last stretch the finger drew when the moves stop coming.
+         * Gboard has its first live word up a frame or two after the trail.
          */
         fun onGlideUpdate(stroke: GlideStroke)
 
@@ -133,6 +134,8 @@ class GlideInput(private val host: Host) {
     private var pathLength = 0f
     private var lastUpdateTime = 0L
     private var lastUpdateLength = 0f
+    /** The key nearest the end of the path at the last live update ([GlideKeyboard.nearestKey]). */
+    private var lastUpdateKey = -1
     /** The path has grown since the last live update, which waits for [UPDATE_MS] to pass ([onTimer]). */
     private var updatePending = false
     private var timerAt = NO_TIMER
@@ -215,7 +218,10 @@ class GlideInput(private val host: Host) {
         host.invalidateTrail()
         val kb = keyboard ?: return true
         if (pathLength <= lastUpdateLength) return true
-        if (eventTime - lastUpdateTime >= UPDATE_MS && pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS) {
+        // A key the path has newly reached is worth a live word as much as a quarter key of path: the
+        // short last stretch into the word's last key gets its update before the lift.
+        val grown = pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS || kb.nearestKey(lastX, lastY) != lastUpdateKey
+        if (eventTime - lastUpdateTime >= UPDATE_MS && grown) {
             update(eventTime)
         } else if (!updatePending) {
             // Too soon for another live word: this stretch is decoded when the interval is up, whether
@@ -341,6 +347,7 @@ class GlideInput(private val host: Host) {
         val kb = keyboard ?: return
         lastUpdateTime = time
         lastUpdateLength = pathLength
+        lastUpdateKey = kb.nearestKey(lastX, lastY)
         updatePending = false
         listener?.onGlideUpdate(snapshot(kb))
     }
@@ -384,7 +391,7 @@ class GlideInput(private val host: Host) {
 
         /** Live updates at most this often (the decode runs on a worker; stale results are dropped)... */
         const val UPDATE_MS = 50L
-        /** ...and only once the path has grown this many key widths (or when the moves stop, [onTimer]). */
+        /** ...and only once the path has grown this many key widths or reached another key (or when the moves stop, [onTimer]). */
         const val UPDATE_KEYS = 0.25f
         /**
          * How far from the start key's centre (in key widths / rows) counts as having left it: a glide
