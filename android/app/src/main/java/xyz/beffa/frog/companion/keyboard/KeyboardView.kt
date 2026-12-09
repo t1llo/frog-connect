@@ -262,6 +262,12 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         // Corner hints are medium digits.
         text.hintCap = KeyLabels.HINT_CAP * unit
         text.hintSize = text.hintCap / capM
+        // One-handed, the letters and hints shrink like the rows ([KeyLabels.charLabelScale]); the pads keep theirs.
+        text.areaScale = if (pad) 1f else KeyLabels.charLabelScale(keyArea)
+        text.area = keyArea
+        text.charScale = if (pad) 1f else min(1f, 50f * unit * KeyLabels.charLetterScale(keyArea) / text.letterCap)
+        text.charDy = if (pad) 0f else KeyLabels.charLabelDy(keyArea) * unit
+        text.vectorDigitDy = if (pad) 0f else KeyLabels.vectorDigitDy(keyArea) * unit
         text.modCap = 33f * unit
         text.modSize = text.modCap / capM
         text.subCap = 29f * unit
@@ -530,6 +536,15 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     private fun drawPadGlyph(canvas: Canvas, label: String, x: Float, y: Float, face: RectF) {
         val clip = KeyLabels.padLeftClip(label, layout.padStyle, theme.keyLabelsFitted)
+        val sy = KeyLabels.padScaleY(label, layout.padStyle, theme.keyLabelsFitted)
+        if (sy != 1f) {
+            // A pixel shorter about its baseline ([KeyLabels.padScaleY]).
+            canvas.save()
+            canvas.scale(1f, sy, x, y)
+            canvas.drawText(label, x, y, labelPaint)
+            canvas.restore()
+            return
+        }
         if (clip == null) {
             canvas.drawText(label, x, y, labelPaint)
             return
@@ -725,20 +740,36 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * the key, everything else (capitals, digits, symbols, punctuation) centres the cap height, so
      * commas, periods and underscores land where the font puts them rather than in the middle.
      */
-    /** A [VectorDigits] digit centred at ([x], [cy]), scaled with the label's cap height like the text it replaces. */
+    /**
+     * A [VectorDigits] digit centred at ([x], [cy]), scaled with the label's cap height like the text it replaces.
+     * [cy] already carries the one-handed lift ([KeyText.charDy]) the text digits beside it get; the vectors add
+     * their own ([KeyLabels.vectorDigitDy]) to follow those digits' whole-pixel baselines.
+     */
     private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) {
-        val unit = text.letterCap / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
-        KeyGlyphs.draw(canvas, digit, x, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
+        val unit = text.letterCap * text.charScale / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
+        val y = cy + text.vectorDigitDy
+        // A digit fitted a pixel large is drawn smaller about its ink's bottom-right corner ([VectorDigits.shrinkX]).
+        val sx = VectorDigits.shrinkX(digit)
+        val sy = VectorDigits.shrinkY(digit)
+        val shrunk = sx != 1f || sy != 1f
+        if (shrunk) {
+            canvas.save()
+            canvas.scale(sx, sy, x + VectorDigits.shrinkAnchorX(digit) * unit, y + VectorDigits.shrinkAnchorY(digit) * unit)
+        }
+        KeyGlyphs.draw(canvas, digit, x, y, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
+        if (shrunk) canvas.restore()
     }
 
-    private fun drawCharKey(canvas: Canvas, slot: Slot, special: Boolean, cx: Float, cy: Float, alpha: Int) {
+    private fun drawCharKey(canvas: Canvas, slot: Slot, special: Boolean, cx: Float, keyCy: Float, alpha: Int) {
         val key = slot.key
         val shifted = shift != ShiftState.OFF
         val label = if (shifted) slot.upper else slot.label
         labelPaint.color = if (special) theme.onSpecialKey else theme.ink
         labelPaint.alpha = alpha
         labelPaint.typeface = theme.keyLabelFace
-        val unit = text.glyphUnit
+        // One-handed, smaller and the labels a pixel higher ([KeyLabels.charLabelScale]); docked these are 1 and 0.
+        val unit = text.glyphUnit * text.areaScale
+        val cy = keyCy + text.charDy
         if (label.length > 1) {
             // Multi-character faces ("Pause", "Wait") use the small caption size.
             labelPaint.textSize = text.subSize
@@ -746,13 +777,21 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             return
         }
         if (isBottomPunctuation(slot)) {
-            if (key.emojiHint) drawCommaEmojiHint(canvas, cx, cy, unit)
-            drawBottomSymbol(canvas, label, cx, cy, unit)
+            // Smaller one-handed, at the docked rule's height.
+            val bottomCy = keyCy + KeyLabels.bottomSymbolDy(text.area) * unit
+            if (key.emojiHint) drawCommaEmojiHint(canvas, cx, bottomCy, unit)
+            drawBottomSymbol(canvas, label, cx, bottomCy, unit)
             return
         }
         if (label == "_" && !layout.padStyle) {
-            // The key font's underscore is heavier and 4 px higher than Gboard's.
-            KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.UNDERSCORE, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, theme.dark))
+            // The key font's underscore is heavier and 4 px higher than Gboard's; on dark a little taller ([KeyLabels.underscoreScaleY]).
+            canvas.save()
+            canvas.scale(1f, KeyLabels.underscoreScaleY(theme.dark), cx, cy + KeyLabels.UNDERSCORE_CENTRE_DY * unit)
+            KeyGlyphs.draw(
+                canvas, KeyGlyphs.Glyph.UNDERSCORE, cx + KeyLabels.UNDERSCORE_DX * unit, cy, unit, labelPaint.color, iconPaint,
+                KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, theme.dark),
+            )
+            canvas.restore()
             return
         }
         if (layout.padStyle && label == "–") {
@@ -791,7 +830,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             return
         }
         // Digits in the (shorter) number row are drawn smaller, in proportion to the row.
-        val scale = if (layout.hasNumberRow && slot.row == 0) KeyboardGeometry.NUMBER_ROW_WEIGHT else 1f
+        val scale = (if (layout.hasNumberRow && slot.row == 0) KeyboardGeometry.NUMBER_ROW_WEIGHT else 1f) * text.charScale
         labelPaint.textSize = text.letterSize * scale
         val lower = if (shifted) !slot.upperLetter && slot.lowercaseLetter else slot.lowercaseLetter
         val baseline = when {
@@ -800,11 +839,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             else -> cy + (text.letterCap / 2f + KeyLabels.CAP_DY * unit) * scale
         }
         val sub = key.sub
-        val inkDx = inkDxOf(slot, shifted) * scale
+        val inkDx = inkDxOf(slot, shifted) * scale + KeyLabels.charLetterDx(label, text.area) * unit
         if (label == "©") {
             // Small and raised like ® and ™ (the font's © is full size).
-            labelPaint.textSize = text.letterSize * text.copyrightScale
-            canvas.drawText(label, cx, cy + KeyLabels.copyrightBaseline(text.letterCap, text.letterSize, text.copyrightRise), labelPaint)
+            labelPaint.textSize = text.letterSize * text.copyrightScale * scale
+            canvas.drawText(label, cx, cy + KeyLabels.copyrightBaseline(text.letterCap, text.letterSize, text.copyrightRise) * scale, labelPaint)
         } else if (sub == null) {
             val digit = VectorDigits.glyphFor(label, layout.name, layout.padStyle, theme.keyLabelsFitted)
             if (digit != null) {
@@ -859,12 +898,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 return@let
             }
             hintPaint.typeface = theme.keyLabelMediumFace
-            hintPaint.textSize = text.hintSize
-            hintPaint.textScaleX = KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)
-            val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted) * unit
+            hintPaint.textSize = text.hintSize * text.areaScale
+            hintPaint.textScaleX = KeyLabels.hintScaleX(hint, theme.keyLabelsFitted, text.area)
+            val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted, text.area) * unit
             hintPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
             hintPaint.strokeWidth = stroke
-            canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx, slot.face.top + 11f * unit + text.hintCap, hintPaint)
+            val hintY = slot.face.top + (11f * text.glyphUnit + text.hintCap) * text.areaScale
+            canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx * text.areaScale, hintY, hintPaint)
         }
     }
 
@@ -875,12 +915,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private fun drawBottomSymbol(canvas: Canvas, label: String, cx: Float, cy: Float, unit: Float) {
         when (label) {
             "," -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.COMMA, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.COMMA, theme.dark))
-            "." -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.PERIOD, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PERIOD, theme.dark))
+            "." -> KeyGlyphs.draw(
+                canvas, KeyGlyphs.Glyph.PERIOD, cx, cy, unit, labelPaint.color, iconPaint,
+                KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PERIOD, theme.dark) + KeyLabels.periodWeight(text.area),
+            )
             else -> {
-                val s = KeyLabels.bottomSymbolScale(label)
+                val s = KeyLabels.bottomSymbolScale(label) * text.charScale
                 labelPaint.textSize = text.letterSize * s
                 val dy = if (label == "<" || label == ">") KeyLabels.ANGLE_BRACKET_DY * unit else 0f
-                canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, cy + text.letterCap / 2f * s + dy, labelPaint)
+                val baseline = cy + text.letterCap / 2f * KeyLabels.bottomSymbolBaselineScale(label) * text.charScale + dy
+                canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, baseline, labelPaint)
             }
         }
     }
@@ -1424,6 +1468,15 @@ private class KeyText {
     var letterX = 0f
     var hintSize = 0f
     var hintCap = 0f
+    /** Character keys' vector glyphs and corner hints against [glyphUnit] ([KeyLabels.charLabelScale]; 1 docked). */
+    var areaScale = 1f
+    /** Character keys' text glyphs against [letterSize] (one-handed, [areaScale] of the unclamped 50 px caps; 1 docked). */
+    var charScale = 1f
+    /** Character keys' labels moved down by this (px; [KeyLabels.charLabelDy]); the corner hints stay. */
+    var charDy = 0f
+    /** The symbols page's vector digits moved down by this on top of [charDy] (px; [KeyLabels.vectorDigitDy]). */
+    var vectorDigitDy = 0f
+    var area = KeyArea.DOCKED
     var modSize = 0f
     var modCap = 0f
     var subSize = 0f

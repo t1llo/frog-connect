@@ -42,7 +42,12 @@ class VectorDigitsTest {
             if (isDigit) {
                 assertTrue(g.name, VectorDigits.stroke(g) > 5f && VectorDigits.stroke(g) < 7.5f)
                 assertTrue(g.name, KeyLabels.textGlyphWeight(g, dark = true) > 0f)
-                assertEquals(g.name, 0f, KeyLabels.textGlyphWeight(g, dark = false), 0f)
+                // Light ones are fills but the shrunk pad 2 ([VectorDigits.shrinkX]), outlined back to its ink.
+                if (g == KeyGlyphs.Glyph.PAD_DIGIT_2) {
+                    assertTrue(KeyLabels.textGlyphWeight(g, dark = false) in 0.1f..0.5f)
+                } else {
+                    assertEquals(g.name, 0f, KeyLabels.textGlyphWeight(g, dark = false), 0f)
+                }
             }
         }
         assertEquals(VectorDigits.PAD_6.stroke * VectorDigits.PAD_SCALE, VectorDigits.stroke(KeyGlyphs.Glyph.PAD_DIGIT_6), 1e-5f)
@@ -294,5 +299,23 @@ class VectorDigitsTest {
         assertBox("€", floatArrayOf(-21.83f, -26.5f, 22.17f, 26.5f), floatArrayOf(minOf(euro[0], barBox[0]), euro[1], euro[2], euro[3]), 1.5f)
         // The bars reach past the arc on the left, and stop well short of its open side.
         assertTrue(barBox[0] < euro[0] && barBox[2] < euro[2] - 10f)
+    }
+
+    /** The pads' 2 shrinks to Gboard's 39 x 66 px about its bar's right end and its foot; no other digit moves. */
+    @Test
+    fun padTwoShrinksTowardsItsFoot() {
+        val two = KeyGlyphs.Glyph.PAD_DIGIT_2
+        assertEquals(39f / 40f, VectorDigits.shrinkX(two), 0f)
+        assertEquals(66f / 67f, VectorDigits.shrinkY(two), 0f)
+        assertEquals(VectorDigits.PAD_2.barRight * VectorDigits.PAD_SCALE, VectorDigits.shrinkAnchorX(two), 1e-5f)
+        assertEquals((VectorDigits.PAD_2.endY + VectorDigits.PAD_2.stroke / 2f) * VectorDigits.PAD_SCALE, VectorDigits.shrinkAnchorY(two), 1e-5f)
+        // The anchor is the ink's bottom-right corner: right of the hook, at the bar's foot.
+        val hookRight = (VectorDigits.PAD_2.cx + VectorDigits.PAD_2.rx + VectorDigits.PAD_2.stroke / 2f) * VectorDigits.PAD_SCALE
+        assertTrue(VectorDigits.shrinkAnchorX(two) >= hookRight)
+        for (g in KeyGlyphs.Glyph.values()) {
+            if (g == two) continue
+            assertEquals(g.name, 1f, VectorDigits.shrinkX(g), 0f)
+            assertEquals(g.name, 1f, VectorDigits.shrinkY(g), 0f)
+        }
     }
 }

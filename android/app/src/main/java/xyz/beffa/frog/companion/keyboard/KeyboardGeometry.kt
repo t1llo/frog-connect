@@ -238,10 +238,117 @@ object KeyLabels {
     const val BOTTOM_AT_SCALE = 0.815f
 
     /** Size of [label] on the bottom row, as a fraction of the letter size. */
-    fun bottomSymbolScale(label: String): Float = if (label == "@") BOTTOM_AT_SCALE else BOTTOM_SYMBOL_SCALE
+    fun bottomSymbolScale(label: String): Float = when (label) {
+        "@" -> BOTTOM_AT_SCALE
+        "/" -> BOTTOM_SLASH_SCALE
+        else -> BOTTOM_SYMBOL_SCALE
+    }
+
+    /**
+     * The URL field's bottom-row "/" is 41 px tall on Gboard (y 2167-2207 on r09 rest_url, both
+     * themes), a pixel taller than the other bottom-row symbols' size draws it, with 1.03x the ink:
+     * drawn 41/40 larger, its foot where it was ([bottomSymbolBaselineScale]).
+     */
+    const val BOTTOM_SLASH_SCALE = BOTTOM_SYMBOL_SCALE * 41f / 40f
+
+    /** The size whose cap-centred baseline [label] sits on: "/" grows from its foot, the others are centred at their own. */
+    fun bottomSymbolBaselineScale(label: String): Float = if (label == "/") BOTTOM_SYMBOL_SCALE else bottomSymbolScale(label)
 
     /** Corner hint digits' cap height (Gboard's "1" is 23 px tall, its round digits no taller). */
     const val HINT_CAP = 22.5f
+
+    /**
+     * How much smaller than the layout's labels the character keys' letters and corner hints are
+     * drawn: one-handed, Gboard shrinks them like its rows ([OneHandedGeometry.ROW_SCALE]), to 0.866
+     * of their docked size (r09 panel_onehanded, both themes: "q" 29 x 45 px against 34 x 52 docked,
+     * "i" 46 px tall against 53, the hints 19-20 px against 22-23), where the narrowed layout's
+     * labels alone came out 0.88 (letter ink 3-5% heavier than Gboard's, hints 1-2 px taller and
+     * 10-24% heavier). Docked and floating keep theirs.
+     */
+    fun charLabelScale(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) OneHandedGeometry.ROW_SCALE else 1f
+
+    /**
+     * How far (reference px, negative is up) the one-handed letters sit from where the docked rules
+     * put them at [charLetterScale]: Gboard's are a pixel higher (r09 panel_onehanded, both themes;
+     * the corner hints, shrunk from the face's top, land on Gboard's without it).
+     */
+    fun charLabelDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_LETTER_DY else 0f
+
+    const val ONE_HANDED_LETTER_DY = -1f
+
+    /**
+     * How far (reference px, negative is up) the symbols page's vector digits ([VectorDigits]) sit
+     * from the [charLabelDy] their text neighbours get. Text glyphs are drawn on whole-pixel
+     * baselines and the vectors at fractional ones: one-handed, the shrunk text digits' baseline
+     * rounds about 0.7 px above where the docked fit puts it, so the vectors rise a further pixel
+     * with them. Robolectric render, both themes: the one-handed number row's ink bottoms
+     * then repeat the docked row's pattern (2, 7 and 9 a pixel above the 3, 8 and 0; 6 level with
+     * 5), and each vector digit's ink centre sits within 0.2 px of its neighbour's docked offset,
+     * scaled; with only [charLabelDy] they sat 0.6-0.85 px low and the 6 a pixel below the 5.
+     */
+    fun vectorDigitDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_VECTOR_DIGIT_DY else 0f
+
+    const val ONE_HANDED_VECTOR_DIGIT_DY = -1f
+
+    /**
+     * How far (reference px) the bottom row's punctuation is drawn below the docked rule's height:
+     * one-handed, the comma and period shrink with [charLabelScale] towards the key centre, and
+     * Gboard's stay where the docked rule puts them (r09 panel_onehanded: shrunk, Frog's comma
+     * ended 2 px above Gboard's; at the docked size it had 1.14x its ink, the period 1.2x).
+     */
+    fun bottomSymbolDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_BOTTOM_DY else 0f
+
+    const val ONE_HANDED_BOTTOM_DY = 1.5f
+
+    /**
+     * Outline (reference px) added to the bottom row's period one-handed: shrunk, Frog's dot still
+     * carried 1.09-1.11x the ink of Gboard's 6 x 7 px one (r09 panel_onehanded), so it is drawn a
+     * little smaller.
+     */
+    fun periodWeight(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_PERIOD_WEIGHT else 0f
+
+    const val ONE_HANDED_PERIOD_WEIGHT = -0.25f
+
+    /**
+     * [charLabelScale]'s letters as a share of the unclamped 50 px caps (one-handed the face's 0.42
+     * rule, not the caps, sets the layout's letter size): a touch over [OneHandedGeometry.ROW_SCALE],
+     * where the bundled face's letters land on Gboard's tops and baselines (r09 panel_onehanded:
+     * every non-descender within 0 px vertically, letter ink within 3%).
+     */
+    fun charLetterScale(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_LETTER_SCALE else 1f
+
+    const val ONE_HANDED_LETTER_SCALE = 0.948f
+
+    /**
+     * [letterGlyphDx] on top, one-handed (reference px): at the shrunk size these letters' ink lands
+     * 1.5 px right of Gboard's (r09 panel_onehanded, both themes: "r" and "k" 2 px past its right
+     * edge, "h" and "c" past its left).
+     */
+    fun charLetterDx(label: String, area: KeyArea): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
+        "k" -> -2f
+        "r", "h", "c" -> -1.25f
+        else -> 0f
+    }
+
+    /**
+     * [hintStroke] one-handed: Gboard's smaller hints draw lighter than its docked ones, the 8 by its
+     * outline and the 0 heavier (r09 panel_onehanded: at the docked outlines Frog's 8 had 1.16x its
+     * ink, its 0 0.97x).
+     */
+    fun hintStroke(hint: String, fittedFace: Boolean, area: KeyArea): Float = when {
+        area != KeyArea.ONE_HANDED || !fittedFace -> hintStroke(hint, fittedFace)
+        hint == "8" -> 0f
+        hint == "0" -> 0.15f
+        else -> hintStroke(hint, fittedFace)
+    }
+
+    /** [hintScaleX] one-handed: Gboard's small 5 is lighter (Frog's had 1.07x its ink at the same box). */
+    fun hintScaleX(hint: String, fittedFace: Boolean, area: KeyArea): Float = when {
+        area != KeyArea.ONE_HANDED || !fittedFace -> hintScaleX(hint, fittedFace)
+        hint == "5" -> 0.94f
+        hint == "8" -> 0.89f
+        else -> hintScaleX(hint, fittedFace)
+    }
 
     /**
      * The two-language space label ("EN • ES") in Frog Key Sans: letter spacing (em) that lands its ink
@@ -418,10 +525,11 @@ object KeyLabels {
     /**
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and
      * symbols2 captures). Not for the letters page's number row, which was never measured. 2, 6, 7
-     * and 9 are [VectorDigits], placed by their fit.
+     * and 9 are [VectorDigits], placed by their fit. "*" takes none: a pixel left, it sat 1-2 px left
+     * of Gboard's (r09 symbols, x 205-229 against 206-231).
      */
     fun symbolsGlyphDx(label: String): Float = when (label) {
-        "5", "8", "*", "/", "÷", "\\" -> -1f
+        "5", "8", "/", "÷", "\\" -> -1f
         "#", "'", "!", "•", "§", "]", "®" -> 1f
         else -> 0f
     }
@@ -438,9 +546,11 @@ object KeyLabels {
     /**
      * How far lower (reference px) a symbols-page glyph is drawn than the cap-centred baseline puts
      * it: whole-pixel moves onto Gboard's ink, measured like [symbolsGlyphDx] (the key font's ¢ sits low).
+     * "§" takes none: a pixel lower it ended 2 px below Gboard's (r09 symbols2, y 1705-1773 against
+     * 1705-1771); it is a pixel taller than Gboard's, and smaller it would lose 4% of its ink.
      */
     fun glyphDy(label: String): Float = when (label) {
-        "@", "(", ")", "~", "°", "§", "™" -> 1f
+        "@", "(", ")", "~", "°", "™" -> 1f
         "®" -> 2f
         "\"" -> -1f
         "¢" -> CENT_DY
@@ -499,7 +609,7 @@ object KeyLabels {
         // dark one had 0.958x its ink, the light one 1.03x).
         KeyGlyphs.Glyph.PERIOD -> if (dark) 0.15f else 0f
         KeyGlyphs.Glyph.PAD_COMMA -> if (dark) 0.35f else 0f
-        KeyGlyphs.Glyph.UNDERSCORE -> if (dark) 0.2f else 0f
+        // The underscore on dark is drawn taller instead ([underscoreScaleY]).
         KeyGlyphs.Glyph.PAD_DASH -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.CHECK -> if (dark) 0.45f else 0.2f
         KeyGlyphs.Glyph.SEMICOLON -> if (dark) 0.3f else 0f
@@ -510,12 +620,31 @@ object KeyLabels {
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
-        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.39f else 0f
+        // Shrunk to Gboard's box ([VectorDigits.PAD_2_SHRINK_X]) the 2 lost 4% of its ink: outlined back.
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.69f else 0.3f
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> if (dark) 0.26f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> if (dark) 0.455f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
         else -> 0f
     }
+
+    /**
+     * The symbols page's underscore ([KeyGlyphs.Glyph.UNDERSCORE]) is drawn this much right of its
+     * fitted bar: it sat a pixel left of Gboard's in both themes (r09 symbols: x 361-393 against
+     * 362-394).
+     */
+    const val UNDERSCORE_DX = 1f
+
+    /**
+     * ...and on dark this much taller about its centre ([UNDERSCORE_CENTRE_DY] below the key centre),
+     * for Gboard's heavier light-on-dark text: outlined 0.2 px instead, the device drew the sub-pixel
+     * outline a pixel past the bar on each side with 1.05x Gboard's ink (r09 symbols, dark), where a
+     * taller fill draws the same everywhere.
+     */
+    fun underscoreScaleY(dark: Boolean): Float = if (dark) UNDERSCORE_DARK_SCALE_Y else 1f
+
+    const val UNDERSCORE_DARK_SCALE_Y = 1.04f
+    const val UNDERSCORE_CENTRE_DY = 37f
 
     /** The key font's ¢ sits lower than Gboard's: raised this much more than [CAP_DY]. */
     const val CENT_DY = -0.5f
@@ -592,6 +721,16 @@ object KeyLabels {
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
 
     /**
+     * How much shorter than the face draws it a pad digit is drawn, about its baseline: the bundled
+     * face's pad "3" is a pixel taller than Gboard's at the top, its foot on Gboard's (r09
+     * rest_number, both themes: y 1702-1770 against 1703-1770).
+     */
+    fun padScaleY(label: String, pad: Boolean, fittedFace: Boolean): Float =
+        if (pad && fittedFace && label == "3") PAD_THREE_SCALE_Y else 1f
+
+    const val PAD_THREE_SCALE_Y = 67f / 68f
+
+    /**
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
      * "123" or another script's letters keep the plain modifier size). [bottomRow]: the key sits on the
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
@@ -658,9 +797,11 @@ object KeyLabels {
     /**
      * The one-handed keyboard's ?123: Gboard's is 78 x 30 px (0.87 of the docked box), where the
      * narrowed layout's letter scale (0.92, [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]) of [SYMBOLS_KEY]
-     * draws 83 x 31; asked in the narrowed layout's reference pixels.
+     * draws 83 x 31; asked in the narrowed layout's reference pixels. Asked 33 px tall it was Gboard's
+     * box with 1.066x its ink (r09 panel_onehanded, both themes); a pixel shorter, the spacing keeps
+     * its width and the ink is Gboard's (0.996x), its baseline a pixel higher.
      */
-    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 33f, dx = -0.25f, dy = -1.25f)
+    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 32f, dx = -0.25f, dy = -1.25f)
 
     /** The one-handed ABC: [LETTERS_KEY] shrunk like [ONE_HANDED_SYMBOLS_KEY] (Gboard's was not captured one-handed). */
     val ONE_HANDED_LETTERS_KEY = LabelBox(83.5f, 32.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
