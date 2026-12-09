@@ -44,17 +44,16 @@ object OverlayStyle {
     const val CHOICE_GLYPH_DY_DP = -0.5f
 
     /**
-     * After a text choice is typed the panel stays for this many frames: the first frame after the lift,
-     * which is also the frame the suggestion strip is rebuilt in (its refresh runs as a frame callback
-     * of that same frame, [FrameCoalescer]), and the one after it, so the strip's new words show under
-     * the panel twice and the panel is gone in the third frame. Gboard 15.1 (r06 rec_accent_cursor):
-     * the field changes twice as the choice lands, the strip shows its new words with the second change
-     * while the panel is still up, and the panel is gone 56 ms (light) and 54 ms (dark) after the first
-     * change, 26 and 24 ms after the strip's. With one frame Frog's panel went 30 and 18 ms after the
-     * first change, 14 and 0 ms after the strip's. A fixed time from the lift (the old 40 ms) let Frog's
-     * panel outlast its strip refresh by about 76 ms. A shortcut choice (emoji, one-handed, settings)
-     * and a panel left without a choice close at once. The key under it is back at full strength at
-     * once. Nothing types or hit-tests meanwhile.
+     * After a text choice is typed the panel stays for this many frames, the first frame after the lift
+     * and the one after it, and is gone in the third. The strip keeps what it showed meanwhile
+     * ([ChoiceCloseGate]) and shows the typed text's words in that third frame, the panel's removal and
+     * the strip's rebuild running as callbacks of the same frame. Gboard 15.1 (r09 rec_accent_cursor,
+     * releasing on "é"): light, the commit at 2.303 s and the frame after it show the panel over the old
+     * strip (the clip chip), and at 2.359 s the panel is gone and the new words show; dark the same,
+     * 2.276 and 2.297 s. (r06 had suggested the strip changes under the panel; Frog doing so in r09 showed
+     * the new words under the panel for two frames.) A shortcut choice (emoji, one-handed, settings) and
+     * a panel left without a choice close at once. The key under it is back at full strength at once.
+     * Nothing types or hit-tests meanwhile.
      */
     const val CLOSE_LINGER_FRAMES = 2
 

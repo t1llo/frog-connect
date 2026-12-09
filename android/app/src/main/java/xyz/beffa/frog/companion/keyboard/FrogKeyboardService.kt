@@ -2116,6 +2116,7 @@ class FrogKeyboardService :
         readAfterCommitNow()
         // While the space bar is a trackpad the strip keeps what it showed: nothing is rebuilt.
         if (s.hold == StripHold.FROZEN) return
+        if (choiceClose.holds(SystemClock.uptimeMillis())) return
         // Words after a word a held Delete stopped at: a pick puts the space after that word first.
         s.spaceBeforePick = heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING
@@ -3703,6 +3704,39 @@ class FrogKeyboardService :
     /** A choice from the comma key's long-press panel: the same actions as the emoji key and the toolbar. */
     override fun onShortcut(kind: ShortcutKind) =
         Choice.dispatch(kind, emoji = { onEmojiButton() }, tool = { onTool(it) }, settings = { onSettings() })
+
+    // endregion
+
+    // region long-press panel close
+
+    /**
+     * Holds the strip while a typed long-press choice's panel lingers, so the strip shows the typed
+     * text's words in the frame the panel goes, as Gboard's does ([ChoiceCloseGate], [rebuildStrip]).
+     */
+    private val choiceClose = ChoiceCloseGate()
+
+    /**
+     * Opens [choiceClose] should the panel's own close never come ([ChoiceCloseGate.CAP_MS]); a strip no
+     * longer on screen (the service going away) is not rebuilt.
+     */
+    private val choiceCloseCap = Runnable { if (choiceClose.release() && strip?.isAttachedToWindow == true) refreshStripNow() }
+
+    override fun onChoicesClosing() {
+        choiceClose.closing(SystemClock.uptimeMillis())
+        mainHandler.removeCallbacks(choiceCloseCap)
+        mainHandler.postDelayed(choiceCloseCap, ChoiceCloseGate.CAP_MS)
+    }
+
+    /**
+     * The panel is gone (in the frame callback that removed it) or was dropped (hidden, replaced, the
+     * keyboard reset for a new or finished field): the strip is rebuilt now, so it changes in this frame.
+     * The typed text's words are normally in hand (asked for at the commit); if not, the strip's own
+     * hold for words keeps what it shows until they come.
+     */
+    override fun onChoicesClosed() {
+        mainHandler.removeCallbacks(choiceCloseCap)
+        if (choiceClose.release()) refreshStripNow()
+    }
 
     // endregion
 

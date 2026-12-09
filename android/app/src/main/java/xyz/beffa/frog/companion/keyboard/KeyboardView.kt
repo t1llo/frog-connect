@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -69,6 +70,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         fun onCursorDragEnd() {}
         /** An action cell of a long-press panel was chosen (the comma key's emoji, one-handed and settings). */
         fun onShortcut(kind: ShortcutKind) {}
+        /**
+         * A long-press panel's text choice is about to be typed and its panel lingers on screen a moment
+         * ([PanelClose]): the strip keeps what it shows until [onChoicesClosed], as Gboard's does.
+         */
+        fun onChoicesClosing() {}
+        /**
+         * That panel is gone (or was dropped): called from the frame callback that removes it, before the
+         * frame is drawn, so a strip rebuilt here changes in the same frame as the panel goes.
+         */
+        fun onChoicesClosed() {}
     }
 
     /** Draws lingering key previews and 2-row accent popups above the keys and strip. */
@@ -1050,8 +1061,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             overlay?.hideChoices()
         }
         override fun closeMoreKeysAfterChoice() {
-            overlay?.hideChoices(linger = true)
+            // Before the choice's text: the strip refresh that text asks for waits for the panel to go.
+            if (overlay?.hideChoices(linger = true, onClosed = choicesClosed) == true) listener.onChoicesClosing()
         }
+        private val choicesClosed = Runnable { listener.onChoicesClosed() }
     }
 
     private val machine = KeyTouchMachine(board, output, touchConfig)
@@ -1432,8 +1445,9 @@ private class KeyText {
  * on top, as Gboard does. While a long-press panel is open nothing behind it is dimmed
  * ([OverlayStyle.DIM_BEHIND]); the panel itself is Gboard's: the key colour, a soft two-layer shadow,
  * rounded ends and a round selection in the Enter key's colours, popping in from the pressed key's
- * top centre ([MoreKeysStyle]) and, once a choice is typed, staying for the frame in which the strip
- * shows its new words and the next, gone after ([PanelClose]); a panel left without typing closes at once.
+ * top centre ([MoreKeysStyle]) and, once a choice is typed, staying for two more frames over the
+ * unchanged strip, then gone in the frame the strip shows its new words ([PanelClose],
+ * [ChoiceCloseGate]); a panel left without typing closes at once.
  */
 @SuppressLint("ViewConstructor")
 class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(context) {
@@ -1490,8 +1504,16 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /** The shortest step between the pop-in's frames so far ([MoreKeysStyle.popInCadence]), 0 before its second. */
     private var popCadence = 0L
     private var popFrameMs = MoreKeysStyle.frameIntervalMs(60f)
-    /** A typed choice closed the panel: it is drawn in the frame the strip updates in and the next, then gone. */
+    /**
+     * A typed choice closed the panel: it is drawn in the next two frames, the strip under it unchanged,
+     * then removed by [closeFrame] before the third is drawn, when [choicesClosed] lets the strip change.
+     */
     private val panelClose = PanelClose()
+    /** Told once the lingering panel is gone, or dropped any other way ([hideChoices] with linger). */
+    private var choicesClosed: Runnable? = null
+    /** Removes the lingering panel at the start of the frame it is gone in ([finishClose]). */
+    private val closeFrame = Choreographer.FrameCallback { finishClose() }
+    private var closeFramePosted = false
     private var choicesDx = 0f
     private var choicesDy = 0f
     private var choices: List<String> = emptyList()
@@ -1622,6 +1644,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         popFrameMs = MoreKeysStyle.frameIntervalMs(display?.refreshRate ?: 60f)
         popTraceCount = 0
         panelClose.reset()
+        // A panel still lingering is replaced: its close is done.
+        closeDone()
         invalidate()
     }
 
@@ -1678,19 +1702,24 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /**
-     * Closes the panel: at once, or with [linger] (its choice was just typed) after the next two
-     * frames, the first of which also shows the strip's refresh for the typed text ([PanelClose]);
-     * still drawn as it was meanwhile.
+     * Closes the panel: at once, or with [linger] (its choice is being typed) after the next two
+     * frames, still drawn as it was meanwhile, and removed by a frame callback at the start of the
+     * third ([PanelClose], [finishClose]), which then runs [onClosed]: a strip rebuilt there changes in
+     * the frame the panel goes. True when this call started such a linger ([onClosed] then runs once,
+     * also when the panel is dropped or replaced first).
      */
-    fun hideChoices(linger: Boolean = false) {
-        if (choicesPanel == null) return
+    fun hideChoices(linger: Boolean = false, onClosed: Runnable? = null): Boolean {
+        if (choicesPanel == null) return false
         if (linger && !panelClose.isClosing) {
             panelClose.choiceTyped()
+            choicesClosed = onClosed
             invalidate()
+            return true
         } else if (!linger) {
             dropChoices()
             invalidate()
         }
+        return false
     }
 
     /** Forgets the panel; callers outside onDraw invalidate. */
@@ -1700,6 +1729,36 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         panelClose.reset()
         choices = emptyList()
         choiceKinds = emptyArray()
+        closeDone()
+    }
+
+    /** The lingering panel's last frame was drawn: the next frame's callbacks remove it ([finishClose]). */
+    private fun postCloseFrame() {
+        if (closeFramePosted) return
+        closeFramePosted = true
+        Choreographer.getInstance().postFrameCallback(closeFrame)
+    }
+
+    /**
+     * The frame the lingering panel is gone in, before it is drawn: the panel is dropped and
+     * [choicesClosed] runs, so anything it invalidates (the strip) is drawn in this same frame.
+     */
+    private fun finishClose() {
+        closeFramePosted = false
+        if (choicesPanel == null || panelClose.framesLeft != 0) return
+        dropChoices()
+        invalidate()
+    }
+
+    /** The lingering panel is gone, dropped or replaced: its pending frame callback goes, [choicesClosed] runs once. */
+    private fun closeDone() {
+        if (closeFramePosted) {
+            closeFramePosted = false
+            Choreographer.getInstance().removeFrameCallback(closeFrame)
+        }
+        val closed = choicesClosed ?: return
+        choicesClosed = null
+        closed.run()
     }
 
     fun clearAll() {
@@ -1730,14 +1789,18 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             drawPopNodes(canvas, prepared.pivotX, prepared.pivotY, MoreKeysStyle.POP_IN_FROM_SCALE, PREP_ALPHA)
         }
         if (panel != null && !panelClose.frame()) {
+            // Drawn again before its close's frame callback ran (a draw outside the frame clock).
             dropChoices()
         } else if (panel != null) {
             // The pop-in runs on the frame clock (this frame's vsync time, as view animations do), so
             // each frame advances it by a whole frame however late its draw starts.
             val frameTime = drawingTime.takeIf { it > 0L } ?: now
             if (drawChoices(canvas, panel, frameTime)) needsNextFrame = true
-            // A closing panel asks for the next frame, the one in which it is gone.
-            if (panelClose.isClosing) needsNextFrame = true
+            // A closing panel asks for the next frame; after its last one, that frame's callbacks remove
+            // it before anything is drawn, so the strip's refresh lands in the same frame ([finishClose]).
+            if (panelClose.isClosing) {
+                if (panelClose.framesLeft == 0) postCloseFrame() else needsNextFrame = true
+            }
         }
         if (needsNextFrame) postInvalidateOnAnimation()
     }
