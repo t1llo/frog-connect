@@ -299,7 +299,7 @@ class FrogKeyboardService :
     private var stripField = StripModeRules.FieldInfo(0)
     /** Counts autofill responses and field changes, so a late inflate never shows another field's logins. */
     private var autofillGeneration = 0
-    /** Holds a response's logins off the strip until their surfaces exist (R14-06). */
+    /** Holds a response's logins off the strip until their surfaces exist and are drawn (R14-06). */
     private val autofillReveal = AutofillReveal()
 
     override fun onCreate() {
@@ -3910,23 +3910,42 @@ class FrogKeyboardService :
         stepAutofill(autofillReveal.onTimeout(generation, SystemClock.uptimeMillis(), shown), generation)
     }
 
-    /** Does what [AutofillReveal] answered for the logins of [generation]. */
-    private fun stepAutofill(step: AutofillReveal.Step, generation: Int) {
+    /** Does what [AutofillReveal] answered for the logins of [generation]; [held] are their frames, if held. */
+    private fun stepAutofill(step: AutofillReveal.Step, generation: Int, held: HeldFrames? = null) {
         when (step) {
             AutofillReveal.Step.HOLD -> mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
             AutofillReveal.Step.AWAIT_FRAME -> Choreographer.getInstance().postFrameCallback {
                 stepAutofill(autofillReveal.onFrame(generation), generation)
             }
-            // Nothing tells yet when the service's process has drawn them: the surfaces being made decides.
-            AutofillReveal.Step.SYNC -> stepAutofill(autofillReveal.onSynced(generation), generation)
+            AutofillReveal.Step.SYNC -> holdAutofillFrames(generation)
             AutofillReveal.Step.REVEAL -> {
-                // One frame: the logins in place, the lead chip, and the strip's AUTOFILL mode.
-                autofillCount = autofill?.reveal() ?: 0
+                // One frame: the logins in place (their own frames with it, if held), the lead chip, and
+                // the strip's AUTOFILL mode.
+                val row = autofill
+                if (row != null && row.isShown) held?.joinWindowOf(row)
+                autofillCount = row?.reveal() ?: 0
                 syncAutofillVisibility()
                 updatePadStrip()
             }
             AutofillReveal.Step.NONE, AutofillReveal.Step.HIDE -> Unit
         }
+        held?.release()
+    }
+
+    /** Has the staged logins' next frames held to come on with the keyboard's ([AutofillRow.holdFrames]). */
+    private fun holdAutofillFrames(generation: Int) {
+        val contents = autofill?.stagedContents()
+        if (Build.VERSION.SDK_INT < 36 || contents == null) {
+            // Nothing to hold (or no way to): the surfaces being made decides.
+            stepAutofill(autofillReveal.onSynced(generation), generation)
+            return
+        }
+        if (contents.isEmpty()) {
+            // A login's content is still on its way to it: look again next frame (the timeout still holds).
+            Choreographer.getInstance().postFrameCallback { if (autofillReveal.holds(generation)) holdAutofillFrames(generation) }
+            return
+        }
+        AutofillRow.holdFrames(contents, mainHandler) { held -> stepAutofill(autofillReveal.onSynced(generation), generation, held) }
     }
 
     private fun commitImage(ic: InputConnection, uri: Uri, mime: String, label: String): Boolean {
