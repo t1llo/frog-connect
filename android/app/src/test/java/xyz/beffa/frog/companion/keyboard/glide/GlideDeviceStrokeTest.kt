@@ -139,13 +139,14 @@ class GlideDeviceStrokeTest {
     }
 
     /**
-     * Gboard's strip after rec_glide's and glide_hello_world's "hello world", captured light then dark,
-     * each in a new field: "works | 🌍 | worlds" after the first two worlds, only 🌍 after the third and
-     * fourth; "helo | 🤗 | help" after every hello. The four glides replayed with the history the service
-     * keeps (each glided word learned as it is typed, after the word before it): world after hello is
-     * [GlideRules.confident] once that pair was written twice; hello, first in its field, never is.
+     * Gboard's strip after rec_glide's and glide_hello_world's "hello world" (r07c, r08), captured light
+     * then dark, each in a new field: "works | 🌍 | worlds", "would | 🌍 | works", "works | 🌍 | wood" and
+     * the like, a lone globe once in eight; "helo | 🤗 | help" after every hello. The four glides replayed
+     * through [GlideInput] with the history the service keeps (each glided word learned as it is typed,
+     * after the word before it): world keeps two alternatives beside its globe every time, however often
+     * the pair was written (r08's rule that dropped them from the third time is gone).
      */
-    @Test fun worldStandsAloneFromTheThirdHelloWorldAsOnGboard() {
+    @Test fun worldKeepsItsAlternativesHoweverOftenHelloWorldIsGlided() {
         val history = UserHistory()
         val afterHello = GlideRules.contextOf(listOf("there", "world", "and", "everyone"))
         val strips = ArrayList<String>()
@@ -155,24 +156,21 @@ class GlideDeviceStrokeTest {
             val h = decoder.decodeWithAlternatives(kb, helloStroke.xs, helloStroke.ys, helloStroke.size, null).map { it.word }
             assertEquals("hello", h.first())
             // The field's first word: nothing before it.
-            val helloStrip = GlideRules.afterGlideSlots("hello", h, "🤗", GlideRules.confident("hello", null))
+            val helloStrip = GlideRules.afterGlideSlots("hello", h, "🤗")
             history.learn("hello", null, sentenceStart = true)
             val world = GlideTestKit.recGlidePath("world")
             val stroke = strokeOf(kb, world.xs, world.ys, 34)
             val w = decoder.decodeWithAlternatives(kb, stroke.xs, stroke.ys, stroke.size, afterHello).map { it.word }
             assertEquals("world", w.first())
-            val worldStrip = GlideRules.afterGlideSlots("world", w, "🌍", GlideRules.confident("world", history.followers("hello")))
+            val worldStrip = GlideRules.afterGlideSlots("world", w, "🌍")
             history.learn("world", "hello")
             strips.add("${helloStrip.words} ${worldStrip.words}")
             assertTrue("$scene: $strips", helloStrip.words[0].isNotEmpty() && helloStrip.words[2].isNotEmpty())
-            if (scene <= 2) {
-                assertEquals("$scene: $strips", setOf("works", "worlds"), setOf(worldStrip.words[0], worldStrip.words[2]))
-                assertEquals("", worldStrip.words[1])
-            } else {
-                assertEquals("$scene: $strips", listOf("", "", ""), worldStrip.words)
-            }
+            assertEquals("$scene: $strips", setOf("works", "worlds"), setOf(worldStrip.words[0], worldStrip.words[2]))
+            assertEquals("", worldStrip.words[1])
             assertEquals("🌍", worldStrip.emoji)
         }
+        assertEquals(4, history.followers("hello")["world"])
         println("after hello world x4: $strips")
     }
 
