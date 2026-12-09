@@ -133,8 +133,9 @@ object KeyboardGeometry {
         val halfGap = (if (layout.units > 10.5f) m.halfGapDense else m.halfGap).let { if (oneHanded) OneHandedGeometry.halfGap(it) else it }
         val usable = (widthPx - sidePad * 2f).coerceAtLeast(1f)
         val unit = usable / layout.units
-        // The stand-alone pads' Delete and Enter faces take Gboard's sub-pixel edges ([PadFaceEdges]), docked only.
-        val padEdges = layout.standalonePad && !oneHanded && m.keyArea == null
+        // The stand-alone number and phone pads' Delete and Enter faces take Gboard's sub-pixel edges
+        // ([PadFaceEdges]), docked only; not the phone pad's second page, which was never measured.
+        val padEdges = layout.standalonePad && layout.name == KeyLabels.PAD_PAGE && !oneHanded && m.keyArea == null
         val rows = layout.rows.mapIndexed { r, row ->
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
@@ -1112,7 +1113,9 @@ object KeyLabels {
      * ink (1.000x on an outline render of the bundled face), the 1.15 / 0.85 text outlines 1.07x and
      * 1.02x. Placed by its outline's ink box, centred 0.375 px left of the key centre and level with
      * it, where the render meets Gboard's with no fractional move left (dx 0.125 and dy 0.5 from
-     * [SYMBOLS_KEY_ROW3]'s centre).
+     * [SYMBOLS_KEY_ROW3]'s centre). Partial: Gboard's softer edges are mostly its wider letterforms
+     * (its 2 is 25 px to the face's 21), so the path keeps about 1024 full and 388 partial pixels to
+     * Gboard's 922 / 571; blurring it to match those counts would not bring it closer (C141b).
      */
     val SYMBOLS_KEY_ROW3_PATH = LabelBox(97f, 34f, stroke = 0.6f, dx = -0.375f, dy = 0f)
 

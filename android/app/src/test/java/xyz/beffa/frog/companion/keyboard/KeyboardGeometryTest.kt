@@ -348,7 +348,7 @@ class KeyboardGeometryTest {
         val deleteTopBias = -0.005f
         val enterTopBias = -0.014f
         val enterBottomBias = -0.009f
-        for (pad in listOf(Layouts.numbers(phone = false), Layouts.numbers(phone = true), Layouts.phoneSymbols())) {
+        for (pad in listOf(Layouts.numbers(phone = false), Layouts.numbers(phone = true))) {
             val grid = KeyboardGeometry.layout(pad, 1080, ref)
             val delete = grid.rows[2][3].face
             val enter = grid.rows[3][3].face
@@ -374,10 +374,11 @@ class KeyboardGeometryTest {
                 }
             }
         }
-        // Not on the letters, symbols or password pages, the in-keyboard pad, one-handed or floating.
+        // Not on the letters, symbols or password pages, the in-keyboard pad, the phone pad's second page
+        // (unmeasured, and its glyphs take no padGlyphNudgeDy either), one-handed or floating.
         val others = listOf(FieldKind.TEXT, FieldKind.PASSWORD).flatMap {
             listOf(Layouts.letters(it, numberRow = false), Layouts.letters(it, numberRow = true), Layouts.symbols(it), Layouts.moreSymbols(it))
-        } + Layouts.numbers(phone = false, allowReturnToLetters = true)
+        } + Layouts.numbers(phone = false, allowReturnToLetters = true) + Layouts.phoneSymbols()
         for (page in others) {
             KeyboardGeometry.layout(page, 1080, ref, KeyboardGeometry.referenceWeights(page, page)).rows.flatten().forEach { box ->
                 val f = box.face
