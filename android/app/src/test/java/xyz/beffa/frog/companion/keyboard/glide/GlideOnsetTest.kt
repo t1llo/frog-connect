@@ -25,7 +25,7 @@ import xyz.beffa.frog.companion.keyboard.ShiftState
  * callbacks (the onset's, then the strip's), then draws the trail; what it shows is recorded.
  *
  * A worker result is dropped once a newer one has been handed over or [GlideLiveOnset.Host.wordNow] has
- * decoded the newest stroke on the main thread (GlideEngine's liveSeq); [Rig.decodeMs] longer than the
+ * decoded the newest stroke on the main thread ([GlideLiveRequests], as GlideEngine); [Rig.decodeMs] longer than the
  * trail's hold stands for a first decode whose post sits behind the frame after the ribbon's first.
  */
 class GlideOnsetTest {
@@ -81,10 +81,8 @@ class GlideOnsetTest {
         private val sampleTimes = ArrayList<Long>()
         /** Worker results on their way back: when they land, the word, their request's number. */
         private val deliveries = ArrayList<Triple<Long, String, Int>>()
-        private var liveSeq = 0
-        private var liveDone = 0
-        /** The newest update whose worker result has not come back (FrogKeyboardService.glideLiveStroke). */
-        private var liveStroke: String? = null
+        /** The live requests, kept as GlideEngine keeps them. */
+        private val requests = GlideLiveRequests<String>()
         /** When the current stroke's live updates were sent. */
         private val updateTimes = ArrayList<Long>()
         /** Words [wordNow] decoded on the main thread, with when. */
@@ -119,7 +117,7 @@ class GlideOnsetTest {
         override fun onGlideStart() {
             startedAt = now
             live = null
-            liveStroke = null
+            requests.cancel()
             onset.end()
         }
         override fun onGlideShown() {
@@ -130,13 +128,12 @@ class GlideOnsetTest {
         override fun onGlideUpdate(stroke: GlideStroke) {
             updates++
             val word = "s${this.stroke}w$updates"
-            liveStroke = word
             updateTimes.add(now)
-            deliveries.add(Triple(now + decodeMs, word, ++liveSeq))
+            deliveries.add(Triple(now + decodeMs, word, requests.request(word)))
         }
         override fun onGlideCancel() {
             onset.end()
-            liveStroke = null
+            requests.cancel()
             if (live != null) {
                 live = null
                 rebuild = true
@@ -144,7 +141,7 @@ class GlideOnsetTest {
         }
         override fun onGlideEnd(stroke: GlideStroke): Boolean {
             onset.end()
-            liveStroke = null
+            requests.cancel()
             live = null
             base = "after stroke ${this.stroke}"
             rebuild = true
@@ -172,10 +169,8 @@ class GlideOnsetTest {
             if (thisFrame) drawn = live ?: base else rebuild = true
         }
         override fun wordNow(): String? {
-            // GlideEngine.decodeLiveNow: the newest stroke decoded here, every result before it dropped.
-            val word = liveStroke ?: return null
-            liveStroke = null
-            liveDone = ++liveSeq
+            // GlideEngine.takePendingLive and decodeLiveNow: the newest stroke decoded here, every result before it dropped.
+            val word = requests.takeNow() ?: return null
             decodedNow.add(now to word)
             return word
         }
@@ -201,10 +196,8 @@ class GlideOnsetTest {
                             val delivery = deliveries.first { it.first == d }
                             deliveries.remove(delivery)
                             // GlideEngine drops a result a newer one (or decodeLiveNow) overtook.
-                            if (delivery.third <= liveDone) continue
-                            liveDone = delivery.third
+                            if (!requests.deliver(delivery.third)) continue
                             decoded.add(delivery.first to delivery.second)
-                            if (liveStroke == delivery.second) liveStroke = null
                             // FrogKeyboardService drops a decode whose glide has ended.
                             if (input.isGliding) onset.word(delivery.second)
                         }

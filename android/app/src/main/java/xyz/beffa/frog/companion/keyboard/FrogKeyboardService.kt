@@ -256,11 +256,6 @@ class FrogKeyboardService :
         glideOnsetLog { "cap" }
         glideOnset.cap()
     }
-    /**
-     * The newest stroke [onGlideUpdate] sent to the worker whose decode has not come back, or null: what
-     * [glideLiveWordNow] decodes when the first live word is due and the worker's has not landed.
-     */
-    private var glideLiveStroke: GlideStroke? = null
     private var glideContext: GestureDecoder.Context? = null
     /** Counts glides, so a next-word answer that arrives after its glide ended is dropped. */
     private var glideContextSeq = 0
@@ -3476,7 +3471,7 @@ class FrogKeyboardService :
     override fun onGlideStart() {
         glideLive = emptyList()
         glideLiveGuess.reset()
-        glideLiveStroke = null
+        glideEngine?.cancelLive()
         glideOnset.end()
         requestGlideContext()
     }
@@ -3500,9 +3495,7 @@ class FrogKeyboardService :
     override fun onGlideUpdate(stroke: GlideStroke) {
         val engine = glideEngine ?: return
         val locale = primaryLanguage.locale
-        glideLiveStroke = stroke
         engine.decodeLive(stroke, glideContext) { decoded ->
-            if (glideLiveStroke === stroke) glideLiveStroke = null
             if (keys?.glide?.isGliding != true) return@decodeLive
             // One centred guess; a rare word half the path happens to fit keeps the last guess instead.
             val guess = glideLiveGuess.next(decoded)
@@ -3514,18 +3507,18 @@ class FrogKeyboardService :
 
     /**
      * The first live word is due in the frame being started and the worker's decode of the stroke so far
-     * has not come back (its post can sit behind the frame): decodes that stroke here, as [onGlideUpdate]'s
-     * callback would ([GlideEngine.decodeLiveNow] drops the worker's result for it). Null when every
-     * stroke sent has come back already (and gave no word) or there is nothing to decode with.
+     * has not come back (its post can sit behind the frame): decodes the newest stroke sent here, as
+     * [onGlideUpdate]'s callback would ([GlideEngine.takePendingLive] drops the worker's results for it).
+     * Null when every stroke sent has come back already (and gave no word) or there is nothing to decode with.
      */
     private fun glideLiveWordNow(): String? {
-        val stroke = glideLiveStroke ?: return null
         val engine = glideEngine ?: return null
         if (keys?.glide?.isGliding != true) return null
-        glideLiveStroke = null
+        val stroke = engine.takePendingLive() ?: return null
+        val started = System.nanoTime()
         val decoded = engine.decodeLiveNow(stroke, glideContext) ?: return null
         val guess = glideLiveGuess.next(decoded)
-        glideOnsetLog { "decodeNow ${stroke.size} -> $guess" }
+        glideOnsetLog { "decodeNow ${stroke.size} -> $guess in ${(System.nanoTime() - started) / 1000} us" }
         return guess?.let { GlideRules.applyShift(it, stroke.shift, primaryLanguage.locale) }
     }
 
@@ -3558,7 +3551,6 @@ class FrogKeyboardService :
 
     override fun onGlideCancel() {
         glideOnset.end()
-        glideLiveStroke = null
         glideEngine?.cancelLive()
         glideContext = null
         glideContextSeq++
@@ -3570,7 +3562,6 @@ class FrogKeyboardService :
 
     override fun onGlideEnd(stroke: GlideStroke): Boolean {
         glideOnset.end()
-        glideLiveStroke = null
         val engine = glideEngine ?: return false
         engine.cancelLive()
         glideLive = emptyList()
