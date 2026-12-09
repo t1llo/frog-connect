@@ -1103,29 +1103,6 @@ object KeyLabels {
      */
     val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f, lightStroke = 1.15f)
 
-    /**
-     * [SYMBOLS_KEY_ROW3] drawn as an outline path ([symbolsRow3Path]) rather than as text: the text's
-     * glyphs snap to whole pixels and its hinting keeps their edges hard, where Gboard's are soft (r11
-     * symbols2, x 38-133 y 2017-2050: Gboard 922 full and 571 partial pixels, Frog's text 1031 and 346;
-     * a fractional fit moved Frog's light label -0.25, +0.25 px and its dark one 0, +0.5). A path is
-     * drawn where its numbers put it, in linear coverage like Gboard's (whose label has the same ink in
-     * both themes, 1195.9 light, 1195.6 dark), so one outline serves both themes: 0.6 px gives Gboard's
-     * ink (1.000x on an outline render of the bundled face), the 1.15 / 0.85 text outlines 1.07x and
-     * 1.02x. Placed by its outline's ink box, centred 0.375 px left of the key centre and level with
-     * it, where the render meets Gboard's with no fractional move left (dx 0.125 and dy 0.5 from
-     * [SYMBOLS_KEY_ROW3]'s centre). Partial: Gboard's softer edges are mostly its wider letterforms
-     * (its 2 is 25 px to the face's 21), so the path keeps about 1024 full and 388 partial pixels to
-     * Gboard's 922 / 571; blurring it to match those counts would not bring it closer (C141b).
-     */
-    val SYMBOLS_KEY_ROW3_PATH = LabelBox(97f, 34f, stroke = 0.6f, dx = -0.375f, dy = 0f)
-
-    /**
-     * Whether symbols page 2's third-row ?123 is drawn as [SYMBOLS_KEY_ROW3_PATH]: the bundled face on
-     * the docked keyboard, where it was measured. The bottom row's ?123 (its glyph-by-glyph pens) and the
-     * floating and one-handed ones keep their text.
-     */
-    fun symbolsRow3Path(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
-
     /** ABC on the bottom row: Gboard's is 88 x 34 px on the #C0C6DC key (drawn 88 x 34), a little heavier than the face. */
     val LETTERS_KEY = LabelBox(89f, 34.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
 

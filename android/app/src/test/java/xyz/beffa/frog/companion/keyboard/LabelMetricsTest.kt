@@ -87,47 +87,6 @@ class LabelMetricsTest {
     }
 
     /**
-     * R12-05: symbols page 2's third-row ?123 is drawn as an outline path, one 0.6 px outline in both
-     * themes, its ink box centred 0.375 px left of the key centre and level with it; only there. The
-     * text box it replaces and every other ?123 keep their r11 values.
-     */
-    @Test
-    fun symbolsPage2QuestionLabelIsASoftPath() {
-        val path = KeyLabels.SYMBOLS_KEY_ROW3_PATH
-        assertEquals(97f, path.width, 0f)
-        assertEquals(34f, path.height, 0f)
-        assertEquals(0.6f, path.stroke, 0f)
-        assertSame(path, path.forTheme(dark = false))
-        assertSame(path, path.forTheme(dark = true))
-        assertEquals(-0.375f, path.dx, 0f)
-        assertEquals(0f, path.dy, 0f)
-        // Half a pixel right and down of the text box's centre, minus the eighth the render left.
-        val text = KeyLabels.SYMBOLS_KEY_ROW3
-        assertEquals(0.125f, path.dx - text.dx, 0f)
-        assertEquals(0.5f, path.dy - text.dy, 0f)
-        assertTrue(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.DOCKED))
-        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = false, area = KeyArea.DOCKED))
-        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.FLOATING))
-        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.ONE_HANDED))
-        // The text box (Gboard's own face, floating and one-handed) is r11's.
-        assertEquals(0.85f, text.forTheme(dark = true).stroke, 0f)
-        assertEquals(1.15f, text.forTheme(dark = false).stroke, 0f)
-        assertEquals(-0.5f, text.dx, 0f)
-        assertEquals(-0.5f, text.dy, 0f)
-        // The letters page's ?123 is untouched: its box, its glyph-by-glyph pens and their offsets.
-        val bottom = KeyLabels.SYMBOLS_KEY
-        assertEquals(90.5f, bottom.width, 0f)
-        assertEquals(34f, bottom.height, 0f)
-        assertEquals(0f, bottom.stroke, 0f)
-        assertEquals(0.25f, bottom.dx, 0f)
-        assertEquals(-1f, bottom.dy, 0f)
-        assertEquals(-0.5f, KeyLabels.SYMBOLS_KEY_PENS_DX, 0f)
-        assertEquals(-1f, KeyLabels.symbolsKeyExtra("?123", 0), 0f)
-        assertTrue(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.DOCKED))
-        assertSame(bottom, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true))
-    }
-
-    /**
      * R12-06: the lower-case "i"'s dot a pixel lower, docked with the bundled face; its stem, every
      * other letter and every corner hint (the "8" on the same key included) stay where r11 put them.
      */
