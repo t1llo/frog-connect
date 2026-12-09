@@ -60,6 +60,15 @@ class FakeEditor(initial: String = "") {
 
     fun textBeforeCursor(n: Int): String = text.substring((selStart - n).coerceAtLeast(0), selStart)
 
+    fun textAfterCursor(n: Int): String = text.substring(selEnd, (selEnd + n).coerceAtMost(text.length))
+
+    /** setComposingRegion(start, end): the text there becomes the composing region; nothing else changes. */
+    fun setComposingRegion(start: Int, end: Int) {
+        compStart = start
+        compEnd = end
+        changed()
+    }
+
     /** The person taps at [cursor]: the selection moves, the composing region stays where it was (TextView). */
     fun tap(cursor: Int) {
         selStart = cursor
@@ -96,8 +105,10 @@ class FakeEditor(initial: String = "") {
 
 /**
  * FrogKeyboardService's composing path on a [FakeEditor], call for call: onText for letters and
- * punctuation, onSpace, a Delete tap and onUpdateSelection, with the real [BeforeCursorMirror] and
- * [SelectionReport] deciding (the service itself is an InputMethodService). No autocorrection or strip.
+ * punctuation, onSpace ([CommitFirst], its read made right after the commit as the posted one is), a
+ * Delete tap or hold and its settle ([DeleteSettle], [HeldDeleteWord]), a strip pick and
+ * onUpdateSelection, with the real [BeforeCursorMirror] and [SelectionReport] deciding (the service itself
+ * is an InputMethodService). No autocorrection; the strip is only what it asks words for ([stripAsks]).
  * [mirrorKeepsReads]: the mirror keeps what the keyboard reads (a word's context, a delete's text), as in
  * the service; false keeps the mirror's text unknown throughout, its cursor still followed.
  */
@@ -119,10 +130,32 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     /** Every report delivered so far, as the keyboard classified it. */
     val classified = ArrayList<SelectionReport>()
 
+    /** Where a held Delete settled with nothing composed (the service's heldDeleteWord). */
+    val heldWord = HeldDeleteWord()
+
+    /** The settle the last Delete release reached, for tests to look at. */
+    var settle: DeleteSettle? = null
+        private set
+
+    /** The press being handled repeats (a held Delete), and the first character its last delete took. */
+    private var deleteHeld = false
+    private var lastDeleted: Char? = null
+
+    private val commitFirstEditor = object : CommitFirst.Editor {
+        override fun commitText(text: CharSequence) = editor.commitText(text)
+        override fun deleteSurroundingText(beforeLength: Int) = editor.deleteSurroundingText(beforeLength)
+        override fun textBeforeCursor(length: Int): CharSequence = editor.textBeforeCursor(length)
+    }
+    val commitFirst = CommitFirst(mirror)
+
     init {
         // onStartInputView
         mirror.restart(selStart, selEnd)
     }
+
+    /** The service's cursorStart/cursorEnd: where the keyboard's own edits leave the cursor, reported or not. */
+    private val cursorStart: Int get() = if (mirror.tracking) mirror.expectedStart else selStart
+    private val cursorEnd: Int get() = if (mirror.tracking) mirror.expectedEnd else selEnd
 
     /** suggestionQuery(""): the context the strip predicts the next word in, or null for its toolbar. */
     val nextWordContext: TypingContext? get() = lastCommittedWord?.takeUnless(TextRules::showsToolbarAt)
@@ -139,6 +172,8 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     /** onText, word branch. */
     fun letter(c: Char) {
+        // resumeWordAfterHeldDelete: right where a held Delete settled, the word before the cursor goes on.
+        if (heldWord.takeForLetter(cursorStart, cursorEnd) && composing.isEmpty()) recomposeWordBeforeCursor()
         if (composing.isEmpty()) startWord()
         lastCommittedWord = null
         composing.append(c)
@@ -150,6 +185,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     /** onText, other branch (no pick's space to take). */
     fun symbol(text: String) {
+        heldWord.clear()
         if (composing.isEmpty()) mirror.notComposing()
         editor.beginBatchEdit()
         if (composing.isNotEmpty()) finishWord(separator = "")
@@ -159,29 +195,153 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
         lastCommittedWord = null
     }
 
-    /** onSpace (no double-space period). */
+    /** onSpace (no double-space period): it commits first; with the mirror cold, its read follows the commit. */
     fun space() {
+        heldWord.clear()
         editor.beginBatchEdit()
         if (composing.isNotEmpty()) {
             finishWord(separator = " ")
         } else {
-            mirror.notComposing()
-            val before = mirror.known() ?: editor.textBeforeCursor(64).also { if (mirrorKeepsReads) mirror.remember(it, 64, mirror.expectedStart) }
-            lastCommittedWord = TextRules.typingContext("$before ")
-            editor.commitText(" ")
-            mirror.committed(" ")
+            when (val press = commitFirst.space(commitFirstEditor, doubleSpace = false)) {
+                is CommitFirst.Space.After -> lastCommittedWord = TextRules.typingContext("${press.before} ")
+                else -> lastCommittedWord = null
+            }
         }
         editor.endBatchEdit()
+        // readAfterCommit, posted: the next word's context from one read after the commit.
+        val found = commitFirst.read(commitFirstEditor, composing.isNotEmpty(), keep = mirrorKeepsReads)
+        if (found?.nextWord != null && lastCommittedWord == null) lastCommittedWord = found.nextWord
+    }
+
+    /**
+     * Delete held for [count] deletes: the press deletes once, its repeats the rest (the press's own
+     * delete is a tap's; [releaseDelete] settles).
+     */
+    fun holdDelete(count: Int) {
+        heldWord.clear()
+        for (i in 0 until count) {
+            deleteHeld = i > 0
+            delete()
+            // A held run's reports arrive during the hold.
+            deliverAll()
+        }
+    }
+
+    /**
+     * onDeleteRelease and settleAfterDelete, once the editor reported the last delete: the strip settles
+     * on the text as it stands ([DeleteSettle]).
+     */
+    fun releaseDelete() {
+        heldWord.clear()
+        deliverAll()
+        val held = deleteHeld
+        val stop = lastDeleted
+        deleteHeld = false
+        lastDeleted = null
+        settle = null
+        if (composing.isNotEmpty() || selStart != selEnd) return
+        val before = mirror.at(selStart, selEnd) ?: editor.textBeforeCursor(64).also { if (mirrorKeepsReads) mirror.remember(it, 64, selStart) }
+        val s = DeleteSettle.after(before, editor.textAfterCursor(1), held, stop)
+        settle = s
+        when (s) {
+            DeleteSettle.Recompose -> {
+                lastCommittedWord = null
+                recomposeWordBeforeCursor()
+            }
+            is DeleteSettle.Predict -> {
+                lastCommittedWord = s.context
+                if (s.afterWord) heldWord.settled(selStart, s.context)
+            }
+            is DeleteSettle.Fragment -> {
+                lastCommittedWord = null
+                heldWord.settled(selStart, s)
+            }
+            DeleteSettle.Idle -> lastCommittedWord = null
+        }
+    }
+
+    /**
+     * What the strip asks words for (rebuildStrip): the word being typed, the fragment a held Delete
+     * stopped inside, or "" for the next word; null when it shows none (chip or toolbar).
+     */
+    val stripAsks: String?
+        get() = when {
+            composing.isNotEmpty() -> composing.toString()
+            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.prefix ?: nextWordContext?.let { "" }
+        }
+
+    /** The context the strip's words are asked in: the word's, the fragment's or the next word's. */
+    val stripContext: TypingContext?
+        get() = when {
+            composing.isNotEmpty() -> composingContext
+            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.context ?: nextWordContext
+        }
+
+    /** A suggestion tapped: Strip.spaceBeforePick, onSpaceBeforePick, onPick and pickAfterHeldDelete. */
+    fun pick(word: String) {
+        if (heldWord.showing(cursorStart, cursorEnd, composing.isNotEmpty(), lastCommittedWord)) {
+            // Words after a word a held Delete stopped at: the space after it goes first, in one batch.
+            heldWord.clear()
+            editor.beginBatchEdit()
+            editor.commitText(" ")
+            mirror.committed(" ")
+            onPick(word)
+            editor.endBatchEdit()
+            return
+        }
+        onPick(word)
+    }
+
+    private fun onPick(word: String) {
+        val cursor = cursorStart
+        val fragment = if (composing.isEmpty()) heldWord.fragmentAt(cursor, cursorEnd, composing = false) else null
+        if (fragment != null) {
+            // pickAfterHeldDelete: the fragment is taken up and replaced in the pick's own batch.
+            heldWord.clear()
+            editor.beginBatchEdit()
+            editor.setComposingRegion(cursor - fragment.prefix.length, cursor)
+            mirror.recomposed(fragment.prefix.length)
+            composing.append(fragment.prefix)
+            composingContext = fragment.context
+            onPick(word)
+            editor.endBatchEdit()
+            return
+        }
+        val typed = composing.toString()
+        val context = (if (typed.isNotEmpty()) composingContext else lastCommittedWord) ?: TypingContext.NONE
+        composing.clear()
+        editor.beginBatchEdit()
+        editor.commitText("$word ")
+        editor.endBatchEdit()
+        mirror.committed("$word ")
+        lastCommittedWord = context.then(word)
+    }
+
+    /** tryRecomposeWordBeforeCursor: the word right before the cursor becomes the word being typed. */
+    private fun recomposeWordBeforeCursor() {
+        if (composing.isNotEmpty() || selStart != selEnd || selStart <= 0) return
+        val before = mirror.at(selStart, selEnd) ?: editor.textBeforeCursor(64)
+        val word = TextRules.wordBefore(before)
+        if (word.isEmpty()) return
+        editor.setComposingRegion(selStart - word.length, selStart)
+        mirror.recomposed(word.length)
+        composing.append(word)
+        composingContext = null
+        // contextRead, posted after the key.
+        readComposingContext(word)
     }
 
     /** onDelete(0): the composing word's last letter, or one grapheme before the cursor. */
     fun delete() {
+        // A new press ends what the last held run left on the strip (holdDelete clears it too).
+        heldWord.clear()
         if (mirror.tracking) {
             selStart = mirror.expectedStart
             selEnd = mirror.expectedEnd
         }
         lastCommittedWord = null
         if (composing.isNotEmpty()) {
+            lastDeleted = composing[composing.length - Graphemes.lastLength(composing)]
             composing.setLength(composing.length - Graphemes.lastLength(composing))
             editor.setComposingText(composing)
             mirror.composing(composing.length)
@@ -196,6 +356,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
         val before = mirrored ?: editor.textBeforeCursor(64)
         val count = Graphemes.lastLength(before)
         if (count == 0) return
+        lastDeleted = before[before.length - count]
         editor.deleteSurroundingText(count)
         if (mirrored != null || !mirrorKeepsReads) mirror.deleted(count) else mirror.deleted(before, count, 64)
     }

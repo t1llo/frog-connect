@@ -661,6 +661,7 @@ class FrogKeyboardService :
         selStart = info.initialSelStart
         selEnd = info.initialSelEnd
         beforeCursor.restart(selStart, selEnd)
+        warmBeforeCursor()
         composing.clear()
         lastCommittedWord = null
         correction = null
@@ -882,12 +883,16 @@ class FrogKeyboardService :
             ic.setComposingText(composingText(composing), 1)
             beforeCursor.composing(composing.length)
         } else {
+            // A mark ends what a held Delete left on the strip: the word it stopped at is no longer the last.
+            heldDeleteWord.clear()
             if (composing.isEmpty()) beforeCursor.notComposing()
-            if (TextRules.attachesToWord(text)) separatorAfterUncomposedWord(ic)
+            if (TextRules.attachesToWord(text)) separatorAfterUncomposedWord(ic, readAfter = true)
             ic.beginBatchEdit()
-            // The mirror says whether the pick's space is still there; only when it knows nothing is one char read.
+            // The mirror says whether the pick's space is still there. Once the editor reported the pick where
+            // the keyboard expected it, with the cursor followed since, the space lasts until a move elsewhere
+            // (onUpdateSelection); before that report (an editor may drop the space) one char is read.
             if (autoSpace && TextRules.takesPickedSpace(text, exactField) &&
-                (beforeCursor.known()?.endsWith(" ") ?: (ic.getTextBeforeCursor(1, 0)?.toString() == " "))
+                (beforeCursor.known()?.endsWith(" ") ?: ((beforeCursor.tracking && autoSpaceReports > 0) || ic.getTextBeforeCursor(1, 0)?.toString() == " "))
             ) {
                 // In an address the mark joins the word ("github."); elsewhere the space moves after it.
                 val moved = TextRules.movesPickedSpace(text, exactField)
@@ -931,35 +936,40 @@ class FrogKeyboardService :
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
         clipChip.endDeleteRun()
+        // The space ends what a held Delete left on the strip, before the editor reports it.
+        heldDeleteWord.clear()
         if (settleGlide(null)) ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
         val now = SystemClock.elapsedRealtime()
-        ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
+            ic.beginBatchEdit()
             finishWord(autocorrect = true, separator = " ")
+            ic.endBatchEdit()
+            KeyLatencyTrace.committed()
         } else {
-            beforeCursor.notComposing()
-            // Read once when the mirror knows nothing; the mirror keeps the read for the keys after this one.
-            val before = beforeCursor.known() ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0)
-                ?.also { beforeCursor.remember(it, CONTEXT_CHARS, beforeCursor.expectedStart) } ?: ""
-            separatorAfterUncomposedWord(ic, before)
-            if (prefs.doubleSpacePeriod && !suggestionsOff && !exactField && TouchRules.isDoubleSpace(now, lastSpaceAt) && TextRules.doubleSpaceMakesPeriod(before)) {
-                ic.deleteSurroundingText(1, 0)
-                ic.commitText(". ", 1)
-                beforeCursor.committed(". ", deletedBefore = 1)
-                doubleSpaceUndo = true
-                doubleSpaceAt = beforeCursor.expectedStart
-                lastCommittedWord = TypingContext.START
-            } else {
-                lastCommittedWord = TextRules.typingContext("$before ")
-                ic.commitText(" ", 1)
-                beforeCursor.committed(" ")
-                spaceCorrector.followedBy(" ")
+            // The space goes in before anything is read ([CommitFirst.spaceKey]: its batch, then the latency
+            // mark): what it followed, when the mirror does not know, is read once after the commit
+            // (readAfterCommit, or the strip's rebuild).
+            val doubleSpace = prefs.doubleSpacePeriod && !suggestionsOff && !exactField && TouchRules.isDoubleSpace(now, lastSpaceAt)
+            when (val press = commitFirst.spaceKey(commitFirstEditor, doubleSpace, spaceCommitted)) {
+                CommitFirst.Space.Period -> {
+                    doubleSpaceUndo = true
+                    doubleSpaceAt = beforeCursor.expectedStart
+                    lastCommittedWord = TypingContext.START
+                }
+                is CommitFirst.Space.After -> {
+                    separatorAfterUncomposedWord(ic, press.before)
+                    lastCommittedWord = TextRules.typingContext("${press.before} ")
+                    spaceCorrector.followedBy(" ")
+                }
+                CommitFirst.Space.Unread -> {
+                    lastCommittedWord = null
+                    spaceCorrector.followedBy(" ")
+                    postReadAfterCommit()
+                }
             }
         }
-        ic.endBatchEdit()
-        KeyLatencyTrace.committed()
         autoSpace = false
         lastSpaceAt = now
         // Gboard rule: Space on a symbols page returns to letters once a symbol was typed there.
@@ -1024,6 +1034,8 @@ class FrogKeyboardService :
         }
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
+        // A new press ends what the last held run left on the strip; its own release settles it again.
+        heldDeleteWord.clear()
         // The editor may not have reported the keyboard's latest edits yet (fast typing): delete where they
         // leave the cursor, not where the last report put it.
         if (beforeCursor.tracking) {
@@ -1246,12 +1258,12 @@ class FrogKeyboardService :
     }
 
     /**
-     * Gboard's strip after deleting ([DeleteSettle]): after a tap, the word right before the cursor taken
-     * up again for its completions, the next word predicted after a word and its space, or the idle strip.
-     * After a held run, one behind, for the text before its last delete: the words after a word it stopped
-     * right after ("The quick brown|": bag, is, and), or the completions of the fragment whose letter it
-     * took last ("The quick brown |" after the "f": f, for, fine), nothing composed. Reads only what the
-     * mirror does not know.
+     * Gboard's strip after deleting ([DeleteSettle]), always for the text as it stands: after a tap, the
+     * word right before the cursor taken up again for its completions, the next word predicted after a
+     * word and its space, or the idle strip. After a held run, nothing composed: the words after a word
+     * and its space ("The quick brown |") or a word it stopped right at the end of ("The quick brown|":
+     * bag, is, and), or the completions of what is left of a word it stopped inside ("The quick bro|":
+     * those of "bro"). Reads only what the mirror does not know.
      */
     private fun settleAfterDelete() {
         val held = deleteSettleHeld
@@ -1272,8 +1284,8 @@ class FrogKeyboardService :
                 lastCommittedWord = settle.context
                 if (settle.afterWord) heldDeleteWord.settled(selStart, settle.context)
             }
-            is DeleteSettle.Behind -> {
-                // The fragment's completions ([rebuildStrip]); nothing goes back into the field.
+            is DeleteSettle.Fragment -> {
+                // The fragment's completions ([rebuildStrip]), nothing composed until a letter or a pick.
                 lastCommittedWord = null
                 heldDeleteWord.settled(selStart, settle)
             }
@@ -1283,40 +1295,55 @@ class FrogKeyboardService :
     }
 
     /**
-     * A letter right where a held Delete stopped after a word takes that word up again, as Gboard does
-     * ("brown" + "s" composes "browns"); after a space (a fragment's completions showing), anywhere else,
-     * or after any other input, it starts a new word.
+     * A letter right where a held Delete stopped at a word's end or inside it takes that word up again, as
+     * Gboard does ("brown" + "s" composes "browns", "bro" + "w" composes "brow"); after a space, anywhere
+     * else, or after any other input, it starts a new word.
      */
     private fun resumeWordAfterHeldDelete() {
-        if (!heldDeleteWord.takeForLetter(selStart, selEnd) || composing.isNotEmpty()) return
+        if (!heldDeleteWord.takeForLetter(cursorStart(), cursorEnd()) || composing.isNotEmpty()) return
         val ic = currentInputConnection ?: return
         val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return
         tryRecomposeWordBeforeCursor(before)
     }
 
     /**
-     * A suggestion picked while the strip shows a held Delete's fragment completions ([DeleteSettle.Behind]):
-     * [onPick] puts it in with its space, as a word after the words before the fragment. What is left of
-     * the word in the field ([DeleteSettle.Behind.left], "bro" when the run stopped at "The quick bro|") is
-     * taken up as the word being typed first, so the pick replaces it ("The quick brown ", never
-     * "The quick brobrown "); when the run took the whole fragment ("f") it replaces nothing. Unconfirmed
-     * against Gboard: no capture picks there (lead coverage L3).
+     * Where the keyboard's own edits leave the cursor, reported or not: what a held Delete's strip is
+     * checked against, so a key the editor has not reported yet already ends it.
      */
-    private fun pickAfterHeldDelete() {
-        if (emojiSearchActive || composing.isNotEmpty()) return
-        val behind = heldDeleteWord.behindAt(selStart, selEnd, composing = false) ?: return
+    private fun cursorStart(): Int = if (beforeCursor.tracking) beforeCursor.expectedStart else selStart
+    private fun cursorEnd(): Int = if (beforeCursor.tracking) beforeCursor.expectedEnd else selEnd
+
+    /**
+     * A suggestion picked while the strip shows the completions of a fragment a held Delete stopped inside
+     * ([DeleteSettle.Fragment]): the fragment ("bro" at "The quick bro|") is taken up as the word being
+     * typed and [onPick] replaces it with the pick and its space ("The quick brown "), all in one editor
+     * batch, so the fragment is never shown underlined. True when it made the pick. The fragment came from
+     * the text the settle read, and the cursor has not moved since, so nothing is read here.
+     */
+    private fun pickAfterHeldDelete(index: Int, word: String): Boolean {
+        if (emojiSearchActive || composing.isNotEmpty()) return false
+        val cursor = cursorStart()
+        val fragment = heldDeleteWord.fragmentAt(cursor, cursorEnd(), composing = false) ?: return false
         heldDeleteWord.clear()
-        lastCommittedWord = behind.context
-        val left = behind.left
-        if (left.isEmpty() || selStart < left.length) return
-        val ic = currentInputConnection ?: return
-        val before = beforeCursor.at(selStart, selEnd) ?: ic.getTextBeforeCursor(left.length, 0) ?: return
-        if (!before.endsWith(left) || !ic.setComposingRegion(selStart - left.length, selStart)) return
-        beforeCursor.recomposed(left.length)
-        composing.append(left)
-        composingContext = behind.context
-        composingAfterSpace = false
-        composingResumed = true
+        val prefix = fragment.prefix
+        val ic = currentInputConnection ?: return false
+        if (cursor < prefix.length || beforeCursor.at(cursor, cursor)?.endsWith(prefix) == false) return false
+        ic.beginBatchEdit()
+        if (ic.setComposingRegion(cursor - prefix.length, cursor)) {
+            beforeCursor.recomposed(prefix.length)
+            composing.append(prefix)
+            composingContext = fragment.context
+            composingAfterSpace = false
+            composingResumed = true
+        } else {
+            // An editor without composing regions: the fragment goes, and the pick follows its words.
+            ic.deleteSurroundingText(prefix.length, 0)
+            beforeCursor.deleted(prefix.length)
+            lastCommittedWord = fragment.context
+        }
+        onPick(index, word)
+        ic.endBatchEdit()
+        return true
     }
 
     /**
@@ -1325,7 +1352,7 @@ class FrogKeyboardService :
      */
     override fun onSpaceBeforePick(pick: () -> Unit) {
         val ic = currentInputConnection
-        if (ic == null || !heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord)) {
+        if (ic == null || !heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord)) {
             pick()
             return
         }
@@ -1362,6 +1389,7 @@ class FrogKeyboardService :
         val ic = currentInputConnection ?: return
         strip?.toolbarForced = false
         clipChip.endDeleteRun()
+        heldDeleteWord.clear()
         if (settleGlide(null)) ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
@@ -1924,7 +1952,7 @@ class FrogKeyboardService :
     }
 
     override fun onPick(index: Int, word: String) {
-        pickAfterHeldDelete()
+        if (pickAfterHeldDelete(index, word)) return
         if (emojiSearchActive) {
             pickEmojiSearchWord(word)
             return
@@ -2034,10 +2062,12 @@ class FrogKeyboardService :
      */
     private fun rebuildStrip(arrived: SuggestionEngine.Answer? = null) {
         val s = strip ?: return
+        // A space committed unread: what it followed is read here if the posted read has not run yet.
+        readAfterCommitNow()
         // While the space bar is a trackpad the strip keeps what it showed: nothing is rebuilt.
         if (s.hold == StripHold.FROZEN) return
         // Words after a word a held Delete stopped at: a pick puts the space after that word first.
-        s.spaceBeforePick = heldDeleteWord.showing(selStart, selEnd, composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
+        s.spaceBeforePick = heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING
         val showing = s.mode
         val chip = stripChip()
@@ -2052,10 +2082,10 @@ class FrogKeyboardService :
         val typed = composing.toString()
         if (typed.isEmpty()) composingContext = null
         val glided = glideStripSlots()
-        // One behind after a held Delete: the completions of the fragment its last delete took a letter of.
-        val behind = if (typed.isEmpty() && glided == null) heldDeleteWord.behindAt(selStart, selEnd, composing = false) else null
+        // A held Delete that stopped inside a word: the completions of what is left of it, nothing composed.
+        val fragment = if (typed.isEmpty() && glided == null) heldDeleteWord.fragmentAt(cursorStart(), cursorEnd(), composing = false) else null
         val query = when {
-            behind != null -> behindQuery(behind)
+            fragment != null -> fragmentQuery(fragment)
             // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
             glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO) -> suggestionQuery(typed)
             else -> null
@@ -2093,11 +2123,11 @@ class FrogKeyboardService :
     }
 
     /**
-     * The question for the completions of a held Delete's fragment ([DeleteSettle.Behind]): the fragment
-     * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
+     * The question for the completions of a fragment a held Delete stopped inside ([DeleteSettle.Fragment]),
+     * after the words before it. Nothing in the field changes, so nothing is corrected.
      */
-    private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
-        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
+    private fun fragmentQuery(fragment: DeleteSettle.Fragment): SuggestionEngine.Query? =
+        if (suggestionsOff) null else SuggestionEngine.Query(fragment.prefix, fragment.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
     /** The strip's words, without a way to wait for them ([StripModeRules.WordSource]). */
     private val stripWords = object : StripModeRules.WordSource<SuggestionEngine.Query, SuggestionEngine.Answer> {
@@ -3428,15 +3458,105 @@ class FrogKeyboardService :
      * Space, punctuation or Enter right after a word in a field that does not compose words (a password
      * field, a field without suggestions) commits that word, as [finishWord] does a composed one: the clip
      * on offer ends. One character is read only while a clip is on offer in this field and the mirror
-     * does not know it; [before] is the text before the cursor when the caller already has it.
+     * does not know it; [before] is the text before the cursor when the caller already has it. Called
+     * before the separator goes in; with [readAfter] a key that must not wait has it read after its
+     * commit instead ([CommitFirst.unread]).
      */
-    private fun separatorAfterUncomposedWord(ic: InputConnection, before: CharSequence? = null) {
+    private fun separatorAfterUncomposedWord(ic: InputConnection, before: CharSequence? = null, readAfter: Boolean = false) {
         // Only a clip still offered in this field can end: once a word hid it, nothing is read.
-        if (composing.isNotEmpty() || clipChip.recent == null || clipChip.endedInField) return
+        if (composing.isNotEmpty() || !separatorEndsOffer()) return
+        val last = before ?: beforeCursor.known()
+        if (last == null && readAfter && commitFirst.unread()) {
+            postReadAfterCommit()
+            return
+        }
+        if (ClipChipState.separatorCommitsWord(last ?: ic.getTextBeforeCursor(1, 0))) clipChip.onWordCommitted()
+    }
+
+    /** A separator after a word ends the clip on offer here: one is offered in this field, which composes no words. */
+    private fun separatorEndsOffer(): Boolean {
+        if (clipChip.recent == null || clipChip.endedInField) return false
         val uncomposed = suggestionsOff || field == FieldKind.PASSWORD
-        if (!uncomposed || field == FieldKind.NUMBER || field == FieldKind.PHONE) return
-        val last = before ?: beforeCursor.known() ?: ic.getTextBeforeCursor(1, 0)
-        if (ClipChipState.separatorCommitsWord(last)) clipChip.onWordCommitted()
+        return uncomposed && field != FieldKind.NUMBER && field != FieldKind.PHONE
+    }
+
+    /** Space and marks commit first ([CommitFirst]); what they followed is read here, after the commit. */
+    private val commitFirst = CommitFirst(beforeCursor, CONTEXT_CHARS)
+
+    /** Space's latency mark, right after its commit ([CommitFirst.spaceKey]). */
+    private val spaceCommitted: () -> Unit = KeyLatencyTrace::committed
+
+    /** [CommitFirst]'s editor calls, on the current field's InputConnection; no allocation per key. */
+    private val commitFirstEditor = object : CommitFirst.Editor {
+        override fun beginBatchEdit() {
+            currentInputConnection?.beginBatchEdit()
+        }
+
+        override fun endBatchEdit() {
+            currentInputConnection?.endBatchEdit()
+        }
+
+        override fun commitText(text: CharSequence) {
+            currentInputConnection?.commitText(text, 1)
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int) {
+            currentInputConnection?.deleteSurroundingText(beforeLength, 0)
+        }
+
+        override fun textBeforeCursor(length: Int): CharSequence? = currentInputConnection?.getTextBeforeCursor(length, 0)
+    }
+
+    private var readAfterCommitPosted = false
+
+    /** The read after an unread separator's commit, posted so it runs once the key's handling is done. */
+    private val readAfterCommit = Runnable {
+        readAfterCommitPosted = false
+        if (readAfterCommitNow()) refreshStrip()
+    }
+
+    private fun postReadAfterCommit() {
+        if (!readAfterCommitPosted) readAfterCommitPosted = mainHandler.post(readAfterCommit)
+    }
+
+    /**
+     * Reads what unread separators followed ([CommitFirst.read]): a word before one ends the clip on offer
+     * in a field that composes no words, and the context after an unread Space is where the next word is
+     * predicted. True when the strip changes.
+     */
+    private fun readAfterCommitNow(): Boolean {
+        if (!commitFirst.pending) return false
+        val found = commitFirst.read(commitFirstEditor, composing.isNotEmpty()) ?: return false
+        var changed = false
+        if (found.wordEnded && separatorEndsOffer()) {
+            clipChip.onWordCommitted()
+            changed = true
+        }
+        val next = found.nextWord
+        if (next != null && lastCommittedWord == null) {
+            lastCommittedWord = next
+            changed = true
+        }
+        return changed
+    }
+
+    /**
+     * A new field: its text before the cursor is read once, posted after the field opens, so the first
+     * Space, Delete or word finds the mirror warm without a read on its key. Separators of the last field
+     * no longer wait for a read. Password fields are not read ahead.
+     */
+    private fun warmBeforeCursor() {
+        commitFirst.clear()
+        mainHandler.removeCallbacks(mirrorWarmUp)
+        if (field != FieldKind.PASSWORD) mainHandler.post(mirrorWarmUp)
+    }
+
+    private val mirrorWarmUp = Runnable {
+        if (composing.isNotEmpty() || !beforeCursor.tracking || beforeCursor.known() != null) return@Runnable
+        val cursor = beforeCursor.expectedStart
+        if (cursor != beforeCursor.expectedEnd) return@Runnable
+        val read = currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return@Runnable
+        beforeCursor.remember(read, CONTEXT_CHARS, cursor)
     }
 
     /** The first backspace right after a glide removes the whole glided word (its leading space stays). */
