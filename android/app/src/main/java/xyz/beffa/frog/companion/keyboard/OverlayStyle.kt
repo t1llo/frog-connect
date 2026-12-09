@@ -44,17 +44,16 @@ object OverlayStyle {
     const val CHOICE_GLYPH_DY_DP = -0.5f
 
     /**
-     * After a text choice is typed the panel stays for this many frames: the first frame after the lift,
-     * which is also the frame the suggestion strip is rebuilt in (its refresh runs as a frame callback
-     * of that same frame, [FrameCoalescer]), and the one after it, so the strip's new words show under
-     * the panel twice and the panel is gone in the third frame. Gboard 15.1 (r06 rec_accent_cursor):
-     * the field changes twice as the choice lands, the strip shows its new words with the second change
-     * while the panel is still up, and the panel is gone 56 ms (light) and 54 ms (dark) after the first
-     * change, 26 and 24 ms after the strip's. With one frame Frog's panel went 30 and 18 ms after the
-     * first change, 14 and 0 ms after the strip's. A fixed time from the lift (the old 40 ms) let Frog's
-     * panel outlast its strip refresh by about 76 ms. A shortcut choice (emoji, one-handed, settings)
-     * and a panel left without a choice close at once. The key under it is back at full strength at
-     * once. Nothing types or hit-tests meanwhile.
+     * After a text choice is typed the panel stays for this many frames, the first frame after the lift
+     * and the one after it, and is gone in the third. The strip keeps what it showed meanwhile
+     * ([ChoiceCloseGate]) and shows the typed text's words in that third frame, the panel's removal and
+     * the strip's rebuild running as callbacks of the same frame. Gboard 15.1 (r09 rec_accent_cursor,
+     * releasing on "é"): light, the commit at 2.303 s and the frame after it show the panel over the old
+     * strip (the clip chip), and at 2.359 s the panel is gone and the new words show; dark the same,
+     * 2.276 and 2.297 s. (r06 had suggested the strip changes under the panel; Frog doing so in r09 showed
+     * the new words under the panel for two frames.) A shortcut choice (emoji, one-handed, settings) and
+     * a panel left without a choice close at once. The key under it is back at full strength at once.
+     * Nothing types or hit-tests meanwhile.
      */
     const val CLOSE_LINGER_FRAMES = 2
 
@@ -139,6 +138,23 @@ object OverlayStyle {
     const val PREVIEW_RISE_DP = 159.4f / 3f
     const val PREVIEW_DOT_STEP_DP = 11.5f / 3f
     const val PREVIEW_DOT_DY_DP = 59.25f / 3f
+
+    /**
+     * The bubble's shadow, two layers (blur radius and drop in dp, alpha 0..255 of black, scaled with
+     * the bubble's own alpha) like the panel's ([SHADOW_KEY_RADIUS_DP], which keeps its own values):
+     * a tight one that also shows above the bubble and a wide one further down. Fitted together to
+     * Gboard's "g" bubble (r09 preview_g, 1080 px): light, beside the bubble at its centre row on a
+     * white key 235 two px out, 245 at 5, 250 at 9, 254 by 16; above it on the 237 key area 228, 231,
+     * 233, 234, 236 for the first five px; below it 190 at the edge, 224 by 18 px; dark (key 52, area
+     * 31) the same alphas: 48 two px out, 30 just above. The old values (0.7 / 1.2 / 20 and 4 / 5 / 31)
+     * left nothing above the bubble and only 242 beside it.
+     */
+    const val PREVIEW_SHADOW_NEAR_RADIUS_DP = 1.4f
+    const val PREVIEW_SHADOW_NEAR_DY_DP = 0.5f / 3f
+    const val PREVIEW_SHADOW_NEAR_ALPHA = 21
+    const val PREVIEW_SHADOW_FAR_RADIUS_DP = 4.6f
+    const val PREVIEW_SHADOW_FAR_DY_DP = 4.9f
+    const val PREVIEW_SHADOW_FAR_ALPHA = 40
 
     /** The bubble's centre x for a key centred at [keyCenterX] in an overlay [width] wide: over the key, kept on screen. */
     fun previewCentreX(keyCenterX: Float, diameter: Float, width: Float): Float =

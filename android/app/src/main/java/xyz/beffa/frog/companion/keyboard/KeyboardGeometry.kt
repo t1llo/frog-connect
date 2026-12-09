@@ -957,39 +957,20 @@ object MoreKeysStyle {
     /**
      * The pop-in's clock for a frame at [now], the last one drawn at [lastFrame] with the clock at
      * [elapsed]: 0 in the first drawn frame (so it shows [POP_IN_FROM_SCALE] however late it comes
-     * after the long-press), then on by the time between frames but never by more than one frame
-     * interval, [frameMs]. A frame that comes late or a vsync that is skipped (the first frame used to
-     * record the panel's layers and rasterise its shadows) then does not jump the curve: every step
-     * of it is shown, as in Gboard's frames (r08 rec_accent_cursor, light: 0.43, 0.65, 0.96 and full at
-     * 0, 27, 54 and 73 ms after its first; dark the same sizes at 0, 27, 56 and 77 ms), where Frog's
-     * light panel went 0.43, 0.98 and full at 0, 26 and 44 ms. With frames on time the clock is the
-     * frame clock.
-     *
-     * [cadenceMs] is the pop-in's own frame spacing so far ([popInCadence]), 0 before its second frame:
-     * a window drawn slower than the display reports (a 120 Hz mode while the app is held to 60 by a
-     * frame-rate override or power saving) runs on its real 16-17 ms steps from its second step on,
-     * not 9 ms ones, so its pop-in ends at most one reported frame late instead of taking twice as long.
+     * after the long-press), then on by the time between frames. Only its first step, from the first
+     * drawn frame (the costly one: it records the panel's layers and its shadows are rasterised, so it
+     * is presented late), is held to one frame interval, [frameMs], so the second frame shows the next
+     * step of the curve rather than one already near full (r08: Frog's light panel went 0.43, 0.98 and
+     * full). Every later step is the real time between frames: after a stalled frame the panel shows
+     * the size real time has reached, as Gboard's does (r09 pop, dark: 1.074 small, 1.096 mid, 1.138 the
+     * same mid, 1.158 full), not the step it stalled on (r09 Frog light, each step held to a frame:
+     * full 154 ms after its first frame against Gboard's 84). With frames on time the clock is the
+     * frame clock. A frame drawn twice in one vsync, or a clock read behind the last frame, does not move it.
      */
-    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long, cadenceMs: Long = 0L): Long =
-        if (lastFrame == POP_IN_NOT_DRAWN) 0L else elapsed + (now - lastFrame).coerceIn(0L, popInStepCap(frameMs, cadenceMs))
-
-    /**
-     * The largest step [popInElapsed] takes: one display frame, [frameMs], or the shortest step the
-     * pop-in's frames have come at so far plus the 1 ms a vsync's whole-ms time jitters by, whichever is
-     * longer. That shortest step is the window's cadence: a frame later than it never jumps the curve.
-     */
-    fun popInStepCap(frameMs: Long, cadenceMs: Long): Long = kotlin.math.max(frameMs, if (cadenceMs > 0L) cadenceMs + 1L else 0L)
-
-    /**
-     * The pop-in's cadence once a frame is drawn at [now] after one at [lastFrame]: the shortest step
-     * between its frames so far ([cadenceMs] before this one, 0 while there is none). A frame drawn
-     * twice in one vsync (no step) leaves it as it was.
-     */
-    fun popInCadence(cadenceMs: Long, lastFrame: Long, now: Long): Long {
+    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long): Long {
         if (lastFrame == POP_IN_NOT_DRAWN) return 0L
-        val step = now - lastFrame
-        if (step <= 0L) return cadenceMs
-        return if (cadenceMs == 0L) step else min(cadenceMs, step)
+        val step = (now - lastFrame).coerceAtLeast(0L)
+        return elapsed + if (elapsed == 0L) min(step, frameMs) else step
     }
 
     /**

@@ -1027,9 +1027,10 @@ class KeyTouchMachineTest {
         machine.move(0, ex + 40f, ey, 350)
         events.clear()
         machine.up(0, ex + 40f, ey, 400)
-        // One up event: the text first, then the panel closes (it may linger on screen while the strip
-        // updates, as Gboard's does, but owns no touch any more); nothing is left for a later frame.
-        assertEquals(listOf("text:é", "closeMoreKeys"), events.filter { it.startsWith("text:") || it.endsWith("MoreKeys") })
+        // One up event: the panel's close starts, then the text is typed (the panel may linger on screen,
+        // the strip under it held until it goes, as Gboard's does, but owns no touch any more); nothing
+        // is left for a later frame.
+        assertEquals(listOf("closeMoreKeys", "text:é"), events.filter { it.startsWith("text:") || it.endsWith("MoreKeys") })
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
         assertFalse(machine.isMoreKeysOpen)
     }
@@ -1771,7 +1772,8 @@ class KeyTouchMachineTest {
         machine.onTimer(300)
         events.clear()
         up(0, "e", 400)
-        assertEquals(listOf("text:3", "closeMoreKeys"), events.filter { it.startsWith("text:") || it.endsWith("MoreKeys") })
+        // The close comes first, so the strip refresh the text asks for waits for the panel to go.
+        assertEquals(listOf("closeMoreKeys", "text:3"), events.filter { it.startsWith("text:") || it.endsWith("MoreKeys") })
         // A shortcut (the comma's settings) can switch or resize the keyboard, so its panel goes at once.
         val settings = Choice.shortcut(ShortcutKind.SETTINGS)
         board.rows = place(

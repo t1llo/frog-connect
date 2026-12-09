@@ -71,10 +71,10 @@ interface TouchOutput<S : Any> {
     fun selectMoreKey(index: Int)
     fun hideMoreKeys()
     /**
-     * The long-press panel's text choice was just typed (in the same event, before this; a shortcut
-     * choice closes it with [hideMoreKeys] instead): the panel closes,
-     * though it may stay on screen a moment while the strip updates under it (Gboard). It no longer
-     * owns any touch.
+     * The long-press panel's text choice is about to be typed (in the same event, right after this; a
+     * shortcut choice is typed first and closes it with [hideMoreKeys] instead): the panel closes,
+     * though it may stay on screen a moment, the strip under it unchanged until it goes (Gboard). It
+     * no longer owns any touch.
      */
     fun closeMoreKeysAfterChoice() = hideMoreKeys()
 }
@@ -762,10 +762,17 @@ class KeyTouchMachine<S : Any>(
                     if (i >= 0 && i < p.choices.size) {
                         // Typed on the lift itself, before the panel goes, as Gboard does. Only typed
                         // text may leave the panel on screen a moment: a shortcut (emoji, one-handed,
-                        // settings) can switch or resize the keyboard, so its panel goes at once.
+                        // settings) can switch or resize the keyboard, so its panel goes at once. A text
+                        // choice starts the close just before it is typed, so the strip refresh the
+                        // text asks for already waits for the panel to go ([KeyboardView.Listener.onChoicesClosing]).
                         val choice = p.choices[i]
-                        out.commitChoice(choice)
-                        if (Choice.shortcutOf(choice) != null) out.hideMoreKeys() else out.closeMoreKeysAfterChoice()
+                        if (Choice.shortcutOf(choice) != null) {
+                            out.commitChoice(choice)
+                            out.hideMoreKeys()
+                        } else {
+                            out.closeMoreKeysAfterChoice()
+                            out.commitChoice(choice)
+                        }
                     } else {
                         out.hideMoreKeys()
                     }
