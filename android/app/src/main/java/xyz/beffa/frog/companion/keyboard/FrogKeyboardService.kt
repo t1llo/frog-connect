@@ -2124,8 +2124,21 @@ class FrogKeyboardService :
      * where the deletes left it ends it too ([DeleteUndo.onSelection]).
      */
     private fun refreshStrip() {
+        noteFirstLetter()
         prefetchWord()
         stripRefresher.request()
+    }
+
+    /**
+     * A word's first letter is committed while the strip shows a state its words replace (a chip, Undo,
+     * the toolbar): its words show no sooner than [FirstLetterSwitch.MIN_MS] from now ([rebuildStrip]).
+     * Only a first letter: a word taken up again (a Delete tap back into it) and a held Delete's settle
+     * keep their timing.
+     */
+    private fun noteFirstLetter() {
+        if (firstLetterAt >= 0 || composing.length != 1 || emojiSearchActive) return
+        val s = strip ?: return
+        if (s.hold == StripHold.LIVE && StripModeRules.waitsForWords(typed = true, showing = s.mode)) firstLetterAt = SystemClock.uptimeMillis()
     }
 
     /**
@@ -2136,8 +2149,12 @@ class FrogKeyboardService :
     private fun prefetchWord() {
         if (composing.isEmpty() || emojiSearchActive) return
         val query = suggestionQuery(composing.toString())?.takeIf { it.autoCorrect } ?: return
-        suggestionEngine.prefetch(query)
+        // While the strip waits for a first letter's words, this answer may be the one it shows.
+        suggestionEngine.prefetch(query, prefetched)
     }
+
+    /** A [prefetchWord] answer, which the strip takes only while it waits for a first letter's words. */
+    private val prefetched: (SuggestionEngine.Answer) -> Unit = { if (wordsHeld && firstLetterAt >= 0) onWordsAnswer(it) }
 
     /** Rebuilds the strip before returning, for paths that show it at once (a new field, a panel). */
     private fun refreshStripNow() = stripRefresher.runNow()
@@ -2194,8 +2211,36 @@ class FrogKeyboardService :
             gaveUp = wordsGaveUp,
             arrived = arrived,
             source = stripWords,
-        ) { if (it.query == stripQuery) onStripAnswer(it) }
-        if (words == StripModeRules.Words.Hold) {
+        ) { onWordsAnswer(it) }
+        var answer = (words as? StripModeRules.Words.Ready)?.answer
+        var stale = false
+        var hold = words == StripModeRules.Words.Hold
+        if (firstLetterAt >= 0 && !settling && query != null && typed.isNotEmpty() && StripModeRules.waitsForWords(typed = true, showing = showing)) {
+            // The first letter over a chip, Undo or the toolbar ([noteFirstLetter]): its words, or an earlier
+            // prefix's, show no sooner than FirstLetterSwitch.MIN_MS after its commit, never in the key's own
+            // frame (Gboard's 41-122 ms); an earlier prefix's show meanwhile, as Gboard's "how | hey" for "h"
+            // with "hel" typed.
+            val candidate = answer ?: SuggestionEngine.closer(query, SuggestionEngine.closer(query, arrived, firstLetterAnswer), suggestionEngine.latestPrefixOf(query))
+            if (candidate != null) {
+                when (val d = FirstLetterSwitch.decide(firstLetterAt, SystemClock.uptimeMillis(), candidate.query.typed, query.typed, showing)) {
+                    is FirstLetterSwitch.Decision.Show -> {
+                        answer = candidate
+                        stale = d.stale || candidate.query != query
+                        hold = false
+                    }
+                    is FirstLetterSwitch.Decision.Wait -> {
+                        // One switch at the floor, with the best words then in hand (a newer exact answer wins).
+                        firstLetterAnswer = candidate
+                        mainHandler.removeCallbacks(firstLetterSwitch)
+                        mainHandler.postAtTime(firstLetterSwitch, d.untilMs)
+                        hold = true
+                    }
+                    // Not this word's: the strip keeps holding, or, given up on ([wordsCap]), shows the rest.
+                    FirstLetterSwitch.Decision.Drop -> Unit
+                }
+            }
+        }
+        if (hold) {
             // Kept until these words are in; a cursor drag's hold has its own cap ([stripSettle]).
             if (!settling && !wordsHeld) {
                 wordsHeld = true
@@ -2203,16 +2248,33 @@ class FrogKeyboardService :
             }
             return
         }
-        if (wordsHeld) endWordsHold()
+        endWordsHold()
         refreshToolbar(s, chip)
         updatePadStrip()
         when {
             // Glide: the live guess while gliding, then the glided word's alternatives and emoji.
             glided != null -> showSlots(glided)
             query == null -> showSlots(TextRules.StripSlots.EMPTY)
-            words is StripModeRules.Words.Ready -> showAnswer(words.answer)
+            answer != null -> {
+                showAnswer(answer)
+                // An earlier prefix's words: never bold, as nothing of them is what Space commits now. The
+                // word's own question is still out ([stripQuery]); its answer replaces them.
+                if (stale) s.autoIndex = -1
+            }
         }
         settleStrip(s)
+    }
+
+    /**
+     * Words for the strip came in: [stripQuery]'s go on as they did ([onStripAnswer]); an earlier prefix's
+     * of the same word only finish a first letter's hold ([FirstLetterSwitch]).
+     */
+    private fun onWordsAnswer(answer: SuggestionEngine.Answer) {
+        val query = stripQuery ?: return
+        when {
+            answer.query == query -> onStripAnswer(answer)
+            wordsHeld && firstLetterAt >= 0 && SuggestionEngine.sameWord(answer.query, query) -> rebuildStrip(answer)
+        }
     }
 
     /**
@@ -2237,12 +2299,27 @@ class FrogKeyboardService :
     private var wordsGaveUp = false
 
     /**
-     * Ends a hold for words ([wordsHeld]) and its cap. The cap runs on [mainHandler], not on the strip view,
-     * so a strip replaced or detached mid-hold ([onCreateInputView]) never strands it.
+     * When the first letter of the word the strip holds a chip, Undo or the toolbar for was committed
+     * ([SystemClock.uptimeMillis]), the start of [FirstLetterSwitch.MIN_MS]; -1 when it holds for none.
+     */
+    private var firstLetterAt = -1L
+
+    /** The words a first letter's hold switches to at [firstLetterSwitch]: its own, or an earlier prefix's. */
+    private var firstLetterAnswer: SuggestionEngine.Answer? = null
+
+    /** [FirstLetterSwitch.MIN_MS] after the first letter: the strip goes to the best words in hand. */
+    private val firstLetterSwitch = Runnable { if (wordsHeld && firstLetterAt >= 0) rebuildStrip(firstLetterAnswer) }
+
+    /**
+     * Ends a hold for words ([wordsHeld]) and its cap, and a first letter's wait. They run on [mainHandler],
+     * not on the strip view, so a strip replaced or detached mid-hold ([onCreateInputView]) never strands them.
      */
     private fun endWordsHold() {
         wordsHeld = false
         mainHandler.removeCallbacks(wordsCap)
+        firstLetterAt = -1L
+        firstLetterAnswer = null
+        mainHandler.removeCallbacks(firstLetterSwitch)
     }
 
     /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */

@@ -252,6 +252,69 @@ object StripModeRules {
 }
 
 /**
+ * When the strip goes from a chip, Undo or the toolbar to the words of the first letter typed over it
+ * ([StripModeRules.waitsForWords]). Gboard's rec_typing, first key to chip gone over ten runs (r07c to
+ * r11, both themes): 41 to 122 ms, median about 57, never in the key's own frame; Frog's was 0 to 82 ms
+ * and in the key's frame in four runs, whenever its words were in before the next frame. Gboard also
+ * shows the words of an earlier prefix while the word goes on (r11 light at 0.737 s: "how | hey" for "h"
+ * with "hel" typed).
+ *
+ * So, counted from the first letter's commit ([decide]'s heldSinceMs): the word's own words, or those of
+ * an earlier prefix of the same word, show no sooner than [MIN_MS]; before that they [Decision.Wait] for
+ * it. An earlier prefix's words ([Decision.Show] stale) show only over a state the words replace, never
+ * over words, never bold, and the word's own replace them when they come. [StripModeRules.SETTLE_MS]
+ * stays the cap. Pure, so it is tested on the JVM.
+ */
+object FirstLetterSwitch {
+    /** The earliest the first letter's words replace the state the strip holds, after the letter's commit. */
+    const val MIN_MS = 45L
+
+    sealed class Decision {
+        /** Switch to these words now; [stale] when they answer an earlier prefix of the word (never bold). */
+        data class Show(val stale: Boolean) : Decision()
+
+        /** Keep the state the strip holds until [untilMs], then switch to these words (or newer ones). */
+        data class Wait(val untilMs: Long) : Decision()
+
+        /** These words are not for the strip: it keeps what it holds. */
+        object Drop : Decision()
+    }
+
+    private val SHOW = Decision.Show(stale = false)
+    private val SHOW_STALE = Decision.Show(stale = true)
+
+    /**
+     * What to do with words that answer [answerQuery] at [nowMs] while the strip, holding [holdingOver]
+     * since the first letter's commit at [heldSinceMs], waits for [currentQuery]'s (both the word as
+     * typed). The word's own words always qualify; an earlier prefix's only inside the same word
+     * ([sameWordPrefix]) and only over a state its words replace.
+     */
+    fun decide(heldSinceMs: Long, nowMs: Long, answerQuery: String, currentQuery: String, holdingOver: StripMode): Decision {
+        val stale = answerQuery != currentQuery
+        if (stale && (!sameWordPrefix(answerQuery, currentQuery) || !staleShowsOver(holdingOver))) return Decision.Drop
+        val until = heldSinceMs + MIN_MS
+        if (nowMs < until) return Decision.Wait(until)
+        return if (stale) SHOW_STALE else SHOW
+    }
+
+    /**
+     * True when [prefix] is a non-empty start of [word] with only word characters after it: the same
+     * word typed on ("h" of "hel"), not one ended by a space or a mark ("he" of "he ").
+     */
+    fun sameWordPrefix(prefix: String, word: String): Boolean {
+        if (prefix.isEmpty() || !word.startsWith(prefix)) return false
+        for (i in prefix.length until word.length) if (!TextRules.isWordChar(word[i])) return false
+        return true
+    }
+
+    /** States an earlier prefix's words may replace: those the first letter's words replace. */
+    private fun staleShowsOver(mode: StripMode): Boolean = when (mode) {
+        StripMode.CHIP, StripMode.UNDO, StripMode.TOOLBAR, StripMode.NUMBER_ROW, StripMode.EMPTY -> true
+        StripMode.SUGGESTIONS, StripMode.AUTOFILL, StripMode.PANEL_HEADER -> false
+    }
+}
+
+/**
  * What the strip shows once Delete is up, from the text before the cursor ([before]), the first
  * character after it ([after], null or empty at the field end), whether the press was [held] and the
  * first character its last delete took ([lastDeleted]).
