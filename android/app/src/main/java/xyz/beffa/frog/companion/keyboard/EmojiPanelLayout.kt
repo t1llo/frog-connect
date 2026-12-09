@@ -430,6 +430,20 @@ object EmojiSearchLayout {
 
     /** Room between the card and the keyboard's top. */
     const val BOTTOM_GAP_DP = HEIGHT_DP - HEADER_DP - CARD_HEIGHT_DP
+
+    /**
+     * The docked scrim over the app (43% black): the window's whole width from its top edge down to
+     * the search's top, as left, top, right, bottom in [out]. While the search shows the window lies
+     * under the status bar ([SearchWindowCover]), so its top is the screen's and the bar dims too
+     * (emoji_search__gboard: (540,60) is (137,136,140) light, (15,15,19) dark, as the app bar below).
+     */
+    fun dockedScrim(width: Int, searchTop: Int, out: FloatArray) {
+        out[0] = 0f
+        out[1] = 0f
+        out[2] = width.toFloat()
+        out[3] = searchTop.coerceAtLeast(0).toFloat()
+    }
+
     /** Without the header, the card's top below the search area's top. */
     const val COMPACT_TOP_DP = 4f
 

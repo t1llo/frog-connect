@@ -84,4 +84,55 @@ class EmojiSearchSessionTest {
         assertEquals(FieldKind.EMAIL, s.keysField(FieldKind.EMAIL))
         assertEquals("@", s.letters(FieldKind.EMAIL).rows.last()[1].text)
     }
+
+    // SearchWindowCover: the window under the status bar while a docked search shows ---------------
+
+    private val statusBars = 1 shl 0
+    private val navigationBars = 1 shl 1
+    private val always = 3
+    private val default = 0
+
+    @Test fun onlyADockedSearchCoversTheStatusBar() {
+        assertTrue(SearchWindowCover.wanted(searching = true, floating = false, fullscreen = false))
+        assertFalse(SearchWindowCover.wanted(searching = false, floating = false, fullscreen = false))
+        // Floating keeps its window exactly as it is.
+        assertFalse(SearchWindowCover.wanted(searching = true, floating = true, fullscreen = false))
+        assertFalse(SearchWindowCover.wanted(searching = true, floating = false, fullscreen = true))
+    }
+
+    @Test fun coverDropsTheStatusBarsAndEndPutsTheWindowBack() {
+        val c = SearchWindowCover(statusBars, always)
+        assertFalse(c.end())
+        c.begin(statusBars or navigationBars, default, 0x11223344)
+        assertTrue(c.covering)
+        // Still fits the navigation bar (sides), no longer the status bar: the window reaches y 0.
+        assertEquals(navigationBars, c.fitTypes())
+        assertTrue(c.end())
+        assertFalse(c.covering)
+        assertEquals(statusBars or navigationBars, c.savedFitTypes)
+        assertEquals(default, c.savedCutoutMode)
+        assertEquals(0x11223344, c.savedStatusBarColor)
+        assertFalse(c.end())
+    }
+
+    @Test fun aRepeatedCoverKeepsTheWindowsOwnSettings() {
+        val c = SearchWindowCover(statusBars, always)
+        c.begin(statusBars or navigationBars, default, 1)
+        // The window as the cover left it must not become what is put back.
+        c.begin(navigationBars, always, 0)
+        assertEquals(statusBars or navigationBars, c.savedFitTypes)
+        assertEquals(default, c.savedCutoutMode)
+        assertEquals(1, c.savedStatusBarColor)
+    }
+
+    @Test fun windowReachesIntoATopCutoutButNeverOneBesideTheKeys() {
+        val c = SearchWindowCover(statusBars, always)
+        c.begin(statusBars or navigationBars, default, 0)
+        // A punch hole at the top (safe insets only on top) or none at all.
+        assertEquals(always, c.cutoutMode(0, 0, 0))
+        // Landscape with the hole on a side, or a cutout at the bottom: the window's own mode.
+        assertEquals(default, c.cutoutMode(132, 0, 0))
+        assertEquals(default, c.cutoutMode(0, 132, 0))
+        assertEquals(default, c.cutoutMode(0, 0, 60))
+    }
 }

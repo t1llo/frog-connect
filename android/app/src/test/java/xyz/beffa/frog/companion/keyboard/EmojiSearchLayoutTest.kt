@@ -260,4 +260,19 @@ class EmojiSearchLayoutTest {
         assertTrue(comma.more.contains(Choice.shortcut(ShortcutKind.SETTINGS)))
         assertTrue(search.hasNumberRow)
     }
+
+    @Test fun dockedScrimStartsAtTheWindowTop() {
+        // The window lies under the status bar while searching: the scrim covers it from y 0 (the
+        // screen's top) to the search's top, the whole width, so (540,60) dims like Gboard's.
+        val r = FloatArray(4)
+        EmojiSearchLayout.dockedScrim(1080, 912, r)
+        assertEquals(0f, r[0], 0f)
+        assertEquals(0f, r[1], 0f)
+        assertEquals(1080f, r[2], 0f)
+        assertEquals(912f, r[3], 0f)
+        assertTrue(60f >= r[1] && 60f < r[3])
+        // A search laid out at the very top (no room) leaves no scrim, never a negative one.
+        EmojiSearchLayout.dockedScrim(1080, -4, r)
+        assertEquals(0f, r[3], 0f)
+    }
 }

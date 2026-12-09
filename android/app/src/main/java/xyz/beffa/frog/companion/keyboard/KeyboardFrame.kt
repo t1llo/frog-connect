@@ -127,6 +127,7 @@ class KeyboardFrame(
 
     private val popups = ArrayList<View>(1)
     private val scrimPaint = Paint().apply { color = SCRIM_COLOR }
+    private val scrimRect = FloatArray(4)
     private var scrimDown = false
 
     private val headroom = (KeyboardGeometry.OVERLAY_HEADROOM_DP * theme.density).toInt()
@@ -336,10 +337,16 @@ class KeyboardFrame(
         drawAboveLayer(canvas)
     }
 
-    /** Gboard's scrim over the app while searching: 43% black (the app at 57% of its brightness). */
+    /**
+     * Gboard's scrim over the app while searching: 43% black (the app at 57% of its brightness).
+     * Docked, from the window's top, which then lies under the status bar, so the bar dims too
+     * ([EmojiSearchLayout.dockedScrim]).
+     */
     private fun drawScrim(canvas: Canvas, search: View) {
         if (floating == null) {
-            canvas.drawRect(0f, 0f, width.toFloat(), search.top.toFloat(), scrimPaint)
+            val r = scrimRect
+            EmojiSearchLayout.dockedScrim(width, search.top, r)
+            canvas.drawRect(r[0], r[1], r[2], r[3], scrimPaint)
             return
         }
         val saved = canvas.save()
