@@ -1178,6 +1178,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        KeyLatencyTrace.touchStart(event)
         dispatching = true
         try {
             when (event.actionMasked) {
@@ -1229,6 +1230,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             dispatching = false
         }
         afterDispatch()
+        KeyLatencyTrace.touchEnd()
         return true
     }
 
