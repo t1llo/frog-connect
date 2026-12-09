@@ -133,6 +133,8 @@ object KeyboardGeometry {
         val halfGap = (if (layout.units > 10.5f) m.halfGapDense else m.halfGap).let { if (oneHanded) OneHandedGeometry.halfGap(it) else it }
         val usable = (widthPx - sidePad * 2f).coerceAtLeast(1f)
         val unit = usable / layout.units
+        // The stand-alone pads' Delete and Enter faces take Gboard's sub-pixel edges ([PadFaceEdges]), docked only.
+        val padEdges = layout.standalonePad && !oneHanded && m.keyArea == null
         val rows = layout.rows.mapIndexed { r, row ->
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
@@ -150,7 +152,7 @@ object KeyboardGeometry {
                     PxRect(round(left + halfGap), round(faceTop), round(right - halfGap), round(faceBottom))
                 } else {
                     PxRect(snap(left + halfGap), snap(faceTop), snap(right - halfGap), snap(faceBottom))
-                }
+                }.let { if (padEdges) PadFaceEdges.adjust(it, key.type, m.density / 3f) else it }
                 // Hit areas reach the screen edges and cover indents, so a touch never falls between keys.
                 val hit = PxRect(
                     if (i == 0) 0f else left,
@@ -192,6 +194,30 @@ object KeyboardGeometry {
 
     /** Gboard snaps key edges down to whole pixels (measured: never rounds up). */
     private fun snap(v: Float): Float = floor(v + 1e-3f)
+}
+
+/**
+ * The stand-alone number and phone pads' Delete and Enter faces moved off their whole-pixel edges
+ * (reference px, 1/3 dp), so the renderer's anti-aliased rows match Gboard's. The faces themselves are
+ * exact: [KeyboardGeometry.layout] floors them onto whole pixels (322, 471 and 603 px down the pad at
+ * 1080 px, screen rows 1969, 2118 and 2250), with no drift in the row sums to correct. What differs is
+ * the faint row the renderer draws at a whole-pixel pill edge. r07c-r11 rest_number and rest_phone,
+ * dark theme, blue channel at x 880-900: Delete's top row 1968 reads 38 on Frog against Gboard's 41
+ * (face 249 on 37), Enter's top row 2117 40 against 37 and its bottom row 2249 253 against 251 (face
+ * 255). Read as edges: Frog's land at 1968.995, 2117.986 and 2249.991, Gboard's at 1968.981, 2118.000
+ * and 2249.982. Light has the same coverage at a 5-11 level contrast, so nothing there changes.
+ */
+object PadFaceEdges {
+    const val DELETE_TOP = -0.014f
+    const val ENTER_TOP = 0.014f
+    const val ENTER_BOTTOM = -0.009f
+
+    /** [face] of a [type] key on a stand-alone pad with the edges above, [unit] px per reference px. */
+    fun adjust(face: PxRect, type: KeyType, unit: Float): PxRect = when (type) {
+        KeyType.DELETE -> face.copy(top = face.top + DELETE_TOP * unit)
+        KeyType.ENTER -> face.copy(top = face.top + ENTER_TOP * unit, bottom = face.bottom + ENTER_BOTTOM * unit)
+        else -> face
+    }
 }
 
 /**
