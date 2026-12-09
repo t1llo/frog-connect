@@ -139,6 +139,23 @@ object OverlayStyle {
     const val PREVIEW_DOT_STEP_DP = 11.5f / 3f
     const val PREVIEW_DOT_DY_DP = 59.25f / 3f
 
+    /**
+     * The bubble's shadow, two layers (blur radius and drop in dp, alpha 0..255 of black, scaled with
+     * the bubble's own alpha) like the panel's ([SHADOW_KEY_RADIUS_DP], which keeps its own values):
+     * a tight one that also shows above the bubble and a wide one further down. Fitted together to
+     * Gboard's "g" bubble (r09 preview_g, 1080 px): light, beside the bubble at its centre row on a
+     * white key 235 two px out, 245 at 5, 250 at 9, 254 by 16; above it on the 237 key area 228, 231,
+     * 233, 234, 236 for the first five px; below it 190 at the edge, 224 by 18 px; dark (key 52, area
+     * 31) the same alphas: 48 two px out, 30 just above. The old values (0.7 / 1.2 / 20 and 4 / 5 / 31)
+     * left nothing above the bubble and only 242 beside it.
+     */
+    const val PREVIEW_SHADOW_NEAR_RADIUS_DP = 1.4f
+    const val PREVIEW_SHADOW_NEAR_DY_DP = 0.5f / 3f
+    const val PREVIEW_SHADOW_NEAR_ALPHA = 21
+    const val PREVIEW_SHADOW_FAR_RADIUS_DP = 4.6f
+    const val PREVIEW_SHADOW_FAR_DY_DP = 4.9f
+    const val PREVIEW_SHADOW_FAR_ALPHA = 40
+
     /** The bubble's centre x for a key centred at [keyCenterX] in an overlay [width] wide: over the key, kept on screen. */
     fun previewCentreX(keyCenterX: Float, diameter: Float, width: Float): Float =
         keyCenterX.coerceIn(diameter / 2f, maxOf(diameter / 2f, width - diameter / 2f))

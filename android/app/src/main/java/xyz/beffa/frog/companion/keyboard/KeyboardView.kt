@@ -1809,11 +1809,17 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         canvas.scale(scale, scale, r.centerX(), r.bottom)
         bg.color = theme.key
         bg.alpha = alpha
-        // Gboard's bubble casts two soft shadows: a tight contact shadow and a wider one further down
-        // (fitted to its light-theme bubble: 193 right under the edge on a 238 strip, gone by 30 px).
-        bg.setShadowLayer(m.glyph(PREVIEW_SHADOW_NEAR_RADIUS_DP), 0f, m.glyph(PREVIEW_SHADOW_NEAR_DY_DP), ((PREVIEW_SHADOW_NEAR_ALPHA * alpha) / 255) shl 24)
+        // Gboard's bubble casts two soft shadows: a tight one all round and a wider one further down
+        // ([OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP]).
+        bg.setShadowLayer(
+            m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_RADIUS_DP), 0f, m.glyph(OverlayStyle.PREVIEW_SHADOW_NEAR_DY_DP),
+            ((OverlayStyle.PREVIEW_SHADOW_NEAR_ALPHA * alpha) / 255) shl 24,
+        )
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
-        bg.setShadowLayer(m.glyph(PREVIEW_SHADOW_FAR_RADIUS_DP), 0f, m.glyph(PREVIEW_SHADOW_FAR_DY_DP), ((PREVIEW_SHADOW_FAR_ALPHA * alpha) / 255) shl 24)
+        bg.setShadowLayer(
+            m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_RADIUS_DP), 0f, m.glyph(OverlayStyle.PREVIEW_SHADOW_FAR_DY_DP),
+            ((OverlayStyle.PREVIEW_SHADOW_FAR_ALPHA * alpha) / 255) shl 24,
+        )
         canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, bg)
         bg.clearShadowLayer()
         text.color = theme.ink
@@ -2070,13 +2076,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     private companion object {
-        // Two shadow layers (blur radius, drop, alpha), fitted to Gboard's light-theme bubble.
-        const val PREVIEW_SHADOW_NEAR_RADIUS_DP = 0.7f
-        const val PREVIEW_SHADOW_NEAR_DY_DP = 1.2f
-        const val PREVIEW_SHADOW_NEAR_ALPHA = 20
-        const val PREVIEW_SHADOW_FAR_RADIUS_DP = 4f
-        const val PREVIEW_SHADOW_FAR_DY_DP = 5f
-        const val PREVIEW_SHADOW_FAR_ALPHA = 31
         /** Gboard showed at most four bubbles at once; past that the oldest released one goes. */
         const val MAX_PREVIEWS = 4
         /** [drawPanelShadows] leaves the fill's alpha as the key colour has it. */
