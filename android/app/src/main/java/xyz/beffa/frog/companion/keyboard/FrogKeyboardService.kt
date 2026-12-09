@@ -40,6 +40,7 @@ import xyz.beffa.frog.companion.data.HistoryItem
 import xyz.beffa.frog.companion.keyboard.glide.GestureDecoder
 import xyz.beffa.frog.companion.keyboard.glide.GlideEditor
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
+import xyz.beffa.frog.companion.keyboard.glide.GlideLiveOnset
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideSession
 import xyz.beffa.frog.companion.protocol.ClipKind
@@ -232,6 +233,22 @@ class FrogKeyboardService :
     /** Best guesses while a glide is still in progress, shown live in the strip. */
     private var glideLive: List<String> = emptyList()
     private val glideLiveGuess = GlideLiveGuess()
+    /**
+     * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
+     * what it showed through that frame, as Gboard's does ([GlideLiveOnset]).
+     */
+    private val glideOnset: GlideLiveOnset = GlideLiveOnset(object : GlideLiveOnset.Host {
+        override fun postFrame() = Choreographer.getInstance().postFrameCallback(glideOnsetFrame)
+        override fun cancelFrame() = Choreographer.getInstance().removeFrameCallback(glideOnsetFrame)
+        override fun postCap(time: Long) {
+            mainHandler.removeCallbacks(glideOnsetCap)
+            mainHandler.postAtTime(glideOnsetCap, time)
+        }
+        override fun cancelCap() = mainHandler.removeCallbacks(glideOnsetCap)
+        override fun showLive(word: String, thisFrame: Boolean) = showGlideLive(word, thisFrame)
+    })
+    private val glideOnsetFrame = Choreographer.FrameCallback { glideOnset.frame() }
+    private val glideOnsetCap = Runnable { glideOnset.cap() }
     private var glideContext: GestureDecoder.Context? = null
     /** Counts glides, so a next-word answer that arrives after its glide ended is dropped. */
     private var glideContextSeq = 0
@@ -3365,14 +3382,21 @@ class FrogKeyboardService :
     override fun onGlideStart() {
         glideLive = emptyList()
         glideLiveGuess.reset()
+        glideOnset.end()
         requestGlideContext()
     }
 
-    /** The glide's trail is up: it is input now (the toolbar and an Undo chip give way to the live word). */
+    /**
+     * The glide's trail starts: the strip keeps what it shows (a clip chip, a forced toolbar, the last
+     * glide's alternatives) through the frame its ribbon first draws in; its first live word shows in the
+     * frame after ([glideOnset], [onGlideTrailFirstFrame]).
+     */
     override fun onGlideShown() {
-        strip?.toolbarForced = false
-        clipChip.onInput()
+        glideOnset.shown(SystemClock.uptimeMillis())
     }
+
+    /** Called from the trail's draw: the first live word shows from the next frame. */
+    override fun onGlideTrailFirstFrame() = glideOnset.trailFirstFrame()
 
     override fun onGlideUpdate(stroke: GlideStroke) {
         val engine = glideEngine ?: return
@@ -3381,14 +3405,30 @@ class FrogKeyboardService :
             if (keys?.glide?.isGliding != true) return@decodeLive
             // One centred guess; a rare word half the path happens to fit keeps the last guess instead.
             val guess = glideLiveGuess.next(decoded) ?: return@decodeLive
-            val shown = GlideRules.applyShift(guess, stroke.shift, locale)
-            if (glideLive.singleOrNull() == shown) return@decodeLive
-            glideLive = listOf(shown)
-            refreshStrip()
+            glideOnset.word(GlideRules.applyShift(guess, stroke.shift, locale))
         }
     }
 
+    /**
+     * [word] is the live word now ([glideOnset] decides when). The stroke's first makes the glide input:
+     * the toolbar and an Undo chip give way to it. [thisFrame]: the strip is rebuilt now, in the frame
+     * after the ribbon's first.
+     */
+    private fun showGlideLive(word: String, thisFrame: Boolean) {
+        if (glideLive.singleOrNull() == word) return
+        if (glideLive.isEmpty()) glideIsInput()
+        glideLive = listOf(word)
+        if (thisFrame) refreshStripNow() else refreshStrip()
+    }
+
+    /** The glide is input: the toolbar and an Undo chip give way to its words. */
+    private fun glideIsInput() {
+        strip?.toolbarForced = false
+        clipChip.onInput()
+    }
+
     override fun onGlideCancel() {
+        glideOnset.end()
         glideEngine?.cancelLive()
         glideContext = null
         glideContextSeq++
@@ -3399,6 +3439,7 @@ class FrogKeyboardService :
     }
 
     override fun onGlideEnd(stroke: GlideStroke): Boolean {
+        glideOnset.end()
         val engine = glideEngine ?: return false
         engine.cancelLive()
         glideLive = emptyList()
@@ -3421,8 +3462,8 @@ class FrogKeyboardService :
             return true
         }
         val ic = currentInputConnection ?: return false
-        // The glide is input (the show did this already; kept so a commit never depends on it).
-        onGlideShown()
+        // The glide is input (its first live word did this already, unless none showed before the lift).
+        glideIsInput()
         // What precedes the glided word once the word before it is finished (a composing word ends in a
         // letter), and the words before it for the suggestion history.
         val raw = ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: ""

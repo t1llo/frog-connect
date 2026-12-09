@@ -82,11 +82,19 @@ class GlideInput(private val host: Host) {
         fun onGlideShown() = Unit
 
         /**
+         * The glide's ribbon was drawn for the first time, in the frame being drawn now (called from the
+         * trail's draw, [onTrailFirstFrame]): the strip still shows what it did before the stroke in this
+         * frame, as Gboard's does, and the first live word shows from the next one (GlideLiveOnset). Not
+         * called when there is no trail to draw.
+         */
+        fun onGlideTrailFirstFrame() = Unit
+
+        /**
          * The glide so far, for live suggestions: the moment it shows (right after [onGlideShown]), then
          * at most every [UPDATE_MS] while it grows by [UPDATE_KEYS] of path, a frame
          * ([KEY_UPDATE_MS]) after the last when the path reaches a new key, and once more for the last
          * stretch the finger drew when the moves stop coming.
-         * Gboard has its first live word up a frame or two after the trail.
+         * Gboard has its first live word up the frame after its trail's first ([onGlideTrailFirstFrame]).
          */
         fun onGlideUpdate(stroke: GlideStroke)
 
@@ -295,6 +303,14 @@ class GlideInput(private val host: Host) {
         trail = null
         host.invalidateTrail()
         return true
+    }
+
+    /**
+     * The trail drew the glide's ribbon for the first time, in the frame being drawn now
+     * ([GlideTrail.onFirstFrame]): tells the [Listener] while the glide still shows.
+     */
+    fun onTrailFirstFrame() {
+        if (isShown) listener?.onGlideTrailFirstFrame()
     }
 
     /** Whether [pointerId] is the finger of the glide in progress. */
