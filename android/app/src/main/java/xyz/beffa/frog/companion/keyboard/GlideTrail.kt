@@ -49,10 +49,16 @@ import kotlin.math.min
  * never after the lift; the ribbon catches up while the finger rests. The dot is drawn into the same
  * SRC layer, so where it lies on the ribbon's end the two are one ribbon, its opacity not doubled.
  * The frame in which a glide is recognised shows none of its trail (its key preview is gone in it), nor
- * do those within [TrailPoints.RECOGNITION_EMPTY_MS] after it (two frames at 60 Hz, 33 ms); the next
- * shows the ribbon through the samples there were at the last of them: Gboard has exactly one such
- * empty recorded frame before the first ribbon in each of its four recordings, which a single empty
- * 60 Hz frame would be caught in only about half the time.
+ * would one within [TrailPoints.RECOGNITION_EMPTY_MS] (25 ms) after it; the first frame from then on
+ * (at 60 Hz the second after recognition, 33 ms on) shows the ribbon through the samples there were at
+ * the last frame drawn: Gboard has exactly one such empty recorded frame before the first ribbon in
+ * each of its four recordings, which a single empty 60 Hz frame would be caught in only about half the
+ * time. No frame is drawn while the stroke is held: the one at the hold's end is asked for
+ * ([frameRequest]); moves meanwhile do not redraw ([heldUntil]), nor does an older trail ageing out ([draw]
+ * asks no frame for it then; the frame at the hold's end draws it as old as it is by then). A frame
+ * between shows nothing new, and screenrecord records it as a second empty frame; on the emulator's
+ * 30 fps compositor it also takes the slot the first ribbon frame needs (r14 trace: the second stroke,
+ * 0.75 s after the first, drew its old tail's last fade there, and its ribbon came a composition late).
  *
  * The ribbon's GPU programs (round-capped pieces into a layer, the dot, the layer drawn back) are
  * compiled on the trail's first draw, which comes with the keyboard's first frame, by drawing a few
@@ -74,6 +80,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
     private val subStep = theme.dp(3f)
     /** A stroke is being drawn: the finger is down. */
     private var drawing = false
+    /** The frame at the end of the stroke's hold was asked for ([frameRequest]). */
+    private var holdFrameAsked = false
     /** The ribbon's GPU programs were compiled ([warmUp]). */
     private var warm = false
 
@@ -84,6 +92,23 @@ class GlideTrail(private val theme: KeyboardTheme) {
      */
     var onFirstFrame: Runnable? = null
 
+    /** Asks the view for a frame at an uptime: the first one whose draw starts then or later. */
+    fun interface FrameRequest {
+        fun frameAt(time: Long)
+    }
+
+    /**
+     * Asked (inside [draw]) in the frame of recognition for the frame at the end of the stroke's hold;
+     * without one, every frame of the hold is drawn, as before round 14.
+     */
+    var frameRequest: FrameRequest? = null
+
+    /**
+     * Until when the stroke being drawn is held with its frame at the end of the hold asked for: nothing
+     * the finger does shows before then, so its moves need no frame. [Long.MIN_VALUE] when none is.
+     */
+    val heldUntil: Long get() = if (holdFrameAsked) points.holdEnd else Long.MIN_VALUE
+
     /**
      * Starts a new stroke; what is left of the last one keeps ageing out beside it. The next frame (the
      * frame of recognition) and those within [TrailPoints.RECOGNITION_EMPTY_MS] after it show nothing of
@@ -92,6 +117,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
     fun start() {
         points.start()
         drawing = true
+        holdFrameAsked = false
     }
 
     /** A touch sample at ([x], [y]), taken at [time] (the MotionEvent's, on the uptime clock). */
@@ -122,7 +148,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
      * Draws the trail as of [now] (SystemClock.uptimeMillis, the touch events' clock): the ribbon through
      * the samples the last frame had, then the fingertip dot while the finger is down; the next frame's
      * ribbon has every sample there is now. True while some of it is still to be seen, as it ages from
-     * frame to frame (always while the ribbon lags the fingertip).
+     * frame to frame (always while the ribbon lags the fingertip), except while a new stroke is held with
+     * the frame at the hold's end asked for ([heldUntil]): what is left of older strokes waits for that one.
      */
     fun draw(canvas: Canvas, now: Long): Boolean {
         if (!warm && canvas.isHardwareAccelerated) warmUp(canvas)
@@ -132,6 +159,13 @@ class GlideTrail(private val theme: KeyboardTheme) {
         }
         // The frame of recognition, and those just after it, hold the new stroke back.
         points.beginFrame(now)
+        val holdEnd = points.holdEnd
+        val request = frameRequest
+        if (holdEnd != TrailPoints.NO_HOLD_END && !holdFrameAsked && request != null) {
+            // The frame of recognition: the next to show anything of the stroke is the one at the hold's end.
+            holdFrameAsked = true
+            request.frameAt(holdEnd)
+        }
         val n = points.shownSize
         var left = Float.MAX_VALUE
         var top = Float.MAX_VALUE
@@ -152,9 +186,9 @@ class GlideTrail(private val theme: KeyboardTheme) {
         }
         if (left > right) {
             // None of it shows yet: the frame a glide is recognised in (or one just after it), with no older
-            // trail ageing out.
+            // trail ageing out. The frame at the hold's end is asked for: none is needed before it.
             points.markShown()
-            return true
+            return heldUntil == Long.MIN_VALUE
         }
         val pad = headWidth
         val saved = canvas.saveLayer(left - pad, top - pad, right + pad, bottom + pad, null)
@@ -178,7 +212,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
         canvas.restoreToCount(saved)
         // The stroke's ribbon drew for the first time (a hold ending on an empty frame waits for this one).
         if (points.takeFirstDrawn()) onFirstFrame?.run()
-        return true
+        // An older trail ageing out during a new stroke's hold: the frame at the hold's end draws it next.
+        return heldUntil == Long.MIN_VALUE
     }
 
     /**

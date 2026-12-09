@@ -1416,6 +1416,19 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /** The trail's ribbon first drew the glide, in the overlay's draw: its first live word shows from the next frame. */
     private val glideTrailFirstFrame = Runnable { glide.onTrailFirstFrame() }
 
+    /** Draws the overlay in the frame being started: the one at the end of a new stroke's hold. */
+    private val glideTrailHoldEnd = Runnable { overlay?.invalidate() }
+
+    /**
+     * The trail asks for the frame at the end of a new stroke's hold ([GlideTrail.frameRequest]): it draws
+     * none until then. Runs as a frame starts at [time] or later, so that frame's draw shows the ribbon.
+     */
+    private val glideTrailFrameAt = GlideTrail.FrameRequest { time ->
+        val o = overlay ?: return@FrameRequest
+        o.removeCallbacks(glideTrailHoldEnd)
+        o.postOnAnimationDelayed(glideTrailHoldEnd, (time - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+    }
+
     private inner class GlideHost : GlideInput.Host {
         override fun glideKeyboard(): GlideKeyboard? = glideKeys ?: buildGlideKeyboard()?.also { glideKeys = it }
 
@@ -1450,11 +1463,15 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             offset[0] = overlayDx()
             offset[1] = overlayDy()
             o.glideTrail.onFirstFrame = glideTrailFirstFrame
+            o.glideTrail.frameRequest = glideTrailFrameAt
             return o.glideTrail
         }
 
         override fun invalidateTrail() {
-            overlay?.postInvalidateOnAnimation()
+            val o = overlay ?: return
+            // A move while a new stroke is held shows nothing: the frame at the hold's end is asked for.
+            if (o.glideTrail.heldUntil > SystemClock.uptimeMillis()) return
+            o.postInvalidateOnAnimation()
         }
 
         override val shift: ShiftState get() = this@KeyboardView.shift

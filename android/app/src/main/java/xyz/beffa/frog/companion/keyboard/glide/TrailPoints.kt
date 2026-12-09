@@ -76,6 +76,13 @@ class TrailPoints(private val capacity: Int = 512) {
     var holding = false
         private set
 
+    /**
+     * When the stroke being held first shows, once the frame of recognition has set it ([beginFrame]);
+     * [NO_HOLD_END] before that frame and when no stroke is held. No frame before this time shows anything
+     * new of the stroke (GlideTrail draws none: an identical frame records as a second empty one).
+     */
+    val holdEnd: Long get() = if (holding && holdUntil != HOLD_UNSET) holdUntil else NO_HOLD_END
+
     /** The stroke's hold ended and no frame has drawn it since ([takeFirstDrawn]). */
     private var firstDrawPending = false
 
@@ -444,6 +451,9 @@ class TrailPoints(private val capacity: Int = 512) {
 
         /** [restTime] when the finger has not rested on its newest sample. */
         const val NO_REST = Long.MIN_VALUE
+
+        /** [holdEnd] while no stroke is held, or before the frame of recognition. */
+        const val NO_HOLD_END = Long.MIN_VALUE
 
         /**
          * How long after the frame of recognition a new stroke stays out of the frames: those before it

@@ -241,6 +241,51 @@ class TrailPointsTest {
         assertEquals(null, dot)
     }
 
+    /**
+     * When the hold ends is known from the frame of recognition on ([TrailPoints.holdEnd]): that frame's
+     * time plus [TrailPoints.RECOGNITION_EMPTY_MS], until the hold ends, the stroke lifts or is dropped.
+     * GlideTrail draws no frame before it (nothing of the stroke would show), only the one at it: that
+     * frame shows the ribbon through the samples the frame of recognition had and the dot on the newest,
+     * as a frame drawn between would have left the same to show.
+     */
+    @Test fun theHoldEndIsKnownFromTheFrameOfRecognition() {
+        val p = TrailPoints(256)
+        assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
+        p.start()
+        stroke(p, 3, 1_000L, 40L)
+        // Before the frame of recognition the hold has no end yet: that frame is asked for as usual.
+        assertTrue(p.holding)
+        assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
+        assertTrue(frame(p, 1_090L).first.isEmpty())
+        assertEquals(1_090L + TrailPoints.RECOGNITION_EMPTY_MS, p.holdEnd)
+        // Moves in the hold: no frame for them (60 Hz vsyncs at 1 107 and 1 123 are skipped).
+        p.add(120f, 0f, 1_100L, minStep = 3f, subStep = 9f)
+        p.add(160f, 0f, 1_120L, minStep = 3f, subStep = 9f)
+        assertEquals(1_115L, p.holdEnd)
+        // The frame at the hold's end (the first vsync from then on): the ribbon to the third sample, the
+        // newest the frame of recognition had (80 px along), and the dot at the fifth.
+        val (shown, dot) = frame(p, 1_123L)
+        assertFalse(p.holding)
+        assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
+        assertEquals(80f, shown.last().x1, 1e-3f)
+        assertEquals(160f, dot!!.x, 0f)
+        // The next frame catches up as usual.
+        assertEquals(160f, frame(p, 1_140L).first.last().x1, 1e-3f)
+        // A lift or a drop in the hold ends it: the next frame draws at once.
+        for (end in 0 until 2) {
+            p.start()
+            stroke(p, 3, 1_200L, 40L, y = 50f)
+            frame(p, 1_290L)
+            assertEquals(1_315L, p.holdEnd)
+            if (end == 0) p.finish(subStep = 9f) else p.dropStroke()
+            assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
+        }
+        p.start()
+        frame(p, 1_400L)
+        p.clear()
+        assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
+    }
+
     /** No fingertip dot after the lift, whenever the frame comes, the ribbon whole. */
     @Test fun noDotAfterTheLift() {
         for (framesBefore in 0..2) {

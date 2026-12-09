@@ -217,7 +217,8 @@ class GlideTrailInkTest {
      * Gboard's dot stands apart from the ribbon's end in 5 of these frames; Frog's, averaged over the vsync
      * phases, in as many within 2. The frame of recognition and those within
      * [TrailPoints.RECOGNITION_EMPTY_MS] after it show none of the trail, the next the ribbon through the
-     * samples there were at the last of them; no frame after the lift has a dot. (This timeline is fitted
+     * samples there were at the last of them (no frame is drawn in the hold after the frame of recognition,
+     * [TrailPoints.holdEnd]); no frame after the lift has a dot. (This timeline is fitted
      * to the ribbon's ageing and is an event late at the onset: Gboard's preview is already on 'g', the
      * first move's key, at 0.757 s. [theOnsetHasOneEmptyRecordedFrameAsGboards] replays the onset itself.)
      */
@@ -261,6 +262,8 @@ class GlideTrailInkTest {
                     p.finish(subStep)
                     lifted = true
                 }
+                // No frame in the hold once the frame of recognition set its end: GlideTrail asks for the one at it.
+                if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) continue
                 var pieces = 0
                 var endX = Float.NaN
                 var endY = Float.NaN
@@ -346,7 +349,8 @@ class GlideTrailInkTest {
      * event every 41 ms, its second move (where [GestureStartDetector] recognises it) 41 ms after a first
      * move anywhere in the window the recording's previews allow, and after its last preview frame (the
      * preview stays until recognition); Frog draws a frame every 60 Hz vsync, at every phase, with the
-     * preview up until the first vsync after recognition and the trail drawn by [TrailPoints.drawFrame].
+     * preview up until the first vsync after recognition and the trail drawn by [TrailPoints.drawFrame],
+     * none in the hold after the frame of recognition ([TrailPoints.holdEnd]).
      *
      * Exactly one empty recorded frame in 3 cases of 4 or more over all four (no recording under 3 in 5),
      * Gboard's own frames (preview, empty, ribbon) in more than half. One empty 60 Hz frame (17 ms) would
@@ -385,6 +389,9 @@ class GlideTrailInkTest {
                             drawn.add(vsync to Shows.PREVIEW)
                             continue
                         }
+                        // No frame in the hold once the frame of recognition set its end (GlideTrail asks for the
+                        // one at it): the recording keeps that empty frame until then.
+                        if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) continue
                         var any = false
                         p.drawFrame(vsync, head, Theme.LIGHT.headAlpha, piece = { _, _, _, _, _, _ -> any = true }, dot = { _, _, _, _ -> any = true })
                         drawn.add(vsync to if (any) Shows.RIBBON else Shows.EMPTY)
