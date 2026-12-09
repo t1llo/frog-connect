@@ -79,6 +79,17 @@ object KeyGlyphs {
     /** Gboard's outline icon weight: 2 dp. */
     private const val STROKE = 6f
 
+    /**
+     * The stroke every glyph starts from: [draw] sets these on its paint before each glyph's branch,
+     * so whatever one branch leaves behind (the ✓'s fill, the action icons' flat ends) never reaches
+     * the next glyph. Its own object, so a JVM test reads it without building the glyph paths.
+     */
+    object Start {
+        val CAP = Paint.Cap.ROUND
+        val JOIN = Paint.Join.ROUND
+        val STYLE = Paint.Style.STROKE
+    }
+
     /** [Glyph.EMOJI_HINT]: the emoji key's smiley at this size (Gboard's 14.6 px ring radius to its 26.96). */
     private const val EMOJI_HINT_SCALE = 14.6f / 26.96f
 
@@ -442,9 +453,9 @@ object KeyGlyphs {
         canvas.translate(cx, cy)
         canvas.scale(unit, unit)
         paint.color = color
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Start.CAP
+        paint.strokeJoin = Start.JOIN
+        paint.style = Start.STYLE
         paint.strokeWidth = STROKE
         when (glyph) {
             Glyph.SHIFT -> {

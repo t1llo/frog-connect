@@ -3,6 +3,7 @@ package xyz.beffa.frog.companion.keyboard
 import android.graphics.Paint
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import kotlin.math.hypot
 
@@ -12,10 +13,22 @@ class KeyGlyphsCheckTest {
 
     @Test
     fun endsAreCutFlatAndTheCornerIsSharp() {
-        // Drawn from its own mask paint: the glyph paint KeyGlyphs.draw hands the next glyph keeps the
-        // round caps its preamble sets, as nothing in the ✓ branch touches them.
+        // The ✓'s mask is stroked with its own paint's flat ends and sharp corner.
         assertEquals(Paint.Cap.BUTT, KeyGlyphs.CheckMark.CAP)
         assertEquals(Paint.Join.MITER, KeyGlyphs.CheckMark.JOIN)
+    }
+
+    @Test
+    fun theNextGlyphStartsRoundAndStroked() {
+        // KeyGlyphs.draw sets Start's values on the shared glyph paint before every glyph's branch, so the
+        // ✓ branch's fill (it only tints its mask with that paint) never reaches the glyph after it:
+        // that one still starts with round caps and joins, stroked. The ✓'s own butt caps live on its
+        // mask paint, never on the shared one.
+        assertEquals(Paint.Cap.ROUND, KeyGlyphs.Start.CAP)
+        assertEquals(Paint.Join.ROUND, KeyGlyphs.Start.JOIN)
+        assertEquals(Paint.Style.STROKE, KeyGlyphs.Start.STYLE)
+        assertNotEquals(KeyGlyphs.Start.CAP, KeyGlyphs.CheckMark.CAP)
+        assertNotEquals(KeyGlyphs.Start.JOIN, KeyGlyphs.CheckMark.JOIN)
     }
 
     @Test
