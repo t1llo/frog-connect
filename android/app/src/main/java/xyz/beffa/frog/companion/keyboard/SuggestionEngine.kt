@@ -38,6 +38,10 @@ class SuggestionEngine(
     /** What the worker asks for words: [WordPredictor], or a stand-in in tests. */
     interface Predictor {
         fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean = true): WordPredictor.Result
+
+        /** [suggest] knowing where each letter was tapped; a stand-in may ignore it. */
+        fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean, taps: TapOffsets?): WordPredictor.Result =
+            suggest(typed, context, allowAutoCorrect)
         fun predict(context: TypingContext, limit: Int = 3): List<String>
         fun noteCommitted(word: String)
     }

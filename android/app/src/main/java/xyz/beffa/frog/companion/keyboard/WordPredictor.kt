@@ -88,6 +88,7 @@ class WordPredictor(
     }
 
     private val model = ErrorModel(keyLayout, lexicons.flatMap { lex -> (1..lex.alphabetSize).map { lex.charOf(it) } })
+    private val modelSize = model.size
     private val lexToModel: Array<IntArray> = Array(lexicons.size) { lx ->
         val lex = lexicons[lx]
         IntArray(lex.alphabetSize + 1) { code -> if (code == 0) 0 else model.indexOf(lex.charOf(code)) }
@@ -105,6 +106,8 @@ class WordPredictor(
     // Search state, reused across queries -------------------------------------------------------------
     private val typedIdx = IntArray(MAX_TYPED)
     private val insertCost = FloatArray(MAX_TYPED)
+    /** Row i: the cost of typed letter i standing for each model char ([ErrorModel.substitution], by its tap when known). */
+    private val subCost = FloatArray(MAX_TYPED * model.size)
     private var typedLen = 0
     private val rows = Array(MAX_DEPTH + 2) { FloatArray(MAX_TYPED + 1) }
     private val path = IntArray(MAX_DEPTH + 2)
@@ -142,7 +145,11 @@ class WordPredictor(
 
     // region suggestions
 
-    override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): Result {
+    override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): Result =
+        suggest(typed, context, allowAutoCorrect, null)
+
+    /** [suggest] with where each letter of [typed] was tapped ([TapOffsets]), which prices slips onto nearby keys. */
+    override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean, taps: TapOffsets?): Result {
         if (typed.isEmpty()) return Result.EMPTY
         val key = UserHistory.keyOf(typed)
         resolveContext(context)
@@ -153,7 +160,7 @@ class WordPredictor(
         val folded = key.length == 1 && ErrorModel.baseOf(key[0]) != key[0]
         val searchKey = if (folded) ErrorModel.baseOf(key[0]).toString() else key
         if (searchKey.length <= MAX_TYPED && searchKey.none { it.isWhitespace() }) {
-            prepareTyped(searchKey)
+            prepareTyped(searchKey, taps?.takeIf { it.size == searchKey.length && !folded })
             for (lx in lexicons.indices) {
                 collector.clear()
                 searchLexicon(lx)
@@ -515,9 +522,19 @@ class WordPredictor(
         else -> 6.5f
     }
 
-    private fun prepareTyped(key: String) {
+    private fun prepareTyped(key: String, taps: TapOffsets?) {
         typedLen = key.length
         for (i in 0 until typedLen) typedIdx[i] = model.indexOf(key[i])
+        val n = model.size
+        for (i in 0 until typedLen) {
+            val t = typedIdx[i]
+            val row = i * n
+            if (taps != null && taps.known(i)) {
+                for (c in 0 until n) subCost[row + c] = model.substitution(t, c, taps.dx(i), taps.dy(i))
+            } else {
+                for (c in 0 until n) subCost[row + c] = model.substitution(t, c)
+            }
+        }
         for (i in 0 until typedLen) insertCost[i] = model.insertion(typedIdx, typedLen, i)
         maxChannel = when {
             // Wide enough for one slip onto a touching key, on the first letter too ([shortCorrection]).
@@ -568,7 +585,7 @@ class WordPredictor(
         val digraphFirst = model.digraphFirst(c)
         for (i in 1..n) {
             val t = typedIdx[i - 1]
-            var v = prev[i - 1] + model.substitution(t, c)
+            var v = prev[i - 1] + subCost[(i - 1) * modelSize + c]
             if (d == 1 && i == 1 && t != c) v += ErrorModel.FIRST_LETTER
             val o = prev[i] + omit
             if (o < v) v = o
@@ -704,7 +721,7 @@ class WordPredictor(
             val digraphFirst = model.digraphFirst(c)
             for (i in 1..n) {
                 val t = typedIdx[i - 1]
-                var v = prev[i - 1] + model.substitution(t, c)
+                var v = prev[i - 1] + subCost[(i - 1) * modelSize + c]
                 if (d == 1 && i == 1 && t != c) v += ErrorModel.FIRST_LETTER
                 v = minOf(v, prev[i] + omit, cur[i - 1] + insertCost[i - 1])
                 if (i >= 2 && d >= 2 && t == pc && typedIdx[i - 2] == c && t != c) v = minOf(v, rows[d - 2][i - 2] + ErrorModel.TRANSPOSITION)

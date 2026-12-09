@@ -19,6 +19,11 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
     private val digraphFirst: IntArray
     private val digraphSecond: IntArray
     private val digraphCost: FloatArray
+    /** Each char's key centre, x in key widths and y in rows; NaN for a char with no key of its own. */
+    private val keyX: FloatArray
+    private val keyY: FloatArray
+    /** [substitution] of two different letters is a slip onto another key ([substitution] with a tap). */
+    private val motor: BooleanArray
     val size: Int
 
     init {
@@ -55,6 +60,9 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
         digraphCost = FloatArray(n)
         val base = CharArray(n) { if (it == 0) '\u0000' else baseOf(chars[it]) }
         fun position(i: Int): FloatArray? = positions[chars[i]] ?: positions[base[i]]
+        keyX = FloatArray(n) { i -> if (i == 0) Float.NaN else position(i)?.get(0) ?: Float.NaN }
+        keyY = FloatArray(n) { i -> if (i == 0) Float.NaN else position(i)?.get(1) ?: Float.NaN }
+        motor = BooleanArray(n * n)
         for (t in 0 until n) {
             for (d in 0 until n) {
                 val cost = when {
@@ -72,7 +80,10 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
                             val dist = sqrt(dx * dx + dy * dy)
                             neighbour[t * n + d] = dist < NEIGHBOUR_DISTANCE
                             val spatial = (NEAR + (dist - 1f).coerceAtLeast(0f) * NEAR_SLOPE).coerceAtMost(FAR)
-                            if (base[t] in VOWELS && base[d] in VOWELS) minOf(spatial, VOWEL_SWAP) else spatial
+                            val cost = if (base[t] in VOWELS && base[d] in VOWELS) minOf(spatial, VOWEL_SWAP) else spatial
+                            // A slip onto a key closer than [FAR]'s spelling mistakes: where the tap fell matters.
+                            motor[t * n + d] = spatial < cost + MOTOR_MARGIN && spatial < FAR
+                            cost
                         }
                     }
                 }
@@ -98,6 +109,24 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
 
     /** Typing [typed] where [intended] was meant. */
     fun substitution(typed: Int, intended: Int): Float = subCost[typed * size + intended]
+
+    /**
+     * Typing [typed] where [intended] was meant, the tap having landed ([dx], [dy]) from the centre of
+     * [typed]'s key, in key widths: [substitution], made cheaper as the tap leans toward
+     * [intended]'s key and dearer as it leans away. Under a Gaussian touch model (deviation [TAP_SIGMA] key
+     * widths, rows [ROW_ASPECT] key widths apart), the log-likelihood ratio of the tap for the two keys is
+     * the cost at the centre minus a term linear in the tap's offset along the line between the keys, so a
+     * tap at the centre costs exactly [substitution]. Only slips onto a nearby key move; a spelling mistake
+     * (a far key, [VOWEL_SWAP]) costs what it costs wherever the tap fell. Never below [TAP_FLOOR].
+     */
+    fun substitution(typed: Int, intended: Int, dx: Float, dy: Float): Float {
+        val cost = subCost[typed * size + intended]
+        if (!motor[typed * size + intended]) return cost
+        val ax = keyX[intended] - keyX[typed]
+        val ay = (keyY[intended] - keyY[typed]) * ROW_ASPECT
+        val lean = (dx * ax + dy * ay) / (TAP_SIGMA * TAP_SIGMA)
+        return (cost - lean).coerceIn(TAP_FLOOR, FAR)
+    }
 
     /** True when the two keys touch, so one finger can easily hit both. */
     fun isNeighbour(a: Int, b: Int): Boolean = neighbour[a * size + b]
@@ -153,6 +182,15 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
         /** Two neighbouring letters swapped ("thier", "teh"): the commonest slip, cheaper than any substitution. */
         const val TRANSPOSITION = 1.6f
         const val DIGRAPH = 0.5f
+
+        /** Standard deviation of a tap around the key meant, in key widths ([substitution] with a tap). */
+        const val TAP_SIGMA = 0.5f
+        /** A key's height over its width: a row is this many key widths below the one above. */
+        const val ROW_ASPECT = 1.4f
+        /** The least a slip onto another key costs, however close to it the tap fell. */
+        const val TAP_FLOOR = 0.3f
+        /** How close a nearby key's cost may come to the spelling-mistake cost and still count as a slip of the finger. */
+        private const val MOTOR_MARGIN = 0.01f
         private const val NEIGHBOUR_DISTANCE = 1.2f
         private val VOWELS = setOf('a', 'e', 'i', 'o', 'u', 'y')
         private val DIGRAPHS = mapOf(
