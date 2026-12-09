@@ -250,6 +250,58 @@ class StripFirstLetterTest {
         assertEquals(160L, hold.since)
     }
 
+    @Test fun aPanelChoiceOverTheChipStartsNoClock() {
+        // "é" chosen from the "e" panel over a clip chip (rec_accent_cursor): the panel lingers over the
+        // key's own frame, and the strip goes to the words in the frame it goes, not 45 ms after the commit.
+        val hold = FirstLetterHold<Ans>()
+        hold.noteLetter(0, 1, replacesShowing = true, choiceClosing = true)
+        assertFalse(hold.active)
+        val e = Ans("é", listOf("everything", "even"))
+        // At the panel's close, 33 ms on: the words are not held back for the floor.
+        assertEquals(FirstLetterHold.Step.Pass, hold.offer(33, e, "é", true, "é", StripMode.CHIP))
+        assertEquals(null, hold.buffered)
+    }
+
+    @Test fun aTypedFirstLetterStillWaitsTheFloor() {
+        // The same letter typed on its key (no panel closing) keeps the 45 ms floor from its commit.
+        val hold = FirstLetterHold<Ans>()
+        hold.noteLetter(0, 1, replacesShowing = true, choiceClosing = false)
+        assertTrue(hold.active)
+        val h = Ans("h", listOf("how"))
+        assertEquals(FirstLetterHold.Step.Wait(FirstLetterSwitch.MIN_MS), hold.offer(33, h, "h", true, "h", StripMode.CHIP))
+        assertEquals(FirstLetterHold.Step.Show(h, stale = false), hold.offer(FirstLetterSwitch.MIN_MS, h, "h", true, "h", StripMode.CHIP))
+    }
+
+    @Test fun aClockFromAnEarlierWordDoesNotLeakIntoAPanelChoice() {
+        // A clock an earlier word left (inside the cap, and one older than it): a panel choice as the next
+        // first letter ends it, so the strip never waits on it once the panel is gone.
+        for (choiceAt in longArrayOf(1_100L, 1_700L)) {
+            val hold = FirstLetterHold<Ans>()
+            hold.noteLetter(1_000, 1, replacesShowing = true)
+            hold.offer(1_010, Ans("w", listOf("we")), "w", true, "w", StripMode.CHIP)
+            assertTrue(hold.active)
+            hold.noteLetter(choiceAt, 1, replacesShowing = true, choiceClosing = true)
+            assertFalse(hold.active)
+            assertEquals(null, hold.buffered)
+            assertEquals(FirstLetterHold.Step.Pass, hold.offer(choiceAt + 33, Ans("é", emptyList()), "é", true, "é", StripMode.CHIP))
+        }
+        // Also when the strip already shows words: nothing of the old clock is left for a later chip.
+        val overWords = FirstLetterHold<Ans>()
+        overWords.noteLetter(0, 1, replacesShowing = true)
+        overWords.noteLetter(60, 1, replacesShowing = false, choiceClosing = true)
+        assertFalse(overWords.active)
+        // A choice that is not the word's first letter ("hé") leaves the word's own clock alone.
+        val second = FirstLetterHold<Ans>()
+        second.noteLetter(0, 1, replacesShowing = true)
+        second.noteLetter(40, 2, replacesShowing = true, choiceClosing = true)
+        assertEquals(0L, second.since)
+        // And the next word typed on its keys starts its own clock again.
+        val next = FirstLetterHold<Ans>()
+        next.noteLetter(0, 1, replacesShowing = true, choiceClosing = true)
+        next.noteLetter(400, 1, replacesShowing = true)
+        assertEquals(400L, next.since)
+    }
+
     @Test fun anAnswerWithTheWordsLettersButAnotherContextShowsStale() {
         // Asked before the word's context was read: shown, but as a prefix's (not bold, word on the left).
         val hold = FirstLetterHold<Ans>()

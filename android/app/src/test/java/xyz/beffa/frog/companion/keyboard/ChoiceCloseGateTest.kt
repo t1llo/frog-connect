@@ -171,6 +171,124 @@ class ChoiceCloseGateTest {
         assertEquals(0, s.rebuilds)
     }
 
+    /**
+     * The gate with the first letter's hold ([FirstLetterHold]), run as the service runs them for "é"
+     * chosen from the "e" panel over a clip chip (rec_accent_cursor): onChoicesClosing, the choice's
+     * commit (noteFirstLetter, then a refresh on the next frame), the panel drawn for two linger frames,
+     * onChoicesClosed's rebuild. Each frame records what is on screen: P for the panel, then C for the
+     * chip or W for words.
+     */
+    private class AccentRig(private val passClosing: Boolean = true) {
+        val gate = ChoiceCloseGate()
+        val hold = FirstLetterHold<String>()
+        var showing = StripMode.CHIP
+        var typed = ""
+        var panelUp = false
+        /** The typed text's words, once its answer is in (asked for at the commit). */
+        var words: String? = null
+        private var switchAt = -1L
+        val frames = ArrayList<String>()
+
+        fun choice(now: Long, c: Char) {
+            gate.closing(now)
+            panelUp = true
+            key(now, c)
+        }
+
+        fun key(now: Long, c: Char) {
+            typed += c
+            val replaces = StripModeRules.waitsForWords(typed = true, showing = showing)
+            hold.noteLetter(now, typed.length, replaces, choiceClosing = passClosing && gate.isClosing)
+        }
+
+        fun rebuild(now: Long) {
+            if (gate.holds(now)) return
+            // Not in yet: the strip's hold for words keeps the chip until they come.
+            val answer = words ?: return
+            if (hold.active && StripModeRules.waitsForWords(typed = true, showing = showing)) {
+                // The words answer the text as typed now.
+                when (val step = hold.offer(now, answer, typed, true, typed, showing)) {
+                    is FirstLetterHold.Step.Show -> show()
+                    is FirstLetterHold.Step.Wait -> switchAt = step.untilMs
+                    FirstLetterHold.Step.Pass -> Unit
+                }
+            } else {
+                show()
+            }
+        }
+
+        private fun show() {
+            showing = StripMode.SUGGESTIONS
+            hold.end()
+        }
+
+        /** The panel's close, in the frame callback that removes it ([ChoiceCloseGate.release]). */
+        fun panelGone(now: Long) {
+            panelUp = false
+            if (gate.release()) rebuild(now)
+        }
+
+        /** A frame at [now]: the switch posted for the floor runs first, then the screen is recorded. */
+        fun frame(now: Long) {
+            if (switchAt in 0..now) {
+                switchAt = -1L
+                rebuild(now)
+            }
+            frames += (if (panelUp) "P" else "") + (if (showing == StripMode.CHIP) "C" else "W")
+        }
+    }
+
+    /**
+     * "é" released at 1 000 ms (closing, then its commit), its words in at [wordsAt], the commit's refresh
+     * and the panel's two linger frames at 1 005 and 1 021, the panel gone at 1 038 (about 33 ms on, as
+     * r12 measured it), one more frame at 1 054.
+     */
+    private fun AccentRig.releaseOnAccent(wordsAt: Long = 1_003): AccentRig {
+        choice(1_000, 'é')
+        if (wordsAt <= 1_005) words = "é | everything | even"
+        rebuild(1_005)
+        frame(1_005)
+        frame(1_021)
+        panelGone(1_038)
+        frame(1_038)
+        if (wordsAt > 1_005) {
+            words = "é | everything | even"
+            rebuild(wordsAt)
+        }
+        frame(1_054)
+        return this
+    }
+
+    @Test fun aPanelChoiceGoesFromThePanelStraightToWords() {
+        // Gboard r09-r12, eight runs: never the chip alone after the panel; Frog r10 and r11 the same.
+        assertEquals(listOf("PC", "PC", "W", "W"), AccentRig().releaseOnAccent().frames)
+    }
+
+    @Test fun aFirstLetterClockFromThePanelsCommitShowedTheChipAlone() {
+        // r12's sequence (2.230 PC, 2.254 PC, 2.279 C, 2.299 W): the commit's 45 ms floor outlived the
+        // two linger frames, so the panel's close found the words waiting for it.
+        assertEquals(listOf("PC", "PC", "C", "W"), AccentRig(passClosing = false).releaseOnAccent().frames)
+    }
+
+    @Test fun wordsLateForThePanelsCloseShowAsTheyCome() {
+        // Not in when the panel goes: the strip's hold for words keeps the chip, then shows them as they
+        // come, with no first letter's floor on top (1 042 is before that floor's 1 045).
+        val rig = AccentRig().releaseOnAccent(wordsAt = 1_042)
+        assertEquals(listOf("PC", "PC", "C", "W"), rig.frames)
+        assertEquals(StripMode.SUGGESTIONS, rig.showing)
+        assertFalse(rig.hold.active)
+    }
+
+    @Test fun aTypedFirstLetterOverTheChipStillWaitsItsFloor() {
+        // No panel: "h" typed at 1 000 ms with its words in at 1 003 keeps the chip until 1 045.
+        val rig = AccentRig()
+        rig.key(1_000, 'h')
+        rig.words = "how | hey | hi"
+        rig.rebuild(1_005)
+        for (t in longArrayOf(1_005, 1_021, 1_038, 1_054)) rig.frame(t)
+        assertEquals(listOf("C", "C", "C", "W"), rig.frames)
+    }
+
     @Test fun aPanelClosedWhileTheStripIsOffScreenRebuildsNothing() {
         // The window going away detaches the views: the panel's close (or the cap) opens the gate only.
         val s = Service()
