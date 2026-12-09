@@ -259,6 +259,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     // Chip label, set with the chip; its width is measured once per chip.
     private var chipLabel = ""
     private var chipLabelWidth = -1f
+    // The size and spacing [chipLabelWidth] was measured at; the paint's own spacing is the drawn one.
+    private var chipWidthSize = 0f
+    private var chipWidthSpacing = 0f
 
     // Text sizes from Gboard's measured cap heights, through this font's own cap ratio (measured once).
     private val capRatio: Float = run {
@@ -326,6 +329,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         controlScale = theme.stripControlScale,
         textScale = if (theme.floating) theme.stripControlScale else 1f,
         wholePixelCells = theme.widthDpOverride == null && !theme.floating,
+        layout = when {
+            theme.floating -> StripLayout.FLOATING
+            theme.widthDpOverride != null -> StripLayout.ONE_HANDED
+            else -> StripLayout.DOCKED
+        },
     )
 
     /** Left edge of suggestion slot [i] (0..2); [i] = 3 gives the right edge of the last slot. */
@@ -382,20 +390,21 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     }
 
     /**
-     * Width of the chip's label at the chip's text size: a masked label's dots, or the text, measured
-     * once per chip and size. Null without a chip.
+     * Width of the chip's label at the chip's text size: a masked label's dots, or the text at
+     * [StripGeometry.chipLetterSpacing], measured once per chip, size and spacing. Null without a chip.
      */
     private fun chipLabelWidth(): Float? {
         val c = chip ?: return null
         if (c.masked) return geometry.maskLabelWidth(chipLabel.length)
         val size = geometry.chipTextSize(theme.sp(StripGeometry.CHIP_TEXT_SP))
         val spacing = geometry.chipLetterSpacing
-        if (chipPaint.textSize != size || chipPaint.letterSpacing != spacing) {
+        if (chipLabelWidth < 0f || chipWidthSize != size || chipWidthSpacing != spacing) {
             chipPaint.textSize = size
             chipPaint.letterSpacing = spacing
-            chipLabelWidth = -1f
+            chipLabelWidth = chipPaint.measureText(chipLabel)
+            chipWidthSize = size
+            chipWidthSpacing = spacing
         }
-        if (chipLabelWidth < 0f) chipLabelWidth = chipPaint.measureText(chipLabel)
         return chipLabelWidth
     }
 
@@ -781,7 +790,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         ChipGlyphs.draw(canvas, ChipGlyphs.forChip(c.kind), geometry.chipIconCenterX(rect.left), rect.centerY(), geometry.chipIconBox, iconTint, iconPaint)
 
         val textX = geometry.chipTextX(rect.left)
-        val limit = geometry.chipTextLimit(rect.right, geometry.chipFits(chipLabelWidth() ?: return))
+        val fits = geometry.chipFits(chipLabelWidth() ?: return)
+        val limit = geometry.chipTextLimit(rect.right, fits)
         if (c.masked) {
             // Gboard's masked label: round dots on a fixed pitch, as many as fit, never the text.
             paint.color = theme.ink
@@ -793,10 +803,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             return
         }
         chipPaint.color = theme.ink
+        chipPaint.letterSpacing = geometry.chipTextLetterSpacing(fits)
         val shown = chipCut(limit - textX)
         chipPaint.getFontMetrics(fontMetrics)
         val baseline = geometry.chipTextBaseline(rect.centerY(), fontMetrics.ascent, fontMetrics.descent)
-        canvas.drawText(shown, geometry.chipLabelX(rect.left), baseline, chipPaint)
+        canvas.drawText(shown, geometry.chipLabelX(rect.left, fits), baseline, chipPaint)
     }
 
     // The chip label as drawn, cut once per label, room and size ([StripGeometry.cutLabel]).
