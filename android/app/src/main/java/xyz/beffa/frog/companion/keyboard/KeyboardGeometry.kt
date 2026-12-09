@@ -838,6 +838,64 @@ object MoreKeysStyle {
     /** Glyph scale for a cell of a panel whose cells are [wide] (more than five columns). */
     fun glyphScale(wide: Boolean): Float = if (wide) WIDE_GLYPH_SCALE else 1f
 
+    /*
+     * The wide (period) panel's glyphs where the bundled key font sets them off Gboard's: measured on
+     * the r08 accent_period captures (both themes agree within 0.1 px), reference px at the wide
+     * panel's size from the cell centre, larger with the glyph when it is enlarged. The font draws
+     * nearly every mark a pixel high, ";" with a curled tail where Gboard's is a straight wedge, and
+     * "-", "'" and '"' a pixel short (its quote ticks closer together, its dash 4% light).
+     */
+
+    /** How far right of where the font centres it [glyph] is drawn in a wide panel (reference px). */
+    fun wideGlyphDx(glyph: String): Float = when (glyph) {
+        "&", "(" -> -0.75f
+        ";" -> -0.6f
+        "@" -> -0.5f
+        ":" -> 0.25f
+        "%", "+", "#", "!" -> 0.5f
+        "?" -> 0.75f
+        ")" -> 1.25f
+        else -> 0f
+    }
+
+    /** How far below where the font sets it [glyph] is drawn in a wide panel (reference px). */
+    fun wideGlyphDy(glyph: String): Float = when (glyph) {
+        "&", "%", "/", "#", "!" -> 1f
+        "+" -> 1.25f
+        "(", ")" -> 1.5f
+        "@" -> 1.75f
+        ":", ";" -> 0.5f
+        "?" -> 0.25f
+        else -> 0f
+    }
+
+    /**
+     * The marks Gboard's wide panel draws as plain bars ("-", "'" and '"'), as rectangles (left, top,
+     * right, bottom; reference px from the cell centre, four per bar) in the light theme; null for a
+     * glyph the font draws. Gboard's dash is 18 x 3.8 px, its ticks 4.2 x 12.4 px, the quote's 10.4 px
+     * apart (the font's 9.6).
+     */
+    fun wideBars(glyph: String): FloatArray? = when (glyph) {
+        "-" -> DASH_BARS
+        "'" -> APOSTROPHE_BARS
+        "\"" -> QUOTE_BARS
+        else -> null
+    }
+
+    private val DASH_BARS = floatArrayOf(-8.9f, 0.45f, 9.1f, 4.25f)
+    private val APOSTROPHE_BARS = floatArrayOf(-1.4f, -20.7f, 2.8f, -8.3f)
+    private val QUOTE_BARS = floatArrayOf(-7.4f, -20.7f, -3.2f, -8.3f, 3f, -20.7f, 7.2f, -8.3f)
+
+    /** Gboard's dark-theme bars are this much wider and taller (reference px): 18.2 x 4.2 and 4.5 x 12.7. */
+    const val WIDE_BAR_DARK_GROW = 0.3f
+
+    /**
+     * A wide panel's ";" is the symbols page's fitted wedge ([KeyGlyphs.Glyph.SEMICOLON], at the key's
+     * 50 px caps) at the panel's 47 px caps and [WIDE_GLYPH_SCALE], centred on the cell: Gboard's is
+     * 11 x 38 px of ink at 242..252 x 2015..2052, the wedge 10.6 x 37.1 px from 242.3 x 2015.5.
+     */
+    const val WIDE_SEMICOLON_SCALE = 47f / 50f * WIDE_GLYPH_SCALE
+
     /**
      * Whether cell [i] is drawn enlarged while [selected] is the selection. Gboard keeps the default
      * cell (0) in its selected look once the finger moves on: enlarged, in the selection ink, only

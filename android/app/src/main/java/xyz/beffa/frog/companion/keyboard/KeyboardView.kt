@@ -1920,7 +1920,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         text.typeface = theme.keyLabelFace
         val unit = m.glyph(1f / 3f)
         val glyphDy = m.glyph(OverlayStyle.CHOICE_GLYPH_DY_DP)
-        val panelScale = MoreKeysStyle.glyphScale(panel.columns > MoreKeysPanel.MAX_AUTO_COLUMNS)
+        val wide = panel.columns > MoreKeysPanel.MAX_AUTO_COLUMNS
+        val panelScale = MoreKeysStyle.glyphScale(wide)
         val count = min(min(choices.size, choiceKinds.size), panel.count)
         val sel = selected
         for (i in 0 until count) {
@@ -1955,9 +1956,44 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
                 KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.COMMA, cx + COMMA_CHOICE_DX * u, cy + COMMA_CHOICE_DY * u, u, color, iconPaint)
                 continue
             }
+            var dx = 0f
+            var dy = 0f
+            if (wide && theme.keyLabelsFitted) {
+                // Gboard's period panel, mark by mark ([MoreKeysStyle.wideBars], [MoreKeysStyle.wideGlyphDx]).
+                val k = unit * scale / panelScale
+                val bars = MoreKeysStyle.wideBars(s)
+                if (bars != null) {
+                    drawBars(canvas, bars, cx, cy, k, color)
+                    continue
+                }
+                dx = MoreKeysStyle.wideGlyphDx(s) * k
+                dy = MoreKeysStyle.wideGlyphDy(s) * k
+                if (s == ";") {
+                    KeyGlyphs.draw(
+                        canvas, KeyGlyphs.Glyph.SEMICOLON, cx + dx, cy + dy, k * MoreKeysStyle.WIDE_SEMICOLON_SCALE, color, iconPaint,
+                        KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.SEMICOLON, theme.dark),
+                    )
+                    continue
+                }
+            }
             text.color = color
             text.textSize = choiceTextSize * scale
-            canvas.drawText(s, cx, cy + choiceCap * scale / 2f + glyphDy, text)
+            canvas.drawText(s, cx + dx, cy + choiceCap * scale / 2f + glyphDy + dy, text)
+        }
+    }
+
+    /** [bars] (left, top, right, bottom per bar, reference px times [k] from ([cx], [cy])), grown in the dark theme. */
+    private fun drawBars(canvas: Canvas, bars: FloatArray, cx: Float, cy: Float, k: Float, color: Int) {
+        val grow = if (theme.dark) MoreKeysStyle.WIDE_BAR_DARK_GROW / 2f else 0f
+        iconPaint.style = Paint.Style.FILL
+        iconPaint.color = color
+        var i = 0
+        while (i + 3 < bars.size) {
+            canvas.drawRect(
+                cx + (bars[i] - grow) * k, cy + (bars[i + 1] - grow) * k,
+                cx + (bars[i + 2] + grow) * k, cy + (bars[i + 3] + grow) * k, iconPaint,
+            )
+            i += 4
         }
     }
 

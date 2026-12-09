@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -278,6 +279,63 @@ class MoreKeysPanelTest {
     }
 
     // endregion
+
+    // region period panel glyphs
+
+    /**
+     * Gboard's period panel (r08 accent_period, both themes): the bundled font sets its marks about a
+     * pixel high, so each is moved onto Gboard's ink (each glyph's box within a pixel, its ink within
+     * 3% after); the ones it draws a pixel short are bars of Gboard's size.
+     */
+    @Test fun periodPanelGlyphsSitOnGboards() {
+        for (g in listOf("&", "%", "/", "#", "!")) assertEquals(g, 1f, MoreKeysStyle.wideGlyphDy(g), 0f)
+        assertEquals(1.75f, MoreKeysStyle.wideGlyphDy("@"), 0f)
+        assertEquals(1.5f, MoreKeysStyle.wideGlyphDy("("), 0f)
+        assertEquals(1.5f, MoreKeysStyle.wideGlyphDy(")"), 0f)
+        assertEquals(-0.75f, MoreKeysStyle.wideGlyphDx("("), 0f)
+        assertEquals(1.25f, MoreKeysStyle.wideGlyphDx(")"), 0f)
+        // Never moved by more than two pixels, and only marks of the period panel.
+        for (g in listOf("&", "%", "+", ":", "@", ";", "/", "(", ")", "#", "!", "?")) {
+            assertTrue(g, kotlin.math.abs(MoreKeysStyle.wideGlyphDx(g)) <= 1.5f && MoreKeysStyle.wideGlyphDy(g) in 0f..2f)
+        }
+        for (g in listOf("a", "é", "3", ",")) {
+            assertEquals(0f, MoreKeysStyle.wideGlyphDx(g), 0f)
+            assertEquals(0f, MoreKeysStyle.wideGlyphDy(g), 0f)
+            assertNull(MoreKeysStyle.wideBars(g))
+        }
+    }
+
+    @Test fun periodPanelBarsAreGboards() {
+        fun w(b: FloatArray, i: Int = 0) = b[i + 2] - b[i]
+        fun h(b: FloatArray, i: Int = 0) = b[i + 3] - b[i + 1]
+        val dash = MoreKeysStyle.wideBars("-")!!
+        assertEquals(18f, w(dash), 0.01f)
+        assertEquals(3.8f, h(dash), 0.01f)
+        // Its centre 2.35 px below the cell's.
+        assertEquals(2.35f, (dash[1] + dash[3]) / 2f, 0.01f)
+        val tick = MoreKeysStyle.wideBars("'")!!
+        assertEquals(4.2f, w(tick), 0.01f)
+        assertEquals(12.4f, h(tick), 0.01f)
+        val quote = MoreKeysStyle.wideBars("\"")!!
+        assertEquals(8, quote.size)
+        for (i in listOf(0, 4)) {
+            assertEquals(4.2f, w(quote, i), 0.01f)
+            assertEquals(12.4f, h(quote, i), 0.01f)
+        }
+        // Gboard's quote ticks are 10.4 px apart (the font's 9.6), level with its apostrophe.
+        assertEquals(10.4f, (quote[4] + quote[6]) / 2f - (quote[0] + quote[2]) / 2f, 0.01f)
+        assertEquals(tick[1], quote[1], 0f)
+        // The dark theme's bars are a little heavier, as Gboard's (18.2 x 4.2 and 4.5 x 12.7 px).
+        assertTrue(MoreKeysStyle.WIDE_BAR_DARK_GROW in 0.2f..0.4f)
+    }
+
+    /** The wide panel's ";" is the symbols page's wedge at the panel's size: Gboard's is 11 x 38 px of ink. */
+    @Test fun periodPanelSemicolonIsTheFittedWedge() {
+        assertEquals(0.8225f, MoreKeysStyle.WIDE_SEMICOLON_SCALE, 0.0001f)
+        // The wedge spans -5.75..7.1 x -12.75..32.4 reference px at key size.
+        assertEquals(10.6f, 12.85f * MoreKeysStyle.WIDE_SEMICOLON_SCALE, 0.1f)
+        assertEquals(37.1f, 45.15f * MoreKeysStyle.WIDE_SEMICOLON_SCALE, 0.1f)
+    }
 
     private fun near(expected: Float, actual: Float, tolerance: Float, what: String) =
         assertTrue("$what: $actual, expected $expected", kotlin.math.abs(expected - actual) <= tolerance)
