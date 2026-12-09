@@ -76,4 +76,28 @@ class PanelPrepTest {
         assertFalse(p.isHeld)
         assertFalse(p.release())
     }
+
+    @Test fun aSelectionMidPopInRecordsTheBodyAloneAgain() {
+        val l = PopInLayers()
+        // Nothing recorded yet: the first pop-in frame records both layers.
+        assertEquals(PopInLayers.ALL, l.needed())
+        l.selectionChanged()
+        assertEquals(PopInLayers.ALL, l.needed())
+        l.recorded()
+        assertTrue(l.isRecorded)
+        assertEquals(PopInLayers.NONE, l.needed())
+        // The finger picks another accent mid pop-in: only the body shows the selection, the shadows stay.
+        l.selectionChanged()
+        assertEquals(PopInLayers.BODY, l.needed())
+        assertTrue(l.isRecorded)
+        l.bodyRecorded()
+        assertEquals(PopInLayers.NONE, l.needed())
+        // Freed at rest or when the panel goes: the next panel records both again, stale body or not.
+        l.selectionChanged()
+        l.released()
+        assertFalse(l.isRecorded)
+        assertEquals(PopInLayers.ALL, l.needed())
+        l.recorded()
+        assertEquals(PopInLayers.NONE, l.needed())
+    }
 }

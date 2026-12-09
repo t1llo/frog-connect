@@ -1652,13 +1652,14 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /**
      * The pop-in's layers ([recordPopIn]): the shadows and the body, each rendered once into its own
      * cached layer that the pop-in frames only scale and fade. Drawn under [popBounds] (panel plus the
-     * shadow's reach); [popRecorded] is false until recorded for the current panel and selection.
+     * shadow's reach); [popLayers] says whether they are recorded for the current panel and selection.
      */
     private val popShadow = RenderNode("FrogPanelShadow").apply { setUseCompositingLayer(true, null) }
     private val popBody = RenderNode("FrogPanelBody").apply { setUseCompositingLayer(true, null) }
     private val popNodes = arrayOf(popShadow, popBody)
     private val popBounds = Rect()
-    private var popRecorded = false
+    private val popLayers = PopInLayers()
+    private val popRecorded get() = popLayers.isRecorded
 
     /**
      * The layers recorded ahead for the panel a held key is about to open ([prepareChoices]), drawn
@@ -1810,8 +1811,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     fun selectChoice(i: Int) {
         if (i != selected) {
             selected = i
-            // A selection made during the pop-in shows in its layers too: they are recorded again.
-            if (popRecorded) releasePopIn()
+            // A selection made during the pop-in shows in its body layer too: that one is recorded again
+            // (the shadows' layer stays, so no pop-in frame re-blurs them).
+            popLayers.selectionChanged()
             invalidate()
         }
     }
@@ -2002,7 +2004,10 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * translucent fill, as under Gboard's fading panel, so they are a layer of their own under the body.
      */
     private fun drawPopInLayers(canvas: Canvas, panel: MoreKeysPanel, step: Int) {
-        if (!popRecorded) recordPopIn(panel)
+        when (popLayers.needed()) {
+            PopInLayers.ALL -> recordPopIn(panel)
+            PopInLayers.BODY -> recordPopBody(panel)
+        }
         drawPopNodes(canvas, panel.pivotX + choicesDx, panel.pivotY + choicesDy, MoreKeysStyle.popInScale(step), MoreKeysStyle.popInAlpha(step))
     }
 
@@ -2023,7 +2028,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /**
      * Records the pop-in's two layers at full size and opacity, the shadows alone (cast by a
      * near-transparent fill, as the direct path draws them) and the opaque body with its cells, each
-     * composited from its own cached layer. Recorded again only when the selection changes mid-pop-in.
+     * composited from its own cached layer. A selection changed mid pop-in records the body alone again
+     * ([recordPopBody]).
      */
     private fun recordPopIn(panel: MoreKeysPanel) {
         val margin = OverlayStyle.popInMargin(
@@ -2037,19 +2043,26 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         val h = popBounds.height()
         val radius = panel.cornerRadius
         popShadow.setPosition(popBounds)
-        var c = popShadow.beginRecording(w, h)
+        val c = popShadow.beginRecording(w, h)
         c.translate(-popBounds.left.toFloat(), -popBounds.top.toFloat())
         bg.color = theme.key
         drawPanelShadows(c, radius, fillAlpha = 1, shadowAlpha = 1f)
         popShadow.endRecording()
         popBody.setPosition(popBounds)
-        c = popBody.beginRecording(w, h)
+        recordPopBody(panel)
+        popLayers.recorded()
+    }
+
+    /** Records the pop-in's body layer (the opaque fill and its cells) under [popBounds]. */
+    private fun recordPopBody(panel: MoreKeysPanel) {
+        val radius = panel.cornerRadius
+        val c = popBody.beginRecording(popBounds.width(), popBounds.height())
         c.translate(-popBounds.left.toFloat(), -popBounds.top.toFloat())
         bg.color = theme.key
         c.drawRoundRect(panelRect, radius, radius, bg)
         drawCells(c, panel)
         popBody.endRecording()
-        popRecorded = true
+        popLayers.bodyRecorded()
     }
 
     /** Notes one pop-in frame for the debug log (allocation-free). */
@@ -2067,7 +2080,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     private fun releasePopIn() {
         popShadow.discardDisplayList()
         popBody.discardDisplayList()
-        popRecorded = false
+        popLayers.released()
     }
 
     /** The pop-in on a software canvas: everything scaled, the fill and cells in one translucent layer. */
