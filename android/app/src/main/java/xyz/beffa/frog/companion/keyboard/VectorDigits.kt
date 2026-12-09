@@ -72,15 +72,6 @@ object VectorDigits {
     /** Number pad: 0.93 / 0.91; phone pad 0.91 / 0.89 (was 0.79 / 0.77; 0.79 / 0.77). */
     val PAD_2 = Hook(-0.9f, -10.31f, 12.12f, 12.88f, 184.97f, 390.22f, 6.83f, 4.53f, -13.5f, 22.12f, 14.19f, 5.46f)
 
-    /**
-     * The pads' 2 is drawn this much narrower and shorter about its ink's bottom-right corner (the
-     * bar's right end, its foot; [shrinkAnchorX], [shrinkAnchorY]): fitted, it drew 40 x 67 px where
-     * Gboard's is 39 x 66, a pixel further left and higher (r09 rest_number, both themes: x 385-424,
-     * y 1702-1768 against 386-424, 1703-1768; the phone pad's 2 px left, a pixel high).
-     */
-    const val PAD_2_SHRINK_X = 39f / 40f
-    const val PAD_2_SHRINK_Y = 66f / 67f
-
     /** Number pad: 0.94 / 0.93; phone pad 0.90 / 0.90 (was 0.68 / 0.69; 0.66 / 0.67). */
     val PAD_6 = Ring(0.09f, 10.44f, 13.36f, 12.88f, 5.47f, 188.5f, -14.28f, -11.11f, 4.8f, -22.81f)
 
@@ -176,18 +167,6 @@ object VectorDigits {
         KeyGlyphs.Glyph.PAD_DIGIT_2, KeyGlyphs.Glyph.PAD_DIGIT_6, KeyGlyphs.Glyph.PAD_DIGIT_7, KeyGlyphs.Glyph.PAD_DIGIT_9 -> PAD_SCALE
         else -> 1f
     }
-
-    /** How much narrower than its fit [glyph] is drawn about ([shrinkAnchorX], [shrinkAnchorY]); 1 for all but the pads' 2. */
-    fun shrinkX(glyph: KeyGlyphs.Glyph): Float = if (glyph == KeyGlyphs.Glyph.PAD_DIGIT_2) PAD_2_SHRINK_X else 1f
-
-    /** How much shorter than its fit [glyph] is drawn; 1 for all but the pads' 2. */
-    fun shrinkY(glyph: KeyGlyphs.Glyph): Float = if (glyph == KeyGlyphs.Glyph.PAD_DIGIT_2) PAD_2_SHRINK_Y else 1f
-
-    /** The point [glyph] shrinks towards, in reference px from its origin at its cap size: the pads' 2's bar end and foot. */
-    fun shrinkAnchorX(glyph: KeyGlyphs.Glyph): Float = if (glyph == KeyGlyphs.Glyph.PAD_DIGIT_2) PAD_2.barRight * PAD_SCALE else 0f
-
-    fun shrinkAnchorY(glyph: KeyGlyphs.Glyph): Float =
-        if (glyph == KeyGlyphs.Glyph.PAD_DIGIT_2) (PAD_2.endY + PAD_2.stroke / 2f) * PAD_SCALE else 0f
 
     /** The stroke width [glyph] is drawn with, in reference px (the pads' scaled). */
     fun stroke(glyph: KeyGlyphs.Glyph): Float = (shapeOf(glyph)?.stroke ?: 0f) * scaleOf(glyph)

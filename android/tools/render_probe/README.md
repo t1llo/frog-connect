@@ -1,0 +1,30 @@
+# Render probe
+
+Checks glyph moves in the key labels without a device. `RenderProbeTest.kt` draws `KeyboardView`
+scenes (docked, one-handed and floating; letters, shift, URL, symbols and pad pages; light and dark)
+with Robolectric's native graphics at 1080 px and 480 dpi, which matched device captures pixel for
+pixel. `glyph_moves.py` then compares two runs and reports, per changed region, the whole-pixel
+move and whether it is exact.
+
+It is not part of the build or of CI: Robolectric and its Android runtime are a large download that
+the unit tests do not otherwise need. `render.sh` adds Robolectric (`robolectric.patch`) and the
+probe for one run and takes both out again.
+
+## Use
+
+From `android/`, with `JAVA_HOME` and `ANDROID_HOME` set as for the build:
+
+```sh
+# render the base commit (a separate worktree is simplest), then the change
+tools/render_probe/render.sh /tmp/render-base      # on the base commit
+tools/render_probe/render.sh /tmp/render-head      # on the change
+python3 tools/render_probe/glyph_moves.py /tmp/render-base /tmp/render-head
+python3 tools/render_probe/glyph_moves.py /tmp/render-base /tmp/render-head panel_floating
+```
+
+A label change is right when each glyph it means to move shows its intended move as `EXACT`,
+and every other scene and theme prints `identical`. The coordinates are those of the rendered
+view, not the screen: add the keyboard's top (and, one-handed or floating, its left) to compare
+with a device capture.
+
+Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`.

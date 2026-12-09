@@ -256,21 +256,7 @@ object KeyLabels {
     const val BOTTOM_AT_SCALE = 0.815f
 
     /** Size of [label] on the bottom row, as a fraction of the letter size. */
-    fun bottomSymbolScale(label: String): Float = when (label) {
-        "@" -> BOTTOM_AT_SCALE
-        "/" -> BOTTOM_SLASH_SCALE
-        else -> BOTTOM_SYMBOL_SCALE
-    }
-
-    /**
-     * The URL field's bottom-row "/" is 41 px tall on Gboard (y 2167-2207 on r09 rest_url, both
-     * themes), a pixel taller than the other bottom-row symbols' size draws it, with 1.03x the ink:
-     * drawn 41/40 larger, its foot where it was ([bottomSymbolBaselineScale]).
-     */
-    const val BOTTOM_SLASH_SCALE = BOTTOM_SYMBOL_SCALE * 41f / 40f
-
-    /** The size whose cap-centred baseline [label] sits on: "/" grows from its foot, the others are centred at their own. */
-    fun bottomSymbolBaselineScale(label: String): Float = if (label == "/") BOTTOM_SYMBOL_SCALE else bottomSymbolScale(label)
+    fun bottomSymbolScale(label: String): Float = if (label == "@") BOTTOM_AT_SCALE else BOTTOM_SYMBOL_SCALE
 
     /** Corner hint digits' cap height (Gboard's "1" is 23 px tall, its round digits no taller). */
     const val HINT_CAP = 22.5f
@@ -338,15 +324,122 @@ object KeyLabels {
     const val ONE_HANDED_LETTER_SCALE = 0.948f
 
     /**
+     * The letters' and symbols' cap height (px) on a key face [faceH] px tall, [unit] px to the reference
+     * pixel: Gboard's 50 px caps on its 121 px face (the pads' 65 on 131), at most 0.42 (pads 0.5) of a
+     * shorter face.
+     */
+    fun letterCap(unit: Float, faceH: Float, pad: Boolean): Float =
+        min(if (pad) 65f * unit else 50f * unit, faceH * if (pad) 0.5f else 0.42f)
+
+    /**
+     * How large the character keys' labels are drawn against [letterCap] in [area]: [charLetterScale] of
+     * the 50 px caps, never larger than [letterCap] (1 on the pads). A move in the label tables
+     * ([letterGlyphDx]) lands at [unit] times this, one in [charLetterDx] at [unit] times [charLabelScale].
+     */
+    fun charScale(unit: Float, letterCap: Float, area: KeyArea, pad: Boolean): Float =
+        if (pad) 1f else min(1f, 50f * unit * charLetterScale(area) / letterCap)
+
+    /**
      * [letterGlyphDx] on top, one-handed (reference px): at the shrunk size these letters' ink lands
      * 1.5 px right of Gboard's (r09 panel_onehanded, both themes: "r" and "k" 2 px past its right
-     * edge, "h" and "c" past its left).
+     * edge, "h" and "c" past its left). r10 panel_onehanded, both themes: "o" and "n" a pixel left
+     * (58% and 43-53% closer to Gboard's ink); its "c" a pixel left too, which [letterGlyphDx]'s
+     * docked "c" already gives here (rendered), so it takes nothing more. The r10 moves were measured
+     * with the bundled face ([fittedFace]); Gboard's own face takes none of them.
      */
-    fun charLetterDx(label: String, area: KeyArea): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
-        "k" -> -2f
-        "r", "h", "c" -> -1.25f
+    fun charLetterDx(label: String, area: KeyArea, fittedFace: Boolean): Float = when (area) {
+        KeyArea.DOCKED -> 0f
+        KeyArea.ONE_HANDED -> when (label) {
+            "k" -> -2f
+            "r", "h", "c" -> -1.25f
+            "o", "n" -> if (fittedFace) -1f else 0f
+            else -> 0f
+        }
+        KeyArea.FLOATING -> if (fittedFace) floatingLetterDx(label) * FLOATING_PX + floatingTableUndo(label) else 0f
+    }
+
+    /**
+     * The floating card's letters (card pixels, [FLOATING_PX]): whole-pixel moves onto Gboard's ink
+     * (r10 panel_floating, both themes, each 37-89% closer): "r", "i", "o", "k", "x", "b" and "n" a
+     * pixel left, "a" and "m" a pixel right, "c" two left (Gboard's is two left of r10's; with
+     * [floatingTableUndo], the whole move is made here).
+     */
+    private fun floatingLetterDx(label: String): Float = when (label) {
+        "r", "i", "o", "k", "x", "b", "n" -> -1f
+        "c" -> -2f
+        "a", "m" -> 1f
         else -> 0f
     }
+
+    /**
+     * What r11 took out of [letterGlyphDx] (reference px), given back on the floating card so that
+     * [floatingLetterDx] alone makes the measured move there: "c" went 1 -> 0 for the docked keys, which
+     * on the card is 0.7 of a screen pixel (the card's labels draw at [charScale] 1 and [charLabelScale] 1,
+     * so both tables share its reference pixel) and lands as a whole pixel only at some positions. The
+     * card's "c" thereby moves exactly two pixels from r10's.
+     */
+    private fun floatingTableUndo(label: String): Float = if (label == "c") 1f else 0f
+
+    /**
+     * One pixel of the floating card's screen in its own reference pixels: the card draws its labels at
+     * [FloatingGeometry.LABEL_SCALE] of the docked keyboard's, so its measured whole-pixel moves are
+     * given in card pixels and converted with this.
+     */
+    const val FLOATING_PX = 1f / FloatingGeometry.LABEL_SCALE
+
+    /**
+     * How far lower (reference px) the character keys' labels of row [row] ([rows] rows in all) of the
+     * page [page] are drawn in [area]: the floating card's third letter row (z to m) a pixel higher,
+     * Gboard's whole row sitting a pixel above Frog's (r10 panel_floating, both themes, 53-80% closer
+     * with the letters' own moves; the bundled face only, [fittedFace]). Shifted, the capitals take it
+     * too: the offset is the row's (its two upper rows sit on Gboard's), and its labels share its centre.
+     */
+    fun charRowDy(area: KeyArea, page: String, row: Int, rows: Int, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && page == "letters" && row == rows - 2) -FLOATING_PX else 0f
+
+    /**
+     * Where the floating card's corner hints are drawn against the docked rule, in card pixels: Gboard's
+     * sit a pixel or two further right and most a pixel higher (r10 panel_floating, both themes). One
+     * offset for all ten: the text hints draw at whole pixels, the vector 2, 6, 7 and 9 at fractional
+     * ones, and a pixel right and up moves every hint closer to Gboard's (difference from its ink, all
+     * ten, 119536 -> 68740 light, 97830 -> 56218 dark; each digit closer in both themes); a pixel and a
+     * half suits the vectors but takes the text 0 and 8 two pixels, past Gboard's.
+     */
+    const val FLOATING_HINT_DX = 1f
+    const val FLOATING_HINT_DY = -1f
+
+    /**
+     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] in the card's
+     * reference px with the bundled face ([fittedFace]), 0 elsewhere.
+     */
+    fun hintAreaDx(hint: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DX + floatingHintDx(hint)) * FLOATING_PX else 0f
+
+    fun hintAreaDy(area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) FLOATING_HINT_DY * FLOATING_PX else 0f
+
+    /**
+     * Card pixels further right than [FLOATING_HINT_DX] for the hints still left of Gboard's after it
+     * (r10 panel_floating, both themes, each 39-76% closer): the 2, 4 and 7 a pixel, the 5 two. The 9
+     * would gain under 30% and stays.
+     */
+    fun floatingHintDx(hint: String): Float = when (hint) {
+        "2", "4", "7" -> 1f
+        "5" -> 2f
+        else -> 0f
+    }
+
+    /**
+     * The bottom row's comma and period moved from the [bottomSymbolDy] rule (reference px): on the
+     * floating card both two pixels lower and the period a pixel right (r10 panel_floating, both
+     * themes: 65-88% closer to Gboard's ink; the bundled face only, [fittedFace]). On every page: Gboard
+     * draws these keys identically on the letters and symbols pages, and Frog's have the same faces there.
+     */
+    fun bottomPunctuationDx(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && label == ".") FLOATING_PX else 0f
+
+    fun bottomPunctuationDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && (label == "," || label == ".")) 2f * FLOATING_PX else 0f
 
     /**
      * [hintStroke] one-handed: Gboard's smaller hints draw lighter than its docked ones, the 8 by its
@@ -505,12 +598,14 @@ object KeyLabels {
      * (Gboard's "k" has its arms further right, its "G" its bar). Measured on the r04 rest_text and
      * shift captures, both themes, against Frog's own rendering; labels are drawn at whole pixels, so
      * each is the shift that lands the ink centre within half a pixel. "y" splits the difference
-     * between its arms (a pixel left of Gboard's) and its longer tail.
+     * between its arms (a pixel left of Gboard's) and its longer tail. Whole-pixel moves re-measured
+     * on r10 (rest_text, rest_url, rest_password, shift and capslock, both themes): "c" a pixel left
+     * (its ink 47-49% closer to Gboard's), "L" and "V" too (39-52%).
      */
     fun letterGlyphDx(label: String): Float = when (label) {
         "r" -> 1.5f
         "k" -> 1.5f
-        "c", "e" -> 1f
+        "e" -> 1f
         "q", "u", "d", "h" -> 0.75f
         // ñ and Ñ have n's and N's outline under the tilde: Gboard's sit as theirs do (lang_globe).
         "b", "n", "ñ", "p" -> 0.5f
@@ -523,11 +618,12 @@ object KeyLabels {
         "G" -> 0f
         "C" -> 0.25f
         "J" -> 0.75f
-        "V" -> 1.5f
+        "V" -> 0.5f
         "R" -> 1f
         "H", "N", "Ñ" -> 0.75f
         "P", "U" -> -0.75f
         "T" -> -0.5f
+        "L" -> -1f
         else -> 0f
     }
 
@@ -544,31 +640,47 @@ object KeyLabels {
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and
      * symbols2 captures). Not for the letters page's number row, which was never measured. 2, 6, 7
      * and 9 are [VectorDigits], placed by their fit. "*" takes none: a pixel left, it sat 1-2 px left
-     * of Gboard's (r09 symbols, x 205-229 against 206-231).
+     * of Gboard's (r09 symbols, x 205-229 against 206-231). r10 symbols2, both themes: "√" and "[" a
+     * pixel right (51-65% closer to Gboard's ink).
      */
     fun symbolsGlyphDx(label: String): Float = when (label) {
         "5", "8", "/", "÷", "\\" -> -1f
-        "#", "'", "!", "•", "§", "]", "®" -> 1f
+        "#", "'", "!", "•", "§", "]", "®", "√", "[" -> 1f
         else -> 0f
     }
 
     /**
-     * [letterGlyphDx] for the number and phone pads, whose digits sit about a pixel right of Gboard's (the
-     * pads' own ink centres; "5" lands within half a pixel). 2, 6, 7 and 9 are [VectorDigits], placed by their fit.
+     * [letterGlyphDx] for the number and phone pads ([phone]: the phone pad, whose digits have letter
+     * groups), whose digits sit about a pixel right of Gboard's (the pads' own ink centres). 2, 6, 7 and
+     * 9 are [VectorDigits], placed by their fit. Re-measured on r10 rest_number and rest_phone, both
+     * themes: "5" and "." a pixel further left on both pads (difference from Gboard's ink 32% and 61%
+     * lower), the number pad's "4" too (51-55%) but not the phone pad's.
      */
-    fun padGlyphDx(label: String): Float = when (label) {
-        "1", "3", "4", "8", "0" -> -1f
+    fun padGlyphDx(label: String, phone: Boolean = false): Float = when (label) {
+        "4" -> if (phone) -1f else -2f
+        "1", "3", "8", "0", "5", "." -> -1f
+        else -> 0f
+    }
+
+    /**
+     * How far lower (reference px) a pad glyph is drawn than the pads' cap-centred baseline: whole-pixel
+     * moves onto Gboard's ink (r10 rest_number and rest_phone, both themes): "4" a pixel lower on both
+     * pads (difference from Gboard's ink 46-55% lower), "0" and "." a pixel higher (42%, 61%).
+     */
+    fun padGlyphDy(label: String): Float = when (label) {
+        "4" -> 1f
+        "0", "." -> -1f
         else -> 0f
     }
 
     /**
      * How far lower (reference px) a symbols-page glyph is drawn than the cap-centred baseline puts
      * it: whole-pixel moves onto Gboard's ink, measured like [symbolsGlyphDx] (the key font's ¢ sits low).
-     * "§" takes none: a pixel lower it ended 2 px below Gboard's (r09 symbols2, y 1705-1773 against
-     * 1705-1771); it is a pixel taller than Gboard's, and smaller it would lose 4% of its ink.
+     * r10 symbols, both themes: "4" and the row-2 "/" a pixel lower (34-55% closer to Gboard's ink;
+     * the URL field's bottom-row "/" is a bottom symbol, [bottomSymbolShiftDy]).
      */
     fun glyphDy(label: String): Float = when (label) {
-        "@", "(", ")", "~", "°", "™" -> 1f
+        "@", "(", ")", "~", "°", "§", "™", "4", "/" -> 1f
         "®" -> 2f
         "\"" -> -1f
         "¢" -> CENT_DY
@@ -582,9 +694,9 @@ object KeyLabels {
      * the letters page, symbols [symbolsGlyphDx] only on the two symbols pages ([page] is the layout's
      * name), the pads [padGlyphDx].
      */
-    fun glyphShiftDx(label: String, page: String, pad: Boolean, fittedFace: Boolean): Float = when {
+    fun glyphShiftDx(label: String, page: String, pad: Boolean, fittedFace: Boolean, phone: Boolean = false): Float = when {
         !fittedFace -> 0f
-        pad -> padGlyphDx(label)
+        pad -> if (page == PAD_PAGE) padGlyphDx(label, phone) else 0f
         page == "symbols" || page == "more" -> symbolsGlyphDx(label)
         page == "letters" -> letterGlyphDx(label)
         else -> 0f
@@ -594,14 +706,71 @@ object KeyLabels {
     fun glyphShiftDy(label: String, page: String, fittedFace: Boolean): Float =
         if (fittedFace && (page == "symbols" || page == "more")) glyphDy(label) else 0f
 
+    /** [padGlyphDy] where it was measured: the number and phone pads ([PAD_PAGE]), drawn with the bundled face. */
+    fun padGlyphShiftDy(label: String, page: String, fittedFace: Boolean): Float =
+        if (fittedFace && page == PAD_PAGE) padGlyphDy(label) else 0f
+
+    /** The number and phone pads' layout name (the phone pad's second page has its own). */
+    const val PAD_PAGE = "numbers"
+
+    /**
+     * The phone pad's letter group drawn this far right of [padCaptionX] (reference px): "TUV" a pixel left
+     * (r10 rest_phone, both themes: the box at x 430-510 the measurement named PQRS is the 8's TUV; 61-63%
+     * closer to Gboard's ink).
+     */
+    fun padCaptionDx(caption: String): Float = if (caption == "TUV") -1f else 0f
+
+    /**
+     * How far right (reference px) the password field's number row ([Strip]) draws digit [index]
+     * ("1".."9", then "0"), which it otherwise centres by advance: whole-pixel moves onto Gboard's ink
+     * (r10 rest_password, both themes; difference from Gboard's ink "1" 29121 -> 9409, "4" 33681 ->
+     * 10425, "5" 30810 -> 15384, "6" 78869 -> 52807, "8" 57608 -> 19726, "0" 31379 -> 11629 light).
+     * The "7" would gain only 15% a pixel left and stays. Docked in the bundled face only
+     * ([numberRowShifts]), where it was measured.
+     */
+    fun numberRowDx(index: Int): Float = when (index) {
+        0, 3, 4, 9 -> -1f
+        5, 7 -> -2f
+        else -> 0f
+    }
+
+    /** ...and how far lower: the "4" a pixel (with [numberRowDx], 33681 -> 10425 light, 30441 -> 11025 dark). */
+    fun numberRowDy(index: Int): Float = if (index == 3) 1f else 0f
+
+    /** Whether the number row takes [numberRowDx] and [numberRowDy]: the bundled face on the docked keyboard. */
+    fun numberRowShifts(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
+
     /** Whether ';' is drawn as [KeyGlyphs.Glyph.SEMICOLON], only in place of the bundled face's curled one. */
     fun vectorSemicolon(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
+
+    /** Whether "=" is drawn as [KeyGlyphs.Glyph.EQUALS], only in place of the bundled face's narrower one (not on the pads). */
+    fun vectorEquals(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
+
+    /** [KeyGlyphs.Glyph.EQUALS]' outline on dark: Gboard's dark bars are 0.35 px thicker and wider than its light ones (r10 symbols2). */
+    const val EQUALS_DARK_WEIGHT = 0.25f
 
     /** Gboard's bottom-row @ / < > sit this much left of the key centre (their advance is centred there). */
     const val BOTTOM_SYMBOL_DX = -1.25f
 
     /** Gboard's bottom-row < and > sit this much lower than a cap-centred glyph would. */
     const val ANGLE_BRACKET_DY = 2.5f
+
+    /**
+     * How far lower (reference px) a bottom-row symbol is drawn than its rule puts it, in the bundled
+     * face on the docked keyboard (the only one measured): the URL field's "/" a pixel higher (r10
+     * rest_url, both themes: a pixel up, its difference from Gboard's ink falls 4854 -> 922 light,
+     * 4905 -> 947 dark). The URL field's symbols page draws the same "/" on the same key face and takes
+     * it too, as Gboard draws its bottom-row keys identically on both pages.
+     */
+    fun bottomSymbolShiftDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "/") -1f else 0f
+
+    /**
+     * ...and how far right: symbols page 2's "<" a pixel (r10 symbols2, both themes: 61-63% closer to
+     * Gboard's ink); its ">" stays.
+     */
+    fun bottomSymbolShiftDx(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "<") 1f else 0f
 
     /** © is drawn at the size and height of the font's raised ® (Gboard: 33 px tall, top at cap height). */
     const val COPYRIGHT_MIN_SCALE = 0.5f
@@ -638,11 +807,11 @@ object KeyLabels {
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
-        // Shrunk to Gboard's box ([VectorDigits.PAD_2_SHRINK_X]) the 2 lost 4% of its ink: outlined back.
-        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.69f else 0.3f
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.39f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> if (dark) 0.26f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> if (dark) 0.455f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
+        KeyGlyphs.Glyph.EQUALS -> if (dark) EQUALS_DARK_WEIGHT else 0f
         else -> 0f
     }
 
@@ -715,14 +884,18 @@ object KeyLabels {
     const val PAD_ONE_CLIP = 0.044f
 
     /**
-     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it, the #
-     * where it is (r07c rest_phone, both themes: * x 101-120 against Gboard's 102-121). A pixel less
-     * after the * narrows the label, which [PAD_SYMBOLS_DX] recentres, so the # stays put.
+     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it (r07c
+     * rest_phone, both themes: * x 101-120 against Gboard's 102-121), the # a pixel further left (r10
+     * rest_phone, both themes: 32-37% closer to Gboard's ink). Two pixels less after the * narrow the
+     * label by two, half each side, so [PAD_SYMBOLS_DX] recentres it with no shift of its own.
      */
     fun padSymbolsExtra(label: CharSequence, index: Int): Float =
-        if (label[index] == '*' && index + 1 < label.length) -1f else 0f
+        if (label[index] == '*' && index + 1 < label.length) -2f else 0f
 
-    const val PAD_SYMBOLS_DX = 0.5f
+    const val PAD_SYMBOLS_DX = 0f
+
+    /** ...and both a pixel higher than the fit puts them (reference px; r10 rest_phone: * 64-66%, # 32-37% closer). */
+    const val PAD_SYMBOLS_DY = -1f
 
     /**
      * The "+" beside the phone pad's 0, in the digit's colour: 25 x 25 px of ink (its outline's
@@ -737,16 +910,6 @@ object KeyLabels {
 
     /** Where a phone-pad letter group is centred, for a face centred at [faceCenterX]. */
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
-
-    /**
-     * How much shorter than the face draws it a pad digit is drawn, about its baseline: the bundled
-     * face's pad "3" is a pixel taller than Gboard's at the top, its foot on Gboard's (r09
-     * rest_number, both themes: y 1702-1770 against 1703-1770).
-     */
-    fun padScaleY(label: String, pad: Boolean, fittedFace: Boolean): Float =
-        if (pad && fittedFace && label == "3") PAD_THREE_SCALE_Y else 1f
-
-    const val PAD_THREE_SCALE_Y = 67f / 68f
 
     /**
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
@@ -795,6 +958,28 @@ object KeyLabels {
      * 90 x 34 with the same ink.
      */
     val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
+
+    /** The page key's label Gboard draws as ?123. */
+    const val SYMBOLS_LABEL = "?123"
+
+    /**
+     * Whether the bottom row's ?123 is drawn glyph by glyph ([symbolsKeyExtra]): on the docked
+     * keyboard's own mode key ([SYMBOLS_KEY]), the one measured; a function key's ?123, symbols page
+     * 2's third-row one and the one-handed and floating ones keep the whole label.
+     */
+    fun symbolsKeyPens(ownModeKey: Boolean, area: KeyArea): Boolean = ownModeKey && area == KeyArea.DOCKED
+
+    /**
+     * Extra advance (reference px) after the character at [index] of the bottom row's ?123, with
+     * [SYMBOLS_KEY_PENS_DX] recentring it: its "?" stays where the fitted label puts it and "123" is
+     * drawn a pixel further left. Gboard's "?" is at x 41-60 like Frog's, its "1", "2" and "3" a pixel
+     * left of Frog's (r10 rest_text, shift, capslock, rest_url, rest_password, lang_globe and
+     * panel_resize, both themes: 65-77, 85-105, 109-130 against 66-78, 86-105, 110-131).
+     */
+    fun symbolsKeyExtra(label: CharSequence, index: Int): Float =
+        if (label[index] == '?' && index + 1 < label.length) -1f else 0f
+
+    const val SYMBOLS_KEY_PENS_DX = -0.5f
 
     /**
      * ?123 on a theme's function key (themes without a mode-key fill of their own, light or dark): the
@@ -1032,14 +1217,17 @@ object MoreKeysStyle {
         else -> 0f
     }
 
-    /** How far below where the font sets it [glyph] is drawn in a wide panel (reference px). */
+    /**
+     * How far below where the font sets it [glyph] is drawn in a wide panel (reference px). r10
+     * accent_period, both themes: "?" a pixel lower and "/" a pixel higher than before (their ink 69-70%
+     * and 55% closer to Gboard's).
+     */
     fun wideGlyphDy(glyph: String): Float = when (glyph) {
-        "&", "%", "/", "#", "!" -> 1f
-        "+" -> 1.25f
+        "&", "%", "#", "!" -> 1f
+        "+", "?" -> 1.25f
         "(", ")" -> 1.5f
         "@" -> 1.75f
         ":", ";" -> 0.5f
-        "?" -> 0.25f
         else -> 0f
     }
 

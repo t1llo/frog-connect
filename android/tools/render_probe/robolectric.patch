@@ -1,0 +1,15 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 4feede6..64022b2 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -88,7 +88,10 @@ dependencies {
+ 
+     testImplementation(libs.junit)
+     testImplementation(libs.kotlinx.coroutines.test)
++    testImplementation("org.robolectric:robolectric:4.18.1")
+ }
++android.testOptions.unitTests.isIncludeAndroidResources = true
++
+ 
+ // The protocol's shared test vectors live once, at the repository root, and the Mac test suite reads the same
+ // file. Unit tests get its path as a system property and run again when it changes.

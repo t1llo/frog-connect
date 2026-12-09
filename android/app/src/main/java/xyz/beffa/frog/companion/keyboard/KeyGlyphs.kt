@@ -62,6 +62,9 @@ object KeyGlyphs {
         /** The letter keys' corner hints 2, 6, 7 and 9, relative to the hint's anchor ([VectorDigits.hintAnchorX]). */
         HINT_DIGIT_2, HINT_DIGIT_6, HINT_DIGIT_7, HINT_DIGIT_9,
 
+        /** The second symbols page's "=": two bars further apart and a pixel wider than the key font's (relative to the key centre). */
+        EQUALS,
+
         /** The symbols pages' number-pad key: "1 2" over "3 4", drawn as an icon like Gboard's (relative to the key centre). */
         NUMBER_KEY,
 
@@ -117,6 +120,10 @@ object KeyGlyphs {
 
     /** Gboard's pad dash: 39 x 6.25 px of ink, its top 5 px below the key centre, 0.75 px left of it. */
     private val padDash = RectF(-20.25f, 5f, 18.75f, 11.25f)
+
+    /** Gboard's "=" (r10 symbols2): two 30.6 x 4.7 px bars of ink, 14.6 px apart centre to centre. */
+    private val equalsTop = RectF(-14.7f, -3.7f, 15.9f, 1f)
+    private val equalsBottom = RectF(-14.7f, 10.85f, 15.9f, 15.55f)
 
     /**
      * Fitted to Gboard's ✓ coverage (64 x 51 px ink, 1.5 dp stroke) on the r04 captures, light and
@@ -441,6 +448,19 @@ object KeyGlyphs {
                     paint.strokeWidth = heavier
                     paint.strokeJoin = Paint.Join.MITER
                     canvas.drawRect(bar, paint)
+                }
+            }
+            Glyph.EQUALS -> {
+                // Text ink on Gboard: outlined a little wider on dark, as the underscore ([heavier]).
+                paint.style = Paint.Style.FILL
+                canvas.drawRect(equalsTop, paint)
+                canvas.drawRect(equalsBottom, paint)
+                if (heavier > 0f) {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = heavier
+                    paint.strokeJoin = Paint.Join.MITER
+                    canvas.drawRect(equalsTop, paint)
+                    canvas.drawRect(equalsBottom, paint)
                 }
             }
             Glyph.PERIOD -> {

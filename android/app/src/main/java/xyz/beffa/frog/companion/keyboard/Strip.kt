@@ -761,13 +761,22 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         textPaint.textSize = digitSize
         textPaint.color = theme.ink
         val baseline = cy + digitCap / 2f
+        // Whole-pixel moves onto Gboard's digits ([KeyLabels.numberRowDx]), docked in the bundled face.
+        val area = when {
+            theme.floating -> KeyArea.FLOATING
+            theme.widthDpOverride != null -> KeyArea.ONE_HANDED
+            else -> KeyArea.DOCKED
+        }
+        val unit = if (KeyLabels.numberRowShifts(theme.keyLabelsFitted, area)) theme.metrics.glyph(1f / 3f) else 0f
         for (i in 0 until 10) {
             val x = geometry.digitCenterX(i)
             if (pressedArea == Area.DIGIT && pressedIndex == i) {
                 paint.color = theme.pressedKey
                 canvas.drawCircle(x, cy, buttonR, paint)
             }
-            canvas.drawText(DIGIT_LABELS[i], x - digitWidths[i] / 2f, baseline, textPaint)
+            canvas.drawText(
+                DIGIT_LABELS[i], x - digitWidths[i] / 2f + KeyLabels.numberRowDx(i) * unit, baseline + KeyLabels.numberRowDy(i) * unit, textPaint,
+            )
         }
     }
 
