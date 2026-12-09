@@ -1451,6 +1451,9 @@ internal object EmojiGlyphs {
     /** Whether titles fall back to the bundled medium face (and so take [EmojiPanelLayout.TitleFit]). */
     val bundledMedium: Boolean get() = !systemMedium
 
+    /** Whether labels fall back to the bundled regular face (fitted letters: the pill's h, the query's width). */
+    val bundledRegular: Boolean get() = !systemRegular
+
     private const val STROKE = 6f
 
     /** ←: a 2 dp shaft and two arms meeting in a mitred point, 48 px of ink. */
@@ -1508,15 +1511,16 @@ internal object EmojiGlyphs {
     }
 
     /**
-     * ✕ for the clear button: arms 4.5 px wide reaching 9.75 px out each way, on a 22.4 px disc.
-     * Fitted to emoji_search__gboard (both themes): the ✕ was 7.5% light and the disc 0.6 px wide.
+     * ✕ for the clear button: arms 4.72 px wide reaching 9.75 px out each way, on a 22.4 px disc.
+     * Fitted to emoji_search__gboard (both themes): the ✕ was 7.5% light and the disc 0.6 px wide;
+     * at 4.5 px the arms still carried 5% less ink than Gboard's (193 vs 203 light, 148 vs 156 dark).
      */
     private val cross = Path().apply {
         moveTo(-9.75f, -9.75f); lineTo(9.75f, 9.75f)
         moveTo(9.75f, -9.75f); lineTo(-9.75f, 9.75f)
     }
     private const val CLEAR_RADIUS = 22.4f
-    private const val CROSS_STROKE = 4.5f
+    private const val CROSS_STROKE = 4.72f
 
     private fun begin(canvas: Canvas, cx: Float, cy: Float, unit: Float, color: Int, paint: Paint) {
         canvas.save()

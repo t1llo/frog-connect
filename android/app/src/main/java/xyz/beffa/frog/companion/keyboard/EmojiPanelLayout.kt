@@ -379,7 +379,8 @@ object EmojiSearchLayout {
     const val BACK_RADIUS_DP = 17f
     /** "Search emoji": its S from x 158, its baseline 101.5 px below the top. */
     const val TITLE_X_DP = 52f
-    const val TITLE_BASELINE_DP = 101.5f / 3f
+    /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
+    const val TITLE_BASELINE_DP = 100.5f / 3f
 
     const val CARD_MARGIN_DP = 8f
     const val CARD_TOP_DP = HEADER_DP
@@ -414,16 +415,29 @@ object EmojiSearchLayout {
     /** Field row, from the card's left edge: the magnifier's centre, the query's text origin; the clear button from the right. */
     const val MAGNIFIER_CX_DP = 62f / 3f
     const val QUERY_X_DP = 40f
-    /** The query's baseline below the field's centre. */
-    const val QUERY_BASELINE_DP = 17f / 3f
+    /** The query's baseline below the field's centre: Gboard's 'cat' ink ends on y 1465, 1 px above 17 px. */
+    const val QUERY_BASELINE_DP = 16f / 3f
+    /**
+     * The query in the bundled regular face is this much wider: Gboard's 'cat' is c 146-169, a 172-193,
+     * t from 195 on emoji_search__gboard, the bundled face's 146-167, 170-190, 193 at 16 sp. At 1.03 it
+     * lands within 1 px per letter (146-168, 171-192, 196; mean error over the word 22.8 -> 10.7).
+     */
+    const val QUERY_WIDTH = 1.03f
+    /**
+     * With the bundled face [QUERY_WIDTH] wide, the caret steps back this far into the text's end:
+     * Gboard's face starts its letters further from the text origin, so its caret (at the end of its
+     * advance) covers the t's crossbar, at x 210 for 'cat' in both themes.
+     */
+    const val CARET_TUCK_DP = 2f / 3f
     const val CARET_WIDTH_DP = 2f
 
     /**
-     * The caret's left edge for a query whose text starts at [textX] and advances [advance] px: right
-     * where the text ends, on a whole pixel. Gboard's 'cat' starts at x 145 and its caret covers x 210-215
-     * (both themes); a 1 dp gap after the advance put Frog's at 213-218.
+     * The caret's left edge for a query whose text starts at [textX] and advances [advance] px: where
+     * the text ends, less [tuck], on a whole pixel. Gboard's 'cat' starts at x 145 and its caret covers
+     * x 210-215 (both themes). An empty query has its caret on [textX].
      */
-    fun caretX(textX: Float, advance: Float): Float = floor(textX + advance)
+    fun caretX(textX: Float, advance: Float, tuck: Float = 0f): Float =
+        if (advance <= 0f) floor(textX) else floor(textX + advance - tuck)
     const val CARET_HEIGHT_DP = 70f / 3f
     const val CLEAR_CX_FROM_RIGHT_DP = 19f
     const val CLEAR_RADIUS_DP = 23f / 3f

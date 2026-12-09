@@ -18,9 +18,27 @@ class EmojiSearchLayoutTest {
         // emoji_search__gboard: 'cat' from x 145 (text origin 144 = card 24 + 40 dp), caret x 210-215.
         val textX = EmojiSearchLayout.cardLeft(d) + EmojiSearchLayout.QUERY_X_DP * d
         assertEquals(144f, textX, 0.01f)
-        // Frog's "cat" advances 66.x px at 16 sp (its caret sat at 213 with a 3 px gap).
-        for (advance in listOf(66.0f, 66.3f, 66.9f)) assertEquals(210f, EmojiSearchLayout.caretX(textX, advance), 0.01f)
+        // The bundled face's "cat" advances 66.25 px at 16 sp; at QUERY_WIDTH 1.03 it is 68.24 px, and
+        // the caret steps 2 px back into it to land on Gboard's x 210.
+        val tuck = EmojiSearchLayout.CARET_TUCK_DP * d
+        assertEquals(2f, tuck, 0.01f)
+        for (advance in listOf(68.1f, 68.24f, 68.9f)) assertEquals(210f, EmojiSearchLayout.caretX(textX, advance, tuck), 0.01f)
+        // A face that needs no tuck (the system's Google Sans Text) keeps the caret at its advance.
+        assertEquals(210f, EmojiSearchLayout.caretX(textX, 66.25f), 0.01f)
+        // An empty query has its caret on the text origin, tucked or not.
         assertEquals(144f, EmojiSearchLayout.caretX(textX, 0f), 0.01f)
+        assertEquals(144f, EmojiSearchLayout.caretX(textX, 0f, tuck), 0.01f)
+    }
+
+    @Test fun queryIsAsWideAsGboards() {
+        // emoji_search__gboard 'cat': ink from x 146 to the caret at 210, which covers the t's end; the
+        // bundled face drew it 146-208. Scaled about the origin (144) by 1.03, the word spans 146-210
+        // (rendered letters c 146-168, a 171-192, t 196-211 against Gboard's 146-169, 172-193, 195-).
+        val w = EmojiSearchLayout.QUERY_WIDTH
+        assertEquals(1.03f, w, 0f)
+        fun at(x: Float) = 144f + (x - 144f) * w
+        assertEquals(146f, at(146f), 0.1f)
+        assertEquals(210f, at(208f), 0.5f)
     }
 
     @Test fun searchAreaEndsAtTheKeyboardsTop() {
@@ -33,9 +51,9 @@ class EmojiSearchLayoutTest {
         assertEquals(75f, EmojiSearchLayout.BACK_CX_DP * d, eps)
         assertEquals(993f, top + EmojiSearchLayout.HEADER_DP * d / 2f, eps)
         assertEquals(102f, 2f * EmojiSearchLayout.BACK_RADIUS_DP * d, eps)
-        // "Search emoji": S from x 158 (2 px of side bearing), its caps 969-1013.
+        // "Search emoji": S from x 158 (2 px of side bearing), its ink 969-1014, x-height from 980.
         assertEquals(156f, EmojiSearchLayout.TITLE_X_DP * d, eps)
-        assertEquals(1013.5f, top + EmojiSearchLayout.TITLE_BASELINE_DP * d, eps)
+        assertEquals(1012.5f, top + EmojiSearchLayout.TITLE_BASELINE_DP * d, 0.01f)
     }
 
     @Test fun cardHoldsResultsDividerAndField() {
@@ -53,10 +71,11 @@ class EmojiSearchLayoutTest {
         assertEquals(144f, 24f + EmojiSearchLayout.QUERY_X_DP * d, eps)
         assertEquals(999f, 1056f - EmojiSearchLayout.CLEAR_CX_FROM_RIGHT_DP * d, eps)
         assertEquals(46f, 2f * EmojiSearchLayout.CLEAR_RADIUS_DP * d, eps)
-        // The caret: 2 dp wide, 70 px tall; the query's baseline 17 px under the field's centre.
+        // The caret: 2 dp wide, 70 px tall; the query's baseline 16 px under the field's centre ('cat'
+        // ink ends on row 1465 in both themes).
         assertEquals(6f, EmojiSearchLayout.CARET_WIDTH_DP * d, eps)
         assertEquals(70f, EmojiSearchLayout.CARET_HEIGHT_DP * d, eps)
-        assertEquals(1466f, top + EmojiSearchLayout.fieldCenterY(d) + EmojiSearchLayout.QUERY_BASELINE_DP * d, eps)
+        assertEquals(1465f, top + EmojiSearchLayout.fieldCenterY(d) + EmojiSearchLayout.QUERY_BASELINE_DP * d, 0.01f)
     }
 
     @Test fun resultsFillTwoRowsColumnByColumn() {
