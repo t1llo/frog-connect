@@ -23,7 +23,9 @@ class CompanionApp : Application() {
             clearLegacyStatusNotification()
         }
         publishShortcuts()
-        if (controller.store.pairedMac() != null) controller.start()
+        // The Mac link lives in the app's own process only: a debug build's keyboard playground runs in a
+        // process of its own (":playground") and must not open a second connection to the paired Mac.
+        if (Application.getProcessName() == packageName && controller.store.pairedMac() != null) controller.start()
     }
 
     /**
