@@ -18,24 +18,39 @@ class KeyHapticRoutingTest {
             assertTrue("keyboard sources not found from ${File(".").absolutePath}", it.size > 20)
         }
 
-    @Test fun onlyKeyHapticsCallsTheViewHapticDirectly() {
-        val offenders = sources().filter { it.name != "KeyHaptics.kt" }.flatMap { f ->
-            f.readLines().mapIndexedNotNull { i, line ->
-                if ("performHapticFeedback(" in line) "${f.name}:${i + 1}: ${line.trim()}" else null
-            }
+    /** The file's lines that are code, as "Name.kt:line: text"; whole-line comments and KDoc are left out. */
+    private fun codeLines(name: String, lines: List<String>): List<Pair<String, String>> =
+        lines.mapIndexedNotNull { i, line ->
+            val t = line.trim()
+            if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) null else "$name:${i + 1}: $t" to t
         }
+
+    private fun code(): List<Pair<String, String>> = sources().flatMap { codeLines(it.name, it.readLines()) }
+
+    @Test fun onlyKeyHapticsCallsTheViewHapticDirectly() {
+        val offenders = code().filter { (at, t) -> !at.startsWith("KeyHaptics.kt:") && "performHapticFeedback(" in t }.map { it.first }
         assertEquals("use View.keyHaptic(constant, theme.vibrateEnabled) instead", emptyList<String>(), offenders)
     }
 
     @Test fun everyKeyHapticFollowsFrogsVibrateSetting() {
-        // Off by default, so each surface must pass the setting, never a constant true.
-        val calls = sources().flatMap { f ->
-            f.readLines().mapIndexedNotNull { i, line ->
-                if (Regex("""\bkeyHaptic\(""").containsMatchIn(line) && "fun " !in line) "${f.name}:${i + 1}: ${line.trim()}" else null
-            }
-        }
-        assertTrue("expected the panels' haptics to go through keyHaptic, found ${calls.size}", calls.size >= 15)
+        // Off by default, so each surface must pass the setting, never a constant true. The floor only
+        // proves the guard sees the call sites; merging some of them into a helper stays above it.
+        val calls = code().filter { (_, t) -> Regex("""\bkeyHaptic\(""").containsMatchIn(t) && "fun " !in t }.map { it.first }
+        assertTrue("expected the panels' haptics to go through keyHaptic, found ${calls.size}", calls.size >= 10)
         val unguarded = calls.filterNot { it.contains(Regex("""keyHaptic\([^,]+,\s*theme\.vibrateEnabled\)""")) }
         assertEquals(emptyList<String>(), unguarded)
+    }
+
+    @Test fun commentsThatNameTheCallsAreNotCode() {
+        val src = listOf(
+            "/**",
+            " * Unlike View.performHapticFeedback(KEYBOARD_TAP), this follows the setting;",
+            " */",
+            "    // was performHapticFeedback(LONG_PRESS); see keyHaptic(constant, vibrate)",
+            "    /* performHapticFeedback(X) */",
+            "    keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)",
+        )
+        assertEquals(listOf("Strip.kt:6: keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)"),
+            codeLines("Strip.kt", src).map { it.first })
     }
 }
