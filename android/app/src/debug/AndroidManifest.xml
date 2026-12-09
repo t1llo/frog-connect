@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug builds only: a plain text field for side-by-side keyboard captures (Frog Keyboard vs. other keyboards),
-     and a pretend password manager for captures of the keyboard's autofill chips. -->
+     and a pretend password manager for captures of the keyboard's autofill chips. The playground runs in a
+     process of its own, as every app hosts its fields: its editor never shares the keyboard's main thread. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
             android:name=".debug.KeyboardPlaygroundActivity"
             android:exported="true"
+            android:process=":playground"
             android:label="Keyboard playground"
             android:theme="@android:style/Theme.DeviceDefault.DayNight"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />

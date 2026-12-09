@@ -15,7 +15,9 @@ import xyz.beffa.frog.companion.keyboard.KeyboardDemo
 /**
  * Debug-only host for keyboard captures: one focused field whose type comes from the `field` extra
  * (text, message, email, url, number, phone, password, search), so every keyboard is shown under
- * identical conditions.
+ * identical conditions. It runs in a process of its own (`:playground` in the debug manifest), as every
+ * app hosts its fields: Frog Keyboard's main thread carries only the keyboard, as Gboard's does, so
+ * timings captured here compare like with like.
  *
  *     adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity --es field text
  *

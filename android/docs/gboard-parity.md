@@ -10,6 +10,8 @@ Priorities: P0 typing feel / daily use, P1 frequent, P2 occasional, P3 rare. Eff
 
 An emulator has no paired Mac and no password manager, so the debug build can pretend both. Neither demo is in release builds.
 
+The playground runs in its own process (`:playground`), as every app does, so the keyboard's process carries only the keyboard: its editor's commits, relayouts and draws never queue behind Frog's key events and frames on one main thread (r12's rec_typing had Frog's text 70-220 ms behind Gboard's, growing inside each typing burst, from that shared thread). The demo extras cross over through the `keyboard_demo` prefs, which the keyboard reloads when the playground has written them (`KeyboardDemo.prefs`).
+
 - A connected Mac (green Mac button; the Mac page names the connection only when it is not connected) and a clip from it waiting in the strip:
   `adb shell am start -n com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.KeyboardPlaygroundActivity --es field text --es mac_demo connected --es mac_clip 'Dinner at 8?'`.
   `mac_demo` also takes `bluetooth`, `searching`, `offline` and `unpaired`; `--es mac_demo off` ends the demo, and it ends by itself an hour after the playground last set it. Each `mac_clip` is offered once.
