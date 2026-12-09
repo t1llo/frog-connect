@@ -294,6 +294,12 @@ class EmojiSearchBar(
         private val caretPaint = Paint().apply { color = theme.accent }
         /** The title's and query's baselines, fitted only where the bundled faces draw them. */
         private val titleBaseline = dp(EmojiSearchLayout.titleBaselineDp(EmojiGlyphs.bundledMedium))
+        /** "Search" and "emoji" as two runs: the bundled face's word gap closed by 3 px (see [EmojiSearchLayout.TITLE_SEARCH_DX_DP]). */
+        private val titleSplit = EmojiGlyphs.bundledMedium
+        private val titleSearchX = dp(EmojiSearchLayout.TITLE_X_DP) +
+            if (titleSplit) dp(EmojiSearchLayout.TITLE_SEARCH_DX_DP) else 0f
+        private val titleEmojiX = dp(EmojiSearchLayout.TITLE_X_DP) + titlePaint.measureText("Search ") +
+            dp(EmojiSearchLayout.TITLE_EMOJI_DX_DP)
         private val queryBaseline = dp(EmojiSearchLayout.queryBaselineDp(EmojiGlyphs.bundledRegular))
         private val card = RectF()
         private val backCx = dp(EmojiSearchLayout.BACK_CX_DP)
@@ -347,12 +353,12 @@ class EmojiSearchBar(
                 paint.color = if (pressed == BACK) theme.pressedKey else theme.key
                 canvas.drawCircle(backCx, backCy, backR, paint)
                 EmojiGlyphs.drawBack(canvas, backCx, backCy, glyphUnit, theme.ink, iconPaint)
-                canvas.drawText(
-                    "Search emoji",
-                    dp(EmojiSearchLayout.TITLE_X_DP),
-                    titleBaseline,
-                    titlePaint,
-                )
+                if (titleSplit) {
+                    canvas.drawText("Search", titleSearchX, titleBaseline, titlePaint)
+                    canvas.drawText("emoji", titleEmojiX, titleBaseline, titlePaint)
+                } else {
+                    canvas.drawText("Search emoji", titleSearchX, titleBaseline, titlePaint)
+                }
             }
 
             // The card, with the divider between the results and the field.

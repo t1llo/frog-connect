@@ -56,6 +56,13 @@ class EmojiSearchLayoutTest {
         assertEquals(1012.5f, top + EmojiSearchLayout.TITLE_BASELINE_DP * d, 0.01f)
     }
 
+    @Test fun titleWordsCloseTheBundledFacesWordGap() {
+        // r11 emoji_search: Frog's title inked 158-518 against Gboard's 158-515; "Search" wants +1 px,
+        // "emoji" -2 px, so the gap between them closes by 3 px.
+        assertEquals(1f, EmojiSearchLayout.TITLE_SEARCH_DX_DP * d, 1e-4f)
+        assertEquals(-2f, EmojiSearchLayout.TITLE_EMOJI_DX_DP * d, 1e-4f)
+    }
+
     @Test fun cardHoldsResultsDividerAndField() {
         assertEquals(24f, EmojiSearchLayout.cardLeft(d), eps)
         assertEquals(1056f, EmojiSearchLayout.cardRight(1080f, d), eps)
