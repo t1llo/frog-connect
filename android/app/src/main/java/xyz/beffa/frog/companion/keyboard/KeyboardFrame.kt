@@ -127,6 +127,9 @@ class KeyboardFrame(
 
     private val popups = ArrayList<View>(1)
     private val scrimPaint = Paint().apply { color = SCRIM_COLOR }
+    private val scrimRect = FloatArray(4)
+    /** Docked search: the status bar's bottom in this frame, when the window lies under the bar (else 0). */
+    private var statusBottom = 0
     private var scrimDown = false
 
     private val headroom = (KeyboardGeometry.OVERLAY_HEADROOM_DP * theme.density).toInt()
@@ -197,9 +200,12 @@ class KeyboardFrame(
         )
         // The search fits the room above the keyboard (see [EmojiSearchLayout.fit]); a floating card's
         // room is known once it is placed, so onLayout measures it again if it has less.
+        // Docked, the room ends at the status bar's bottom when the window lies under the bar.
+        if (f == null) statusBottom = statusBarBottom()
+        val searchRoom = if (f == null) EmojiSearchLayout.dockedRoom(h - panel.measuredHeight, statusBottom) else h - panel.measuredHeight
         searchView?.takeIf { it.visibility != View.GONE }?.measure(
             MeasureSpec.makeMeasureSpec(cardW, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec((h - panel.measuredHeight).coerceAtLeast(0), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(searchRoom.coerceAtLeast(0), MeasureSpec.AT_MOST),
         )
         for (p in popups) {
             if (p.visibility == View.GONE) continue
@@ -241,6 +247,7 @@ class KeyboardFrame(
             } else {
                 // Docked while searching: the keyboard stays at the bottom, where it is when typing.
                 panel.layout(0, h - cardH, cardW, h)
+                statusBottom = statusBarBottom()
             }
             overlay.layout(panel.left, panel.top - headroom, panel.right, panel.bottom)
             searchView?.takeIf { it.visibility != View.GONE }?.let { s -> layoutSearch(s, if (f != null) usableBottom() else h) }
@@ -258,8 +265,10 @@ class KeyboardFrame(
      * room above it, and a floating card high on the screen with more room below has it there.
      */
     private fun layoutSearch(s: View, bottom: Int) {
-        val above = panel.top
-        val below = if (floating != null) bottom - panel.bottom else 0
+        val docked = floating == null
+        // Docked, the window may lie under the status bar (its scrim dims it): the search stays below it.
+        val above = if (docked) EmojiSearchLayout.dockedRoom(panel.top, statusBottom) else panel.top
+        val below = if (!docked) bottom - panel.bottom else 0
         val under = s.measuredHeight > above && below > above
         val room = (if (under) below else above).coerceAtLeast(0)
         if (s.measuredHeight > room) {
@@ -268,8 +277,27 @@ class KeyboardFrame(
                 MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST),
             )
         }
-        val top = if (under) panel.bottom else (panel.top - s.measuredHeight).coerceAtLeast(0)
+        val top = when {
+            under -> panel.bottom
+            docked -> EmojiSearchLayout.dockedTop(panel.top, s.measuredHeight, statusBottom)
+            else -> (panel.top - s.measuredHeight).coerceAtLeast(0)
+        }
         s.layout(panel.left, top, panel.right, top + s.measuredHeight)
+    }
+
+    /**
+     * The status bar's (or a top cutout's) bottom edge in this frame: 0 unless the window reaches
+     * under it, as it does while docked emoji search covers the bar (see FrogKeyboardService).
+     */
+    private fun statusBarBottom(): Int {
+        if (android.os.Build.VERSION.SDK_INT < 30) return 0
+        val insets = rootWindowInsets ?: return 0
+        val top = insets.getInsets(
+            android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout(),
+        ).top
+        if (top <= 0) return 0
+        getLocationInWindow(loc)
+        return (top - loc[1]).coerceAtLeast(0)
     }
 
     private fun usableBottom(): Int = (height - bottomInset).coerceAtLeast(0)
@@ -336,10 +364,16 @@ class KeyboardFrame(
         drawAboveLayer(canvas)
     }
 
-    /** Gboard's scrim over the app while searching: 43% black (the app at 57% of its brightness). */
+    /**
+     * Gboard's scrim over the app while searching: 43% black (the app at 57% of its brightness).
+     * Docked, from the window's top, which then lies under the status bar, so the bar dims too
+     * ([EmojiSearchLayout.dockedScrim]).
+     */
     private fun drawScrim(canvas: Canvas, search: View) {
         if (floating == null) {
-            canvas.drawRect(0f, 0f, width.toFloat(), search.top.toFloat(), scrimPaint)
+            val r = scrimRect
+            EmojiSearchLayout.dockedScrim(width, search.top, r)
+            canvas.drawRect(r[0], r[1], r[2], r[3], scrimPaint)
             return
         }
         val saved = canvas.save()

@@ -18,9 +18,27 @@ class EmojiSearchLayoutTest {
         // emoji_search__gboard: 'cat' from x 145 (text origin 144 = card 24 + 40 dp), caret x 210-215.
         val textX = EmojiSearchLayout.cardLeft(d) + EmojiSearchLayout.QUERY_X_DP * d
         assertEquals(144f, textX, 0.01f)
-        // Frog's "cat" advances 66.x px at 16 sp (its caret sat at 213 with a 3 px gap).
-        for (advance in listOf(66.0f, 66.3f, 66.9f)) assertEquals(210f, EmojiSearchLayout.caretX(textX, advance), 0.01f)
+        // The bundled face's "cat" advances 66.25 px at 16 sp; at QUERY_WIDTH 1.03 it is 68.24 px, and
+        // the caret steps 2 px back into it to land on Gboard's x 210.
+        val tuck = EmojiSearchLayout.CARET_TUCK_DP * d
+        assertEquals(2f, tuck, 0.01f)
+        for (advance in listOf(68.1f, 68.24f, 68.9f)) assertEquals(210f, EmojiSearchLayout.caretX(textX, advance, tuck), 0.01f)
+        // A face that needs no tuck (the system's Google Sans Text) keeps the caret at its advance.
+        assertEquals(210f, EmojiSearchLayout.caretX(textX, 66.25f), 0.01f)
+        // An empty query has its caret on the text origin, tucked or not.
         assertEquals(144f, EmojiSearchLayout.caretX(textX, 0f), 0.01f)
+        assertEquals(144f, EmojiSearchLayout.caretX(textX, 0f, tuck), 0.01f)
+    }
+
+    @Test fun queryIsAsWideAsGboards() {
+        // emoji_search__gboard 'cat': ink from x 146 to the caret at 210, which covers the t's end; the
+        // bundled face drew it 146-208. Scaled about the origin (144) by 1.03, the word spans 146-210
+        // (rendered letters c 146-168, a 171-192, t 196-211 against Gboard's 146-169, 172-193, 195-).
+        val w = EmojiSearchLayout.QUERY_WIDTH
+        assertEquals(1.03f, w, 0f)
+        fun at(x: Float) = 144f + (x - 144f) * w
+        assertEquals(146f, at(146f), 0.1f)
+        assertEquals(210f, at(208f), 0.5f)
     }
 
     @Test fun searchAreaEndsAtTheKeyboardsTop() {
@@ -33,9 +51,9 @@ class EmojiSearchLayoutTest {
         assertEquals(75f, EmojiSearchLayout.BACK_CX_DP * d, eps)
         assertEquals(993f, top + EmojiSearchLayout.HEADER_DP * d / 2f, eps)
         assertEquals(102f, 2f * EmojiSearchLayout.BACK_RADIUS_DP * d, eps)
-        // "Search emoji": S from x 158 (2 px of side bearing), its caps 969-1013.
+        // "Search emoji": S from x 158 (2 px of side bearing), its ink 969-1014, x-height from 980.
         assertEquals(156f, EmojiSearchLayout.TITLE_X_DP * d, eps)
-        assertEquals(1013.5f, top + EmojiSearchLayout.TITLE_BASELINE_DP * d, eps)
+        assertEquals(1012.5f, top + EmojiSearchLayout.TITLE_BASELINE_DP * d, 0.01f)
     }
 
     @Test fun cardHoldsResultsDividerAndField() {
@@ -53,10 +71,11 @@ class EmojiSearchLayoutTest {
         assertEquals(144f, 24f + EmojiSearchLayout.QUERY_X_DP * d, eps)
         assertEquals(999f, 1056f - EmojiSearchLayout.CLEAR_CX_FROM_RIGHT_DP * d, eps)
         assertEquals(46f, 2f * EmojiSearchLayout.CLEAR_RADIUS_DP * d, eps)
-        // The caret: 2 dp wide, 70 px tall; the query's baseline 17 px under the field's centre.
+        // The caret: 2 dp wide, 70 px tall; the query's baseline 16 px under the field's centre ('cat'
+        // ink ends on row 1465 in both themes).
         assertEquals(6f, EmojiSearchLayout.CARET_WIDTH_DP * d, eps)
         assertEquals(70f, EmojiSearchLayout.CARET_HEIGHT_DP * d, eps)
-        assertEquals(1466f, top + EmojiSearchLayout.fieldCenterY(d) + EmojiSearchLayout.QUERY_BASELINE_DP * d, eps)
+        assertEquals(1465f, top + EmojiSearchLayout.fieldCenterY(d) + EmojiSearchLayout.QUERY_BASELINE_DP * d, 0.01f)
     }
 
     @Test fun resultsFillTwoRowsColumnByColumn() {
@@ -259,5 +278,67 @@ class EmojiSearchLayoutTest {
         val comma = bottom.first { it.text == "," }
         assertTrue(comma.more.contains(Choice.shortcut(ShortcutKind.SETTINGS)))
         assertTrue(search.hasNumberRow)
+    }
+
+    @Test fun dockedScrimStartsAtTheWindowTop() {
+        // The window lies under the status bar while searching: the scrim covers it from y 0 (the
+        // screen's top) to the search's top, the whole width, so (540,60) dims like Gboard's.
+        val r = FloatArray(4)
+        EmojiSearchLayout.dockedScrim(1080, 912, r)
+        assertEquals(0f, r[0], 0f)
+        assertEquals(0f, r[1], 0f)
+        assertEquals(1080f, r[2], 0f)
+        assertEquals(912f, r[3], 0f)
+        assertTrue(60f >= r[1] && 60f < r[3])
+        // A search laid out at the very top (no room) leaves no scrim, never a negative one.
+        EmojiSearchLayout.dockedScrim(1080, -4, r)
+        assertEquals(0f, r[3], 0f)
+    }
+
+    @Test fun theDockedSearchStaysBelowTheStatusBarItsScrimCovers() {
+        // Portrait at 1080 x 2412: the window lies under the 132 px status bar while searching, the
+        // keyboard's top at 1515. The search keeps its full fit and its place on the keyboard's top.
+        assertEquals(1515 - 132, EmojiSearchLayout.dockedRoom(1515, 132))
+        assertEquals(EmojiSearchLayout.Fit.FULL, EmojiSearchLayout.fit(EmojiSearchLayout.dockedRoom(1515, 132), d))
+        assertEquals(912, EmojiSearchLayout.dockedTop(1515, 603, 132))
+        // A window that stops below the bar (before API 30, floating's sibling path): nothing changes.
+        assertEquals(1515, EmojiSearchLayout.dockedRoom(1515, 0))
+        assertEquals(912, EmojiSearchLayout.dockedTop(1515, 603, 0))
+    }
+
+    @Test fun aLandscapeSearchNeverRisesUnderTheStatusBar() {
+        // Landscape phone, 360 dp tall (1080 px) with a 24 dp (72 px) status bar the window now lies
+        // under, the keyboard's top at 650 px: 650 px of window above the keys but only 578 below the
+        // bar. Counting the bar would pick the full search (603 px), its header rising 25 px under
+        // the bar; the room below the bar picks the card, which stays on the bar's bottom or lower.
+        val bar = 72
+        val panelTop = 650
+        assertEquals(EmojiSearchLayout.Fit.FULL, EmojiSearchLayout.fit(panelTop, d))
+        val room = EmojiSearchLayout.dockedRoom(panelTop, bar)
+        assertEquals(578, room)
+        assertEquals(EmojiSearchLayout.Fit.CARD, EmojiSearchLayout.fit(room, d))
+        // With a taller keyboard preset (top at 500), only one row fits below the bar.
+        val tight = EmojiSearchLayout.dockedRoom(500, bar)
+        assertEquals(EmojiSearchLayout.Fit.ROW, EmojiSearchLayout.fit(tight, d))
+        for (f in EmojiSearchLayout.Fit.entries) {
+            val h = Math.round(EmojiSearchLayout.heightDp(f) * d)
+            for (top in listOf(EmojiSearchLayout.dockedTop(panelTop, h, bar), EmojiSearchLayout.dockedTop(500, h, bar))) {
+                assertTrue("$f at $top", top >= bar)
+            }
+        }
+        // Even a search that cannot fit is held at the bar's bottom, never above it.
+        assertEquals(bar, EmojiSearchLayout.dockedTop(300, 603, bar))
+        // A keyboard reaching past the bar's bottom: no room, the search on the keyboard's top.
+        assertEquals(0, EmojiSearchLayout.dockedRoom(60, bar))
+        assertEquals(60, EmojiSearchLayout.dockedTop(60, 294, bar))
+    }
+
+    @Test fun titleAndQueryBaselinesAreFittedOnlyForTheBundledFaces() {
+        // The bundled faces take the baselines fitted to emoji_search__gboard; the system Google Sans
+        // Text keeps the ones it had (101.5 px title, 17 px under the field's centre).
+        assertEquals(EmojiSearchLayout.TITLE_BASELINE_DP, EmojiSearchLayout.titleBaselineDp(bundled = true), 0f)
+        assertEquals(101.5f, EmojiSearchLayout.titleBaselineDp(bundled = false) * d, 0.01f)
+        assertEquals(EmojiSearchLayout.QUERY_BASELINE_DP, EmojiSearchLayout.queryBaselineDp(bundled = true), 0f)
+        assertEquals(17f, EmojiSearchLayout.queryBaselineDp(bundled = false) * d, 0.01f)
     }
 }

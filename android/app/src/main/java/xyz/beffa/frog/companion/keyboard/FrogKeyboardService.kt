@@ -549,6 +549,7 @@ class FrogKeyboardService :
         if ((floating.enabled || emojiSearchActive) && !isFullscreen) {
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
+        applySearchStatusBar(win, SearchWindowCover.wanted(emojiSearchActive, floating.enabled, isFullscreen))
     }
 
     /** Emoji search starts or ends: the window spans the screen while it shows (see [onConfigureWindow]). */
@@ -557,6 +558,51 @@ class FrogKeyboardService :
         val tall = (floating.enabled || emojiSearchActive) && !isFullscreenMode
         val height = if (tall) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
         if (w.attributes.height != height) w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, height)
+        applySearchStatusBar(w, SearchWindowCover.wanted(emojiSearchActive, floating.enabled, isFullscreenMode))
+    }
+
+    /** What docked emoji search changed in the window to reach under the status bar, to put back. */
+    private val searchCover = SearchWindowCover(
+        statusBarsType = if (Build.VERSION.SDK_INT >= 30) android.view.WindowInsets.Type.statusBars() else 0,
+        cutoutAlways = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS,
+    )
+
+    /**
+     * Docked emoji search lays the window under the status bar ([SearchWindowCover]), so the scrim
+     * ([KeyboardFrame]) dims the bar as Gboard's does; the bar's own colour goes transparent so the
+     * decor paints nothing over it. The keyboard stays at the window's bottom and the insets keep
+     * following its top. When the search ends (or the keyboard floats) the window gets back what it
+     * had. Before API 30 an IME window cannot leave the status bar's insets, so it stays below it.
+     */
+    @Suppress("DEPRECATION")
+    private fun applySearchStatusBar(w: android.view.Window, cover: Boolean) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val lp = w.attributes
+        if (cover) {
+            searchCover.begin(lp.fitInsetsTypes, lp.layoutInDisplayCutoutMode, w.statusBarColor)
+            val display = w.decorView.display
+            val cutout = display?.cutout
+            val fit = searchCover.fitTypes()
+            // Without a display to ask, the window keeps its own cutout mode (it may then stop under a top cutout).
+            val mode = if (display == null) {
+                searchCover.savedCutoutMode
+            } else {
+                searchCover.cutoutMode(cutout?.safeInsetLeft ?: 0, cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
+            }
+            if (lp.fitInsetsTypes != fit || lp.layoutInDisplayCutoutMode != mode) {
+                lp.fitInsetsTypes = fit
+                lp.layoutInDisplayCutoutMode = mode
+                w.attributes = lp
+            }
+            w.statusBarColor = android.graphics.Color.TRANSPARENT
+        } else if (searchCover.end()) {
+            if (lp.fitInsetsTypes != searchCover.savedFitTypes || lp.layoutInDisplayCutoutMode != searchCover.savedCutoutMode) {
+                lp.fitInsetsTypes = searchCover.savedFitTypes
+                lp.layoutInDisplayCutoutMode = searchCover.savedCutoutMode
+                w.attributes = lp
+            }
+            w.statusBarColor = searchCover.savedStatusBarColor
+        }
     }
 
     /**

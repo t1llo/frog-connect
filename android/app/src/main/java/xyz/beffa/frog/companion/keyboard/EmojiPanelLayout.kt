@@ -39,7 +39,11 @@ object EmojiPanelLayout {
 
     // Header: ← Emoji [Search] tabs ------------------------------------------------------------------
 
-    const val BACK_CX_DP = 80.5f / 3f
+    /**
+     * The back arrow's centre: x 81, a whole pixel, as Gboard draws it (ink x 57-105 on emoji__gboard).
+     * At 80.5 the arrow's arms straddled pixel edges and carried 2.4% more ink.
+     */
+    const val BACK_CX_DP = 81f / 3f
     /** Drawing x of the title ("Emoji" glyphs start 1.7 dp further right, at 167 px). */
     const val TITLE_X_DP = 54f
     const val PILL_LEFT_DP = 376f / 3f
@@ -51,6 +55,27 @@ object EmojiPanelLayout {
     const val TAB_RADIUS_DP = 17f
     /** Smallest gap between a long (translated or large-font) title and the Search pill. */
     const val MIN_TITLE_GAP_DP = 12f
+
+    /**
+     * The pill's "Search" in the bundled regular face, fitted to emoji__gboard (both themes): Gboard's
+     * letters are narrower and its h 2 px taller than the bundled face's at 16 sp. Drawn from
+     * [HINT_X_DP] into the pill, [HINT_DROP_DP] under the font's centred baseline, [HINT_WIDTH] wide
+     * (was 1.08) and the h [HINT_H_STRETCH] tall: ink (490,1189)-(637,1227) against Gboard's
+     * (489,1188)-(637,1227), was (489,1190)-(639,1226); every letter within 1 px. Ink 1-2% over
+     * Gboard's in both themes (was 2%).
+     */
+    const val HINT_X_DP = 112.5f / 3f
+    const val HINT_DROP_DP = 1f / 3f
+    /** The system Google Sans Text keeps its own place: 111 px in, on the font's centred baseline. */
+    const val HINT_X_SYSTEM_DP = 37f
+
+    /** Where "Search" starts in the pill: the fitted [HINT_X_DP] only for the bundled face. */
+    fun hintXDp(bundled: Boolean): Float = if (bundled) HINT_X_DP else HINT_X_SYSTEM_DP
+
+    /** How far "Search" sits under the font's centred baseline: [HINT_DROP_DP] only for the bundled face. */
+    fun hintDropDp(bundled: Boolean): Float = if (bundled) HINT_DROP_DP else 0f
+    const val HINT_WIDTH = 1.05f
+    const val HINT_H_STRETCH = 1.05f
 
     class Header(
         val backCx: Float,
@@ -138,6 +163,14 @@ object EmojiPanelLayout {
     // Bottom bar: ABC · search · emoji · :-) · delete --------------------------------------------------
 
     const val ABC_CX_DP = 74.5f / 3f
+    /**
+     * "ABC" in the bundled medium face, fitted to emoji__gboard (both themes): Gboard's letters are
+     * narrower and heavier. At [ABC_WIDTH] and emboldened by [ABC_STROKE_EM] (of the text size) its
+     * letters land within 1 px of Gboard's (A 31-60, B 64-87, C 91-119; were 29-59 and 91-121) and its
+     * ink comes within 1.5% (was 3% light).
+     */
+    const val ABC_WIDTH = 0.97f
+    const val ABC_STROKE_EM = 0.25f / 45f
     /** Delete's centre from the right edge (1001.5 px). */
     const val DELETE_CX_FROM_RIGHT_DP = 78.5f / 3f
     /** Selected tab: Gboard's filled accent stadium, 115 x 108 px, fully rounded. */
@@ -227,6 +260,13 @@ object EmojiPanelLayout {
     const val PRESSED_RADIUS_DP = 11.5f
     /** The pressed cell's tone: Gboard's state layer, a quarter of the ink over the surface. */
     const val PRESSED_INK = 0.25f
+    /**
+     * The popup's emoji are drawn this far right of their cells' centres. Gboard's 🙇 forms sit on the
+     * centres (ink centres x 106, 222, ... 686 on skin_tone__gboard, every row, both themes); the
+     * bundled glyphs centred by their advance landed 1 px right (107, 223, ... 687). The cells, their
+     * 116 px pitch and the popup's size stay as they are.
+     */
+    const val POPUP_GLYPH_DX_DP = -1f / 3f
 
     /** Popup cells are a whole number of pixels wide: 116 px at 1080 for the grid's 116.7 px cells. */
     fun popupCellWidth(gridCellW: Float): Float = floor(gridCellW)
@@ -379,7 +419,13 @@ object EmojiSearchLayout {
     const val BACK_RADIUS_DP = 17f
     /** "Search emoji": its S from x 158, its baseline 101.5 px below the top. */
     const val TITLE_X_DP = 52f
-    const val TITLE_BASELINE_DP = 101.5f / 3f
+    /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
+    const val TITLE_BASELINE_DP = 100.5f / 3f
+    /** The system Google Sans Text Medium keeps its baseline at 101.5 px. */
+    const val TITLE_BASELINE_SYSTEM_DP = 101.5f / 3f
+
+    /** The title's baseline: the fitted [TITLE_BASELINE_DP] only when the bundled medium face draws it. */
+    fun titleBaselineDp(bundled: Boolean): Float = if (bundled) TITLE_BASELINE_DP else TITLE_BASELINE_SYSTEM_DP
 
     const val CARD_MARGIN_DP = 8f
     const val CARD_TOP_DP = HEADER_DP
@@ -414,22 +460,67 @@ object EmojiSearchLayout {
     /** Field row, from the card's left edge: the magnifier's centre, the query's text origin; the clear button from the right. */
     const val MAGNIFIER_CX_DP = 62f / 3f
     const val QUERY_X_DP = 40f
-    /** The query's baseline below the field's centre. */
-    const val QUERY_BASELINE_DP = 17f / 3f
+    /** The query's baseline below the field's centre: Gboard's 'cat' ink ends on y 1465, 1 px above 17 px. */
+    const val QUERY_BASELINE_DP = 16f / 3f
+    /** The system Google Sans Text keeps its baseline 17 px under the field's centre. */
+    const val QUERY_BASELINE_SYSTEM_DP = 17f / 3f
+
+    /** The query's baseline: the fitted [QUERY_BASELINE_DP] only when the bundled regular face draws it. */
+    fun queryBaselineDp(bundled: Boolean): Float = if (bundled) QUERY_BASELINE_DP else QUERY_BASELINE_SYSTEM_DP
+    /**
+     * The query in the bundled regular face is this much wider: Gboard's 'cat' is c 146-169, a 172-193,
+     * t from 195 on emoji_search__gboard, the bundled face's 146-167, 170-190, 193 at 16 sp. At 1.03 it
+     * lands within 1 px per letter (146-168, 171-192, 196; mean error over the word 22.8 -> 10.7).
+     */
+    const val QUERY_WIDTH = 1.03f
+    /**
+     * With the bundled face [QUERY_WIDTH] wide, the caret steps back this far into the text's end:
+     * Gboard's face starts its letters further from the text origin, so its caret (at the end of its
+     * advance) covers the t's crossbar, at x 210 for 'cat' in both themes.
+     */
+    const val CARET_TUCK_DP = 2f / 3f
     const val CARET_WIDTH_DP = 2f
 
     /**
-     * The caret's left edge for a query whose text starts at [textX] and advances [advance] px: right
-     * where the text ends, on a whole pixel. Gboard's 'cat' starts at x 145 and its caret covers x 210-215
-     * (both themes); a 1 dp gap after the advance put Frog's at 213-218.
+     * The caret's left edge for a query whose text starts at [textX] and advances [advance] px: where
+     * the text ends, less [tuck], on a whole pixel. Gboard's 'cat' starts at x 145 and its caret covers
+     * x 210-215 (both themes). An empty query has its caret on [textX].
      */
-    fun caretX(textX: Float, advance: Float): Float = floor(textX + advance)
+    fun caretX(textX: Float, advance: Float, tuck: Float = 0f): Float =
+        if (advance <= 0f) floor(textX) else floor(textX + advance - tuck)
     const val CARET_HEIGHT_DP = 70f / 3f
     const val CLEAR_CX_FROM_RIGHT_DP = 19f
     const val CLEAR_RADIUS_DP = 23f / 3f
 
     /** Room between the card and the keyboard's top. */
     const val BOTTOM_GAP_DP = HEIGHT_DP - HEADER_DP - CARD_HEIGHT_DP
+
+    /**
+     * The docked scrim over the app (43% black): the window's whole width from its top edge down to
+     * the search's top, as left, top, right, bottom in [out]. While the search shows the window lies
+     * under the status bar ([SearchWindowCover]), so its top is the screen's and the bar dims too
+     * (emoji_search__gboard: (540,60) is (137,136,140) light, (15,15,19) dark, as the app bar below).
+     */
+    fun dockedScrim(width: Int, searchTop: Int, out: FloatArray) {
+        out[0] = 0f
+        out[1] = 0f
+        out[2] = width.toFloat()
+        out[3] = searchTop.coerceAtLeast(0).toFloat()
+    }
+
+    /**
+     * Docked, the room the search gets: from the status bar's bottom ([statusBottom], in the window;
+     * 0 when the window stops below the bar) down to the keyboard's top at [panelTop]. The scrim
+     * still covers the bar ([dockedScrim]); the search itself never goes under it, where the status
+     * bar's window would take the back arrow's taps and hide the title.
+     */
+    fun dockedRoom(panelTop: Int, statusBottom: Int): Int =
+        (panelTop - statusBottom.coerceAtLeast(0)).coerceAtLeast(0)
+
+    /** Docked, the search's top: on the keyboard's top edge, but never above the status bar's bottom. */
+    fun dockedTop(panelTop: Int, searchHeight: Int, statusBottom: Int): Int =
+        (panelTop - searchHeight).coerceAtLeast(statusBottom.coerceIn(0, panelTop.coerceAtLeast(0)))
+
     /** Without the header, the card's top below the search area's top. */
     const val COMPACT_TOP_DP = 4f
 

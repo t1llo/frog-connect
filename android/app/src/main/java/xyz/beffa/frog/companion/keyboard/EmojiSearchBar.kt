@@ -286,9 +286,15 @@ class EmojiSearchBar(
         private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = theme.keyFace
             textSize = theme.sp(16f)
+            textScaleX = EmojiGlyphs.regularWidth(EmojiSearchLayout.QUERY_WIDTH)
             color = theme.ink
         }
+        /** The caret's step back into the query's end, for the bundled face ([EmojiSearchLayout.CARET_TUCK_DP]). */
+        private val caretTuck = if (EmojiGlyphs.bundledRegular) dp(EmojiSearchLayout.CARET_TUCK_DP) else 0f
         private val caretPaint = Paint().apply { color = theme.accent }
+        /** The title's and query's baselines, fitted only where the bundled faces draw them. */
+        private val titleBaseline = dp(EmojiSearchLayout.titleBaselineDp(EmojiGlyphs.bundledMedium))
+        private val queryBaseline = dp(EmojiSearchLayout.queryBaselineDp(EmojiGlyphs.bundledRegular))
         private val card = RectF()
         private val backCx = dp(EmojiSearchLayout.BACK_CX_DP)
         private val backCy = dp(EmojiSearchLayout.HEADER_DP) / 2f
@@ -344,7 +350,7 @@ class EmojiSearchBar(
                 canvas.drawText(
                     "Search emoji",
                     dp(EmojiSearchLayout.TITLE_X_DP),
-                    dp(EmojiSearchLayout.TITLE_BASELINE_DP),
+                    titleBaseline,
                     titlePaint,
                 )
             }
@@ -379,10 +385,10 @@ class EmojiSearchBar(
                 shownText = if (query.isEmpty()) "" else TextUtils.ellipsize(query, textPaint, room, TextUtils.TruncateAt.START).toString()
                 shownAdvance = textPaint.measureText(shownText)
             }
-            val baseline = fieldCy + dp(EmojiSearchLayout.QUERY_BASELINE_DP)
+            val baseline = fieldCy + queryBaseline
             if (shownText.isNotEmpty()) canvas.drawText(shownText, textX, baseline, textPaint)
             if (caretOn) {
-                val x = EmojiSearchLayout.caretX(textX, shownAdvance)
+                val x = EmojiSearchLayout.caretX(textX, shownAdvance, caretTuck)
                 val half = dp(EmojiSearchLayout.CARET_HEIGHT_DP) / 2f
                 canvas.drawRect(x, fieldCy - half, x + dp(EmojiSearchLayout.CARET_WIDTH_DP), fieldCy + half, caretPaint)
             }
