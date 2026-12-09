@@ -476,14 +476,6 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     KeyLabels.glyphShiftDx(slot.label, layout.name, layout.padStyle, fitted, phone) * text.glyphUnit
                 upperInkDx[slot.row][slot.col] = inkCentreDx(slot.upper) * inkScale +
                     KeyLabels.glyphShiftDx(slot.upper, layout.name, layout.padStyle, fitted, phone) * text.glyphUnit
-                // Docked letters drawn at a sub-pixel x: a quarter-pixel move off the whole pixel above.
-                val cx = slot.face.centerX()
-                if (KeyLabels.subpixelLetter(slot.label, text.area, layout.name, layout.padStyle, fitted)) {
-                    labelInkDx[slot.row][slot.col] = subpixelInkDx(slot.label, cx, labelInkDx[slot.row][slot.col])
-                }
-                if (KeyLabels.subpixelLetter(slot.upper, text.area, layout.name, layout.padStyle, fitted)) {
-                    upperInkDx[slot.row][slot.col] = subpixelInkDx(slot.upper, cx, upperInkDx[slot.row][slot.col])
-                }
             }
             slot.hintDx = key.hint?.let { hint ->
                 // Right-align the glyph's ink, not its advance, 6.5 reference px inside the face (less
@@ -497,17 +489,6 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             } ?: 0f
         }
         layoutCaptions()
-    }
-
-    /**
-     * [KeyLabels.subpixelLetterX] for [label] on a key centred at [cx] whose whole-pixel ink offset is
-     * [inkDx], as an offset from [cx]; measured with [labelPaint] as [drawCharKey] draws it.
-     */
-    private fun subpixelInkDx(label: String, cx: Float, inkDx: Float): Float {
-        labelPaint.isSubpixelText = true
-        val advance = labelPaint.measureText(label)
-        labelPaint.isSubpixelText = false
-        return KeyLabels.subpixelLetterX(cx + inkDx, advance, label, text.glyphUnit) - cx
     }
 
     /**
@@ -911,11 +892,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
                     canvas.restore()
                 } else {
-                    // Docked letters at the sub-pixel x computeSlotLabels gave them ([KeyLabels.subpixelLetter]); nothing else.
-                    val subpixel = KeyLabels.subpixelLetter(label, text.area, layout.name, layout.padStyle, theme.keyLabelsFitted)
-                    if (subpixel) labelPaint.isSubpixelText = true
                     drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
-                    if (subpixel) labelPaint.isSubpixelText = false
                 }
                 if (clip != null) canvas.restore()
             }
