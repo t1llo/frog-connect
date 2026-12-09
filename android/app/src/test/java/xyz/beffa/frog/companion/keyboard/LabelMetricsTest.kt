@@ -436,6 +436,79 @@ class LabelMetricsTest {
         assertEquals(0f, OverlayStyle.previewGlyphShiftDx("q", fittedFace = false, area = KeyArea.DOCKED), 0f)
     }
 
+    /**
+     * r10 panel_floating, both themes. Robolectric renders of the card (717 px wide at 480 dpi, as on
+     * the device): "r", "i", "o", "k", "x", "b" and "n" move exactly a pixel left, "a" and "m" a pixel
+     * right, the z-to-m row a pixel up, the comma two pixels down and the period two down and one right,
+     * the hints a pixel right and up (the 2, 4 and 7 two right, the 5 three); the docked and one-handed
+     * keyboards stay pixel-identical.
+     */
+    @Test
+    fun floatingCardGlyphsMoveByCardPixels() {
+        val fl = KeyArea.FLOATING
+        val fitted = true
+        // One card pixel: the card's labels are 0.7 of the docked ones, its reference px 0.7 px.
+        assertEquals(1f, KeyLabels.FLOATING_PX * FloatingGeometry.LABEL_SCALE, 1e-6f)
+        val px = KeyLabels.FLOATING_PX
+        for (l in listOf("r", "i", "o", "k", "x", "c", "b", "n")) assertEquals(l, -px, KeyLabels.charLetterDx(l, fl, fitted), 1e-6f)
+        for (l in listOf("a", "m")) assertEquals(l, px, KeyLabels.charLetterDx(l, fl, fitted), 1e-6f)
+        for (l in listOf("q", "w", "e", "t", "z", "v", "R", "M")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, fl, fitted), 0f)
+        // The third letter row (above the bottom row, with or without a number row), on the letters page only.
+        assertEquals(-px, KeyLabels.charRowDy(fl, "letters", row = 2, rows = 4, fittedFace = true), 1e-6f)
+        assertEquals(-px, KeyLabels.charRowDy(fl, "letters", row = 3, rows = 5, fittedFace = true), 1e-6f)
+        assertEquals(0f, KeyLabels.charRowDy(fl, "letters", row = 1, rows = 4, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.charRowDy(fl, "symbols", row = 2, rows = 4, fittedFace = true), 0f)
+        assertEquals(2f * px, KeyLabels.bottomPunctuationDy(",", fl, fitted), 1e-6f)
+        assertEquals(2f * px, KeyLabels.bottomPunctuationDy(".", fl, fitted), 1e-6f)
+        assertEquals(0f, KeyLabels.bottomPunctuationDx(",", fl, fitted), 0f)
+        assertEquals(px, KeyLabels.bottomPunctuationDx(".", fl, fitted), 1e-6f)
+        assertEquals(px, KeyLabels.hintAreaDx("1", fl, fitted), 1e-6f)
+        assertEquals(2f * px, KeyLabels.hintAreaDx("7", fl, fitted), 1e-6f)
+        assertEquals(3f * px, KeyLabels.hintAreaDx("5", fl, fitted), 1e-6f)
+        assertEquals(px, KeyLabels.hintAreaDx("9", fl, fitted), 1e-6f)
+        assertEquals(-px, KeyLabels.hintAreaDy(fl, fitted), 1e-6f)
+        // None of it docked or one-handed.
+        for (area in listOf(KeyArea.DOCKED, KeyArea.ONE_HANDED)) {
+            assertEquals(0f, KeyLabels.charRowDy(area, "letters", row = 2, rows = 4, fittedFace = true), 0f)
+            assertEquals(0f, KeyLabels.bottomPunctuationDy(".", area, fitted), 0f)
+            assertEquals(0f, KeyLabels.bottomPunctuationDx(".", area, fitted), 0f)
+            assertEquals(0f, KeyLabels.hintAreaDx("5", area, fitted), 0f)
+            assertEquals(0f, KeyLabels.hintAreaDy(area, fitted), 0f)
+        }
+        for (l in listOf("r", "i", "a", "x", "b", "m")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, KeyArea.DOCKED, fitted), 0f)
+        // Measured with the bundled face: Gboard's own face takes none of it.
+        for (l in listOf("r", "c", "a", "n")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, fl, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.charRowDy(fl, "letters", row = 2, rows = 4, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.bottomPunctuationDy(".", fl, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.bottomPunctuationDx(".", fl, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.hintAreaDx("5", fl, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.hintAreaDy(fl, fittedFace = false), 0f)
+    }
+
+    /**
+     * The composition rule for "c", measured in all three areas on r10: docked a pixel left, one-handed a
+     * pixel left, floating two left. The letters page's table moves it in every area, so it is applied
+     * once there (letterGlyphDx 1 -> 0, rendered: exactly a pixel docked, one-handed and floating) and
+     * each area adds only what is still missing: one-handed nothing beyond its r09 -1.25, floating one
+     * card pixel. Final offsets per area (reference px of each area, before the ink centring):
+     */
+    @Test
+    fun cMovesOncePerArea() {
+        val fitted = true
+        val letters = KeyLabels.glyphShiftDx("c", "letters", pad = false, fittedFace = true)
+        assertEquals(0f, letters, 0f)
+        assertEquals(0f, letters + KeyLabels.charLetterDx("c", KeyArea.DOCKED, fitted), 0f)
+        assertEquals(-1.25f, letters + KeyLabels.charLetterDx("c", KeyArea.ONE_HANDED, fitted), 0f)
+        assertEquals(-KeyLabels.FLOATING_PX, letters + KeyLabels.charLetterDx("c", KeyArea.FLOATING, fitted), 1e-6f)
+        // "o" and "n": the letters table is unchanged (none for "o", r04's 0.5 for "n", already in the r10
+        // captures), so each area's own table carries the whole move measured there.
+        assertEquals(0f, KeyLabels.glyphShiftDx("o", "letters", pad = false, fittedFace = true), 0f)
+        assertEquals(0.5f, KeyLabels.glyphShiftDx("n", "letters", pad = false, fittedFace = true), 0f)
+        for (l in listOf("o", "n")) assertEquals(l, -1f, KeyLabels.charLetterDx(l, KeyArea.ONE_HANDED, fitted), 0f)
+        assertEquals(-KeyLabels.FLOATING_PX, KeyLabels.charLetterDx("o", KeyArea.FLOATING, fitted), 1e-6f)
+        assertEquals(-KeyLabels.FLOATING_PX, KeyLabels.charLetterDx("n", KeyArea.FLOATING, fitted), 1e-6f)
+    }
+
     @Test
     fun onlyTheBundledFacesQTailIsCut() {
         // r06 shift: the bundled face's Q tail reached 2 px below Gboard's, whose ink ends 2.7 px
@@ -720,7 +793,7 @@ class LabelMetricsTest {
             assertEquals(0f, KeyLabels.vectorDigitDy(area), 0f)
             assertEquals(0f, KeyLabels.bottomSymbolDy(area), 0f)
             assertEquals(0f, KeyLabels.periodWeight(area), 0f)
-            for (l in listOf("r", "k", "h", "c", "e", "o")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area, fittedFace = true), 0f)
+            for (l in listOf("h", "e", "q")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area, fittedFace = true), 0f)
             for (h in listOf("1", "3", "4", "5", "7", "8", "0")) {
                 assertEquals(h, KeyLabels.hintStroke(h, fittedFace = true), KeyLabels.hintStroke(h, true, area), 0f)
                 assertEquals(h, KeyLabels.hintScaleX(h, fittedFace = true), KeyLabels.hintScaleX(h, true, area), 0f)

@@ -779,7 +779,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         labelPaint.typeface = theme.keyLabelFace
         // One-handed, smaller and the labels a pixel higher ([KeyLabels.charLabelScale]); docked these are 1 and 0.
         val unit = text.glyphUnit * text.areaScale
-        val cy = keyCy + text.charDy
+        val cy = keyCy + text.charDy + KeyLabels.charRowDy(text.area, layout.name, slot.row, slots.size, theme.keyLabelsFitted) * unit
         if (label.length > 1) {
             // Multi-character faces ("Pause", "Wait") use the small caption size.
             labelPaint.textSize = text.subSize
@@ -906,7 +906,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             val digit = VectorDigits.hintGlyphFor(hint, theme.keyLabelsFitted)
             if (digit != null) {
                 KeyGlyphs.draw(
-                    canvas, digit, VectorDigits.hintAnchorX(slot.face.right, unit), VectorDigits.hintAnchorY(slot.face.top, unit),
+                    canvas, digit, VectorDigits.hintAnchorX(slot.face.right, unit) + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit,
+                    VectorDigits.hintAnchorY(slot.face.top, unit) + KeyLabels.hintAreaDy(text.area, theme.keyLabelsFitted) * unit,
                     unit, hintPaint.color, iconPaint, KeyLabels.hintDigitWeight(digit, theme.dark),
                 )
                 return@let
@@ -917,8 +918,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted, text.area) * unit
             hintPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
             hintPaint.strokeWidth = stroke
-            val hintY = slot.face.top + (11f * text.glyphUnit + text.hintCap) * text.areaScale
-            canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx * text.areaScale, hintY, hintPaint)
+            val hintY = slot.face.top + (11f * text.glyphUnit + text.hintCap) * text.areaScale + KeyLabels.hintAreaDy(text.area, theme.keyLabelsFitted) * unit
+            canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx * text.areaScale + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit, hintY, hintPaint)
         }
     }
 
@@ -928,9 +929,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     private fun drawBottomSymbol(canvas: Canvas, label: String, cx: Float, cy: Float, unit: Float) {
         when (label) {
-            "," -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.COMMA, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.COMMA, theme.dark))
+            "," -> KeyGlyphs.draw(
+                canvas, KeyGlyphs.Glyph.COMMA, cx, cy + KeyLabels.bottomPunctuationDy(label, text.area, theme.keyLabelsFitted) * unit, unit, labelPaint.color, iconPaint,
+                KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.COMMA, theme.dark),
+            )
             "." -> KeyGlyphs.draw(
-                canvas, KeyGlyphs.Glyph.PERIOD, cx, cy, unit, labelPaint.color, iconPaint,
+                canvas, KeyGlyphs.Glyph.PERIOD, cx + KeyLabels.bottomPunctuationDx(label, text.area, theme.keyLabelsFitted) * unit,
+                cy + KeyLabels.bottomPunctuationDy(label, text.area, theme.keyLabelsFitted) * unit, unit, labelPaint.color, iconPaint,
                 KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PERIOD, theme.dark) + KeyLabels.periodWeight(text.area),
             )
             else -> {

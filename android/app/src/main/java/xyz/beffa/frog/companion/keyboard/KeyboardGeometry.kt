@@ -331,12 +331,87 @@ object KeyLabels {
      * docked "c" already gives here (rendered), so it takes nothing more. The r10 moves were measured
      * with the bundled face ([fittedFace]); Gboard's own face takes none of them.
      */
-    fun charLetterDx(label: String, area: KeyArea, fittedFace: Boolean): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
-        "k" -> -2f
-        "r", "h", "c" -> -1.25f
-        "o", "n" -> if (fittedFace) -1f else 0f
+    fun charLetterDx(label: String, area: KeyArea, fittedFace: Boolean): Float = when (area) {
+        KeyArea.DOCKED -> 0f
+        KeyArea.ONE_HANDED -> when (label) {
+            "k" -> -2f
+            "r", "h", "c" -> -1.25f
+            "o", "n" -> if (fittedFace) -1f else 0f
+            else -> 0f
+        }
+        KeyArea.FLOATING -> if (fittedFace) floatingLetterDx(label) * FLOATING_PX else 0f
+    }
+
+    /**
+     * The floating card's letters (card pixels, [FLOATING_PX]): whole-pixel moves onto Gboard's ink
+     * (r10 panel_floating, both themes, each 37-89% closer): "r", "i", "o", "k", "x", "b" and "n" a
+     * pixel left, "a" and "m" a pixel right, "c" a pixel left on top of the pixel [letterGlyphDx]'s
+     * docked "c" already gives it here (rendered; Gboard's is two left of r10's).
+     */
+    private fun floatingLetterDx(label: String): Float = when (label) {
+        "r", "i", "o", "k", "x", "c", "b", "n" -> -1f
+        "a", "m" -> 1f
         else -> 0f
     }
+
+    /**
+     * One pixel of the floating card's screen in its own reference pixels: the card draws its labels at
+     * [FloatingGeometry.LABEL_SCALE] of the docked keyboard's, so its measured whole-pixel moves are
+     * given in card pixels and converted with this.
+     */
+    const val FLOATING_PX = 1f / FloatingGeometry.LABEL_SCALE
+
+    /**
+     * How far lower (reference px) the character keys' labels of row [row] ([rows] rows in all) of the
+     * page [page] are drawn in [area]: the floating card's third letter row (z to m) a pixel higher,
+     * Gboard's whole row sitting a pixel above Frog's (r10 panel_floating, both themes, 53-80% closer
+     * with the letters' own moves; the bundled face only, [fittedFace]).
+     */
+    fun charRowDy(area: KeyArea, page: String, row: Int, rows: Int, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && page == "letters" && row == rows - 2) -FLOATING_PX else 0f
+
+    /**
+     * Where the floating card's corner hints are drawn against the docked rule, in card pixels: Gboard's
+     * sit a pixel or two further right and most a pixel higher (r10 panel_floating, both themes). One
+     * offset for all ten: the text hints draw at whole pixels, the vector 2, 6, 7 and 9 at fractional
+     * ones, and a pixel right and up moves every hint closer to Gboard's (difference from its ink, all
+     * ten, 119536 -> 68740 light, 97830 -> 56218 dark; each digit closer in both themes); a pixel and a
+     * half suits the vectors but takes the text 0 and 8 two pixels, past Gboard's.
+     */
+    const val FLOATING_HINT_DX = 1f
+    const val FLOATING_HINT_DY = -1f
+
+    /**
+     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] in the card's
+     * reference px with the bundled face ([fittedFace]), 0 elsewhere.
+     */
+    fun hintAreaDx(hint: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DX + floatingHintDx(hint)) * FLOATING_PX else 0f
+
+    fun hintAreaDy(area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) FLOATING_HINT_DY * FLOATING_PX else 0f
+
+    /**
+     * Card pixels further right than [FLOATING_HINT_DX] for the hints still left of Gboard's after it
+     * (r10 panel_floating, both themes, each 39-76% closer): the 2, 4 and 7 a pixel, the 5 two. The 9
+     * would gain under 30% and stays.
+     */
+    fun floatingHintDx(hint: String): Float = when (hint) {
+        "2", "4", "7" -> 1f
+        "5" -> 2f
+        else -> 0f
+    }
+
+    /**
+     * The bottom row's comma and period moved from the [bottomSymbolDy] rule (reference px): on the
+     * floating card both two pixels lower and the period a pixel right (r10 panel_floating, both
+     * themes: 65-88% closer to Gboard's ink; the bundled face only, [fittedFace]).
+     */
+    fun bottomPunctuationDx(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && label == ".") FLOATING_PX else 0f
+
+    fun bottomPunctuationDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING && (label == "," || label == ".")) 2f * FLOATING_PX else 0f
 
     /**
      * [hintStroke] one-handed: Gboard's smaller hints draw lighter than its docked ones, the 8 by its
