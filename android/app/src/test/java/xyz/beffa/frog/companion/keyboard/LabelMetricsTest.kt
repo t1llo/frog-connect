@@ -353,10 +353,7 @@ class LabelMetricsTest {
 
     @Test
     fun emailAtIsLargerThanTheOtherBottomSymbols() {
-        // The URL field's "/" is a pixel taller than the others (Gboard: 41 px), grown from its foot.
-        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE * 41f / 40f, KeyLabels.bottomSymbolScale("/"), 1e-6f)
-        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolBaselineScale("/"), 0f)
-        for (l in listOf("@", "<", ">")) assertEquals(l, KeyLabels.bottomSymbolScale(l), KeyLabels.bottomSymbolBaselineScale(l), 0f)
+        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("/"), 0f)
         assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("<"), 0f)
         assert(KeyLabels.bottomSymbolScale("@") > KeyLabels.BOTTOM_SYMBOL_SCALE)
     }
@@ -666,20 +663,29 @@ class LabelMetricsTest {
 
     @Test
     fun singleSymbolsSitOnGboardsInk() {
-        // r09 symbols and symbols2: "*" a pixel left sat 1-2 px left of Gboard's, "§" a pixel low ended 2
-        // px below it; neither moves now, the other glyphs of their tables keep theirs.
+        // r09 symbols: "*" a pixel left sat 1-2 px left of Gboard's, so it takes no shift; the other
+        // glyphs of the table keep theirs.
         assertEquals(0f, KeyLabels.symbolsGlyphDx("*"), 0f)
-        assertEquals(0f, KeyLabels.glyphDy("§"), 0f)
         assertEquals(1f, KeyLabels.symbolsGlyphDx("§"), 0f)
         assertEquals(-1f, KeyLabels.symbolsGlyphDx("/"), 0f)
         assertEquals(1f, KeyLabels.glyphDy("°"), 0f)
-        // The pads' "3" a pixel shorter about its baseline (Gboard's is 68 px tall, the face's 69).
-        assertEquals(67f / 68f, KeyLabels.padScaleY("3", pad = true, fittedFace = true), 0f)
-        assertEquals(1f, KeyLabels.padScaleY("3", pad = false, fittedFace = true), 0f)
-        assertEquals(1f, KeyLabels.padScaleY("3", pad = true, fittedFace = false), 0f)
-        for (d in listOf("1", "4", "5", "8", "0")) assertEquals(d, 1f, KeyLabels.padScaleY(d, pad = true, fittedFace = true), 0f)
-        // The shrunk pad 2 is outlined back to its ink in both themes, more on dark as the other digits.
-        assert(KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false) > 0f)
-        assert(KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = true) > KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false))
+        // r10's "§" on the cap-centred baseline was further from Gboard's than r09's a pixel lower: back to r09.
+        assertEquals(1f, KeyLabels.glyphDy("§"), 0f)
+        // The pads' vector 2 is its plain fit again (r10's shrink moved it away from Gboard's), outlined on dark only.
+        assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false), 0f)
+        assertEquals(0.39f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = true), 0f)
+    }
+
+    @Test
+    fun urlSlashIsAPixelHigherDockedOnly() {
+        // r10 rest_url, both themes: the bottom row's "/" a pixel up lands on Gboard's (difference 81% lower).
+        assertEquals(-1f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.DOCKED, fittedFace = true), 0f)
+        // Only docked was measured; Gboard's own face needs none; the other bottom-row symbols stay.
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.ONE_HANDED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.FLOATING, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.DOCKED, fittedFace = false), 0f)
+        for (l in listOf("@", "<", ">")) assertEquals(l, 0f, KeyLabels.bottomSymbolShiftDy(l, KeyArea.DOCKED, fittedFace = true), 0f)
+        // Its size is the other bottom-row symbols' again (r10's 41/40 larger "/" was further from Gboard's).
+        assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("/"), 0f)
     }
 }

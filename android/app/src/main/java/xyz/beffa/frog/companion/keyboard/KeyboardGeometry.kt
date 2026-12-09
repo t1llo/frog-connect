@@ -256,21 +256,7 @@ object KeyLabels {
     const val BOTTOM_AT_SCALE = 0.815f
 
     /** Size of [label] on the bottom row, as a fraction of the letter size. */
-    fun bottomSymbolScale(label: String): Float = when (label) {
-        "@" -> BOTTOM_AT_SCALE
-        "/" -> BOTTOM_SLASH_SCALE
-        else -> BOTTOM_SYMBOL_SCALE
-    }
-
-    /**
-     * The URL field's bottom-row "/" is 41 px tall on Gboard (y 2167-2207 on r09 rest_url, both
-     * themes), a pixel taller than the other bottom-row symbols' size draws it, with 1.03x the ink:
-     * drawn 41/40 larger, its foot where it was ([bottomSymbolBaselineScale]).
-     */
-    const val BOTTOM_SLASH_SCALE = BOTTOM_SYMBOL_SCALE * 41f / 40f
-
-    /** The size whose cap-centred baseline [label] sits on: "/" grows from its foot, the others are centred at their own. */
-    fun bottomSymbolBaselineScale(label: String): Float = if (label == "/") BOTTOM_SYMBOL_SCALE else bottomSymbolScale(label)
+    fun bottomSymbolScale(label: String): Float = if (label == "@") BOTTOM_AT_SCALE else BOTTOM_SYMBOL_SCALE
 
     /** Corner hint digits' cap height (Gboard's "1" is 23 px tall, its round digits no taller). */
     const val HINT_CAP = 22.5f
@@ -564,11 +550,9 @@ object KeyLabels {
     /**
      * How far lower (reference px) a symbols-page glyph is drawn than the cap-centred baseline puts
      * it: whole-pixel moves onto Gboard's ink, measured like [symbolsGlyphDx] (the key font's ¢ sits low).
-     * "§" takes none: a pixel lower it ended 2 px below Gboard's (r09 symbols2, y 1705-1773 against
-     * 1705-1771); it is a pixel taller than Gboard's, and smaller it would lose 4% of its ink.
      */
     fun glyphDy(label: String): Float = when (label) {
-        "@", "(", ")", "~", "°", "™" -> 1f
+        "@", "(", ")", "~", "°", "§", "™" -> 1f
         "®" -> 2f
         "\"" -> -1f
         "¢" -> CENT_DY
@@ -602,6 +586,15 @@ object KeyLabels {
 
     /** Gboard's bottom-row < and > sit this much lower than a cap-centred glyph would. */
     const val ANGLE_BRACKET_DY = 2.5f
+
+    /**
+     * How far lower (reference px) a bottom-row symbol is drawn than its rule puts it, in the bundled
+     * face on the docked keyboard (the only one measured): the URL field's "/" a pixel higher (r10
+     * rest_url, both themes: a pixel up, its difference from Gboard's ink falls 4854 -> 922 light,
+     * 4905 -> 947 dark).
+     */
+    fun bottomSymbolShiftDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "/") -1f else 0f
 
     /** © is drawn at the size and height of the font's raised ® (Gboard: 33 px tall, top at cap height). */
     const val COPYRIGHT_MIN_SCALE = 0.5f
@@ -638,8 +631,7 @@ object KeyLabels {
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
-        // Shrunk to Gboard's box ([VectorDigits.PAD_2_SHRINK_X]) the 2 lost 4% of its ink: outlined back.
-        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.69f else 0.3f
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.39f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> if (dark) 0.26f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> if (dark) 0.455f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
@@ -737,16 +729,6 @@ object KeyLabels {
 
     /** Where a phone-pad letter group is centred, for a face centred at [faceCenterX]. */
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
-
-    /**
-     * How much shorter than the face draws it a pad digit is drawn, about its baseline: the bundled
-     * face's pad "3" is a pixel taller than Gboard's at the top, its foot on Gboard's (r09
-     * rest_number, both themes: y 1702-1770 against 1703-1770).
-     */
-    fun padScaleY(label: String, pad: Boolean, fittedFace: Boolean): Float =
-        if (pad && fittedFace && label == "3") PAD_THREE_SCALE_Y else 1f
-
-    const val PAD_THREE_SCALE_Y = 67f / 68f
 
     /**
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
