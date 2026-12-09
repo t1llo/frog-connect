@@ -458,6 +458,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         ratioPaint.letterSpacing = 0f
         val inkScale = text.letterSize / 1000f
         val hintScale = text.hintSize / 1000f
+        // The phone pad is the pad whose digits carry letter groups ([KeyLabels.padGlyphDx]).
+        val phone = layout.padStyle && layout.rows.any { r -> r.any { it.sub != null } }
         for (row in slots) for (slot in row) {
             val key = slot.key
             val base = key.label ?: key.text
@@ -468,9 +470,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             if (key.type == KeyType.CHAR) {
                 val fitted = theme.keyLabelsFitted
                 labelInkDx[slot.row][slot.col] = inkCentreDx(slot.label) * inkScale +
-                    KeyLabels.glyphShiftDx(slot.label, layout.name, layout.padStyle, fitted) * text.glyphUnit
+                    KeyLabels.glyphShiftDx(slot.label, layout.name, layout.padStyle, fitted, phone) * text.glyphUnit
                 upperInkDx[slot.row][slot.col] = inkCentreDx(slot.upper) * inkScale +
-                    KeyLabels.glyphShiftDx(slot.upper, layout.name, layout.padStyle, fitted) * text.glyphUnit
+                    KeyLabels.glyphShiftDx(slot.upper, layout.name, layout.padStyle, fitted, phone) * text.glyphUnit
             }
             slot.hintDx = key.hint?.let { hint ->
                 // Right-align the glyph's ink, not its advance, 6.5 reference px inside the face (less
@@ -501,7 +503,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             if (sub.isEmpty() || sub == "+" || captionPens.containsKey(sub)) continue
             val pens = FloatArray(sub.length)
             val spacing = measureWidths(sub)
-            KeyLabels.layoutPens(sub, penWidths, spacing, text.glyphUnit, 0f, pens, KeyLabels::padCaptionExtra)
+            KeyLabels.layoutPens(sub, penWidths, spacing, text.glyphUnit, KeyLabels.padCaptionDx(sub), pens, KeyLabels::padCaptionExtra)
             captionPens[sub] = pens
         }
         labelPaint.letterSpacing = 0f
@@ -740,7 +742,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                         key.type == KeyType.TO_SYMBOLS && slot.row == slots.lastIndex -> symbolsKeyPens
                         else -> null
                     }
-                    drawFitted(canvas, slot.label, fit, cx, cy, pens)
+                    // The phone pad's "* #" a pixel higher than its fit ([KeyLabels.PAD_SYMBOLS_DY]).
+                    val penDy = if (pens != null && pens === padSymbolsPens) KeyLabels.PAD_SYMBOLS_DY * text.glyphUnit else 0f
+                    drawFitted(canvas, slot.label, fit, cx, cy + penDy, pens)
                 } else {
                     labelPaint.textSize = text.modSize
                     canvas.drawText(slot.label, cx, cy + text.modCap / 2f - text.glyphUnit, labelPaint)
@@ -855,7 +859,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             if (digit != null) {
                 drawVectorDigit(canvas, digit, cx, cy)
             } else {
-                val dy = if (lower || layout.padStyle) 0f else KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
+                val dy = when {
+                    layout.padStyle -> KeyLabels.padGlyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit
+                    lower -> 0f
+                    else -> KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
+                }
                 val clip = KeyLabels.tailClip(label, theme.keyLabelsFitted)
                 if (clip != null) {
                     canvas.save()
@@ -871,7 +879,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             if (digit != null) {
                 drawVectorDigit(canvas, digit, KeyLabels.padDigitX(cx, label, unit), cy)
             } else {
-                drawPadGlyph(canvas, label, KeyLabels.padDigitX(cx, label, unit) + inkDx, baseline, slot.face)
+                drawPadGlyph(canvas, label, KeyLabels.padDigitX(cx, label, unit) + inkDx, baseline + KeyLabels.padGlyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit, slot.face)
             }
             if (sub == "+") {
                 labelPaint.textSize = text.plusSize

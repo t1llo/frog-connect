@@ -539,11 +539,26 @@ object KeyLabels {
     }
 
     /**
-     * [letterGlyphDx] for the number and phone pads, whose digits sit about a pixel right of Gboard's (the
-     * pads' own ink centres; "5" lands within half a pixel). 2, 6, 7 and 9 are [VectorDigits], placed by their fit.
+     * [letterGlyphDx] for the number and phone pads ([phone]: the phone pad, whose digits have letter
+     * groups), whose digits sit about a pixel right of Gboard's (the pads' own ink centres). 2, 6, 7 and
+     * 9 are [VectorDigits], placed by their fit. Re-measured on r10 rest_number and rest_phone, both
+     * themes: "5" and "." a pixel further left on both pads (difference from Gboard's ink 32% and 61%
+     * lower), the number pad's "4" too (51-55%) but not the phone pad's.
      */
-    fun padGlyphDx(label: String): Float = when (label) {
-        "1", "3", "4", "8", "0" -> -1f
+    fun padGlyphDx(label: String, phone: Boolean = false): Float = when (label) {
+        "4" -> if (phone) -1f else -2f
+        "1", "3", "8", "0", "5", "." -> -1f
+        else -> 0f
+    }
+
+    /**
+     * How far lower (reference px) a pad glyph is drawn than the pads' cap-centred baseline: whole-pixel
+     * moves onto Gboard's ink (r10 rest_number and rest_phone, both themes): "4" a pixel lower on both
+     * pads (difference from Gboard's ink 46-55% lower), "0" and "." a pixel higher (42%, 61%).
+     */
+    fun padGlyphDy(label: String): Float = when (label) {
+        "4" -> 1f
+        "0", "." -> -1f
         else -> 0f
     }
 
@@ -566,9 +581,9 @@ object KeyLabels {
      * the letters page, symbols [symbolsGlyphDx] only on the two symbols pages ([page] is the layout's
      * name), the pads [padGlyphDx].
      */
-    fun glyphShiftDx(label: String, page: String, pad: Boolean, fittedFace: Boolean): Float = when {
+    fun glyphShiftDx(label: String, page: String, pad: Boolean, fittedFace: Boolean, phone: Boolean = false): Float = when {
         !fittedFace -> 0f
-        pad -> padGlyphDx(label)
+        pad -> if (page == PAD_PAGE) padGlyphDx(label, phone) else 0f
         page == "symbols" || page == "more" -> symbolsGlyphDx(label)
         page == "letters" -> letterGlyphDx(label)
         else -> 0f
@@ -577,6 +592,20 @@ object KeyLabels {
     /** [glyphDy] where it was measured: the symbols pages, drawn with the bundled face. */
     fun glyphShiftDy(label: String, page: String, fittedFace: Boolean): Float =
         if (fittedFace && (page == "symbols" || page == "more")) glyphDy(label) else 0f
+
+    /** [padGlyphDy] where it was measured: the number and phone pads ([PAD_PAGE]), drawn with the bundled face. */
+    fun padGlyphShiftDy(label: String, page: String, fittedFace: Boolean): Float =
+        if (fittedFace && page == PAD_PAGE) padGlyphDy(label) else 0f
+
+    /** The number and phone pads' layout name (the phone pad's second page has its own). */
+    const val PAD_PAGE = "numbers"
+
+    /**
+     * The phone pad's letter group drawn this far right of [padCaptionX] (reference px): "TUV" a pixel left
+     * (r10 rest_phone, both themes: the box at x 430-510 the measurement named PQRS is the 8's TUV; 61-63%
+     * closer to Gboard's ink).
+     */
+    fun padCaptionDx(caption: String): Float = if (caption == "TUV") -1f else 0f
 
     /**
      * How far right (reference px) the password field's number row ([Strip]) draws digit [index]
@@ -727,14 +756,18 @@ object KeyLabels {
     const val PAD_ONE_CLIP = 0.044f
 
     /**
-     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it, the #
-     * where it is (r07c rest_phone, both themes: * x 101-120 against Gboard's 102-121). A pixel less
-     * after the * narrows the label, which [PAD_SYMBOLS_DX] recentres, so the # stays put.
+     * The phone pad's "* #": the * is drawn a pixel further right than the fitted label puts it (r07c
+     * rest_phone, both themes: * x 101-120 against Gboard's 102-121), the # a pixel further left (r10
+     * rest_phone, both themes: 32-37% closer to Gboard's ink). Two pixels less after the * narrow the
+     * label by two, half each side, so [PAD_SYMBOLS_DX] recentres it with no shift of its own.
      */
     fun padSymbolsExtra(label: CharSequence, index: Int): Float =
-        if (label[index] == '*' && index + 1 < label.length) -1f else 0f
+        if (label[index] == '*' && index + 1 < label.length) -2f else 0f
 
-    const val PAD_SYMBOLS_DX = 0.5f
+    const val PAD_SYMBOLS_DX = 0f
+
+    /** ...and both a pixel higher than the fit puts them (reference px; r10 rest_phone: * 64-66%, # 32-37% closer). */
+    const val PAD_SYMBOLS_DY = -1f
 
     /**
      * The "+" beside the phone pad's 0, in the digit's colour: 25 x 25 px of ink (its outline's

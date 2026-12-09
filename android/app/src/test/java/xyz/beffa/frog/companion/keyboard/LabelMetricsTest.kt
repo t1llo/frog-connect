@@ -577,10 +577,42 @@ class LabelMetricsTest {
     }
 
     @Test
-    fun padStarMovesAPixelRightAndTheHashStays() {
+    fun padStarMovesAPixelRightAndTheHashAPixelLeft() {
+        // r07c: the * a pixel right; r10 rest_phone, both themes: the # a pixel left and both a pixel up.
         val shifts = penShifts("* #", floatArrayOf(17f, 9f, 27f), KeyLabels.PAD_SYMBOLS_DX, KeyLabels::padSymbolsExtra)
         assertEquals(1f, shifts[0], 1e-4f)
-        assertEquals(0f, shifts[2], 1e-4f)
+        assertEquals(-1f, shifts[2], 1e-4f)
+        assertEquals(-1f, KeyLabels.PAD_SYMBOLS_DY, 0f)
+    }
+
+    /**
+     * r10 rest_number and rest_phone, both themes, on top of the r04 table: each move takes the glyph's
+     * ink 32-66% closer to Gboard's. A Robolectric render moves exactly these glyphs by exactly these
+     * pixels (the number pad's 4 (-1, +1), the phone pad's (0, +1), both pads' 5 (-1, 0), 0 (0, -1) and
+     * . (-1, -1), the phone pad's TUV (-1, 0), * (0, -1) and # (-1, -1)) and nothing else on either pad.
+     */
+    @Test
+    fun padGlyphsMoveByPadKind() {
+        fun dx(label: String, phone: Boolean) = KeyLabels.glyphShiftDx(label, KeyLabels.PAD_PAGE, pad = true, fittedFace = true, phone = phone)
+        fun dy(label: String) = KeyLabels.padGlyphShiftDy(label, KeyLabels.PAD_PAGE, fittedFace = true)
+        // The number pad's 4 two pixels left of its advance-centred ink centre, the phone pad's one.
+        assertEquals(-2f, dx("4", phone = false), 0f)
+        assertEquals(-1f, dx("4", phone = true), 0f)
+        for (phone in listOf(false, true)) {
+            for (d in listOf("1", "3", "8", "0", "5", ".")) assertEquals("$d phone=$phone", -1f, dx(d, phone), 0f)
+            for (d in listOf("2", "6", "7", "9")) assertEquals("$d phone=$phone", 0f, dx(d, phone), 0f)
+        }
+        assertEquals(1f, dy("4"), 0f)
+        assertEquals(-1f, dy("0"), 0f)
+        assertEquals(-1f, dy("."), 0f)
+        for (d in listOf("1", "2", "3", "5", "6", "7", "8", "9")) assertEquals(d, 0f, dy(d), 0f)
+        // Only on the pads ("numbers"), in the bundled face: the phone pad's second page and Gboard's face keep theirs.
+        assertEquals(0f, KeyLabels.glyphShiftDx(".", "phone_symbols", pad = true, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.padGlyphShiftDy(".", "phone_symbols", fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.padGlyphShiftDy("4", KeyLabels.PAD_PAGE, fittedFace = false), 0f)
+        // The 8's TUV a pixel left; the other letter groups stay.
+        assertEquals(-1f, KeyLabels.padCaptionDx("TUV"), 0f)
+        for (c in listOf("ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "WXYZ")) assertEquals(c, 0f, KeyLabels.padCaptionDx(c), 0f)
     }
 
     /**
