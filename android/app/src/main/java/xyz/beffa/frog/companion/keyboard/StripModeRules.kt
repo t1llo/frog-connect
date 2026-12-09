@@ -95,6 +95,15 @@ object StripModeRules {
         mode != StripMode.PANEL_HEADER && mode != StripMode.AUTOFILL && mode != StripMode.EMPTY
 
     /**
+     * The chip a password manager's row leads with ([AutofillRow.setLeadingChip]): the strip's [chip]
+     * while its logins are [autofillShowing], whatever its kind (a clip, link, Mac clip or Undo) and
+     * masked as it is (in password fields), else none. [resolve] still puts the logins above the chip;
+     * the row draws the chip with the strip's own renderer before them, so a login never takes the
+     * place of the chip Gboard shows there (extras_autofill, r03 to r11: the masked clip chip).
+     */
+    fun autofillLead(chip: Strip.Chip?, autofillShowing: Boolean): Strip.Chip? = if (autofillShowing) chip else null
+
+    /**
      * Whether a rebuild keeps the strip as it is while words not computed yet come ([Words.Hold]): only
      * for a word being [typed] while the strip [showing] is something its words replace, so the first
      * letter never shows a frame of another state (Undo, then the toolbar, then words). Suggestions
@@ -239,6 +248,143 @@ object StripModeRules {
         if (emoji.isNotEmpty()) return true
         for (i in words.indices) if (words[i].isNotEmpty()) return true
         return false
+    }
+}
+
+/**
+ * When the strip goes from a chip, Undo or the toolbar to the words of the first letter typed over it
+ * ([StripModeRules.waitsForWords]). Gboard's rec_typing, first key to chip gone over ten runs (r07c to
+ * r11, both themes): 41 to 122 ms, median about 57, never in the key's own frame; Frog's was 0 to 82 ms
+ * and in the key's frame in four runs, whenever its words were in before the next frame. Gboard also
+ * shows the words of an earlier prefix while the word goes on (r11 light at 0.737 s: "how | hey" for "h"
+ * with "hel" typed).
+ *
+ * So, counted from the first letter's commit ([decide]'s heldSinceMs): the word's own words, or those of
+ * an earlier prefix of the same word, show no sooner than [MIN_MS]; before that they [Decision.Wait] for
+ * it. An earlier prefix's words ([Decision.Show] stale) show only over a state the words replace, never
+ * over words, never bold, and the word's own replace them when they come. [StripModeRules.SETTLE_MS]
+ * stays the cap. Pure, so it is tested on the JVM.
+ */
+object FirstLetterSwitch {
+    /** The earliest the first letter's words replace the state the strip holds, after the letter's commit. */
+    const val MIN_MS = 45L
+
+    sealed class Decision {
+        /** Switch to these words now; [stale] when they answer an earlier prefix of the word (never bold). */
+        data class Show(val stale: Boolean) : Decision()
+
+        /** Keep the state the strip holds until [untilMs], then switch to these words (or newer ones). */
+        data class Wait(val untilMs: Long) : Decision()
+
+        /** These words are not for the strip: it keeps what it holds. */
+        object Drop : Decision()
+    }
+
+    private val SHOW = Decision.Show(stale = false)
+    private val SHOW_STALE = Decision.Show(stale = true)
+
+    /**
+     * What to do with words that answer [answerQuery] at [nowMs] while the strip, holding [holdingOver]
+     * since the first letter's commit at [heldSinceMs], waits for [currentQuery]'s (both the word as
+     * typed). The word's own words always qualify; an earlier prefix's only inside the same word
+     * ([sameWordPrefix]) and only over a state its words replace.
+     */
+    fun decide(heldSinceMs: Long, nowMs: Long, answerQuery: String, currentQuery: String, holdingOver: StripMode): Decision {
+        val stale = answerQuery != currentQuery
+        if (stale && (!sameWordPrefix(answerQuery, currentQuery) || !staleShowsOver(holdingOver))) return Decision.Drop
+        val until = heldSinceMs + MIN_MS
+        if (nowMs < until) return Decision.Wait(until)
+        return if (stale) SHOW_STALE else SHOW
+    }
+
+    /**
+     * True when [prefix] is a non-empty start of [word] with only word characters after it: the same
+     * word typed on ("h" of "hel"), not one ended by a space or a mark ("he" of "he ").
+     */
+    fun sameWordPrefix(prefix: String, word: String): Boolean {
+        if (prefix.isEmpty() || !word.startsWith(prefix)) return false
+        for (i in prefix.length until word.length) if (!TextRules.isWordChar(word[i])) return false
+        return true
+    }
+
+    /** States an earlier prefix's words may replace: those the first letter's words replace. */
+    private fun staleShowsOver(mode: StripMode): Boolean = when (mode) {
+        StripMode.CHIP, StripMode.UNDO, StripMode.TOOLBAR, StripMode.NUMBER_ROW, StripMode.EMPTY -> true
+        StripMode.SUGGESTIONS, StripMode.AUTOFILL, StripMode.PANEL_HEADER -> false
+    }
+
+    /**
+     * The strip for an earlier prefix's [suggestions] while [typed] is the word ([Decision.Show] stale):
+     * the word as typed on the left, as a pick of it commits it, never the prefix ("hel", not "h", so a
+     * tap there never cuts the word back to it); the prefix's words after it but the prefix itself and
+     * anything else the word already goes past ("h", "he" with "hel" typed), none of them bold and no
+     * emoji (both were the prefix's, not the word's).
+     */
+    fun staleSlots(typed: String, suggestions: List<String>): TextRules.StripSlots =
+        TextRules.arrangeStrip(typed, suggestions.filter { !typed.startsWith(it, ignoreCase = true) }, autoCorrection = null)
+}
+
+/**
+ * The service's wait for a first letter's words ([FirstLetterSwitch]), over answers of type [A]: when the
+ * letter was committed ([since]), the words kept for the switch at the floor ([buffered]), and what an
+ * answer in hand does ([offer]). Pure, so the service's steps are tested on the JVM with a fake clock.
+ */
+class FirstLetterHold<A : Any> {
+    /** When the first letter was committed (uptime ms); -1 when no first letter waits. */
+    var since = -1L
+        private set
+
+    /** The best words in hand for the switch at the floor ([Step.Wait]); a newer one replaces them. */
+    var buffered: A? = null
+        private set
+
+    val active: Boolean get() = since >= 0
+
+    /**
+     * A key made the word [wordLength] letters long at [nowMs]; [replacesShowing] when the strip shows a
+     * state its words replace ([StripModeRules.waitsForWords]). A first letter there starts the clock. A
+     * clock older than [StripModeRules.SETTLE_MS] is an earlier word's whose hold never reached its end
+     * (a rebuild a space-bar drag froze): it restarts, so this word never switches in its key's frame.
+     */
+    fun noteLetter(nowMs: Long, wordLength: Int, replacesShowing: Boolean) {
+        if (wordLength != 1 || !replacesShowing) return
+        if (since >= 0 && nowMs - since <= StripModeRules.SETTLE_MS) return
+        since = nowMs
+        buffered = null
+    }
+
+    /** What the strip does with an answer while a first letter waits ([offer]). */
+    sealed class Step<out A> {
+        /** Show [answer] now; [stale] when it is not the word's own ([FirstLetterSwitch.staleSlots]). */
+        data class Show<A>(val answer: A, val stale: Boolean) : Step<A>()
+
+        /** Keep the state shown; switch at [untilMs] to [buffered]. */
+        data class Wait(val untilMs: Long) : Step<Nothing>()
+
+        /** Not for this wait: the strip goes on as it would without one. */
+        object Pass : Step<Nothing>()
+    }
+
+    /**
+     * [candidate], answering [candidateTyped] ([exact] when it answers the strip's question itself, its
+     * context included), offered at [nowMs] while [currentTyped] is the word and the strip shows [showing].
+     */
+    fun offer(nowMs: Long, candidate: A, candidateTyped: String, exact: Boolean, currentTyped: String, showing: StripMode): Step<A> {
+        if (!active) return Step.Pass
+        return when (val d = FirstLetterSwitch.decide(since, nowMs, candidateTyped, currentTyped, showing)) {
+            is FirstLetterSwitch.Decision.Show -> Step.Show(candidate, d.stale || !exact)
+            is FirstLetterSwitch.Decision.Wait -> {
+                buffered = candidate
+                Step.Wait(d.untilMs)
+            }
+            FirstLetterSwitch.Decision.Drop -> Step.Pass
+        }
+    }
+
+    /** The wait is over: the words showed, the cap gave up on them, or the strip went elsewhere. */
+    fun end() {
+        since = -1L
+        buffered = null
     }
 }
 
@@ -859,6 +1005,14 @@ class StripGeometry(
 
         /** Emoji suggestions in px; [scale] is the floating card's ([textScale]). */
         fun emojiTextSize(density: Float, widthScale: Float, scale: Float = 1f): Float = EMOJI_TEXT_DP * widthScale * density * scale
+
+        /**
+         * How far below the centred baseline (the text box centred on the row) a strip emoji is drawn: one
+         * reference pixel. In r11's emoji_suggest (🍕), emoji_search (😺) and glide_hello_world (🌍) Gboard's
+         * emoji inks 1 px lower than Frog's in both themes (63 to 75 % of its ink matches better moved
+         * (0, +1)); its size and x were already Gboard's.
+         */
+        const val EMOJI_DY_DP = 1f / 3f
 
         /** Gboard's ellipsis after a cut chip label. */
         const val ELLIPSIS = "…"

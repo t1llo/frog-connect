@@ -407,7 +407,7 @@ class FrogKeyboardService :
         val menu = FeaturesMenu(this, theme, this).apply { visibility = View.GONE }
         val textEdit = TextEditPanel(this, theme, this).apply { visibility = View.GONE }
         val resize = ResizePanel(this, theme, this).apply { visibility = View.GONE }
-        val autofillRow = AutofillRow(this, theme)
+        val autofillRow = AutofillRow(this, theme, stripField.password)
         val overlay = KeyOverlay(this, theme)
         // A rebuilt keyboard (a new theme, say) closes the dialog its predecessor opened.
         changeKeyboard?.dismiss()
@@ -441,7 +441,7 @@ class FrogKeyboardService :
         // Password-manager chips sit on the strip's content row between left grid and right clipboard pill.
         val stripBox = FrameLayout(this).apply {
             addView(stripView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(autofillRow, AutofillRow.layoutParams(theme))
+            addView(autofillRow, AutofillRow.layoutParams(theme, stripField.password))
         }
         stripBoxRef = stripBox
         val column = LinearLayout(this).apply {
@@ -2124,8 +2124,25 @@ class FrogKeyboardService :
      * where the deletes left it ends it too ([DeleteUndo.onSelection]).
      */
     private fun refreshStrip() {
+        noteFirstLetter()
         prefetchWord()
         stripRefresher.request()
+    }
+
+    /**
+     * A word's first letter is committed while the strip shows a state its words replace (a chip, Undo,
+     * the toolbar): its words show no sooner than [FirstLetterSwitch.MIN_MS] from now ([rebuildStrip]).
+     * Only a first letter: a word taken up again (a Delete tap back into it) and a held Delete's settle
+     * keep their timing. A clock an earlier word left behind restarts ([FirstLetterHold.noteLetter]).
+     */
+    private fun noteFirstLetter() {
+        if (composing.length != 1 || emojiSearchActive) return
+        val s = strip ?: return
+        firstLetter.noteLetter(
+            SystemClock.uptimeMillis(),
+            composing.length,
+            s.hold == StripHold.LIVE && StripModeRules.waitsForWords(typed = true, showing = s.mode),
+        )
     }
 
     /**
@@ -2136,8 +2153,12 @@ class FrogKeyboardService :
     private fun prefetchWord() {
         if (composing.isEmpty() || emojiSearchActive) return
         val query = suggestionQuery(composing.toString())?.takeIf { it.autoCorrect } ?: return
-        suggestionEngine.prefetch(query)
+        // While the strip waits for a first letter's words, this answer may be the one it shows.
+        suggestionEngine.prefetch(query, prefetched)
     }
+
+    /** A [prefetchWord] answer, which the strip takes only while it waits for a first letter's words. */
+    private val prefetched: (SuggestionEngine.Answer) -> Unit = { if (wordsHeld && firstLetter.active) onWordsAnswer(it) }
 
     /** Rebuilds the strip before returning, for paths that show it at once (a new field, a panel). */
     private fun refreshStripNow() = stripRefresher.runNow()
@@ -2194,8 +2215,36 @@ class FrogKeyboardService :
             gaveUp = wordsGaveUp,
             arrived = arrived,
             source = stripWords,
-        ) { if (it.query == stripQuery) onStripAnswer(it) }
-        if (words == StripModeRules.Words.Hold) {
+        ) { onWordsAnswer(it) }
+        var answer = (words as? StripModeRules.Words.Ready)?.answer
+        var stale = false
+        var hold = words == StripModeRules.Words.Hold
+        if (firstLetter.active && !settling && query != null && typed.isNotEmpty() && StripModeRules.waitsForWords(typed = true, showing = showing)) {
+            // The first letter over a chip, Undo or the toolbar ([noteFirstLetter]): its words, or an earlier
+            // prefix's, show no sooner than FirstLetterSwitch.MIN_MS after its commit, never in the key's own
+            // frame (Gboard's 41-122 ms); an earlier prefix's show meanwhile, as Gboard's "how | hey" for "h"
+            // with "hel" typed.
+            val candidate = answer ?: SuggestionEngine.closer(query, SuggestionEngine.closer(query, arrived, firstLetter.buffered), suggestionEngine.latestPrefixOf(query))
+            if (candidate != null) {
+                val now = SystemClock.uptimeMillis()
+                when (val step = firstLetter.offer(now, candidate, candidate.query.typed, candidate.query == query, query.typed, showing)) {
+                    is FirstLetterHold.Step.Show -> {
+                        answer = step.answer
+                        stale = step.stale
+                        hold = false
+                    }
+                    is FirstLetterHold.Step.Wait -> {
+                        // One switch at the floor, with the best words then in hand (a newer exact answer wins).
+                        mainHandler.removeCallbacks(firstLetterSwitch)
+                        mainHandler.postAtTime(firstLetterSwitch, step.untilMs)
+                        hold = true
+                    }
+                    // Not this word's: the strip keeps holding, or, given up on ([wordsCap]), shows the rest.
+                    FirstLetterHold.Step.Pass -> Unit
+                }
+            }
+        }
+        if (hold) {
             // Kept until these words are in; a cursor drag's hold has its own cap ([stripSettle]).
             if (!settling && !wordsHeld) {
                 wordsHeld = true
@@ -2203,16 +2252,31 @@ class FrogKeyboardService :
             }
             return
         }
-        if (wordsHeld) endWordsHold()
+        endWordsHold()
         refreshToolbar(s, chip)
         updatePadStrip()
         when {
             // Glide: the live guess while gliding, then the glided word's alternatives and emoji.
             glided != null -> showSlots(glided)
             query == null -> showSlots(TextRules.StripSlots.EMPTY)
-            words is StripModeRules.Words.Ready -> showAnswer(words.answer)
+            // An earlier prefix's words: the word as typed on the left, never bold, no emoji, as nothing of
+            // them is what Space commits now ([FirstLetterSwitch.staleSlots]). The word's own question is
+            // still out ([stripQuery]); its answer replaces them.
+            answer != null -> if (stale) showSlots(FirstLetterSwitch.staleSlots(typed, answer.result.suggestions)) else showAnswer(answer)
         }
         settleStrip(s)
+    }
+
+    /**
+     * Words for the strip came in: [stripQuery]'s go on as they did ([onStripAnswer]); an earlier prefix's
+     * of the same word only finish a first letter's hold ([FirstLetterSwitch]).
+     */
+    private fun onWordsAnswer(answer: SuggestionEngine.Answer) {
+        val query = stripQuery ?: return
+        when {
+            answer.query == query -> onStripAnswer(answer)
+            wordsHeld && firstLetter.active && SuggestionEngine.sameWord(answer.query, query) -> rebuildStrip(answer)
+        }
     }
 
     /**
@@ -2237,12 +2301,24 @@ class FrogKeyboardService :
     private var wordsGaveUp = false
 
     /**
-     * Ends a hold for words ([wordsHeld]) and its cap. The cap runs on [mainHandler], not on the strip view,
-     * so a strip replaced or detached mid-hold ([onCreateInputView]) never strands it.
+     * The first letter of the word the strip holds a chip, Undo or the toolbar for: when it was committed
+     * ([SystemClock.uptimeMillis]), the start of [FirstLetterSwitch.MIN_MS], and the words its hold
+     * switches to at [firstLetterSwitch] (its own, or an earlier prefix's).
+     */
+    private val firstLetter = FirstLetterHold<SuggestionEngine.Answer>()
+
+    /** [FirstLetterSwitch.MIN_MS] after the first letter: the strip goes to the best words in hand. */
+    private val firstLetterSwitch = Runnable { if (wordsHeld && firstLetter.active) rebuildStrip(firstLetter.buffered) }
+
+    /**
+     * Ends a hold for words ([wordsHeld]) and its cap, and a first letter's wait. They run on [mainHandler],
+     * not on the strip view, so a strip replaced or detached mid-hold ([onCreateInputView]) never strands them.
      */
     private fun endWordsHold() {
         wordsHeld = false
         mainHandler.removeCallbacks(wordsCap)
+        firstLetter.end()
+        mainHandler.removeCallbacks(firstLetterSwitch)
     }
 
     /** The words did not come within [StripModeRules.SETTLE_MS]: the new state shows without them; they follow. */
@@ -2253,8 +2329,9 @@ class FrogKeyboardService :
             refreshStripNow()
         } finally {
             wordsGaveUp = false
-            // Also when that rebuild found the strip frozen by a drag: the drag's own rebuild follows.
-            wordsHeld = false
+            // Also when that rebuild found the strip frozen by a drag (the drag's own rebuild follows): the
+            // first letter's wait ends with the hold, so the next word's first letter starts its own clock.
+            endWordsHold()
         }
     }
 
@@ -2294,6 +2371,7 @@ class FrogKeyboardService :
         s.linkTone = linkTone()
         s.passwordField = stripField.password
         s.chip = chip
+        autofill?.setLeadingChip(StripModeRules.autofillLead(chip, s.autofillShowing), s)
         s.removeCallbacks(chipTimer)
         clipChip.msUntilChange(SystemClock.elapsedRealtime())?.let { s.postDelayed(chipTimer, it) }
     }
@@ -2843,6 +2921,8 @@ class FrogKeyboardService :
         val show = autofillCount > 0 && strip?.activePanel == Strip.ActivePanel.NONE && !emojiSearchActive
         autofill?.visibility = if (show) View.VISIBLE else View.GONE
         strip?.autofillShowing = show
+        // The logins come after the chip on offer, which they never take the place of (extras_autofill).
+        strip?.let { autofill?.setLeadingChip(StripModeRules.autofillLead(stripChip(), show), it) }
     }
 
     override fun onClipboardButton() {
@@ -3736,7 +3816,15 @@ class FrogKeyboardService :
     // Password managers ----------------------------------------------------------------------------
 
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
-        if (Build.VERSION.SDK_INT >= 30) runCatching { AutofillRow.request(this, theme, strip?.width ?: 0) }.getOrNull() else null
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
+                val lead = strip?.let { s -> stripChip()?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+                AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password, lead)
+            }.getOrNull()
+        } else {
+            null
+        }
 
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
@@ -3746,6 +3834,8 @@ class FrogKeyboardService :
     }
 
     private fun showAutofill(views: List<View>) {
+        // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
+        autofill?.passwordField = stripField.password
         autofill?.show(views)
         autofillCount = views.size
         syncAutofillVisibility()

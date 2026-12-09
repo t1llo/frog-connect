@@ -364,6 +364,13 @@ class StripGeometryTest {
         assertEquals(1f, g.textScale)
     }
 
+    @Test fun stripEmojiSitsOneReferencePixelLower() {
+        // r11 emoji_suggest (🍕), emoji_search (😺) and glide_hello_world (🌍): Gboard's emoji inks 1 px
+        // below Frog's centred one in both themes; the size stays Gboard's 48 px glyph.
+        assertEquals(1f, StripGeometry.EMOJI_DY_DP * 3f, 1e-6f)
+        assertEquals(3f * 18.6f * (360f / 411f) * 48f / 43f, StripGeometry.emojiTextSize(3f, 360f / 411f), 0.01f)
+    }
+
     @Test fun hitTestFindsChipAndMacButton() {
         val y = 1579f - stripTop
         val w = g.chipWidth(300f)!!

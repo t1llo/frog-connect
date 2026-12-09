@@ -130,6 +130,13 @@ class SuggestionEngine(
     fun latest(query: Query): Answer? = last?.takeIf { it.query == query && it.generation == requested }
 
     /**
+     * The newest answer, [query]'s own or one computed for an earlier prefix of the same word ([sameWord]):
+     * "h"'s words while "hel" is typed, which the strip may show until "hel"'s come ([FirstLetterSwitch]).
+     * A [prefetch]'s answer counts as well as one the strip asked for.
+     */
+    fun latestPrefixOf(query: Query): Answer? = last?.takeIf { it.generation == requested && sameWord(it.query, query) }
+
+    /**
      * Computes [query] in the background; [onAnswer] runs on [deliver] unless a newer request replaced it.
      * The same question already being computed (a [prefetch]) is not asked again: its answer is handed on.
      */
@@ -142,12 +149,14 @@ class SuggestionEngine(
     /**
      * Starts computing [query] now, at the key that changed the word, rather than at the strip's next frame,
      * so Space finds its decision made. Nothing when it is answered, being computed or waiting already.
+     * [onAnswer], when given, gets the answer on [deliver] unless a newer question replaced it first (the
+     * strip, while it waits for a first letter's words, takes them from either kind of question).
      */
-    fun prefetch(query: Query) {
+    fun prefetch(query: Query, onAnswer: ((Answer) -> Unit)? = null) {
         if (latest(query) != null) return
         if (computing?.query == query && computingGeneration == requested) return
         if (pending.get()?.query == query) return
-        submit(Pending(query, direct = true) {})
+        submit(if (onAnswer == null) Pending(query, direct = true) {} else Pending(query, direct = false, onAnswer))
     }
 
     /**
@@ -359,6 +368,34 @@ class SuggestionEngine(
     private fun execute(task: Runnable): Boolean = runCatching { worker.execute(task) }.isSuccess
 
     companion object {
+        /**
+         * [answer] asks about the same word as [current], as typed then: its letters a start of [current]'s
+         * with only word characters after them ([FirstLetterSwitch.sameWordPrefix]; "h" of "hel", "hel"
+         * itself, not "he" of "he "), in the same languages and layout, and after the same words, or
+         * before those were read ([TypingContext] NONE: a first letter asks before its context is known).
+         */
+        fun sameWord(answer: Query, current: Query): Boolean =
+            FirstLetterSwitch.sameWordPrefix(answer.typed, current.typed) &&
+                answer.languages == current.languages && answer.keyLayout == current.keyLayout &&
+                (answer.context == current.context || answer.context == TypingContext.NONE)
+
+        /**
+         * Of [a] and [b], the answer to show for [query]: one that answers it exactly, else the one for the
+         * longer earlier prefix of the same word ([sameWord]); null when neither is for that word.
+         */
+        fun closer(query: Query, a: Answer?, b: Answer?): Answer? {
+            val sa = a?.takeIf { sameWord(it.query, query) }
+            val sb = b?.takeIf { sameWord(it.query, query) }
+            return when {
+                sa == null -> sb
+                sb == null -> sa
+                sa.query == query -> sa
+                sb.query == query -> sb
+                sb.query.typed.length > sa.query.typed.length -> sb
+                else -> sa
+            }
+        }
+
         /** [a] and [b] are one spelling but for case and apostrophes: "don't" and "dont", "I" and "i". */
         fun sameSpelling(a: String, b: String): Boolean =
             UserHistory.keyOf(a).replace("'", "") == UserHistory.keyOf(b).replace("'", "")

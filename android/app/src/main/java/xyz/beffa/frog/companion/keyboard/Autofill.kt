@@ -2,11 +2,14 @@ package xyz.beffa.frog.companion.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Size
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InlineSuggestion
@@ -30,14 +33,42 @@ import kotlin.math.roundToInt
  * Android 11+ the autofill service hands its suggestions to the keyboard, which shows them as chips
  * above the keys; tapping one fills the login. The chips are drawn by the autofill service in our
  * style, so the keyboard never sees the passwords.
+ *
+ * The row leads with the strip's chip when one is on offer ([setLeadingChip]): Gboard's masked clip chip
+ * stays in a password field whose logins Frog shows, drawn by the strip's own renderer
+ * ([Strip.drawChipFace]), so it is the CHIP mode's face; the logins follow [CHIP_GAP_DP] after it. The
+ * group is centred on the strip and, when it overflows, starts at the row's start and scrolls
+ * ([AutofillLayout.rowStart]).
  */
 @SuppressLint("ViewConstructor")
-class AutofillRow(context: Context, private val theme: KeyboardTheme) : HorizontalScrollView(context) {
+class AutofillRow(
+    context: Context,
+    private val theme: KeyboardTheme,
+    passwordField: Boolean = false,
+) : HorizontalScrollView(context) {
     private val row = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
-        // Gboard centres the logins on the strip's row.
-        gravity = Gravity.CENTER
+        // Centred across by its start padding ([onMeasure]), so an overflowing group starts at the start.
+        gravity = Gravity.CENTER_VERTICAL
     }
+
+    /** The cell that draws the strip's chip before the logins ([setLeadingChip]); made on first use. */
+    private var lead: LeadChip? = null
+
+    /**
+     * A text password field: the strip has no side buttons there, so the row reaches
+     * [AutofillLayout.PASSWORD_SIDE_DP] from its edges instead of [AutofillLayout.SIDE_DP].
+     */
+    var passwordField: Boolean = passwordField
+        set(value) {
+            if (field == value) return
+            field = value
+            val lp = layoutParams as? MarginLayoutParams ?: return
+            val side = AutofillLayout.side(theme.density, theme.stripControlScale, value)
+            lp.marginStart = side
+            lp.marginEnd = side
+            layoutParams = lp
+        }
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -52,42 +83,105 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
     /** Shows [views] in order, pinned ones (a service's own button, such as "open vault") last. */
     fun show(views: List<View>) {
         row.removeAllViews()
+        lead?.let { if (it.chip != null) row.addView(it, leadParams()) }
         for (v in views) {
             // Keep the size the autofill service rendered the chip at (set on the inflated view): an
             // InlineContentView measured as WRAP_CONTENT fills the whole row and draws its chip in the
             // top left corner instead of the middle.
             val rendered = v.layoutParams
-            val k = theme.stripControlScale
             row.addView(
                 v,
                 LinearLayout.LayoutParams(
                     rendered?.width?.takeIf { it > 0 } ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-                    rendered?.height?.takeIf { it > 0 } ?: AutofillLayout.chipHeight(theme.density, k),
-                ).apply {
-                    marginStart = (theme.dp(CHIP_GAP_DP / 2f) * k).toInt()
-                    marginEnd = (theme.dp(CHIP_GAP_DP / 2f) * k).toInt()
-                },
+                    rendered?.height?.takeIf { it > 0 } ?: AutofillLayout.chipHeight(theme.density, theme.stripControlScale),
+                ),
             )
         }
+        spaceOut()
         visibility = if (views.isEmpty()) GONE else VISIBLE
         scrollTo(0, 0)
     }
 
     fun clear() = show(emptyList())
 
+    /**
+     * Leads the row with [chip], the strip's chip while the logins show ([StripModeRules.autofillLead]),
+     * drawn by [strip] as in its CHIP mode; null takes it away. A tap pastes as the strip's chip does.
+     */
+    fun setLeadingChip(chip: Strip.Chip?, strip: Strip) {
+        var cell = lead
+        if (chip == null) {
+            if (cell?.parent != null) {
+                row.removeView(cell)
+                spaceOut()
+                scrollTo(0, 0)
+            }
+            cell?.chip = null
+            return
+        }
+        if (cell == null || cell.strip !== strip) {
+            if (cell?.parent != null) row.removeView(cell)
+            cell = LeadChip(context, theme, strip)
+            lead = cell
+        }
+        cell.chip = chip
+        if (cell.parent == null) {
+            row.addView(cell, 0, leadParams())
+            spaceOut()
+            scrollTo(0, 0)
+        }
+    }
+
+    private fun leadParams() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        AutofillLayout.chipHeight(theme.density, theme.stripControlScale),
+    )
+
+    /** [CHIP_GAP_DP] (scaled like the chips) between every two cells, none outside them. */
+    private fun spaceOut() {
+        val gap = (theme.dp(CHIP_GAP_DP) * theme.stripControlScale).toInt()
+        for (i in 0 until row.childCount) {
+            val lp = row.getChildAt(i).layoutParams as? LinearLayout.LayoutParams ?: continue
+            lp.leftMargin = if (i == 0) 0 else gap
+            lp.rightMargin = 0
+        }
+        row.requestLayout()
+    }
+
+    /** Puts the group where [AutofillLayout.rowStart] says: centred on the strip, else from the row's start. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        var content = 0
+        for (i in 0 until row.childCount) {
+            val c = row.getChildAt(i)
+            if (c.visibility == GONE) continue
+            val lp = c.layoutParams as? MarginLayoutParams
+            content += c.measuredWidth + (lp?.leftMargin ?: 0) + (lp?.rightMargin ?: 0)
+        }
+        val lp = layoutParams as? MarginLayoutParams
+        val side = lp?.leftMargin ?: 0
+        val strip = measuredWidth + side + (lp?.rightMargin ?: 0)
+        val start = (AutofillLayout.rowStart(strip, content, side) - side).coerceAtLeast(0)
+        if (row.paddingLeft != start) {
+            row.setPadding(start, 0, 0, 0)
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
     companion object {
         /**
          * Where the row sits in the strip box: one chip tall, centred on the strip's content row like
-         * the clip chip (Gboard's slot: y 1533 to 1628 at 1080 px), between the side buttons. One-handed
+         * the clip chip (Gboard's slot: y 1533 to 1628 at 1080 px), between the side buttons, or
+         * [AutofillLayout.PASSWORD_SIDE_DP] from the edges in a [passwordField], which has none. One-handed
          * the row drops like the bar's round buttons ([OneHandedGeometry.barRowCenter]). One-handed and
          * floating, the chip and the side buttons shrink by [KeyboardTheme.stripControlScale], so the row
          * does too.
          */
-        fun layoutParams(theme: KeyboardTheme): FrameLayout.LayoutParams {
+        fun layoutParams(theme: KeyboardTheme, passwordField: Boolean = false): FrameLayout.LayoutParams {
             val k = theme.stripControlScale
             val chipH = AutofillLayout.chipHeight(theme.density, k)
             val rowCenter = OneHandedGeometry.barRowCenter(theme.stripRowCenter, theme.widthDpOverride != null)
-            val side = AutofillLayout.side(theme.density, k)
+            val side = AutofillLayout.side(theme.density, k, passwordField)
             return FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, chipH).apply {
                 topMargin = AutofillLayout.chipTop(rowCenter, chipH)
                 marginStart = side
@@ -98,11 +192,19 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
         /**
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
          * (32 dp, 8 dp corners, key fill, regular text in ink, all scaled like it one-handed and
-         * floating) and at most as wide as the row between the side buttons. [stripWidth] is the
-         * strip's laid-out width (the floating card's, not the screen's); 0 when it is not laid out yet.
+         * floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
+         * between its narrow insets), less the [leadPx] wide chip the row leads with ([setLeadingChip]) and
+         * its gap, so the first login fits beside it. [stripWidth] is the strip's laid-out width (the floating
+         * card's, not the screen's); 0 when it is not laid out yet.
          */
         @RequiresApi(Build.VERSION_CODES.R)
-        fun request(context: Context, theme: KeyboardTheme, stripWidth: Int = 0): InlineSuggestionsRequest {
+        fun request(
+            context: Context,
+            theme: KeyboardTheme,
+            stripWidth: Int = 0,
+            passwordField: Boolean = false,
+            leadPx: Int = 0,
+        ): InlineSuggestionsRequest {
             val k = theme.stripControlScale
             val pad = (theme.dp(12f) * k).toInt()
             // The shape is white; the tint makes it the key colour of whatever theme is on.
@@ -138,7 +240,7 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
                 val screen = context.resources.displayMetrics.widthPixels
                 if (theme.floating) (screen * FloatingGeometry.WIDTH_FRACTION).roundToInt() else screen
             }
-            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k)
+            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k, passwordField, leadPx)
             val spec = InlinePresentationSpec.Builder(Size((theme.dp(48f) * k).toInt(), height), Size(maxWidth, height))
                 .setStyle(styles)
                 .build()
@@ -174,8 +276,106 @@ class AutofillRow(context: Context, private val theme: KeyboardTheme) : Horizont
         private val chipFamily: String by lazy {
             AutofillLayout.chipFamily(Typeface.create(AutofillLayout.CLIP_CHIP_FAMILY, Typeface.NORMAL) != Typeface.DEFAULT)
         }
-        /** Space between two chips. */
-        private const val CHIP_GAP_DP = 8f
+        /** Space between two chips, and between the leading chip and the first login. */
+        const val CHIP_GAP_DP = 8f
+    }
+}
+
+/**
+ * The strip's chip at the head of a password manager's row ([AutofillRow.setLeadingChip]): [strip] draws
+ * its face ([Strip.drawChipFace]) on the rows CHIP mode puts it on, whatever this cell's place in the
+ * row, and a tap is a tap on the strip's chip ([Strip.tapChipFace]).
+ */
+@SuppressLint("ViewConstructor")
+private class LeadChip(context: Context, private val theme: KeyboardTheme, val strip: Strip) : View(context) {
+    var chip: Strip.Chip? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            contentDescription = when {
+                value == null -> null
+                value.kind == Strip.ChipKind.UNDO -> "Undo"
+                value.masked -> "Paste hidden clipboard text"
+                else -> "Paste from clipboard"
+            }
+            requestLayout()
+            invalidate()
+        }
+
+    /** The finger is on the face: drawn pressed, as the strip's chip is. */
+    private var down = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** The strip's width changed (its first layout, a resize): the face's width follows it. */
+    private val remeasure = Runnable { requestLayout() }
+
+    init {
+        isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        strip.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) post(remeasure)
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val c = chip
+        val w = if (c == null) 0 else strip.chipFaceWidth(c).toInt()
+        setMeasuredDimension(w, getDefaultSize(suggestedMinimumHeight, heightMeasureSpec))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val c = chip ?: return
+        strip.drawChipFace(canvas, c, 0f, faceCenterY(), down)
+    }
+
+    /**
+     * The centre line of the face in this cell: CHIP mode's ([Strip.chipFaceCenterY]) less how far below
+     * the strip's top this cell sits, so the face lands on the same whole-pixel rows.
+     */
+    private fun faceCenterY(): Float {
+        val common = strip.parent ?: return height / 2f
+        var dy = 0
+        var v: View = this
+        while (true) {
+            dy += v.top
+            val p = v.parent
+            if (p === common) break
+            v = p as? View ?: return height / 2f
+        }
+        return strip.chipFaceCenterY - (dy - strip.top)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (chip == null) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                down = true
+                if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val slop = theme.dp(6f)
+                if (event.x < -slop || event.x > width + slop || event.y < -slop || event.y > height + slop) down = false
+            }
+            MotionEvent.ACTION_UP -> {
+                val tapped = down
+                down = false
+                if (tapped) performClick()
+            }
+            MotionEvent.ACTION_CANCEL -> down = false
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        strip.tapChipFace()
+        return true
     }
 }
 
@@ -202,21 +402,52 @@ object AutofillLayout {
     /** The row's inset from each side of the strip, clear of its side buttons, before [scale]. */
     const val SIDE_DP = 46f
 
+    /**
+     * The row's inset in a text password field, which has no side buttons
+     * ([StripModeRules.showsSideButtons]), before [scale]: the leading chip and a login fit side by side.
+     */
+    const val PASSWORD_SIDE_DP = 4f
+
+    /** The row's inset in dp before scaling: [PASSWORD_SIDE_DP] in a [passwordField], else [SIDE_DP]. */
+    fun side(passwordField: Boolean): Float = if (passwordField) PASSWORD_SIDE_DP else SIDE_DP
+
     /** Top of a [chipHeight] chip centred on a row centre [rowCenter] px below the strip top. */
     fun chipTop(rowCenter: Float, chipHeight: Int): Int = Math.round(rowCenter - chipHeight / 2f)
 
     /** A chip's height in px: the clip chip's 32 dp, times the strip controls' [scale]. */
     fun chipHeight(density: Float, scale: Float): Int = (StripGeometry.CHIP_HEIGHT_DP * density * scale).roundToInt()
 
-    /** The row's inset in px from each side of a strip whose controls are drawn at [scale]. */
-    fun side(density: Float, scale: Float): Int = (SIDE_DP * density * scale).toInt()
+    /** The row's inset in px from each side of a strip whose controls are drawn at [scale] ([side]). */
+    fun side(density: Float, scale: Float, passwordField: Boolean = false): Int = (side(passwordField) * density * scale).toInt()
 
     /**
-     * Widest chip a service may draw in a strip [stripWidth] px wide: the row between the side buttons,
-     * at least 48 dp and at most 320 dp (both scaled). Floating, Gboard's card is 743 of 1080 px.
+     * Widest chip a service may draw in a strip [stripWidth] px wide: the row between its insets
+     * ([side]), less a leading chip [leadPx] wide and its [AutofillRow.CHIP_GAP_DP] when the row leads
+     * with one (so the first login fits beside it: an email field's 389 px clip chip leaves 391 of 804
+     * px), at least 48 dp and at most 320 dp (both scaled). Floating, Gboard's card is 743 of 1080 px.
      */
-    fun maxChipWidth(stripWidth: Int, density: Float, scale: Float): Int {
-        val row = stripWidth - 2 * side(density, scale)
+    fun maxChipWidth(stripWidth: Int, density: Float, scale: Float, passwordField: Boolean = false, leadPx: Int = 0): Int {
+        val lead = if (leadPx > 0) leadPx + gap(density, scale) else 0
+        val row = stripWidth - 2 * side(density, scale, passwordField) - lead
         return row.coerceIn((48f * density * scale).toInt(), (320f * density * scale).toInt())
     }
+
+    /** The gap in px between two cells of the row ([AutofillRow.CHIP_GAP_DP]) at [scale]. */
+    fun gap(density: Float, scale: Float): Int = (AutofillRow.CHIP_GAP_DP * density * scale).toInt()
+
+    /**
+     * Where the row's first cell starts across a strip [viewportPx] wide, for cells [cellWidthsPx] wide
+     * with [gapPx] between each two: the group centred on the strip, or, when that would put it closer to
+     * the edge than the row's inset [sidePx], at the inset (it then scrolls from there). extras_autofill:
+     * the 372 px masked clip chip, 24 px, then the 584 px login: from x 50 of 1080.
+     */
+    fun rowStart(viewportPx: Int, cellWidthsPx: IntArray, gapPx: Int, sidePx: Int): Int {
+        var total = 0
+        for (w in cellWidthsPx) total += w
+        if (cellWidthsPx.size > 1) total += gapPx * (cellWidthsPx.size - 1)
+        return rowStart(viewportPx, total, sidePx)
+    }
+
+    /** [rowStart] for a group [contentPx] wide, its gaps included. */
+    fun rowStart(viewportPx: Int, contentPx: Int, sidePx: Int): Int = maxOf(sidePx, (viewportPx - contentPx) / 2)
 }

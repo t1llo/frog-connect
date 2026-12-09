@@ -369,6 +369,63 @@ class SuggestionEngineTest {
         finish(e)
     }
 
+    /**
+     * While the strip waits for a first letter's words ([FirstLetterSwitch]) it may show an earlier
+     * prefix's: the answer a key's [SuggestionEngine.prefetch] computed for "h" answers "hel" as a stale
+     * prefix, and that prefetch tells the strip when it is in.
+     */
+    @Test fun latestPrefixOfReturnsThePrefetchAnswer() {
+        val e = engine()
+        ready(e)
+        val came = CountDownLatch(1)
+        var told: SuggestionEngine.Answer? = null
+        e.prefetch(query("h", TypingContext("say"))) {
+            told = it
+            came.countDown()
+        }
+        assertTrue(came.await(5, TimeUnit.SECONDS))
+        val h = e.latestPrefixOf(query("hel", TypingContext("say")))
+        assertTrue(h != null && h === told)
+        assertEquals("h", h!!.query.typed)
+        // Its own word answers too; another word, an ended one or another context does not.
+        assertTrue(e.latestPrefixOf(query("h", TypingContext("say"))) === h)
+        assertNull(e.latestPrefixOf(query("j", TypingContext("say"))))
+        assertNull(e.latestPrefixOf(query("h ", TypingContext("say"))))
+        assertNull(e.latestPrefixOf(query("hel", TypingContext("tell"))))
+        assertNull(e.latestPrefixOf(query("hel", TypingContext("say"), languages = listOf("de"))))
+        // Only answers no history change made stale.
+        e.learn("hello", TypingContext("say"))
+        assertNull(e.latestPrefixOf(query("hel", TypingContext("say"))))
+        finish(e)
+    }
+
+    @Test fun aFirstLettersAnswerBeforeItsContextWasReadIsTheSameWords() {
+        val e = engine()
+        ready(e)
+        val h = e.await(query("h"), timeoutMs = 5_000)!!
+        // Asked before the words before it were read (TypingContext.NONE): still that word's start.
+        assertTrue(e.latestPrefixOf(query("hel", TypingContext("say"))) === h)
+        assertTrue(SuggestionEngine.sameWord(h.query, query("he", TypingContext("say"))))
+        assertFalse(SuggestionEngine.sameWord(query("h", TypingContext("say")), query("he", TypingContext.NONE)))
+        finish(e)
+    }
+
+    @Test fun theCloserAnswerIsTheWordsOwnThenTheLongerPrefix() {
+        val hel = query("hel")
+        fun answer(q: SuggestionEngine.Query) = SuggestionEngine.Answer(q, WordPredictor.Result.EMPTY, emptyList(), 0)
+        val h = answer(query("h"))
+        val he = answer(query("he"))
+        val own = answer(hel)
+        val other = answer(query("x"))
+        assertTrue(SuggestionEngine.closer(hel, h, he) === he)
+        assertTrue(SuggestionEngine.closer(hel, he, h) === he)
+        assertTrue(SuggestionEngine.closer(hel, he, own) === own)
+        assertTrue(SuggestionEngine.closer(hel, own, h) === own)
+        assertTrue(SuggestionEngine.closer(hel, other, h) === h)
+        assertTrue(SuggestionEngine.closer(hel, null, null) == null)
+        assertTrue(SuggestionEngine.closer(hel, other, null) == null)
+    }
+
     /** The history is saved after the questions queued when it is due, not before them. */
     @Test fun aDueSaveWaitsForQueuedQuestions() {
         val order = ArrayList<String>()
