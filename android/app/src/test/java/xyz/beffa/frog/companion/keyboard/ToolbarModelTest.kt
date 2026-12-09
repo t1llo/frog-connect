@@ -19,8 +19,9 @@ class ToolbarModelTest {
 
     @Test fun menuTilesAreEverythingNotPinnedInMenuOrder() {
         val tiles = default.menuTiles
-        assertTrue(tiles.none { it in default.pinned })
-        assertEquals(ToolbarTool.entries.count { it.inMenu }, tiles.size + default.pinned.size)
+        assertTrue(tiles.none { it in default.pinned || it == default.round })
+        // Every menu tool is a tile, in a square slot or in the round slot (the Mac).
+        assertEquals(ToolbarTool.entries.count { it.inMenu }, tiles.size + default.pinned.size + 1)
         assertEquals(ToolbarTool.entries.filter { it in tiles }, tiles)
     }
 
@@ -61,16 +62,149 @@ class ToolbarModelTest {
         )
     }
 
-    @Test fun theMacIsNeverATileNorPinnable() {
-        // The Mac button at the right end of the bar and of the menu's top row is the only Mac entry.
-        assertFalse(ToolbarTool.MAC.inMenu)
-        assertFalse(ToolbarTool.MAC.pinnable)
+    @Test fun theMacSitsInTheRoundSlotByDefault() {
+        // Gboard's mic position, the round slot after the five square ones, holds the Mac.
+        assertEquals(ToolbarConfig.SLOTS, ToolbarConfig.ROUND_SLOT)
+        assertEquals(ToolbarTool.MAC, default.round)
+        assertEquals(ToolbarTool.MAC, default.toolAt(ToolbarConfig.ROUND_SLOT))
+        assertEquals(ToolbarConfig.ROUND_SLOT, default.slotOf(ToolbarTool.MAC))
+        // While it is there it is not a grid tile, nor in the square slots of any saved bar.
+        assertFalse(ToolbarTool.MAC in default.menuTiles)
+        assertFalse(ToolbarTool.MAC in default.pinned)
         val everyBar = ToolbarTool.entries.filter { it.pinnable }.windowed(ToolbarConfig.SLOTS).map {
             ToolbarConfig.decode(it.joinToString(",") { t -> t.id })
         }
         assertTrue(everyBar.isNotEmpty())
-        everyBar.forEach { assertFalse(ToolbarTool.MAC in it.menuTiles) }
-        assertSame(default, default.drop(ToolbarTool.MAC, ToolbarConfig.SLOTS - 1))
+        everyBar.forEach {
+            assertFalse(ToolbarTool.MAC in it.menuTiles)
+            assertFalse(ToolbarTool.MAC in it.pinned)
+            assertEquals(ToolbarTool.MAC, it.round)
+        }
+        // It only ever takes the round slot: never a square one, so the Mac button stays where Gboard has the mic.
+        for (slot in 0 until ToolbarConfig.SLOTS) assertSame(default, default.drop(ToolbarTool.MAC, slot))
+        assertSame(default, default.drop(ToolbarTool.MAC, ToolbarConfig.ROUND_SLOT))
+    }
+
+    @Test fun aGridToolReplacesTheMacAndTheMacComesBack() {
+        // Like Gboard's mic, the round slot takes any tool dragged onto it; the Mac waits in the grid.
+        val replaced = default.drop(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT)
+        assertEquals(ToolbarTool.RESIZE, replaced.round)
+        assertEquals(default.pinned, replaced.pinned)
+        assertTrue(ToolbarTool.MAC in replaced.menuTiles)
+        assertFalse(ToolbarTool.RESIZE in replaced.menuTiles)
+        assertEquals(ToolbarTool.entries.count { it.inMenu }, replaced.menuTiles.size + replaced.pinned.size + 1)
+        // The Mac tile dropped back on the round slot restores the default exactly.
+        val restored = replaced.drop(ToolbarTool.MAC, ToolbarConfig.ROUND_SLOT)
+        assertEquals(default, restored)
+        assertFalse(ToolbarTool.MAC in restored.menuTiles)
+        assertTrue(ToolbarTool.RESIZE in restored.menuTiles)
+        // From the grid the Mac still never takes a square slot.
+        for (slot in 0 until ToolbarConfig.SLOTS) assertSame(replaced, replaced.drop(ToolbarTool.MAC, slot))
+        // Saved and read back, both round-trip.
+        val prefs = mutableMapOf<String, String?>()
+        fun save(c: ToolbarConfig) { prefs["bar"] = c.encode(); prefs["round"] = c.encodeRound() }
+        fun load() = ToolbarConfig.decode(prefs["bar"], prefs["round"])
+        save(replaced)
+        assertEquals(replaced, load())
+        save(restored)
+        assertEquals(default, load())
+    }
+
+    @Test fun barToolsAndTheRoundSlotSwap() {
+        // A tool not the Mac in the round slot swaps with a bar tool, both ways.
+        val round = default.drop(ToolbarTool.EMOJI, ToolbarConfig.ROUND_SLOT)
+        val swapped = round.drop(ToolbarTool.EMOJI, 0)
+        assertEquals(ToolbarTool.EMOJI, swapped.pinned[0])
+        assertEquals(ToolbarTool.ONE_HANDED, swapped.round)
+        assertEquals(round, swapped.drop(ToolbarTool.ONE_HANDED, 0))
+        assertEquals(swapped, round.drop(ToolbarTool.ONE_HANDED, ToolbarConfig.ROUND_SLOT))
+        // A bar tool dropped on the round Mac takes its place; the Mac goes back to the grid and the
+        // square slot left behind gets the first free grid tool, so the bar stays full and distinct.
+        val moved = default.drop(ToolbarTool.THEME, ToolbarConfig.ROUND_SLOT)
+        assertEquals(ToolbarTool.THEME, moved.round)
+        assertEquals(ToolbarTool.FLOATING, moved.pinned[4])
+        assertEquals(default.pinned.take(4), moved.pinned.take(4))
+        assertTrue(ToolbarTool.MAC in moved.menuTiles)
+        assertEquals(ToolbarConfig.SLOTS, moved.pinned.distinct().size)
+        assertFalse(moved.round in moved.pinned)
+        // Undo, kept on a saved bar, can move into the round slot too, and out again.
+        val undo = ToolbarConfig.decode("undo,emoji,clipboard,settings,theme").drop(ToolbarTool.UNDO, ToolbarConfig.ROUND_SLOT)
+        assertEquals(ToolbarTool.UNDO, undo.round)
+        assertEquals(ToolbarTool.UNDO, undo.drop(ToolbarTool.UNDO, 1).pinned[1])
+    }
+
+    @Test fun oldSavedBarsMigrateWithTheMacInTheRoundSlot() {
+        // Every bar saved before the round slot was replaceable has no round entry: the Mac stays.
+        for (saved in listOf(
+            "one_handed,text_editing,clipboard,settings,theme",
+            "undo,emoji,clipboard,settings,theme",
+            "mac,undo,emoji,clipboard,settings",
+            "languages,emoji,clipboard,settings,theme",
+            "floating",
+        )) {
+            assertEquals(saved, ToolbarTool.MAC, ToolbarConfig.decode(saved).round)
+            assertEquals(saved, ToolbarTool.MAC, ToolbarConfig.decode(saved, null).round)
+        }
+        assertEquals(default, ToolbarConfig.decode("one_handed,text_editing,clipboard,settings,theme", null))
+        assertEquals(default, ToolbarConfig.decode(null, null))
+        // A bad round entry also reads the Mac: unknown, not pinnable, or already in the bar.
+        assertEquals(ToolbarTool.MAC, ToolbarConfig.decode(default.encode(), "bogus").round)
+        assertEquals(ToolbarTool.MAC, ToolbarConfig.decode(default.encode(), "languages").round)
+        assertEquals(ToolbarTool.MAC, ToolbarConfig.decode(default.encode(), "theme").round)
+        assertEquals(ToolbarTool.MAC, ToolbarConfig.decode(default.encode(), "").round)
+        // A good one is kept, and the bar is topped up around it without repeating it.
+        val custom = ToolbarConfig.decode("one_handed,text_editing,clipboard", "floating")
+        assertEquals(ToolbarTool.FLOATING, custom.round)
+        assertFalse(ToolbarTool.FLOATING in custom.pinned)
+        assertEquals(ToolbarConfig.SLOTS, custom.pinned.distinct().size)
+        // The bar's own format is unchanged, so a keyboard from before reads it as it always did.
+        assertEquals("one_handed,text_editing,clipboard,settings,theme", default.encode())
+        assertEquals("mac", default.encodeRound())
+    }
+
+    @Test fun aTapOnTheRoundSlotRunsItsTool() {
+        // The Mac opens its page (the bar's Mac button), any other tool runs, a dimmed one does nothing.
+        assertEquals(ToolbarConfig.RoundTap.MAC_PAGE, ToolbarConfig.roundTap(ToolbarTool.MAC, available = true))
+        assertEquals(ToolbarConfig.RoundTap.TOOL, ToolbarConfig.roundTap(ToolbarTool.CLIPBOARD, available = true))
+        assertEquals(ToolbarConfig.RoundTap.NOTHING, ToolbarConfig.roundTap(ToolbarTool.EMOJI, available = ToolbarTool.EMOJI.availableIn(FieldKind.NUMBER)))
+        assertEquals(ToolbarConfig.RoundTap.TOOL, ToolbarConfig.roundTap(ToolbarTool.EMOJI, available = ToolbarTool.EMOJI.availableIn(FieldKind.TEXT)))
+        // The Mac works in every field, so its button never dims.
+        for (f in FieldKind.entries) assertTrue(ToolbarTool.MAC.availableIn(f))
+    }
+
+    @Test fun theStripsRoundHitDispatchesToTheRoundTool() {
+        // The strip's hit test gives its right end to the round slot, which then runs whatever it holds.
+        val g = StripGeometry(1080f, 156f, 3f, 360f / 411f, 65.5f, 6f, wholePixelCells = true)
+        val y = 65.5f
+        assertEquals(StripHit.MAC, g.hit(1010f, y, StripMode.TOOLBAR, sides = true, chipLeft = 0f, chipRight = 0f))
+        assertEquals(StripHit.MAC, g.hit(1010f, y, StripMode.SUGGESTIONS, sides = true, chipLeft = 0f, chipRight = 0f))
+        for (config in listOf(default, default.drop(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT))) {
+            val tap = ToolbarConfig.roundTap(config.round, config.round.availableIn(FieldKind.TEXT))
+            assertEquals(if (config.round == ToolbarTool.MAC) ToolbarConfig.RoundTap.MAC_PAGE else ToolbarConfig.RoundTap.TOOL, tap)
+        }
+    }
+
+    @Test fun theStripsRoundTapCallsTheRightListener() {
+        // What Strip runs for a tap on its right end: the Mac page for the Mac, the tool itself for
+        // anything else, nothing while the slot's tool cannot work in the field.
+        val calls = mutableListOf<String>()
+        val listener = java.lang.reflect.Proxy.newProxyInstance(
+            Strip.Listener::class.java.classLoader,
+            arrayOf(Strip.Listener::class.java),
+        ) { _, method, args ->
+            calls += method.name + (args?.joinToString(",", "(", ")") ?: "")
+            null
+        } as Strip.Listener
+        dispatchRoundTap(listener, ToolbarTool.MAC, available = true)
+        assertEquals(listOf("onMacButton"), calls)
+        calls.clear()
+        val replaced = default.drop(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT)
+        dispatchRoundTap(listener, replaced.round, available = true)
+        assertEquals(listOf("onTool(RESIZE)"), calls)
+        calls.clear()
+        dispatchRoundTap(listener, ToolbarTool.RESIZE, available = false)
+        dispatchRoundTap(listener, ToolbarTool.MAC, available = false)
+        assertEquals(emptyList<String>(), calls)
     }
 
     @Test fun languagesIsNoLongerATileAndSavedBarsDropIt() {
@@ -158,7 +292,10 @@ class ToolbarModelTest {
     @Test fun invalidDropsChangeNothing() {
         assertSame(default, default.drop(ToolbarTool.MAC, 1))
         assertSame(default, default.drop(ToolbarTool.RESIZE, -1))
-        assertSame(default, default.drop(ToolbarTool.RESIZE, ToolbarConfig.SLOTS))
+        assertSame(default, default.drop(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT + 1))
+        assertSame(default, default.drop(ToolbarTool.LANGUAGES, ToolbarConfig.ROUND_SLOT))
+        assertFalse(default.accepts(ToolbarTool.MAC, 0))
+        assertTrue(default.accepts(ToolbarTool.RESIZE, ToolbarConfig.ROUND_SLOT))
         assertSame(default, default.drop(default.pinned[2], 2))
     }
 

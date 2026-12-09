@@ -23,7 +23,8 @@ import kotlin.math.round
  * 1:1 Gboard-style top bar. What it shows comes from [StripModeRules] ([mode]):
  * - Toolbar: Gboard's ⊞ button (a 34 dp accent disc centred 22.8 dp from the edge), the pinned [tools] on
  *   Gboard's 7-slot pitch, and a 34 dp round tonal button where Gboard has its mic. In Frog it is the
- *   Mac button, green while a Mac is connected; it stays in place while typing.
+ *   Mac button by default, green while a Mac is connected, and like Gboard's mic it can be replaced
+ *   from the features menu ([roundTool]); it stays in place while typing.
  * - Suggestions: Gboard's 3 slots (48.3dp..width-52.5dp, the centre one 36% wide; the typed word left,
  *   the best word centre, bold when Space commits it, or Gboard's one emoji) with 1dp dividers between
  *   filled slots; long-press a word to offer "Remove suggestion".
@@ -56,7 +57,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         fun onBackFromPanel()
         /** A pinned tool in the idle bar was tapped. */
         fun onTool(tool: ToolbarTool)
-        /** The round Mac button at the right end was tapped. */
+        /** The round slot at the right end was tapped while it holds the Mac ([roundTool]). */
         fun onMacButton()
         /** One of the clipboard panel's header actions was tapped. */
         fun onClipboardHeader(action: ClipHeaderAction)
@@ -158,6 +159,14 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** The pinned tools the idle bar shows, already filtered for the field. */
     var tools: List<ToolbarTool> = ToolbarConfig.DEFAULT.pinned
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    /** The tool in the round slot where Gboard has its mic: the Mac button by default ([ToolbarConfig.round]). */
+    var roundTool: ToolbarTool = ToolbarConfig.DEFAULT.round
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    /** Whether [roundTool] works in this field; when not, it is dimmed and ignores taps, like Gboard's mic. */
+    var roundAvailable = true
         set(value) { if (field != value) { field = value; invalidate() } }
 
     /** Clipboard header state: Gboard's on/off switch, edit (multi-select) mode and its count. */
@@ -409,7 +418,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         return when (geometry.hit(x, y, mode, sides, if (hasChip) rect.left else 0f, if (hasChip) rect.right else 0f)) {
             StripHit.NONE -> null
             StripHit.MENU -> Area.MENU
-            StripHit.MAC -> Area.MAC
+            StripHit.MAC -> if (ToolbarConfig.roundTap(roundTool, roundAvailable) == ToolbarConfig.RoundTap.NOTHING) null else Area.MAC
             StripHit.CHIP -> Area.CHIP
             StripHit.DIGIT -> {
                 hitIndex = geometry.digitSlotAt(x)
@@ -535,7 +544,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                     when (area) {
                         Area.BACK -> listener.onBackFromPanel()
                         Area.MENU -> listener.onMenuButton()
-                        Area.MAC -> listener.onMacButton()
+                        Area.MAC -> dispatchRoundTap(listener, roundTool, roundAvailable)
                         Area.TOOL -> tools.getOrNull(index)?.let(listener::onTool)
                         Area.DIGIT -> if (index in 0..9) listener.onStripText(DIGIT_LABELS[index])
                         Area.GEAR -> listener.onSettings()
@@ -711,8 +720,18 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     }
 
     private fun drawMacButton(canvas: Canvas, cy: Float) {
-        // Where Gboard has its mic: Frog's Mac button, green while the paired Mac is connected.
+        // Where Gboard has its mic: Frog's Mac button, green while the paired Mac is connected, or the
+        // tool the user dragged onto that round slot, on the same tonal disc.
         val cx = rightAnchorX
+        val tool = roundTool
+        if (tool != ToolbarTool.MAC) {
+            paint.color = if (pressedArea == Area.MAC) theme.pressedKey else theme.key
+            canvas.drawCircle(cx, cy, buttonR, paint)
+            // Dimmed where it cannot work, as Gboard dims its mic.
+            val ink = if (roundAvailable) theme.ink else ColorUtils.setAlphaComponent(theme.ink, 0x61)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), cx, cy, iconBox, ink, iconPaint)
+            return
+        }
         val connected = linkTone == Tone.GOOD
         paint.color = when {
             pressedArea == Area.MAC -> theme.pressedKey
@@ -967,5 +986,18 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         const val UNDO_LABEL = "Undo"
         val DIGIT_LABELS = arrayOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         val WHITESPACE = Regex("\\s+")
+    }
+}
+
+/**
+ * Runs a tap on the strip's round slot holding [tool]: the Mac opens its page ([Strip.Listener.onMacButton]),
+ * any other tool runs ([Strip.Listener.onTool]), and nothing happens where [available] is false. Kept out of
+ * [Strip] so a plain JVM test can check the dispatch.
+ */
+internal fun dispatchRoundTap(listener: Strip.Listener, tool: ToolbarTool, available: Boolean) {
+    when (ToolbarConfig.roundTap(tool, available)) {
+        ToolbarConfig.RoundTap.MAC_PAGE -> listener.onMacButton()
+        ToolbarConfig.RoundTap.TOOL -> listener.onTool(tool)
+        ToolbarConfig.RoundTap.NOTHING -> Unit
     }
 }

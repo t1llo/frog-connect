@@ -27,10 +27,11 @@ import kotlin.math.roundToInt
 /**
  * Gboard's expanded features menu (the ⊞ button): it takes the place of both the bar and the keys.
  * The top row keeps the bar's layout, with a back circle in place of ⊞, each pinned tool on a
- * rounded tile and the Mac button at the right end. Below, "Hold and drag to customize" and a
- * scrolling 4-column grid of the other features. Long-press any pinnable tile and drop it on a top
- * tile to put it in the bar, as on Gboard. On the menu's first open, and during every drag,
- * Gboard's pink "Drag here to replace" tip points at a slot from above the keyboard; the
+ * rounded tile and the round slot at the right end (the Mac button by default, where Gboard has its
+ * mic). Below, "Hold and drag to customize" and a scrolling 4-column grid of the other features.
+ * Long-press any pinnable tile and drop it on a top tile or the round slot to put it in the bar, as
+ * on Gboard. On the menu's first open, and during every drag, Gboard's pink "Drag here to replace"
+ * tip points at a slot from above the keyboard, the round one unless a drag hovers another; the
  * [KeyboardFrame] draws it through [KeyboardFrame.Above] because it lies outside this view.
  *
  * Drawn on one canvas (no child views) so the drag ghost can travel between the grid and the top
@@ -78,7 +79,8 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val tipPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val capBounds = Rect()
 
-    private val topRects = Array(ToolbarConfig.SLOTS) { RectF() }
+    // The square slots, then the round slot's disc bounds at [ToolbarConfig.ROUND_SLOT].
+    private val topRects = Array(ToolbarConfig.SLOTS + 1) { RectF() }
     private var tiles: List<ToolbarTool> = emptyList()
     private var tileRects: Array<RectF> = emptyArray()
     private var tileLabels: Array<String> = emptyArray()
@@ -92,6 +94,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val controlScale get() = theme.stripControlScale
     private val leftAnchorX get() = theme.dp(FeaturesMenuLayout.LEFT_ANCHOR_DP) * controlScale
     private val rightAnchorX get() = width - theme.dp(FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP) * controlScale
+    private val roundRadius get() = theme.dp(FeaturesMenuLayout.ROUND_RADIUS_DP) * controlScale
     // The row's tiles: docked and one-handed as measured, floating scaled with the card's bar.
     private val rowScale get() = FeaturesMenuLayout.rowScale(theme.floating, controlScale)
     // The grid: docked and one-handed as measured, floating Gboard's docked grid shrunk into the card.
@@ -123,10 +126,13 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private var dragX = 0f
     private var dragY = 0f
     private var hoverSlot = -1
+    // The slot under the drag before [ToolbarConfig.accepts] filters it, so a move within one slot
+    // does not ask the model again.
+    private var rawHoverSlot = -1
 
     private sealed interface Target {
         data object Back : Target
-        data object Mac : Target
+        /** A square slot, or the round one at [ToolbarConfig.ROUND_SLOT]. */
         data class Top(val slot: Int) : Target
         data class Tile(val index: Int) : Target
     }
@@ -134,15 +140,16 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private val longPress = Runnable {
         val target = pressed
         val tool = when (target) {
-            is Target.Top -> config.pinned.getOrNull(target.slot)
+            is Target.Top -> config.toolAt(target.slot)
             is Target.Tile -> tiles.getOrNull(target.index)
             else -> null
         }
-        if (tool != null && tool.pinnable) {
+        // The Mac in the round slot has nowhere else to go, so it does not lift; from the grid it does.
+        if (tool != null && tool.pinnable && (target is Target.Tile || !tool.roundOnly)) {
             dragTool = tool
             dragX = downX
             dragY = downY
-            hoverSlot = slotAt(dragX, dragY)
+            hoverSlot = dropSlotAt(tool, dragX, dragY)
             if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             parent?.requestDisallowInterceptTouchEvent(true)
             invalidate()
@@ -217,6 +224,8 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             val cx = FeaturesMenuLayout.slotCenterX(i, leftAnchorX, rightAnchorX)
             topRects[i].set(cx - tileW / 2f, cy - tileH / 2f, cx + tileW / 2f, cy + tileH / 2f)
         }
+        val roundR = roundRadius
+        topRects[ToolbarConfig.ROUND_SLOT].set(rightAnchorX - roundR, cy - roundR, rightAnchorX + roundR, cy + roundR)
         // Grid: Gboard's 4 columns of 75 x 47 dp cards, 10 dp apart, 73 dp row pitch ([FeaturesMenuLayout.grid]).
         tiles = FeaturesMenuLayout.gridTools(config)
         val s = gridScale
@@ -292,30 +301,29 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(22.4f) * rowScale, tint(faded), iconPaint)
         }
 
+        // The round slot, as in the bar: the Mac button (green while connected) or the tool put there.
+        drawRoundSlot(canvas, cy, dragging)
+
         // Gboard's glow around the slot the tip points at: half-strength tip colour, from 2 dp
-        // inside the tile's edge to 5 dp outside it.
+        // inside the slot's edge to 5 dp outside it; a ring around the round slot (Gboard's mic).
         if (tipShowing() && hoverSlot < 0) {
-            val r = topRects[FeaturesMenuLayout.tipSlot(dragging = dragTool != null, hoverSlot = hoverSlot)]
-            val inner = theme.dp(FeaturesMenuLayout.GLOW_INNER_DP)
-            val outer = theme.dp(FeaturesMenuLayout.GLOW_OUTER_DP)
-            val mid = (outer - inner) / 2f
-            tmp.set(r.left - mid, r.top - mid, r.right + mid, r.bottom + mid)
+            val slot = FeaturesMenuLayout.tipSlot(dragging = dragTool != null, hoverSlot = hoverSlot)
+            val r = topRects[slot]
+            val density = theme.dp(1f)
+            val half = r.width() / 2f
+            val ringRadius = FeaturesMenuLayout.glowStrokeRadius(half, density)
+            val mid = ringRadius - half
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = inner + outer
+            paint.strokeWidth = FeaturesMenuLayout.glowStrokeWidth(half, density)
             paint.color = ColorUtils.setAlphaComponent(tipFill, 0x80)
-            canvas.drawRoundRect(tmp, theme.dp(8f) + mid, theme.dp(8f) + mid, paint)
+            if (slot == ToolbarConfig.ROUND_SLOT) {
+                canvas.drawCircle(r.centerX(), r.centerY(), ringRadius, paint)
+            } else {
+                tmp.set(r.left - mid, r.top - mid, r.right + mid, r.bottom + mid)
+                canvas.drawRoundRect(tmp, theme.dp(8f) + mid, theme.dp(8f) + mid, paint)
+            }
             paint.style = Paint.Style.FILL
         }
-
-        // Mac button, as in the bar.
-        val connected = linkTone == Strip.Tone.GOOD
-        paint.color = when {
-            pressed == Target.Mac -> theme.pressedKey
-            connected -> ColorUtils.blendARGB(theme.key, theme.good, if (theme.dark) 0.26f else 0.16f)
-            else -> theme.key
-        }
-        canvas.drawCircle(rightAnchorX, cy, theme.dp(17f) * controlScale, paint)
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, rightAnchorX, cy, theme.dp(21f) * controlScale, if (connected) theme.good else theme.ink, iconPaint)
 
         // Scrolling area: hint and the grid.
         canvas.save()
@@ -332,7 +340,9 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             val rad = theme.dp(10f) * gridScale
             canvas.drawRoundRect(r, rad, rad, paint)
             val faded = dragging == tool || !tool.availableIn(field)
-            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(20f) * gridScale, tint(faded), iconPaint)
+            // A Mac waiting in the grid keeps its green glyph while connected, as the Mac button does.
+            val glyphTint = if (tool == ToolbarTool.MAC && !faded && linkTone == Strip.Tone.GOOD) theme.good else tint(faded)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), r.centerX(), r.centerY(), theme.dp(20f) * gridScale, glyphTint, iconPaint)
             labelPaint.color = tint(faded)
             canvas.drawText(tileLabels[i], r.centerX() - tileLabelWidths[i] / 2f, r.bottom + theme.dp(14.7f) * gridScale, labelPaint)
         }
@@ -370,15 +380,48 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
 
     private fun tint(faded: Boolean) = if (faded) ColorUtils.setAlphaComponent(theme.ink, 0x61) else theme.ink
 
+    /**
+     * The round slot at the row's right end. The Mac draws as the bar's Mac button, its disc tinted
+     * and glyph green while connected; any other tool draws its glyph on the same key-coloured disc,
+     * dimmed where it cannot work. A drag over it lights it as the square tiles light.
+     */
+    private fun drawRoundSlot(canvas: Canvas, cy: Float, dragging: ToolbarTool?) {
+        val tool = config.round
+        val cx = rightAnchorX
+        val radius = roundRadius
+        val hovered = dragging != null && hoverSlot == ToolbarConfig.ROUND_SLOT
+        val connected = tool == ToolbarTool.MAC && linkTone == Strip.Tone.GOOD
+        paint.color = when {
+            hovered -> ColorUtils.blendARGB(theme.key, theme.accent, 0.22f)
+            (pressed as? Target.Top)?.slot == ToolbarConfig.ROUND_SLOT -> theme.pressedKey
+            connected -> ColorUtils.blendARGB(theme.key, theme.good, if (theme.dark) 0.26f else 0.16f)
+            else -> theme.key
+        }
+        canvas.drawCircle(cx, cy, radius, paint)
+        if (hovered) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = theme.dp(2f)
+            paint.color = theme.accent
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.style = Paint.Style.FILL
+        }
+        if (tool == ToolbarTool.MAC) {
+            val ink = if (connected) theme.good else tint(dragging == tool)
+            ToolbarIcons.draw(canvas, ToolbarIcons.Kind.MAC, cx, cy, theme.dp(21f) * controlScale, ink, iconPaint)
+        } else {
+            val faded = dragging == tool || !tool.availableIn(field)
+            ToolbarIcons.draw(canvas, ToolbarIcons.forTool(tool, floatingOn), cx, cy, theme.dp(22.4f) * controlScale, tint(faded), iconPaint)
+        }
+    }
+
     private fun tipShowing() = FeaturesMenuLayout.showTip(seenBefore = !tipEnabled, dragging = dragTool != null)
 
     override val aboveVisible: Boolean get() = width > 0 && tipShowing()
 
     /**
      * Gboard's tip, above the keyboard's top edge: a 38 dp pink pill with 14 sp text and a pointer
-     * down to the slot it names (the last replaceable slot, or the one under a dragged tile). The
-     * Mac button holds Gboard's mic position but cannot be replaced, so the tip never names it.
-     * When the floating card sits too close to the screen top for that, the tip hangs below the
+     * down to the slot it names (the round slot in Gboard's mic position, or the one under a dragged
+     * tile). When the floating card sits too close to the screen top for that, the tip hangs below the
      * row instead, pointing up.
      */
     override fun drawAbove(canvas: Canvas, room: Float) {
@@ -408,7 +451,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private fun targetAt(x: Float, y: Float): Target? {
         if (y < stripH) {
             if (x < theme.dp(46f)) return Target.Back
-            if (x > width - theme.dp(46f)) return Target.Mac
+            if (x > width - theme.dp(46f)) return Target.Top(ToolbarConfig.ROUND_SLOT)
             val slot = slotAt(x, y)
             return if (slot >= 0) Target.Top(slot) else null
         }
@@ -421,20 +464,32 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         return null
     }
 
-    /** Top slot under ([x], [y]), with generous vertical slop so a drop just below the row counts. */
+    /**
+     * Top slot under ([x], [y]), the round one included, with generous vertical slop so a drop just
+     * below the row counts.
+     */
     private fun slotAt(x: Float, y: Float): Int {
         if (y > stripH + theme.dp(12f)) return -1
         var best = -1
         var bestDist = Float.MAX_VALUE
-        for (i in 0 until ToolbarConfig.SLOTS) {
+        for (i in topRects.indices) {
             val d = abs(x - topRects[i].centerX())
             if (d < bestDist) {
                 best = i
                 bestDist = d
             }
         }
-        val half = (topRects[0].width() / 2f) + theme.dp(10f)
+        if (best < 0) return -1
+        val half = (topRects[best].width() / 2f) + theme.dp(10f)
         return if (bestDist <= half) best else -1
+    }
+
+    /** The slot under a drag of [tool] that would take it (the Mac only lights the round slot), or -1. */
+    private fun dropSlotAt(tool: ToolbarTool, x: Float, y: Float): Int {
+        val slot = slotAt(x, y)
+        if (slot == rawHoverSlot) return hoverSlot
+        rawHoverSlot = slot
+        return if (slot >= 0 && config.accepts(tool, slot)) slot else -1
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -459,10 +514,11 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (dragTool != null) {
+                val moving = dragTool
+                if (moving != null) {
                     dragX = event.x
                     dragY = event.y
-                    val slot = slotAt(dragX, dragY)
+                    val slot = dropSlotAt(moving, dragX, dragY)
                     if (slot != hoverSlot) {
                         hoverSlot = slot
                         invalidateTip()
@@ -530,8 +586,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
     private fun fire(target: Target) {
         when (target) {
             Target.Back -> listener.onBackFromPanel()
-            Target.Mac -> listener.onMacButton()
-            is Target.Top -> config.pinned.getOrNull(target.slot)?.let(::fireTool)
+            is Target.Top -> if (target.slot == ToolbarConfig.ROUND_SLOT) fireRound() else config.pinned.getOrNull(target.slot)?.let(::fireTool)
             is Target.Tile -> tiles.getOrNull(target.index)?.let(::fireTool)
         }
     }
@@ -540,10 +595,20 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         if (tool.availableIn(field)) listener.onMenuTool(tool)
     }
 
+    private fun fireRound() {
+        val tool = config.round
+        when (ToolbarConfig.roundTap(tool, tool.availableIn(field))) {
+            ToolbarConfig.RoundTap.MAC_PAGE -> listener.onMacButton()
+            ToolbarConfig.RoundTap.TOOL -> listener.onMenuTool(tool)
+            ToolbarConfig.RoundTap.NOTHING -> Unit
+        }
+    }
+
     private fun endDrag() {
         if (dragTool != null) invalidateTip()
         dragTool = null
         hoverSlot = -1
+        rawHoverSlot = -1
     }
 
     private fun scrollTo(y: Float) {
@@ -631,27 +696,45 @@ object FeaturesMenuLayout {
     const val GLOW_INNER_DP = 2f
     const val GLOW_OUTER_DP = 5f
 
+    /** The round slot's disc: Gboard's mic disc, x 960-1061 and y 1530-1631 (102 px across). */
+    const val ROUND_RADIUS_DP = 17f
+
+    /** The glow ring around a slot whose edge is [radius] px from its centre: inner and outer radius in px. */
+    fun glowInnerRadius(radius: Float, density: Float): Float = radius - GLOW_INNER_DP * density
+    fun glowOuterRadius(radius: Float, density: Float): Float = radius + GLOW_OUTER_DP * density
+
+    /** The ring as the menu's onDraw strokes it: the centre line between [glowInnerRadius] and [glowOuterRadius]. */
+    fun glowStrokeRadius(radius: Float, density: Float): Float =
+        (glowInnerRadius(radius, density) + glowOuterRadius(radius, density)) / 2f
+
+    /** The ring's stroke width, so the stroke spans exactly [glowInnerRadius] to [glowOuterRadius]. */
+    fun glowStrokeWidth(radius: Float, density: Float): Float =
+        glowOuterRadius(radius, density) - glowInnerRadius(radius, density)
+
     /**
      * Centre of the menu's top row (back circle, pinned tiles, Mac button) from the menu's top: the
      * bar's own content row, so opening the menu moves nothing (Gboard: tiles y 1533-1628).
      */
     fun rowCenterY(stripRowCenter: Float): Float = stripRowCenter
 
-    /** The top row's ends: the back circle's centre from the left, the Mac button's from the right. */
+    /** The top row's ends: the back circle's centre from the left, the round slot's from the right. */
     const val LEFT_ANCHOR_DP = 22.83f
     const val RIGHT_ANCHOR_INSET_DP = 23.17f
 
-    /** Centre x of pinned [slot]: the bar's 7-position pitch between the two anchors, as in the strip. */
+    /**
+     * Centre x of [slot]: the bar's 7-position pitch between the two anchors, as in the strip; the
+     * round slot ([ToolbarConfig.ROUND_SLOT]) is the right anchor itself.
+     */
     fun slotCenterX(slot: Int, leftAnchor: Float, rightAnchor: Float): Float =
         leftAnchor + (rightAnchor - leftAnchor) / (ToolbarConfig.SLOTS + 1) * (slot + 1)
 
     /**
-     * The pinned slot the tip and its glow name: the one under a dragged tile, otherwise the last
-     * replaceable slot. Gboard names its mic at the far right; Frog's Mac button holds that place
-     * but is fixed, so "Drag here to replace" names the slot a drop really replaces.
+     * The slot the tip and its glow name: the one under a dragged tile, otherwise the round slot at
+     * the far right, as Gboard names its mic. Frog's Mac button sits there and is replaceable like
+     * Gboard's mic, so the tip names a slot a drop really replaces.
      */
     fun tipSlot(dragging: Boolean, hoverSlot: Int): Int =
-        if (dragging && hoverSlot in 0 until ToolbarConfig.SLOTS) hoverSlot else ToolbarConfig.SLOTS - 1
+        if (dragging && hoverSlot in 0..ToolbarConfig.ROUND_SLOT) hoverSlot else ToolbarConfig.ROUND_SLOT
 
     /**
      * Whether the tip hangs below the top row (pointer up) rather than above the keyboard: when the
@@ -743,6 +826,6 @@ object FeaturesMenuLayout {
         return Grid(left, gap, cardW, GRID_CARD_HEIGHT_DP * d, GRID_ROW_PITCH_DP * d, GRID_TOP_DP * d)
     }
 
-    /** The grid: every menu tool not in the bar. The Mac has its own button, never a tile. */
+    /** The grid: every menu tool in neither the bar nor the round slot; the Mac only once replaced. */
     fun gridTools(config: ToolbarConfig): List<ToolbarTool> = config.menuTiles
 }

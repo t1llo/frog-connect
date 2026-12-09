@@ -102,12 +102,12 @@ class FeaturesMenuLayoutTest {
         val width = 1080f
         val margin = FeaturesMenuLayout.TIP_MARGIN_DP * density
         val body = 488f // Gboard's tip, x 585-1072
-        // The tip names the last replaceable slot (the 5th pinned one), never the fixed Mac button.
+        // The tip names the round slot at the right end, as Gboard's names its mic (x 960-1061).
         val leftAnchor = FeaturesMenuLayout.LEFT_ANCHOR_DP * density
         val rightAnchor = width - FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP * density
         val anchorX = FeaturesMenuLayout.slotCenterX(FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = -1), leftAnchor, rightAnchor)
-        assertEquals(853.5f, anchorX, 0.5f)
-        assertTrue(anchorX < rightAnchor)
+        assertEquals(1010.5f, anchorX, 0.5f)
+        assertEquals(rightAnchor, anchorX, 0.01f)
         // Over it the body is pushed in from the right edge, to Gboard's x 585-1072, with the
         // pointer still under the body.
         val left = FeaturesMenuLayout.tipLeft(anchorX = anchorX, bodyWidth = body, width = width, margin = margin)
@@ -139,12 +139,50 @@ class FeaturesMenuLayoutTest {
     }
 
     @Test fun tipNamesTheHoveredSlotWhileDragging() {
-        val last = ToolbarConfig.SLOTS - 1
-        assertEquals(last, FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = -1))
-        assertEquals(last, FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = 1))
+        val round = ToolbarConfig.ROUND_SLOT
+        assertEquals(round, FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = -1))
+        assertEquals(round, FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = 1))
         assertEquals(1, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = 1))
-        assertEquals(last, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = -1))
-        assertEquals(last, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = ToolbarConfig.SLOTS))
+        assertEquals(round, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = -1))
+        assertEquals(round, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = round))
+        assertEquals(round, FeaturesMenuLayout.tipSlot(dragging = true, hoverSlot = round + 1))
+    }
+
+    @Test fun tipRingsTheRoundSlotLikeGboardsMic() {
+        // menu__gboard__light: the mic disc spans x 960-1061, y 1530-1631 (centre (1010.5, 1580.5),
+        // radius 51); its ring is a light band from x 960 to 965 inside the disc (to radius 45) and a
+        // fainter one from 945 to 959 outside it (to radius 66), the same either side and vertically
+        // (y 1515-1529 above, 1632-1646 below). menu__gboard__dark (no tip) has the same disc,
+        // x 960-1061 and y 1530-1631.
+        val slot = FeaturesMenuLayout.tipSlot(dragging = false, hoverSlot = -1)
+        assertEquals(ToolbarConfig.ROUND_SLOT, slot)
+        val width = 1080f
+        val cx = FeaturesMenuLayout.slotCenterX(slot, FeaturesMenuLayout.LEFT_ANCHOR_DP * density, width - FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP * density)
+        val cy = keyboardTop + FeaturesMenuLayout.rowCenterY(KeyboardGeometry.STRIP_ROW_CENTER_DP * density)
+        val r = FeaturesMenuLayout.ROUND_RADIUS_DP * density
+        // The disc, within 2 px of Gboard's in both themes.
+        assertEquals(960f, cx - r, 2f)
+        assertEquals(1061f, cx + r - 1f, 2f)
+        assertEquals(1530f, cy - r, 2f)
+        assertEquals(1631f, cy + r - 1f, 2f)
+        // The ring's inner edge (radius 45: x 966 and 1055) and outer edge (radius 66: x 945 and 1076).
+        val inner = FeaturesMenuLayout.glowInnerRadius(r, density)
+        val outer = FeaturesMenuLayout.glowOuterRadius(r, density)
+        assertEquals(966f, cx - inner, 2f)
+        assertEquals(1055f, cx + inner - 1f, 2f)
+        assertEquals(945f, cx - outer, 2f)
+        assertEquals(1076f, cx + outer - 1f, 2f)
+        assertEquals(1646f, cy + outer - 1f, 2f)
+        assertEquals(1536f, cy - inner, 2f)
+        // The stroke the menu draws (centre line and width) covers exactly that band.
+        val ring = FeaturesMenuLayout.glowStrokeRadius(r, density)
+        val stroke = FeaturesMenuLayout.glowStrokeWidth(r, density)
+        assertEquals(inner, ring - stroke / 2f, 0.001f)
+        assertEquals(outer, ring + stroke / 2f, 0.001f)
+        assertEquals(945f, cx - ring - stroke / 2f, 2f)
+        assertEquals(966f, cx - ring + stroke / 2f, 2f)
+        // The ring stays on screen at the right edge, like Gboard's (its outer band ends at x 1076).
+        assertTrue(cx + outer <= width)
     }
 
     @Test fun tipHangsBelowTheRowWhenTheCardIsAtTheScreenTop() {
@@ -229,13 +267,21 @@ class FeaturesMenuLayoutTest {
         assertEquals(FloatingGeometry.BAR_CONTROL_SCALE, FeaturesMenuLayout.rowScale(floating = true, controlScale = FloatingGeometry.BAR_CONTROL_SCALE), 1e-6f)
     }
 
-    @Test fun theGridNeverOffersTheMac() {
+    @Test fun theGridOffersTheMacOnlyOnceItIsReplaced() {
         assertFalse(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT))
+        // Rearranging the square slots never brings the Mac into the grid.
         for (tool in ToolbarTool.entries.filter { it.pinnable }) {
             for (slot in 0 until ToolbarConfig.SLOTS) {
                 assertFalse(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT.drop(tool, slot)))
             }
         }
         assertEquals(ToolbarTool.FLOATING, FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT).first())
+        // Replacing the round slot puts it in the grid, to be dragged back; once back, it leaves the grid.
+        for (tool in ToolbarConfig.DEFAULT.menuTiles) {
+            val replaced = ToolbarConfig.DEFAULT.drop(tool, ToolbarConfig.ROUND_SLOT)
+            assertTrue(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(replaced))
+            assertFalse(tool in FeaturesMenuLayout.gridTools(replaced))
+            assertFalse(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(replaced.drop(ToolbarTool.MAC, ToolbarConfig.ROUND_SLOT)))
+        }
     }
 }
