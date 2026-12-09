@@ -685,17 +685,21 @@ class StripGeometry(
 
     private val wholePixelDiscs: Boolean get() = layout == StripLayout.DOCKED
 
-    /** Centre of the left disc (⊞, a header's back circle): [DISC_INSET_DP] in docked, else the anchor. */
-    val leftDiscX: Float get() = if (wholePixelDiscs) dp(DISC_INSET_DP) * controlScale else leftAnchorX
+    /** Centre of the left disc (⊞, a header's back circle): [dockedLeftDiscX] docked, else the anchor. */
+    val leftDiscX: Float get() = if (wholePixelDiscs) dockedLeftDiscX(density, controlScale) else leftAnchorX
 
     /** Centre of the right disc (the Mac button, a header's pencil or settings circle). */
-    val rightDiscX: Float get() = if (wholePixelDiscs) width - dp(DISC_INSET_DP) * controlScale else rightAnchorX
+    val rightDiscX: Float get() = if (wholePixelDiscs) dockedRightDiscX(width, density, controlScale) else rightAnchorX
 
-    /** Centre line of the discs on a row centred on [rowCenterY]: [DISC_DY_DP] lower docked. */
-    fun discY(rowCenterY: Float): Float = if (wholePixelDiscs) rowCenterY + dp(DISC_DY_DP) else rowCenterY
+    /** Centre line of the discs on a row centred on [rowCenterY]: [dockedDiscY] docked. */
+    fun discY(rowCenterY: Float): Float = if (wholePixelDiscs) dockedDiscY(rowCenterY, density, controlScale) else rowCenterY
 
-    /** Centre of a header switch's circle ([clipToggleX] moved as the right disc is: Gboard's x 810-912). */
-    val clipToggleDiscX: Float get() = clipToggleX + (rightDiscX - rightAnchorX)
+    /**
+     * Centre of a header switch's circle: docked, [clipToggleX] moved as the right disc is (Gboard's
+     * x 810-912 at 3x) and put on the pixel grid ([wholePixelDiscCenter]).
+     */
+    val clipToggleDiscX: Float get() = if (!wholePixelDiscs) clipToggleX else
+        wholePixelDiscCenter(clipToggleX + (width - dp(DISC_INSET_DP) * controlScale - rightAnchorX), menuDiscRadius)
 
     // Features (⊞) button ----------------------------------------------------------------------------
 
@@ -986,6 +990,29 @@ class StripGeometry(
         const val DISC_INSET_DP = 23f
         /** Docked, how far the discs sit under the row centre: Gboard's half pixel at 3x. */
         const val DISC_DY_DP = 1f / 6f
+
+        /**
+         * [c] moved by under half a pixel so a disc of [radius] around it starts on a whole pixel, and so
+         * ends on one when the radius is whole (Gboard's 51 px at 3x, where [DISC_INSET_DP] and
+         * [DISC_DY_DP] already land there). At other densities the dp offsets alone fall on fractions
+         * (23 dp is 60.375 px at 2.625x), and a row centre already on a whole pixel would be pushed off it.
+         */
+        fun wholePixelDiscCenter(c: Float, radius: Float): Float = floor(c - radius + 0.5f) + radius
+
+        /** Docked discs' radius at [density] px per dp: [MENU_DISC_DP] scaled by [controlScale]. */
+        private fun dockedDiscRadius(density: Float, controlScale: Float): Float = density * MENU_DISC_DP * controlScale
+
+        /** Docked, the left disc's centre: [DISC_INSET_DP] in, on the pixel grid. Shared with [FeaturesMenu]. */
+        fun dockedLeftDiscX(density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(density * DISC_INSET_DP * controlScale, dockedDiscRadius(density, controlScale))
+
+        /** Docked, the right disc's centre in a [width] px row: [DISC_INSET_DP] in from the right, on the grid. */
+        fun dockedRightDiscX(width: Float, density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(width - density * DISC_INSET_DP * controlScale, dockedDiscRadius(density, controlScale))
+
+        /** Docked, the discs' centre line on a row centred on [rowCenterY]: [DISC_DY_DP] lower, on the grid. */
+        fun dockedDiscY(rowCenterY: Float, density: Float, controlScale: Float): Float =
+            wholePixelDiscCenter(rowCenterY + density * DISC_DY_DP, dockedDiscRadius(density, controlScale))
         /** How far a pressed ⊞ disc is blended toward the ink. */
         const val MENU_DISC_PRESSED_TINT = 0.12f
 

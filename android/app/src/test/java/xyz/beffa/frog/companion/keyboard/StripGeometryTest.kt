@@ -472,6 +472,35 @@ class StripGeometryTest {
         assertEquals(floating.leftAnchorX + 0.75f, floating.menuDiscCenterX, 1e-4f)
     }
 
+    @Test fun dockedDiscsSnapToThePixelGridAtOtherDensities() {
+        // 2.625 px per dp (420 dpi): 23 dp is 60.375 px and the 17 dp radius 44.625 px, so no centre puts
+        // both edges on whole pixels; the left and top edges still land on one, under half a pixel off.
+        val d = 2.625f
+        for (rowCenter in listOf(57f, 57.3f, 57.5f)) {
+            val s = StripGeometry(945f, 136.5f, d, 360f / 411f, rowCenter, 5.25f)
+            val r = s.menuDiscRadius
+            assertEquals(44.625f, r, 1e-4f)
+            for (edge in listOf(s.leftDiscX - r, s.rightDiscX - r, s.discY(rowCenter) - r, s.clipToggleDiscX - r)) {
+                assertEquals("edge $edge", Math.round(edge).toFloat(), edge, 1e-3f)
+            }
+            assertTrue(abs(s.leftDiscX - 23f * d) <= 0.5f)
+            assertTrue(abs(s.rightDiscX - (945f - 23f * d)) <= 0.5f)
+            assertTrue(abs(s.discY(rowCenter) - (rowCenter + d / 6f)) <= 0.5f)
+        }
+        // 2x with a whole radius (34 px): a row centre already on a whole pixel keeps its disc crisp,
+        // where the bare 1/6 dp drop would have put both edges a third of a pixel off.
+        val two = StripGeometry(720f, 104f, 2f, 360f / 411f, 44f, 4f)
+        val r2 = two.menuDiscRadius
+        assertEquals(34f, r2, 1e-4f)
+        for (edge in listOf(two.leftDiscX - r2, two.leftDiscX + r2, two.rightDiscX - r2, two.rightDiscX + r2,
+            two.discY(44f) - r2, two.discY(44f) + r2)) {
+            assertEquals("edge $edge", Math.round(edge).toFloat(), edge, 1e-3f)
+        }
+        assertEquals(44f, two.discY(44f), 1e-4f)
+        assertEquals(46f, two.leftDiscX, 1e-4f)
+        assertEquals(674f, two.rightDiscX, 1e-4f)
+    }
+
     // Panel titles ------------------------------------------------------------------------------------------
 
     @Test fun textEditingTitleIsDrawnInRunsOnlyInTheBundledFace() {
