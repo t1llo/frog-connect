@@ -1785,10 +1785,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             // Keeps the prepared layers in the tree (and so rasterised) until the panel opens.
             drawPopNodes(canvas, prepared.pivotX, prepared.pivotY, MoreKeysStyle.POP_IN_FROM_SCALE, PREP_ALPHA)
         }
-        if (panel != null && !panelClose.frame()) {
-            // Drawn again before its close's frame callback ran (a draw outside the frame clock).
-            dropChoices()
-        } else if (panel != null) {
+        if (panel != null) {
+            // A closing panel uses up its lingering frames; one drawn again after its last (a draw outside
+            // the frame clock, before its close's frame callback ran) is drawn as it was and left to that
+            // callback, never dropped here, where the strip could not change with it and its listener
+            // would rebuild the strip inside this draw.
+            if (panelClose.framesLeft != 0) panelClose.frame()
             // The pop-in runs on the frame clock (this frame's vsync time, as view animations do), so
             // each frame advances it by a whole frame however late its draw starts.
             val frameTime = drawingTime.takeIf { it > 0L } ?: now

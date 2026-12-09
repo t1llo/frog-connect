@@ -431,6 +431,23 @@ class OverlayStyleTest {
             if (gate.release()) strip.runNow()
         }
 
+        private var closePosted = false
+
+        /** KeyOverlay.onDraw: a lingering frame is used up; after the last, the close's callback is posted once. */
+        private fun draw() {
+            if (panel.framesLeft != 0) panel.frame()
+            if (!panel.isClosing) return
+            if (panel.framesLeft != 0) {
+                overlayDirty = true
+            } else if (!closePosted) {
+                closePosted = true
+                callbacks += {
+                    closePosted = false
+                    finishClose()
+                }
+            }
+        }
+
         fun frame() {
             now += 16L
             val due = ArrayList(callbacks)
@@ -438,12 +455,14 @@ class OverlayStyleTest {
             for (c in due) c()
             if (overlayDirty && panelOpen) {
                 overlayDirty = false
-                if (!panel.frame()) {
-                    panelOpen = false
-                } else if (panel.isClosing) {
-                    if (panel.framesLeft == 0) callbacks += { finishClose() } else overlayDirty = true
-                }
+                draw()
             }
+            frames += stripWords to panelOpen
+        }
+
+        /** The overlay drawn outside the frame clock (before the next frame's callbacks run). */
+        fun strayDraw() {
+            if (panelOpen) draw()
             frames += stripWords to panelOpen
         }
     }
@@ -466,6 +485,27 @@ class OverlayStyleTest {
         // The refresh asked for at the commit was held, and the close rebuilt the strip exactly once.
         assertEquals(1, t.rebuilds)
         assertEquals(2, OverlayStyle.CLOSE_LINGER_FRAMES)
+    }
+
+    @Test fun aDrawAfterTheLastLingeringFrameKeepsThePanelAndLeavesTheStripToTheCloseCallback() {
+        // A draw outside the frame clock after the panel's last lingering frame neither drops the panel
+        // nor rebuilds the strip inside the draw: both still change together, in the close's frame.
+        val t = CloseTimeline()
+        t.frame()
+        t.liftOnChoice()
+        t.frame()
+        t.frame()
+        t.strayDraw()
+        t.strayDraw()
+        assertTrue(t.frames.takeLast(2).all { it.first == "old" && it.second })
+        assertEquals(0, t.rebuilds)
+        repeat(3) { t.frame() }
+        val stripChanged = t.frames.indexOfFirst { it.first == "new" }
+        val panelGone = t.frames.indexOfFirst { !it.second }
+        assertEquals(panelGone, stripChanged)
+        assertEquals(5, panelGone)
+        assertTrue(t.frames.none { it.first == "new" && it.second })
+        assertEquals(1, t.rebuilds)
     }
 
     @Test fun aClosingPanelCountsFramesAndCanBeReset() {
