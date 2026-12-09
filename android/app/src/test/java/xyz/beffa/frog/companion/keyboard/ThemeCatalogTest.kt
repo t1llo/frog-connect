@@ -307,9 +307,9 @@ class ThemeCatalogTest {
         val colors = next(ThemeCardSpec.NEXT_SECTION_BASELINE_DP)
         assertPx("Colors baseline", 1921, colors)
         assertPx("Colors cards", 1990, next(ThemeCardSpec.SECTION_TO_CARDS_DP))
-        // The collapse button sits on the Colors title's row (centre y 1905.5), not above it.
+        // The collapse button sits on the Colors title's row (centre y 1907.5, r11), not above it.
         val chevronCentre = lastLabel + px(ThemeCardSpec.NEXT_SECTION_BASELINE_DP - ThemeCardSpec.CHEVRON_ABOVE_BASELINE_DP - 24f) + px(24f)
-        assertPx("chevron centre", 1906, chevronCentre)
+        assertPx("chevron centre", 1908, chevronCentre)
         // The 48 dp button fits its row (the title's row down to the cards); a row only as tall as the
         // baseline squeezed it and lifted the chevron 29 px (capture r3: centre 1876.5).
         val buttonTop = ThemeCardSpec.NEXT_SECTION_BASELINE_DP - ThemeCardSpec.CHEVRON_ABOVE_BASELINE_DP - 24f
@@ -323,6 +323,22 @@ class ThemeCatalogTest {
         assertPx("plus bar", 12, px(ThemeCardSpec.PLUS_BAR_DP))
         assertPx("arrow ink", 48, px(ThemeCardSpec.BACK_ICON_DP * 2f / 3f))
         assertPx("arrow left", 60, px(ThemeCardSpec.BACK_CENTER_DP - ThemeCardSpec.BACK_ICON_DP / 3f))
+    }
+
+    @Test
+    fun colorsTitleChevronAndDefaultLabelFollowR11() {
+        // r11 theme_panel, both themes: "Colors" best moved (-2, +1), its chevron (0, +2), the
+        // "Default" card label (-1, 0); the other labels stay.
+        assertEquals(-2, px(ThemeCardSpec.FLEX_COLORS_TITLE_DX_DP))
+        assertEquals(1, px(ThemeCardSpec.FLEX_COLORS_TITLE_DY_DP))
+        assertEquals(13.5f, ThemeCardSpec.CHEVRON_ABOVE_BASELINE_DP * density, 1e-4f)
+        assertEquals(-1, px(ThemeCardSpec.flexLabelDxDp("Default")))
+        for (label in listOf("Dynamic Color", "System Auto", "Default Dark")) {
+            assertEquals(label, 0f, ThemeCardSpec.flexLabelDxDp(label), 0f)
+        }
+        // The 48 dp target around the lowered button still fits its row.
+        val buttonTop = ThemeCardSpec.NEXT_SECTION_BASELINE_DP - ThemeCardSpec.CHEVRON_ABOVE_BASELINE_DP - 24f
+        assertTrue(buttonTop + 48f <= ThemeCardSpec.NEXT_SECTION_BASELINE_DP + ThemeCardSpec.SECTION_TO_CARDS_DP)
     }
 
     // Scrollbar ---------------------------------------------------------------------------------------

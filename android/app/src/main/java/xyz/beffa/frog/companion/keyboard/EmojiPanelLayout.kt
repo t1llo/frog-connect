@@ -419,6 +419,15 @@ object EmojiSearchLayout {
     const val BACK_RADIUS_DP = 17f
     /** "Search emoji": its S from x 158, its baseline 101.5 px below the top. */
     const val TITLE_X_DP = 52f
+    /**
+     * The bundled medium face's word gap is 3 px wider than Gboard's (r11 emoji_search, both themes:
+     * ink 158-518 against 158-515; "Search" best moved +1 px, "emoji" -2 px), so the title is drawn as
+     * two words: "Search" [TITLE_SEARCH_DX_DP] right of [TITLE_X_DP], "emoji" [TITLE_EMOJI_DX_DP] off
+     * where the single run put it. Letter spacing or a narrower scale would spread the error over
+     * every letter. The system face keeps Gboard's own spacing and draws one run.
+     */
+    const val TITLE_SEARCH_DX_DP = 1f / 3f
+    const val TITLE_EMOJI_DX_DP = -2f / 3f
     /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
     const val TITLE_BASELINE_DP = 100.5f / 3f
     /** The system Google Sans Text Medium keeps its baseline at 101.5 px. */
