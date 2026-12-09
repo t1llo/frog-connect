@@ -2,16 +2,21 @@ package xyz.beffa.frog.companion.keyboard
 
 /**
  * Holds the suggestion strip while a long-press panel lingers after its text choice was typed
- * ([OverlayStyle.CLOSE_LINGER_FRAMES]), so the strip changes in the frame the panel goes, not under it.
- * Gboard 15.1 (r09 rec_accent_cursor, releasing on "é"): the frames with the panel still up show the
- * old strip (the clip chip), the first frame without it shows the new words, in both themes; Frog's
- * strip used to show its new words under the lingering panel for two frames.
+ * ([OverlayStyle.CLOSE_LINGER_FRAMES]), so the strip never changes in the lift's own frame and shows
+ * the new words under the panel for exactly one frame, its last. Gboard 15.1 (rec_accent_cursor,
+ * releasing on "é"), 15 of 20 runs r07c to r15c (both themes): the panel over the old strip (the clip
+ * chip), then over the new words, then the words alone (r15c light 2.262, 2.296, 2.329 s). The other
+ * five skip the middle frame, as r09's single run did, which this gate first followed (r09 to r15
+ * showed the words only in the frame the panel goes). Before it (r06, r07) Frog's strip changed in the
+ * lift's frame and showed its new words under the panel for two.
  *
  * [closing] when the linger starts (before the choice's text is committed, so the refresh that text
- * asks for is held), [holds] for every strip rebuild meanwhile, [release] when the panel goes (in the
- * frame callback that removes it) or is dropped any other way, and once more by the service's cap
- * [CAP_MS] after [closing], should the panel's own close never come (a view detached mid-linger). A
- * gate left open past the cap stops holding by itself. Allocation-free.
+ * asks for is held), [holds] for every strip rebuild meanwhile, [release] at the start of the panel's
+ * last frame (the frame callback before it is drawn, KeyboardView.Listener.onChoicesLastFrame), or when
+ * the panel goes or is dropped before that (onChoicesClosed, which after the last frame's release finds
+ * nothing to release), and once more by the service's cap [CAP_MS] after [closing], should neither
+ * come (a view detached mid-linger). A gate left open past the cap stops holding by itself.
+ * Allocation-free.
  */
 class ChoiceCloseGate {
     /** When the linger started, or [NOT_CLOSING]. */

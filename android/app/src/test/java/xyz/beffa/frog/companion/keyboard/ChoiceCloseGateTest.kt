@@ -8,7 +8,8 @@ import org.junit.Test
 /**
  * The strip's hold while a typed long-press choice's panel lingers ([ChoiceCloseGate]), driven the way
  * FrogKeyboardService drives it: [ChoiceCloseGate.closing] from onChoicesClosing, [ChoiceCloseGate.holds]
- * at the top of every strip rebuild, [ChoiceCloseGate.release] from onChoicesClosed and the cap.
+ * at the top of every strip rebuild, [ChoiceCloseGate.release] from onChoicesLastFrame (the panel's
+ * last frame), onChoicesClosed and the cap.
  */
 class ChoiceCloseGateTest {
 
@@ -19,6 +20,8 @@ class ChoiceCloseGateTest {
         var capAt = NO_CAP
         /** Whether the strip is on screen (the cap and the close rebuild only then). */
         var attached = true
+        /** What the last onChoicesClosed's release returned. */
+        var closeReleased = false
 
         fun rebuildStrip(now: Long) {
             if (gate.holds(now)) return
@@ -31,6 +34,13 @@ class ChoiceCloseGateTest {
         }
 
         fun onChoicesClosed(now: Long) {
+            capAt = NO_CAP
+            closeReleased = gate.release()
+            if (closeReleased && attached) rebuildStrip(now)
+        }
+
+        /** onChoicesLastFrame: the same body as onChoicesClosed, a frame before the panel goes. */
+        fun onChoicesLastFrame(now: Long) {
             capAt = NO_CAP
             if (gate.release() && attached) rebuildStrip(now)
         }
@@ -88,6 +98,28 @@ class ChoiceCloseGateTest {
         // Rebuilds pass again.
         s.rebuildStrip(1_066)
         assertEquals(3, s.rebuilds)
+    }
+
+    @Test fun thePanelsLastFrameOpensTheGateAndLeavesTheCloseNothingToRebuild() {
+        val s = Service()
+        s.onChoicesClosing(1_000)
+        // The commit's refresh in the lift's frame: held.
+        s.rebuildStrip(1_005)
+        assertEquals(0, s.rebuilds)
+        // The panel's last frame: the gate opens, the strip is rebuilt once and nothing is held after it.
+        s.onChoicesLastFrame(1_021)
+        assertEquals(1, s.rebuilds)
+        assertFalse(s.gate.isClosing)
+        assertFalse(s.gate.holds(1_022))
+        assertEquals(Service.NO_CAP, s.capAt)
+        // The panel goes a frame later: its release finds the gate open, so no second rebuild; nor the cap.
+        s.onChoicesClosed(1_038)
+        assertFalse(s.closeReleased)
+        s.tick(1_000 + ChoiceCloseGate.CAP_MS)
+        assertEquals(1, s.rebuilds)
+        // Rebuilds pass again.
+        s.rebuildStrip(1_054)
+        assertEquals(2, s.rebuilds)
     }
 
     @Test fun theCapOpensTheGateOnce() {
@@ -175,8 +207,8 @@ class ChoiceCloseGateTest {
      * The gate with the first letter's hold ([FirstLetterHold]), run as the service runs them for "é"
      * chosen from the "e" panel over a clip chip (rec_accent_cursor): onChoicesClosing, the choice's
      * commit (noteFirstLetter, then a refresh on the next frame), the panel drawn for two linger frames,
-     * onChoicesClosed's rebuild. Each frame records what is on screen: P for the panel, then C for the
-     * chip or W for words.
+     * onChoicesLastFrame's rebuild before the second, onChoicesClosed as the panel goes. Each frame
+     * records what is on screen: P for the panel, then C for the chip or W for words.
      */
     private class AccentRig(private val passClosing: Boolean = true) {
         val gate = ChoiceCloseGate()
@@ -222,6 +254,11 @@ class ChoiceCloseGateTest {
             hold.end()
         }
 
+        /** The panel's last frame, in its frame callback before it is drawn (onChoicesLastFrame). */
+        fun lastFrame(now: Long) {
+            if (gate.release()) rebuild(now)
+        }
+
         /** The panel's close, in the frame callback that removes it ([ChoiceCloseGate.release]). */
         fun panelGone(now: Long) {
             panelUp = false
@@ -239,29 +276,47 @@ class ChoiceCloseGateTest {
     }
 
     /**
-     * "é" released at 1 000 ms (closing, then its commit), its words in at [wordsAt], the commit's refresh
-     * and the panel's two linger frames at 1 005 and 1 021, the panel gone at 1 038 (about 33 ms on, as
-     * r12 measured it), one more frame at 1 054.
+     * "é" released at 1 000 ms (closing, then its commit), its words in at [wordsAt] (the answer then
+     * rebuilds the strip), the commit's refresh and the panel's two linger frames at 1 005 and 1 021,
+     * the second's callback first ([hook] false leaves it out, as before r16), the panel gone at 1 038
+     * (about 33 ms on, as r12 measured it), one more frame at 1 054.
      */
-    private fun AccentRig.releaseOnAccent(wordsAt: Long = 1_003): AccentRig {
-        choice(1_000, 'é')
-        if (wordsAt <= 1_005) words = "é | everything | even"
-        rebuild(1_005)
-        frame(1_005)
-        frame(1_021)
-        panelGone(1_038)
-        frame(1_038)
-        if (wordsAt > 1_005) {
+    private fun AccentRig.releaseOnAccent(wordsAt: Long = 1_003, hook: Boolean = true): AccentRig {
+        fun wordsBy(now: Long) {
+            if (words != null || wordsAt > now) return
             words = "é | everything | even"
             rebuild(wordsAt)
         }
+        choice(1_000, 'é')
+        wordsBy(1_005)
+        rebuild(1_005)
+        frame(1_005)
+        wordsBy(1_021)
+        if (hook) lastFrame(1_021)
+        frame(1_021)
+        wordsBy(1_038)
+        panelGone(1_038)
+        frame(1_038)
+        wordsBy(1_054)
         frame(1_054)
         return this
     }
 
-    @Test fun aPanelChoiceGoesFromThePanelStraightToWords() {
-        // Gboard r09-r12, eight runs: never the chip alone after the panel; Frog r10 and r11 the same.
-        assertEquals(listOf("PC", "PC", "W", "W"), AccentRig().releaseOnAccent().frames)
+    @Test fun aPanelChoiceShowsItsWordsUnderThePanelsLastFrame() {
+        // Gboard, 15 of 20 runs r07c-r15c: the panel over the chip, then over the words, then the words
+        // alone; never the chip alone after the panel. Without the last frame's hook (Frog r09-r15) the
+        // words came with the panel's removal, as in Gboard's other five runs.
+        assertEquals(listOf("PC", "PW", "W", "W"), AccentRig().releaseOnAccent().frames)
+        assertEquals(listOf("PC", "PC", "W", "W"), AccentRig().releaseOnAccent(hook = false).frames)
+    }
+
+    @Test fun wordsInAfterThePanelsLastFrameShowAsThePanelGoes() {
+        // Not in hand at the last frame: the strip keeps the chip under the panel, and its own hold shows
+        // the words when they come, here before the panel goes.
+        val rig = AccentRig().releaseOnAccent(wordsAt = 1_030)
+        assertEquals(listOf("PC", "PC", "W", "W"), rig.frames)
+        assertEquals(StripMode.SUGGESTIONS, rig.showing)
+        assertFalse(rig.hold.active)
     }
 
     @Test fun aFirstLetterClockFromThePanelsCommitShowedTheChipAlone() {
