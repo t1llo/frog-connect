@@ -13,6 +13,9 @@ import kotlin.math.round
  */
 enum class StripMode { PANEL_HEADER, AUTOFILL, SUGGESTIONS, CHIP, UNDO, NUMBER_ROW, TOOLBAR, EMPTY }
 
+/** Which keyboard the strip tops: its measured nudges differ per mode ([StripGeometry.layout]). */
+enum class StripLayout { DOCKED, ONE_HANDED, FLOATING }
+
 /**
  * The strip around a space-bar cursor drag, as in Gboard's rec_accent_cursor: [FROZEN] while the space
  * bar is a trackpad (the strip keeps what it showed when the drag began: no rebuild, taps ignored), then
@@ -508,8 +511,17 @@ class StripGeometry(
      * cells fall where they fall, so the number row splits the key area evenly there.
      */
     private val wholePixelCells: Boolean = false,
+    /**
+     * The keyboard this strip tops, set from the theme ([KeyboardTheme.floating],
+     * [KeyboardTheme.widthDpOverride]), never inferred from the scales: the floating and one-handed
+     * chip-text and ⊞-disc nudges apply only to their own mode.
+     */
+    val layout: StripLayout = StripLayout.DOCKED,
 ) {
     private fun dp(v: Float) = v * density
+
+    private val floatingStrip: Boolean get() = layout == StripLayout.FLOATING
+    private val oneHandedStrip: Boolean get() = layout == StripLayout.ONE_HANDED
 
     val leftAnchorX: Float get() = dp(22.83f) * controlScale
     val rightAnchorX: Float get() = width - dp(23.17f) * controlScale
@@ -519,7 +531,15 @@ class StripGeometry(
 
     /** Gboard's accent disc behind the ⊞ glyph: 102 px (x 18-119) at 3x, 96 px one-handed. */
     val menuDiscRadius: Float get() = dp(MENU_DISC_DP) * controlScale
-    val menuDiscCenterX: Float get() = leftAnchorX
+    /**
+     * The disc's centre. Floating, Gboard's disc and ⊞ sit [FLOATING_MENU_DISC_NUDGE_DP] right of and
+     * below the bar's anchor and row centre: on r10's panel_floating its disc edges are 0.2 px right and
+     * 0.6 px lower than Frog's, its ⊞ ink 1 px right and 0.5 px lower, and the pair matches best moved
+     * (0.75, 0.75) px in both themes. Docked and one-handed it is the anchor and the row centre.
+     */
+    val menuDiscCenterX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftAnchorX
+    fun menuDiscCenterY(rowCenterY: Float): Float =
+        if (floatingStrip) rowCenterY + dp(FLOATING_MENU_DISC_NUDGE_DP) else rowCenterY
 
     // Chip ------------------------------------------------------------------------------------------
     // Gboard scales the whole chip (height, radius, glyph, text and its paddings) like its round side
@@ -537,12 +557,23 @@ class StripGeometry(
     fun chipTextSize(textSize: Float): Float = textSize * controlScale
 
     /**
-     * The label's letter spacing: [CHIP_LETTER_SPACING] docked, where it takes the face to Gboard's
-     * "Call Anna b..." (253 px of ink). A scaled chip's label has none: Gboard's one-handed
-     * "Call Anna ..." (211 px) and floating "Call Ann..." (148 px) are the face's own advances at the
-     * scaled size, where the docked spacing drew 216 and 153.
+     * The letter spacing the label is measured with for the pill's width and [chipFits]:
+     * [CHIP_LETTER_SPACING] docked, where it takes the face to Gboard's "Call Anna b..." (253 px of
+     * ink). A scaled chip's, none: Gboard's one-handed "Call Anna ..." and floating "Call Ann..."
+     * (148 px) are near the face's own advances at the scaled size, where the docked spacing drew 216
+     * and 153.
      */
     val chipLetterSpacing: Float get() = if (controlScale < 1f) 0f else CHIP_LETTER_SPACING
+
+    /**
+     * The letter spacing the label is drawn and cut with: [chipLetterSpacing], except a one-handed label
+     * cut to the widest pill ([fits] false), which takes [CHIP_ONE_HANDED_LETTER_SPACING]: Gboard's
+     * "Call Anna ..." (210-211 px) is between the face's own 208 and the docked spacing's 216, its
+     * ellipsis 2 px right of where none puts it. Only that cut label was measured, so a label that fits
+     * keeps its pill and text as they were; a cut label's pill is the widest either way.
+     */
+    fun chipTextLetterSpacing(fits: Boolean): Float =
+        if (oneHandedStrip && !fits) CHIP_ONE_HANDED_LETTER_SPACING else chipLetterSpacing
 
     private val chipTextStart: Float get() = dp(CHIP_TEXT_DP) * controlScale
     private val chipTextEnd: Float get() = dp(CHIP_END_DP) * controlScale
@@ -570,6 +601,25 @@ class StripGeometry(
     fun chipLeft(chipWidth: Float): Float = floor((width - chipWidth) / 2f)
     fun chipIconCenterX(chipLeft: Float): Float = chipLeft + dp(CHIP_ICON_DP) * controlScale
     fun chipTextX(chipLeft: Float): Float = chipLeft + chipTextStart
+
+    /**
+     * Where the label's text is drawn: [chipTextX] docked. Floating, its text sits
+     * [FLOATING_CHIP_TEXT_DX_DP] left of its room's start; one-handed, a cut label ([fits] false, drawn
+     * with [chipTextLetterSpacing]) [ONE_HANDED_CHIP_TEXT_DX_DP]. The cut and the masked dots keep the
+     * room's start, so the cut is the same.
+     */
+    fun chipLabelX(chipLeft: Float, fits: Boolean): Float = chipTextX(chipLeft) + when {
+        floatingStrip -> dp(FLOATING_CHIP_TEXT_DX_DP)
+        oneHandedStrip && !fits -> dp(ONE_HANDED_CHIP_TEXT_DX_DP)
+        else -> 0f
+    }
+
+    /**
+     * The label's baseline in a chip centred on [chipCenterY], for a face whose metrics are [ascent] and
+     * [descent]: the text's box centred on the chip, and floating [FLOATING_CHIP_TEXT_DY_DP] lower.
+     */
+    fun chipTextBaseline(chipCenterY: Float, ascent: Float, descent: Float): Float =
+        chipCenterY - (ascent + descent) / 2f + if (floatingStrip) dp(FLOATING_CHIP_TEXT_DY_DP) else 0f
 
     /**
      * Right edge the label may reach. A long clip's label (with its ellipsis) may run to 32 px before
@@ -679,6 +729,21 @@ class StripGeometry(
     /** The digit typed for a tap at [x]: "1".."9", then "0". */
     fun digitAt(x: Float): Char = DIGITS[digitSlotAt(x)]
 
+    // Panel header ----------------------------------------------------------------------------------------
+    // The back circle sits on [leftAnchorX] and the switch circle on [clipToggleX]; their glyphs and the
+    // title are drawn a reference pixel off: on r10's clipboard, panel_textedit and menu captures
+    // Gboard's back arrow inks 1 px right of Frog's (44 % better moved), its clipboard switch 1 px
+    // lower (34 %) and its "Clipboard" title 1 px right (30 %; "Text editing" 2 px), in both themes.
+
+    /** Centre of the back arrow's glyph, [HEADER_NUDGE_DP] right of its circle's. */
+    val headerBackGlyphX: Float get() = leftAnchorX + dp(HEADER_NUDGE_DP)
+
+    /** Where a panel title starts: [HEADER_TITLE_DP] past the back circle's centre. */
+    val headerTitleX: Float get() = leftAnchorX + dp(HEADER_TITLE_DP)
+
+    /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's), under its circle's [cy]. */
+    fun headerToggleGlyphY(cy: Float): Float = cy + dp(HEADER_NUDGE_DP)
+
     // Clipboard header -----------------------------------------------------------------------------------
 
     /** Centre of the clipboard's on/off switch circle (Gboard: 861 px of 1080, 50 dp left of the pencil). */
@@ -708,6 +773,11 @@ class StripGeometry(
     }
 
     companion object {
+        /** One reference pixel (1080 px at 360 dp) that the header's glyphs and title sit off their circles. */
+        const val HEADER_NUDGE_DP = 1f / 3f
+        /** The title's start from the back circle's centre: 29 dp, and Gboard's one reference pixel more. */
+        const val HEADER_TITLE_DP = 29f + HEADER_NUDGE_DP
+
         const val MENU_DISC_DP = 17f
         /** How far a pressed ⊞ disc is blended toward the ink. */
         const val MENU_DISC_PRESSED_TINT = 0.12f
@@ -724,6 +794,25 @@ class StripGeometry(
         const val CHIP_ELLIPSIS_END_DP = 32f / 3f
         /** Room after a scaled chip's ellipsis, in dp before [controlScale] ([chipTextLimit]). */
         const val CHIP_SCALED_ELLIPSIS_END_DP = 13f
+        /**
+         * Floating chip text (r10 panel_floating, both themes): Gboard's "Call Ann…" glyphs start 2 px
+         * left of Frog's (C at 644 against 646, A 710 against 712, the dots 772 against 775) and sit on a
+         * baseline 1 px lower (1532 against 1531), so it is drawn 2 px left and 1 px lower.
+         */
+        const val FLOATING_CHIP_TEXT_DX_DP = -2f / 3f
+        const val FLOATING_CHIP_TEXT_DY_DP = 1f / 3f
+        /**
+         * One-handed chip text (r10 panel_onehanded, both themes): Gboard's "Call Anna …" is on Frog's
+         * baseline, but its glyphs drift from 1 px left of Frog's at "C" to 2 px right at the ellipsis
+         * (C 509 against 510, A 588 on 588, the last a 662 against 661, the dots 695 against 693): its
+         * advances are about 0.3 px wider per character, 0.007 em of the 42 px text, and it starts
+         * 1.35 px further left, as Frog draws it now (less half the spacing Android adds before "C").
+         * Both apply to a cut label only ([chipTextLetterSpacing]): a label that fits was not measured.
+         */
+        const val ONE_HANDED_CHIP_TEXT_DX_DP = -0.45f
+        const val CHIP_ONE_HANDED_LETTER_SPACING = 0.007f
+        /** Floating, the ⊞ disc's move right and down ([menuDiscCenterX]): 0.75 px at 3 px per dp. */
+        const val FLOATING_MENU_DISC_NUDGE_DP = 0.25f
         /** Narrowest chip ("Undo" and short clips are wider). */
         const val CHIP_MIN_DP = 64f
         /** The key column the widest chip is measured against: a 360 dp phone's, (360 - 2 x 2) / 10 dp. */
