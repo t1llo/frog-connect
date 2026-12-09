@@ -732,8 +732,10 @@ class StripGeometry(
     // Panel header ----------------------------------------------------------------------------------------
     // The back circle sits on [leftAnchorX] and the switch circle on [clipToggleX]; their glyphs and the
     // title are drawn a reference pixel off: on r10's clipboard, panel_textedit and menu captures
-    // Gboard's back arrow inks 1 px right of Frog's (44 % better moved), its clipboard switch 1 px
-    // lower (34 %) and its "Clipboard" title 1 px right (30 %; "Text editing" 2 px), in both themes.
+    // Gboard's back arrow inks 1 px right of Frog's (44 % better moved) and its "Clipboard" title
+    // 1 px right (30 %; "Text editing" 2 px), in both themes. The 1 px drop r10 measured on the
+    // right-hand icons belongs to the pencil (r09-r11: (0, +1), 34 %), not the switch, which r11's
+    // nudge made worse (SAD 39930 vs 39310 unmoved).
 
     /** Centre of the back arrow's glyph, [HEADER_NUDGE_DP] right of its circle's. */
     val headerBackGlyphX: Float get() = leftAnchorX + dp(HEADER_NUDGE_DP)
@@ -741,8 +743,11 @@ class StripGeometry(
     /** Where a panel title starts: [HEADER_TITLE_DP] past the back circle's centre. */
     val headerTitleX: Float get() = leftAnchorX + dp(HEADER_TITLE_DP)
 
-    /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's), under its circle's [cy]. */
-    fun headerToggleGlyphY(cy: Float): Float = cy + dp(HEADER_NUDGE_DP)
+    /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's): its circle's [cy]. */
+    fun headerToggleGlyphY(cy: Float): Float = cy
+
+    /** Centre line of the clipboard header's edit pencil, [HEADER_NUDGE_DP] under its circle's [cy]. */
+    fun headerPencilGlyphY(cy: Float): Float = cy + dp(HEADER_NUDGE_DP)
 
     // Clipboard header -----------------------------------------------------------------------------------
 

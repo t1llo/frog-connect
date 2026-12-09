@@ -391,12 +391,12 @@ class StripGeometryTest {
 
 
     @Test fun panelHeaderGlyphsAndTitleSitOneReferencePixelOff() {
-        // r10 clipboard / panel_textedit / menu: Gboard's back arrow 1 px right of Frog's, its switch
-        // glyph 1 px lower, its title 1 px right; the circles were right and stay.
+        // r10 clipboard / panel_textedit / menu: Gboard's back arrow 1 px right of Frog's, its title
+        // 1 px right; the circles were right and stay. The switch glyph stays centred (r12).
         assertEquals(68.49f, g.leftAnchorX, 0.01f)
         assertEquals(1f, g.headerBackGlyphX - g.leftAnchorX, 1e-4f)
         assertEquals(87f + 1f, g.headerTitleX - g.leftAnchorX, 1e-4f)
-        assertEquals(1f, g.headerToggleGlyphY(65.5f) - 65.5f, 1e-4f)
+        assertEquals(0f, g.headerToggleGlyphY(65.5f) - 65.5f, 1e-4f)
         assertEquals(g.rightAnchorX - 150f, g.clipToggleX, 1e-4f)
     }
 

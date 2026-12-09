@@ -654,9 +654,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                 if (clipboardEnabled) {
                     paint.color = if (pressedArea == Area.CLIP_EDIT) theme.pressedKey else theme.key
                     canvas.drawCircle(rightAnchorX, cy, buttonR, paint)
-                    ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, cy, iconBox, theme.ink, iconPaint)
+                    ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, geometry.headerPencilGlyphY(cy), iconBox, theme.ink, iconPaint)
                 } else {
-                    ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, cy, iconBox, disabledInk(), iconPaint)
+                    ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, geometry.headerPencilGlyphY(cy), iconBox, disabledInk(), iconPaint)
                 }
             }
             ActivePanel.MAC -> {
