@@ -931,11 +931,25 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     else -> KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
                 }
                 val clip = KeyLabels.tailClip(label, theme.keyLabelsFitted)
+                val tittleDy = KeyLabels.tittleDy(label, text.area, theme.keyLabelsFitted) * unit
                 if (clip != null) {
                     canvas.save()
                     canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, baseline + dy + clip * unit * scale)
                 }
-                drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                if (tittleDy != 0f) {
+                    // The "i"'s dot lower than its stem: drawn twice, cut on a whole pixel between the two.
+                    val cut = floor(baseline + dy - (text.letterX + KeyLabels.TITTLE_CUT * unit) * scale)
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, cut)
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy + tittleDy, slot.face)
+                    canvas.restore()
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, cut, slot.face.right, slot.face.bottom)
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                    canvas.restore()
+                } else {
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                }
                 if (clip != null) canvas.restore()
             }
         } else {

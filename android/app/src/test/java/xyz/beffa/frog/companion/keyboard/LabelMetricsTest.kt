@@ -127,6 +127,28 @@ class LabelMetricsTest {
         assertSame(bottom, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true))
     }
 
+    /**
+     * R12-06: the lower-case "i"'s dot a pixel lower, docked with the bundled face; its stem, every
+     * other letter and every corner hint (the "8" on the same key included) stay where r11 put them.
+     */
+    @Test
+    fun theIDotDropsAPixelAndTheHintsStay() {
+        assertEquals(1f, KeyLabels.tittleDy("i", KeyArea.DOCKED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.DOCKED, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.FLOATING, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.ONE_HANDED, fittedFace = true), 0f)
+        for (label in listOf("I", "j", "J", "l", "!", "ï")) assertEquals(label, 0f, KeyLabels.tittleDy(label, KeyArea.DOCKED, true), 0f)
+        // Cut between the dot (ending 1705.7 once moved) and the stem (from 1714): 4 px above the x-height.
+        assertEquals(4f, KeyLabels.TITTLE_CUT, 0f)
+        for (hint in (0..9).map { it.toString() }) {
+            assertEquals(hint, 0f, KeyLabels.hintAreaDy(KeyArea.DOCKED, fittedFace = true), 0f)
+            assertEquals(hint, 0f, KeyLabels.hintAreaDx(hint, KeyArea.DOCKED, fittedFace = true), 0f)
+        }
+        assertEquals(0f, KeyLabels.hintDx("8"), 0f)
+        assertEquals(0.95f, KeyLabels.hintScaleX("8", fittedFace = true), 0f)
+        assertEquals(0.3f, KeyLabels.hintStroke("8", fittedFace = true), 0f)
+    }
+
     @Test
     fun singleGlyphNeedsNoSpacing() {
         val fit = LabelFitter.fit(10f, -700f, 410f, 0f, 420f, 1000f, glyphs = 1, targetWidth = 30f, targetHeight = 35f)

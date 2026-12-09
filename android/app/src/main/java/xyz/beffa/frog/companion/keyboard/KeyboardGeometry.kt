@@ -753,6 +753,21 @@ object KeyLabels {
     }
 
     /**
+     * How far lower (reference px) the lower-case "i"'s dot is drawn than the bundled face puts it, its
+     * stem staying: Gboard's dot sits a pixel lower (r11 rest_text, rest_url, rest_password, rest_email
+     * and rest_search, box 794-820 x 1686-1708: SAD 3079 -> 1161 light, 2398 -> 968 dark; the "j"'s dot
+     * and every corner hint, the 8 beside it too, are already at 0). Docked, bundled face only.
+     */
+    fun tittleDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "i") 1f else 0f
+
+    /**
+     * Where [tittleDy]'s dot is cut from the stem: this many reference px above the x-height, in the
+     * middle of the 9 px between them (the dot ends 1705.7 moved, the stem starts 1714 on r11).
+     */
+    const val TITTLE_CUT = 4f
+
+    /**
      * The phone pad's letter group drawn this far right of [padCaptionX] (reference px): "TUV" a pixel left
      * (r10 rest_phone, both themes: the box at x 430-510 the measurement named PQRS is the 8's TUV; 61-63%
      * closer to Gboard's ink).
