@@ -547,14 +547,13 @@ private fun Modifier.themeThumbnail(
     val enterCorner = CornerRadius(enterSize.height / 2)
     val badge = w * Spec.BADGE_DIAMETER
     val center = Offset(w / 2, h / 2)
-    // The check, drawn in a 24-unit box 0.62 of the badge wide.
-    val unit = badge * 0.62f / 24f
+    val checkPoints = ThemeCheck.points(badge)
     val check = Path().apply {
-        moveTo(center.x + (4.6f - 12f) * unit, center.y + (12.4f - 12f) * unit)
-        lineTo(center.x + (9.3f - 12f) * unit, center.y + (17f - 12f) * unit)
-        lineTo(center.x + (19.4f - 12f) * unit, center.y + (6.9f - 12f) * unit)
+        moveTo(center.x + checkPoints[0], center.y + checkPoints[1])
+        lineTo(center.x + checkPoints[2], center.y + checkPoints[3])
+        lineTo(center.x + checkPoints[4], center.y + checkPoints[5])
     }
-    val checkStroke = Stroke(width = 2.5f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val checkStroke = Stroke(width = ThemeCheck.stroke(badge), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val ringColor = if (selected) page.accent.copy(alpha = Spec.SELECTED_RING_ALPHA) else page.ring
     val letters = keyInk?.let { ink ->
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -583,6 +582,27 @@ private fun Modifier.themeThumbnail(
             drawPath(check, page.onAccent, style = checkStroke)
         }
     }
+}
+
+/**
+ * The selected card's check, after Gboard's (theme_panel r09, 96 px disc at 1080 px): its ink box 51 x
+ * 39 px, (195,1298)-(245,1336) in a disc at (172,1269)-(267,1364), was 42 x 31. Drawn in a 24-unit box
+ * 0.755 of the badge wide, the three points and the stroke (6.05 px, was 6.2) fitted to Gboard's
+ * coverage in both themes. On a platform render the ink box lands on Gboard's and its ink (pixels
+ * past the half-way tone) within 3 %, where 6.2 px inked the dark check 10 % heavy.
+ */
+internal object ThemeCheck {
+    private const val BOX = 0.755f
+    private const val STROKE = 0.063f
+    private val UNITS = floatArrayOf(4.8f, 13.36f, 9.0f, 17.6f, 19.68f, 6.88f)
+
+    /** The check's left end, corner and right end (x, y pairs) relative to the badge's centre, px. */
+    fun points(badge: Float): FloatArray {
+        val unit = badge * BOX / 24f
+        return FloatArray(UNITS.size) { (UNITS[it] - 12f) * unit }
+    }
+
+    fun stroke(badge: Float): Float = badge * STROKE
 }
 
 /** The "My themes" cards of one row: the "+" card (a null entry) and the user's own themes. */
