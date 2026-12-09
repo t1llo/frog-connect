@@ -357,6 +357,8 @@ class FrogKeyboardService :
         endChoiceClose()
         // No strip rebuild after the engines below are closed.
         stripRefresher.cancel()
+        // Nor a glide's waiting live word (its frame callback and cap).
+        glideOnset.end()
         strip?.removeCallbacks(chipTimer)
         sync.stop()
         runCatching { clipboardManager()?.removePrimaryClipChangedListener(macClipListener) }
@@ -3395,7 +3397,7 @@ class FrogKeyboardService :
         glideOnset.shown(SystemClock.uptimeMillis())
     }
 
-    /** Called from the trail's draw: the first live word shows from the next frame. */
+    /** Called from the trail's draw (at the show with the trail off): the first live word shows from the next frame. */
     override fun onGlideTrailFirstFrame() = glideOnset.trailFirstFrame()
 
     override fun onGlideUpdate(stroke: GlideStroke) {
