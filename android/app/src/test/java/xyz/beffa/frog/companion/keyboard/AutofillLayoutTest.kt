@@ -60,6 +60,25 @@ class AutofillLayoutTest {
         assertEquals(138, AutofillLayout.rowStart(1080, intArrayOf(389, 584), 24, 138))
     }
 
+    @Test fun aLoginFitsBesideTheLeadingChipInAnEmailField() {
+        // Side buttons stay in a username or email field: a 804 px row. With the widest clip chip (389 px)
+        // leading it, a login may be no wider than what is left after the chip and its 24 px gap, so the
+        // first login is never cut by the row's end.
+        assertEquals(24, AutofillLayout.gap(3f, 1f))
+        val login = AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = false, leadPx = 389)
+        assertEquals(804 - 389 - 24, login)
+        val side = AutofillLayout.side(3f, 1f, passwordField = false)
+        val start = AutofillLayout.rowStart(1080, intArrayOf(389, login), 24, side)
+        assertTrue(start >= side)
+        assertTrue(start + 389 + 24 + login <= 1080 - side)
+        // No chip: the whole row, as before.
+        assertEquals(804, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = false, leadPx = 0))
+        // A password field's masked chip leaves the 584 px demo login its size (1056 - 372 - 24 = 660).
+        assertEquals(660, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = true, leadPx = 372))
+        // Never under 48 dp, however wide the chip (it then scrolls).
+        assertEquals(144, AutofillLayout.maxChipWidth(743, 3f, 1f, passwordField = false, leadPx = 389))
+    }
+
     @Test fun theRowSitsOnTheRowsTheStripDrawsItsChipOn() {
         // The leading chip is drawn by the strip's renderer inside the row's cell: the row's band must be
         // the CHIP mode's chip band, or its face would be cut. Docked, one-handed and floating at 3x, and

@@ -193,11 +193,18 @@ class AutofillRow(
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
          * (32 dp, 8 dp corners, key fill, regular text in ink, all scaled like it one-handed and
          * floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
-         * between its narrow insets). [stripWidth] is the strip's laid-out width (the floating card's, not
-         * the screen's); 0 when it is not laid out yet.
+         * between its narrow insets), less the [leadPx] wide chip the row leads with ([setLeadingChip]) and
+         * its gap, so the first login fits beside it. [stripWidth] is the strip's laid-out width (the floating
+         * card's, not the screen's); 0 when it is not laid out yet.
          */
         @RequiresApi(Build.VERSION_CODES.R)
-        fun request(context: Context, theme: KeyboardTheme, stripWidth: Int = 0, passwordField: Boolean = false): InlineSuggestionsRequest {
+        fun request(
+            context: Context,
+            theme: KeyboardTheme,
+            stripWidth: Int = 0,
+            passwordField: Boolean = false,
+            leadPx: Int = 0,
+        ): InlineSuggestionsRequest {
             val k = theme.stripControlScale
             val pad = (theme.dp(12f) * k).toInt()
             // The shape is white; the tint makes it the key colour of whatever theme is on.
@@ -233,7 +240,7 @@ class AutofillRow(
                 val screen = context.resources.displayMetrics.widthPixels
                 if (theme.floating) (screen * FloatingGeometry.WIDTH_FRACTION).roundToInt() else screen
             }
-            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k, passwordField)
+            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k, passwordField, leadPx)
             val spec = InlinePresentationSpec.Builder(Size((theme.dp(48f) * k).toInt(), height), Size(maxWidth, height))
                 .setStyle(styles)
                 .build()
@@ -415,12 +422,18 @@ object AutofillLayout {
 
     /**
      * Widest chip a service may draw in a strip [stripWidth] px wide: the row between its insets
-     * ([side]), at least 48 dp and at most 320 dp (both scaled). Floating, Gboard's card is 743 of 1080 px.
+     * ([side]), less a leading chip [leadPx] wide and its [AutofillRow.CHIP_GAP_DP] when the row leads
+     * with one (so the first login fits beside it: an email field's 389 px clip chip leaves 391 of 804
+     * px), at least 48 dp and at most 320 dp (both scaled). Floating, Gboard's card is 743 of 1080 px.
      */
-    fun maxChipWidth(stripWidth: Int, density: Float, scale: Float, passwordField: Boolean = false): Int {
-        val row = stripWidth - 2 * side(density, scale, passwordField)
+    fun maxChipWidth(stripWidth: Int, density: Float, scale: Float, passwordField: Boolean = false, leadPx: Int = 0): Int {
+        val lead = if (leadPx > 0) leadPx + gap(density, scale) else 0
+        val row = stripWidth - 2 * side(density, scale, passwordField) - lead
         return row.coerceIn((48f * density * scale).toInt(), (320f * density * scale).toInt())
     }
+
+    /** The gap in px between two cells of the row ([AutofillRow.CHIP_GAP_DP]) at [scale]. */
+    fun gap(density: Float, scale: Float): Int = (AutofillRow.CHIP_GAP_DP * density * scale).toInt()
 
     /**
      * Where the row's first cell starts across a strip [viewportPx] wide, for cells [cellWidthsPx] wide

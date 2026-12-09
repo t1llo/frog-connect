@@ -3817,7 +3817,11 @@ class FrogKeyboardService :
 
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
         if (Build.VERSION.SDK_INT >= 30) {
-            runCatching { AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password) }.getOrNull()
+            runCatching {
+                // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
+                val lead = strip?.let { s -> stripChip()?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+                AutofillRow.request(this, theme, strip?.width ?: 0, stripField.password, lead)
+            }.getOrNull()
         } else {
             null
         }
