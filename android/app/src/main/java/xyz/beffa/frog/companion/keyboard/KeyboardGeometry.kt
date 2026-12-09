@@ -737,9 +737,11 @@ object KeyLabels {
     /**
      * The one-handed keyboard's ?123: Gboard's is 78 x 30 px (0.87 of the docked box), where the
      * narrowed layout's letter scale (0.92, [OneHandedGeometry.LAYOUT_WIDTH_FRACTION]) of [SYMBOLS_KEY]
-     * draws 83 x 31; asked in the narrowed layout's reference pixels.
+     * draws 83 x 31; asked in the narrowed layout's reference pixels. Asked 33 px tall it was Gboard's
+     * box with 1.066x its ink (r09 panel_onehanded, both themes); a pixel shorter, the spacing keeps
+     * its width and the ink is Gboard's (0.996x), its baseline a pixel higher.
      */
-    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 33f, dx = -0.25f, dy = -1.25f)
+    val ONE_HANDED_SYMBOLS_KEY = LabelBox(85f, 32f, dx = -0.25f, dy = -1.25f)
 
     /** The one-handed ABC: [LETTERS_KEY] shrunk like [ONE_HANDED_SYMBOLS_KEY] (Gboard's was not captured one-handed). */
     val ONE_HANDED_LETTERS_KEY = LabelBox(83.5f, 32.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)
