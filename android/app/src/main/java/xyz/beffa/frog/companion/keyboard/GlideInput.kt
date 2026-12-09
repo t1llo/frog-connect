@@ -19,14 +19,15 @@ class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKey
  *
  * The glide shows the moment it is recognised, as on Gboard: [GestureStartDetector]'s LatinIME rule (a
  * fast move, then half a key from the touch-down 20 ms after it). From then on the touch is the
- * glide's (no rollover, long-press or chord types its key), its preview goes and the trail appears
- * with the whole path since the touch-down ([Host.onGlideShown]), then the live word
- * ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before that the touch is a slide, its preview on
- * the key it went down on and at most the next one. Gboard's r08 rec_glide at about 40 ms per injected
- * event: the start key's preview, one hop ('g'), one frame with nothing, then the trail at the second
- * move event, 1.2 to 2.4 key widths from the touch-down; a fixed delay after the touch-down instead
- * would let more keys go by at a faster pace. A glide that lifts without ever leaving its first key
- * ([LEAVE_KEYS]) was a rolled tap: its trail and live word go and the view types its key.
+ * glide's (no rollover, long-press or chord types its key), its preview goes and the trail starts
+ * with the whole path since the touch-down ([Host.onGlideShown]; it shows from the frame after, see
+ * [GlideTrail]), then the live word ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before that the
+ * touch is a slide, its preview on the key it went down on and at most the next one. Gboard's r08
+ * rec_glide at about 40 ms per injected event: the start key's preview, one hop ('g'), one frame with
+ * nothing, then the trail at the second move event, 1.2 to 2.4 key widths from the touch-down; a fixed
+ * delay after the touch-down instead would let more keys go by at a faster pace. A glide that lifts
+ * without ever leaving its first key ([LEAVE_KEYS]) was a rolled tap: its trail and live word go and the
+ * view types its key.
  *
  * Only one glide runs at a time, on the newest letter touch.
  */

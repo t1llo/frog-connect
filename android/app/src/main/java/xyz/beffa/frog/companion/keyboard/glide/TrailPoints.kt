@@ -9,7 +9,14 @@ import kotlin.math.sqrt
  * is filled in along a Catmull-Rom curve once the sample after it is known, so the drawn trail is a
  * smooth curve even at a 60 Hz touch rate, and each point in it takes its time from the two samples
  * around it. The newest sample ([headX], [headY], [headTime]) is not smoothed yet; [forEachPiece]
- * joins it to the ribbon with a straight piece, so the ribbon always reaches the fingertip.
+ * joins it to the ribbon with a straight piece once a frame has shown it.
+ *
+ * The ribbon runs a frame behind the finger, as Gboard's does: [forEachPiece] draws the samples there
+ * were at the last frame ([markShown]), ending where the fingertip was then, and a sample that came
+ * since shows only as the fingertip dot ([hasDot] at [headX], [headY]), apart from the ribbon's end
+ * when the finger moved far enough. The next frame's ribbon reaches it; a resting finger is caught up
+ * with at once. A stroke [start]ed since the last frame is not drawn at all in its first one (the
+ * frame of recognition is empty); [finish] shows all of it, with no dot.
  *
  * Every point ages on its own from its sample's time, as on Gboard ([widthAt], [alphaAt] of the age),
  * whether the finger moves on, rests or has lifted. A sample within the minimum step of the one before
@@ -26,6 +33,8 @@ class TrailPoints(private val capacity: Int = 512) {
     private val pt = LongArray(capacity)
     /** Whether the point begins a stroke: it is not joined to the point before it. */
     private val ps = BooleanArray(capacity)
+    /** The serial of the touch sample each point ends at (see [serial]). */
+    private val pn = IntArray(capacity)
     private var first = 0
 
     /** Smoothed points held, oldest first ([x], [y], [time] index 0 until [size]). */
@@ -38,10 +47,19 @@ class TrailPoints(private val capacity: Int = 512) {
     private val rt = LongArray(4)
     /** The last time a sample landed on each raw sample's spot (itself, or one within the minimum step after it). */
     private val rr = LongArray(4)
+    /** Each raw sample's serial. */
+    private val rn = IntArray(4)
     private var raw = 0
     private var pendingHead = false
     /** The next point pushed begins a stroke. */
     private var strokeStart = true
+
+    /** Touch samples taken so far (those within the minimum step of the last not counted): the newest one's serial. */
+    private var serial = 0
+    /** The newest sample's serial at the last frame ([markShown]): the ribbon is drawn up to it. */
+    private var shown = 0
+    /** The serial of the first sample of the stroke being drawn. */
+    private var strokeFirst = 0
 
     /** True while the newest sample is not yet among the smoothed points. */
     val hasHead: Boolean get() = pendingHead
@@ -61,24 +79,62 @@ class TrailPoints(private val capacity: Int = 512) {
     fun time(i: Int): Long = pt[(first + i) % capacity]
     fun startsStroke(i: Int): Boolean = ps[(first + i) % capacity]
 
-    /** Points drawn: the smoothed ones, then the head while there is one ([pointX], [pointY], [pointTime]). */
+    /** Points held: the smoothed ones, then the head while there is one ([pointX], [pointY], [pointTime]). */
     val drawnSize: Int get() = size + if (pendingHead) 1 else 0
+
     fun pointX(i: Int): Float = if (i < size) x(i) else headX
     fun pointY(i: Int): Float = if (i < size) y(i) else headY
     fun pointTime(i: Int): Long = if (i < size) time(i) else headTime
     /** The head never begins a stroke: the stroke's first sample is smoothed in when it comes. */
     fun pointStartsStroke(i: Int): Boolean = i < size && startsStroke(i)
 
+    /** The last frame had the newest sample: the ribbon reaches it ([markShown]). */
+    val headShown: Boolean get() = shown >= serial
+
+    /** Samples came since the last frame ([markShown]): the ribbon is a frame behind the fingertip. */
+    val lagging: Boolean get() = shown < serial
+
     /**
-     * The pieces of the trails as drawn, oldest first: each pair of neighbouring points of a stroke, then
-     * a straight piece from the newest of them to the head, so the ribbon reaches the fingertip instead of
-     * trailing it by a sample (once the next sample comes the head is smoothed in and the piece becomes
-     * part of the curve), and a dot where the finger rests ([restTime]). [piece] gets each piece's ends
-     * and the time of its newer end, which sets its width and opacity; a stroke of one point is a piece
-     * with both ends on it (drawn as a dot).
+     * Points [forEachPiece] draws, the first of [drawnSize]: those of the samples there were at the last
+     * frame ([markShown]). They end on the newest of those samples: once the sample after it has come, the
+     * curve up to it is smoothed in.
+     */
+    val shownSize: Int
+        get() {
+            if (shown >= serial) return drawnSize
+            // Only the newest points can be newer than the mark (serials grow along the ring).
+            var n = size
+            while (n > 0 && pn[(first + n - 1) % capacity] > shown) n--
+            return n
+        }
+
+    /**
+     * The fingertip dot shows: the finger is down (a stroke being drawn, not yet [finish]ed) and a frame
+     * has shown its ribbon ([markShown] after its first sample came). It is drawn at the newest sample
+     * ([headX], [headY]) as fresh as the finger is there ([dotTime]); where a frame's ribbon ends on that
+     * sample too, they are one ribbon.
+     */
+    val hasDot: Boolean get() = raw > 0 && shown >= strokeFirst
+
+    /** When the finger last touched the fingertip's spot: the newest sample's time, or a rest's on it since. */
+    val dotTime: Long get() = if (raw > 0) rr[raw - 1] else headTime
+
+    /** A frame was drawn with every sample there is now: the next one's ribbon reaches them. */
+    fun markShown() {
+        shown = serial
+    }
+
+    /**
+     * The pieces of the trails as drawn, oldest first, up to the samples the last frame had
+     * ([shownSize], [markShown]): each pair of neighbouring points of a stroke, then, once a frame has
+     * had the head, a straight piece from the newest of them to it, so the ribbon reaches the fingertip
+     * instead of trailing it by a sample (once the next sample comes the head is smoothed in and the piece
+     * becomes part of the curve), and a dot where the finger rests ([restTime]). [piece] gets each
+     * piece's ends and the time of its newer end, which sets its width and opacity; a stroke of one point
+     * is a piece with both ends on it (drawn as a dot).
      */
     inline fun forEachPiece(piece: (x0: Float, y0: Float, x1: Float, y1: Float, time: Long) -> Unit) {
-        val n = drawnSize
+        val n = shownSize
         for (i in 0 until n) {
             val next = i + 1
             if (next < n && !pointStartsStroke(next)) {
@@ -89,7 +145,33 @@ class TrailPoints(private val capacity: Int = 512) {
             }
         }
         val rest = restTime
-        if (rest != NO_REST) piece(headX, headY, headX, headY, rest)
+        if (rest != NO_REST && headShown) piece(headX, headY, headX, headY, rest)
+    }
+
+    /**
+     * One frame of the trails as of [now], as GlideTrail draws it: [piece] for each piece of the ribbon
+     * up to the samples the last frame had ([forEachPiece]) at the width and opacity of its newer end's
+     * age ([widthAt] of [headWidth], [alphaAt] of [headAlpha]), oldest first; then, while the finger is
+     * down ([hasDot]), [dot] for the fingertip at the newest sample, as fresh as the finger is there
+     * ([dotTime]). Then the frame is marked shown ([markShown]). Nothing too old to see is passed on.
+     */
+    inline fun drawFrame(
+        now: Long,
+        headWidth: Float,
+        headAlpha: Float,
+        piece: (x0: Float, y0: Float, x1: Float, y1: Float, width: Float, alpha: Float) -> Unit,
+        dot: (x: Float, y: Float, width: Float, alpha: Float) -> Unit,
+    ) {
+        forEachPiece { x0, y0, x1, y1, time ->
+            val width = widthAt(now - time, headWidth)
+            if (width > 0f) piece(x0, y0, x1, y1, width, alphaAt(now - time, headAlpha))
+        }
+        if (hasDot) {
+            val age = now - dotTime
+            val width = widthAt(age, headWidth)
+            if (width > 0f) dot(headX, headY, width, alphaAt(age, headAlpha))
+        }
+        markShown()
     }
 
     /** Forgets every trail. */
@@ -99,13 +181,20 @@ class TrailPoints(private val capacity: Int = 512) {
         raw = 0
         pendingHead = false
         strokeStart = true
+        serial = 0
+        shown = 0
+        strokeFirst = 0
     }
 
-    /** A new stroke: its first sample is not joined to what is left of the last one, which keeps ageing. */
+    /**
+     * A new stroke: its first sample is not joined to what is left of the last one, which keeps ageing.
+     * The next frame shows nothing of it yet, the one after that what there was of it then.
+     */
     fun start() {
         raw = 0
         pendingHead = false
         strokeStart = true
+        shown = serial
     }
 
     /** Drops the stroke being drawn (or the last one), leaving older strokes as they are. */
@@ -162,16 +251,20 @@ class TrailPoints(private val capacity: Int = 512) {
                 ry[i] = ry[i + 1]
                 rt[i] = rt[i + 1]
                 rr[i] = rr[i + 1]
+                rn[i] = rn[i + 1]
             }
             raw = 3
         }
+        serial++
+        if (raw == 0) strokeFirst = serial
         rx[raw] = x
         ry[raw] = y
         rt[raw] = time
         rr[raw] = time
+        rn[raw] = serial
         raw++
         when {
-            raw == 1 -> push(x, y, time)
+            raw == 1 -> push(x, y, time, serial)
             // The stroke's first spot is left: a rest on it stays in the ribbon as a dot that fresh.
             raw == 2 -> pushRest(0)
             // The segment before the previous sample is now fully known: smooth it in.
@@ -180,12 +273,13 @@ class TrailPoints(private val capacity: Int = 512) {
         pendingHead = raw >= 2
     }
 
-    /** The finger lifted: smooth in the last segment too. The stroke ages on as it is. */
+    /** The finger lifted: smooth in the last segment too and show all of it, no dot. The stroke ages on as it is. */
     fun finish(subStep: Float) {
         if (raw >= 2) emitSegment(raw - 2, subStep, closing = true) else if (raw == 1) pushRest(0)
         pendingHead = false
         raw = 0
         strokeStart = true
+        shown = serial
     }
 
     /**
@@ -208,6 +302,7 @@ class TrailPoints(private val capacity: Int = 512) {
                 catmullRom(rx[z], rx[a], rx[b], rx[c], t),
                 catmullRom(ry[z], ry[a], ry[b], ry[c], t),
                 if (s == pieces) rt[b] else t0 + dt * s / pieces,
+                rn[b],
             )
         }
         pushRest(b)
@@ -215,10 +310,10 @@ class TrailPoints(private val capacity: Int = 512) {
 
     /** Raw sample [i] was rested on after it came: a point on it as fresh as the last touch there (a dot). */
     private fun pushRest(i: Int) {
-        if (rr[i] > rt[i]) push(rx[i], ry[i], rr[i])
+        if (rr[i] > rt[i]) push(rx[i], ry[i], rr[i], rn[i])
     }
 
-    private fun push(x: Float, y: Float, time: Long) {
+    private fun push(x: Float, y: Float, time: Long, sample: Int) {
         val begins = strokeStart || size == 0
         val i: Int
         if (size == capacity) {
@@ -233,6 +328,7 @@ class TrailPoints(private val capacity: Int = 512) {
         px[i] = x
         py[i] = y
         pt[i] = time
+        pn[i] = sample
         ps[i] = begins
         strokeStart = false
     }
