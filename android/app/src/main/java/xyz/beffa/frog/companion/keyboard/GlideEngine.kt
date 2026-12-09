@@ -10,6 +10,7 @@ import xyz.beffa.frog.companion.keyboard.glide.GestureDecoder
 import xyz.beffa.frog.companion.keyboard.glide.GlideIndex
 import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
+import xyz.beffa.frog.companion.keyboard.glide.GlideLiveRequests
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideStrokeLog
 import xyz.beffa.frog.companion.keyboard.glide.LearnedLexicon
@@ -41,6 +42,8 @@ class GlideEngine {
 
     @Volatile private var indexes: Indexes? = null
     private var mainDecoder: GestureDecoder? = null
+    /** Word beginnings ([Indexes.beginnings]) on the main thread, for [decodeLiveNow]. */
+    private var mainOpenDecoder: GestureDecoder? = null
     private var mainDecoderFor: Indexes? = null
 
     // Worker-thread only.
@@ -49,9 +52,8 @@ class GlideEngine {
     private var workerDecoderFor: Indexes? = null
 
     // Main-thread only.
-    private var liveSeq = 0
-    /** The newest live request whose result has been handed over, or dropped by [cancelLive]. */
-    private var liveDone = 0
+    /** The live requests: which results still reach [decodeLive]'s caller, and the one [takePendingLive] gives. */
+    private val live = GlideLiveRequests<GlideStroke>()
 
     /** True once words are indexed and a glide can be decoded. */
     val ready: Boolean get() = indexes != null
@@ -88,18 +90,18 @@ class GlideEngine {
                 val beginnings = reused?.beginnings ?: GlideIndex.beginnings(base)
                 indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, languages, learnedWords, beginnings)
             }
-            main.post { onReady() }
+            main.post {
+                // The main thread's decoders now, not in the first frame that needs one ([decodeLiveNow]).
+                indexes?.let { mainDecoders(it) }
+                onReady()
+            }
         }
     }
 
     /** Words for a finished glide, best first. Main thread. */
     fun decode(stroke: GlideStroke, context: GestureDecoder.Context?): List<GestureDecoder.Candidate> {
         val current = indexes ?: return emptyList()
-        val decoder = mainDecoder?.takeIf { mainDecoderFor === current }
-            ?: GestureDecoder(current.all).also {
-                mainDecoder = it
-                mainDecoderFor = current
-            }
+        val decoder = mainDecoders(current)
         // The word and, for the strip, at least two alternatives (a second, wider look when the first
         // finds fewer; about a millisecond at most, once per glide).
         val result = decoder.decodeWithAlternatives(stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
@@ -138,7 +140,7 @@ class GlideEngine {
      * keeps up even when decoding takes longer than the updates come.
      */
     fun decodeLive(stroke: GlideStroke, context: GestureDecoder.Context?, onResult: (GlideLiveGuess.Decode) -> Unit) {
-        val seq = ++liveSeq
+        val ticket = live.request(stroke)
         worker.removeCallbacksAndMessages(LIVE)
         worker.postAtTime({
             val current = indexes ?: return@postAtTime
@@ -150,16 +152,47 @@ class GlideEngine {
             val decoder = workerDecoder ?: return@postAtTime
             val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
             main.post {
-                if (seq <= liveDone) return@post
-                liveDone = seq
+                if (!live.deliver(ticket)) return@post
                 onResult(result)
             }
         }, LIVE, SystemClock.uptimeMillis())
     }
 
+    /**
+     * The newest stroke [decodeLive] was given whose result has not come back, or null, taken for
+     * [decodeLiveNow]: the request still queued and every result still on its way are dropped, as they
+     * are of that stroke or older. Main thread.
+     */
+    fun takePendingLive(): GlideStroke? {
+        val stroke = live.takeNow() ?: return null
+        worker.removeCallbacksAndMessages(LIVE)
+        return stroke
+    }
+
+    /**
+     * [decodeLive] now, on the main thread (about 0.06 ms median, 0.35 ms p95 on the JVM eval), for a
+     * glide whose first live word is due in the frame being started and has not come back from the
+     * worker ([GlideLiveOnset.Host.wordNow]); [stroke] from [takePendingLive]. Null before words are indexed.
+     */
+    fun decodeLiveNow(stroke: GlideStroke, context: GestureDecoder.Context?): GlideLiveGuess.Decode? {
+        val current = indexes ?: return null
+        val decoder = mainDecoders(current)
+        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+    }
+
+    /** The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index. */
+    private fun mainDecoders(current: Indexes): GestureDecoder {
+        mainDecoder?.takeIf { mainDecoderFor === current }?.let { return it }
+        return GestureDecoder(current.all).also {
+            mainDecoder = it
+            mainOpenDecoder = GestureDecoder(current.beginnings)
+            mainDecoderFor = current
+        }
+    }
+
     /** Drops pending live results (the glide ended or was cancelled). */
     fun cancelLive() {
-        liveDone = ++liveSeq
+        live.cancel()
         worker.removeCallbacksAndMessages(LIVE)
     }
 

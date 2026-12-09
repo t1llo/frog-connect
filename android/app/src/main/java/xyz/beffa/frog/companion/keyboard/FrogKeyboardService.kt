@@ -246,9 +246,16 @@ class FrogKeyboardService :
         }
         override fun cancelCap() = mainHandler.removeCallbacks(glideOnsetCap)
         override fun showLive(word: String, thisFrame: Boolean) = showGlideLive(word, thisFrame)
+        override fun wordNow(): String? = glideLiveWordNow()
     })
-    private val glideOnsetFrame = Choreographer.FrameCallback { glideOnset.frame() }
-    private val glideOnsetCap = Runnable { glideOnset.cap() }
+    private val glideOnsetFrame = Choreographer.FrameCallback {
+        glideOnsetLog { "frame" }
+        glideOnset.frame()
+    }
+    private val glideOnsetCap = Runnable {
+        glideOnsetLog { "cap" }
+        glideOnset.cap()
+    }
     private var glideContext: GestureDecoder.Context? = null
     /** Counts glides, so a next-word answer that arrives after its glide ended is dropped. */
     private var glideContextSeq = 0
@@ -3467,6 +3474,7 @@ class FrogKeyboardService :
     override fun onGlideStart() {
         glideLive = emptyList()
         glideLiveGuess.reset()
+        glideEngine?.cancelLive()
         glideOnset.end()
         requestGlideContext()
     }
@@ -3477,11 +3485,15 @@ class FrogKeyboardService :
      * frame after ([glideOnset], [onGlideTrailFirstFrame]).
      */
     override fun onGlideShown() {
+        glideOnsetLog { "shown" }
         glideOnset.shown(SystemClock.uptimeMillis())
     }
 
     /** Called from the trail's draw (at the show with the trail off): the first live word shows from the next frame. */
-    override fun onGlideTrailFirstFrame() = glideOnset.trailFirstFrame()
+    override fun onGlideTrailFirstFrame() {
+        glideOnsetLog { "trailFirstFrame" }
+        glideOnset.trailFirstFrame()
+    }
 
     override fun onGlideUpdate(stroke: GlideStroke) {
         val engine = glideEngine ?: return
@@ -3489,9 +3501,37 @@ class FrogKeyboardService :
         engine.decodeLive(stroke, glideContext) { decoded ->
             if (keys?.glide?.isGliding != true) return@decodeLive
             // One centred guess; a rare word half the path happens to fit keeps the last guess instead.
-            val guess = glideLiveGuess.next(decoded) ?: return@decodeLive
+            val guess = glideLiveGuess.next(decoded)
+            glideOnsetLog { "decode ${stroke.size} -> $guess" }
+            if (guess == null) return@decodeLive
             glideOnset.word(GlideRules.applyShift(guess, stroke.shift, locale))
         }
+    }
+
+    /**
+     * The first live word is due in the frame being started and the worker's decode of the stroke so far
+     * has not come back (its post can sit behind the frame): decodes the newest stroke sent here, as
+     * [onGlideUpdate]'s callback would ([GlideEngine.takePendingLive] drops the worker's results for it).
+     * Null when every stroke sent has come back already (and gave no word) or there is nothing to decode with.
+     */
+    private fun glideLiveWordNow(): String? {
+        val engine = glideEngine ?: return null
+        if (keys?.glide?.isGliding != true) return null
+        val stroke = engine.takePendingLive() ?: return null
+        val started = System.nanoTime()
+        val decoded = engine.decodeLiveNow(stroke, glideContext) ?: return null
+        val guess = glideLiveGuess.next(decoded)
+        glideOnsetLog { "decodeNow ${stroke.size} -> $guess in ${(System.nanoTime() - started) / 1000} us" }
+        return guess?.let { GlideRules.applyShift(it, stroke.shift, primaryLanguage.locale) }
+    }
+
+    /**
+     * Debug builds only, and off unless enabled (adb shell setprop log.tag.FrogGlideOnset DEBUG): the
+     * onset's events in uptime ms, to tell which case holds the old strip for a second frame.
+     */
+    private inline fun glideOnsetLog(event: () -> String) {
+        if (!xyz.beffa.frog.companion.BuildConfig.DEBUG || !android.util.Log.isLoggable("FrogGlideOnset", android.util.Log.DEBUG)) return
+        android.util.Log.d("FrogGlideOnset", "${SystemClock.uptimeMillis()} ${glideOnset.phase} ${event()}")
     }
 
     /**

@@ -23,6 +23,10 @@ import xyz.beffa.frog.companion.keyboard.ShiftState
  * glide functions with [GlideLiveOnset] in between, and the strip rebuilt the way FrogKeyboardService
  * does it (refreshStrip on the next frame's callbacks, refreshStripNow in this one). Each frame runs its
  * callbacks (the onset's, then the strip's), then draws the trail; what it shows is recorded.
+ *
+ * A worker result is dropped once a newer one has been handed over or [GlideLiveOnset.Host.wordNow] has
+ * decoded the newest stroke on the main thread ([GlideLiveRequests], as GlideEngine); [Rig.decodeMs] longer than the
+ * trail's hold stands for a first decode whose post sits behind the frame after the ribbon's first.
  */
 class GlideOnsetTest {
     private val kb = GlideTestKit.keyboard()
@@ -75,7 +79,14 @@ class GlideOnsetTest {
         private var strokeFrom = 0L
         private val samples = ArrayList<FloatArray>()
         private val sampleTimes = ArrayList<Long>()
-        private val deliveries = ArrayList<Pair<Long, String>>()
+        /** Worker results on their way back: when they land, the word, their request's number. */
+        private val deliveries = ArrayList<Triple<Long, String, Int>>()
+        /** The live requests, kept as GlideEngine keeps them. */
+        private val requests = GlideLiveRequests<String>()
+        /** When the current stroke's live updates were sent. */
+        private val updateTimes = ArrayList<Long>()
+        /** Words [wordNow] decoded on the main thread, with when. */
+        val decodedNow = ArrayList<Pair<Long, String>>()
         private var updates = 0
         private var stroke = 0
         private val timer = GlideTestKit.GlideTimer()
@@ -106,6 +117,7 @@ class GlideOnsetTest {
         override fun onGlideStart() {
             startedAt = now
             live = null
+            requests.cancel()
             onset.end()
         }
         override fun onGlideShown() {
@@ -115,10 +127,13 @@ class GlideOnsetTest {
         override fun onGlideTrailFirstFrame() = onset.trailFirstFrame()
         override fun onGlideUpdate(stroke: GlideStroke) {
             updates++
-            deliveries.add(now + decodeMs to "s${this.stroke}w$updates")
+            val word = "s${this.stroke}w$updates"
+            updateTimes.add(now)
+            deliveries.add(Triple(now + decodeMs, word, requests.request(word)))
         }
         override fun onGlideCancel() {
             onset.end()
+            requests.cancel()
             if (live != null) {
                 live = null
                 rebuild = true
@@ -126,6 +141,7 @@ class GlideOnsetTest {
         }
         override fun onGlideEnd(stroke: GlideStroke): Boolean {
             onset.end()
+            requests.cancel()
             live = null
             base = "after stroke ${this.stroke}"
             rebuild = true
@@ -152,6 +168,12 @@ class GlideOnsetTest {
             shown.add(now to word)
             if (thisFrame) drawn = live ?: base else rebuild = true
         }
+        override fun wordNow(): String? {
+            // GlideEngine.takePendingLive and decodeLiveNow: the newest stroke decoded here, every result before it dropped.
+            val word = requests.takeNow() ?: return null
+            decodedNow.add(now to word)
+            return word
+        }
 
         private fun nextFrameAt(): Long = Math.round(frameIndex * frameMs)
 
@@ -173,7 +195,9 @@ class GlideOnsetTest {
                         d -> {
                             val delivery = deliveries.first { it.first == d }
                             deliveries.remove(delivery)
-                            decoded.add(delivery)
+                            // GlideEngine drops a result a newer one (or decodeLiveNow) overtook.
+                            if (!requests.deliver(delivery.third)) continue
+                            decoded.add(delivery.first to delivery.second)
                             // FrogKeyboardService drops a decode whose glide has ended.
                             if (input.isGliding) onset.word(delivery.second)
                         }
@@ -230,6 +254,7 @@ class GlideOnsetTest {
             advanceTo(t)
             stroke++
             updates = 0
+            updateTimes.clear()
             startedAt = NONE
             shownAt = NONE
             strokeFrom = t
@@ -274,6 +299,9 @@ class GlideOnsetTest {
             if (wasShown && drawsTrail) if (typed) points.finish(9f) else points.dropStroke()
             return typed
         }
+
+        /** Live updates the current stroke had sent by [time]. */
+        fun updatesBy(time: Long): Int = updateTimes.count { it <= time }
 
         /** The first frame since [from] in which the stroke's trail drew. */
         fun firstRibbon(from: Long): Int = frames.indexOfFirst { it.time >= from && it.ribbon }
@@ -343,6 +371,63 @@ class GlideOnsetTest {
         }
     }
 
+    /** The update number of a Rig word ("s2w7" -> 7). */
+    private fun updateOf(word: String): Int = word.substringAfter('w').toInt()
+
+    /**
+     * Words after the stroke's first come in update order: a worker result older than the word on the
+     * strip (one [GlideLiveOnset.Host.wordNow] decoded) never replaces it.
+     */
+    private fun assertNoOlderWordAfter(r: Rig, label: String, from: Long) {
+        val words = r.shown.filter { it.first >= from }.map { updateOf(it.second) }
+        assertEquals(label, words.sorted().distinct(), words)
+    }
+
+    @Test fun aFirstDecodeNotBackByTheFrameAfterTheRibbonsFirstIsDecodedThenAndShowsInIt() {
+        // r12 light stroke 2: the worker's first result posted behind the frame after the ribbon's first,
+        // and the old strip held a second frame. Decodes slower than the trail's hold stand for that.
+        for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) for (start in 1_000L until 1_017L) for (decodeMs in longArrayOf(70, 90, 120)) {
+            val r = Rig(frameMs)
+            r.decodeMs = decodeMs
+            val lift = r.hello(start)
+            r.advanceTo(lift + 300, inclusive = true)
+            val label = "frame $frameMs start $start decode $decodeMs"
+            val i = r.firstRibbon(start)
+            assertTrue(label, r.frames.subList(0, i + 1).all { it.strip == CLIP })
+            // Nothing came back from the worker by the next frame: the newest update, decoded at its start.
+            val next = r.frames[i + 1]
+            assertTrue(label, r.decoded.none { it.first <= next.time })
+            assertEquals(label, listOf(next.time to "s1w${r.updatesBy(next.time)}"), r.decodedNow)
+            assertEquals(label, r.decodedNow.single().second, next.strip)
+            assertEquals(label, listOf(next.time), r.inputAt)
+            assertNoOlderWordAfter(r, label, start)
+            assertEquals(label, "after stroke 1", r.frames.last().strip)
+        }
+    }
+
+    @Test fun aSecondStrokeWithItsFirstDecodeLateShowsItsWordInTheFrameAfterTheRibbonsFirst() {
+        for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) for (decodeMs in longArrayOf(5, 90)) {
+            val r = Rig(frameMs)
+            r.decodeMs = decodeMs
+            val lift = r.hello(1_000L)
+            val start = lift + 400
+            r.down('w', start)
+            var t = r.slide('w', 'o', start, 112)
+            t = r.slide('o', 'r', t, 96)
+            t = r.slide('r', 'l', t, 96)
+            t = r.slide('l', 'd', t, 120)
+            assertTrue(r.up('d', t + 8))
+            r.advanceTo(t + 300, inclusive = true)
+            val label = "frame $frameMs decode $decodeMs"
+            val i = r.firstRibbon(start)
+            for (f in r.frames.filter { it.time >= start && it.time <= r.frames[i].time }) assertEquals(label, "after stroke 1", f.strip)
+            assertTrue(label, r.frames[i + 1].strip.startsWith("s2w"))
+            assertEquals(label, r.frames[i + 1].time, r.inputAt.last())
+            assertNoOlderWordAfter(r, label, start)
+            assertEquals(label, "after stroke 2", r.frames.last().strip)
+        }
+    }
+
     @Test fun aSecondStrokeKeepsTheLastGlidesStripThroughItsFirstRibbonFrame() {
         for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) {
             val r = Rig(frameMs)
@@ -392,12 +477,13 @@ class GlideOnsetTest {
             val label = "frame $frameMs start $start decode $decodeMs"
             assertTrue(label, r.frames.none { it.ribbon })
             // The show stands for the ribbon's first frame: the onset's next-frame callback shows the
-            // newest decode, or the first one as it comes, so the strip changes in the first frame from
-            // both the show and the first decode on, far ahead of the cap.
-            val firstDecode = r.decoded.first().first
+            // newest decode, or with none back yet the one decoded then (Host.wordNow), so the strip
+            // changes in the first frame from the show on, far ahead of the cap.
             val i = r.frames.indexOfFirst { it.strip != CLIP }
-            assertEquals(label, r.frames.first { it.time >= maxOf(r.shownAt, firstDecode) }, r.frames[i])
-            assertEquals(label, r.decoded.last { it.first <= r.frames[i].time }.second, r.frames[i].strip)
+            assertEquals(label, r.frames.first { it.time >= r.shownAt }, r.frames[i])
+            val newest = (r.decoded + r.decodedNow).filter { it.first <= r.frames[i].time }.maxBy { it.first }
+            assertEquals(label, newest.second, r.frames[i].strip)
+            assertEquals(label, r.frames[i].time < r.shownAt + decodeMs, r.decodedNow.isNotEmpty())
             assertTrue(label, r.inputAt.single() < r.shownAt + GlideLiveOnset.CAP_MS)
             assertEquals("after stroke 1", r.frames.last().strip)
         }
@@ -508,6 +594,12 @@ class GlideOnsetTest {
         override fun showLive(word: String, thisFrame: Boolean) {
             log.add(if (thisFrame) "now $word" else "show $word")
         }
+        /** What [wordNow] decodes: null for no word. */
+        var now: String? = null
+        override fun wordNow(): String? {
+            log.add("wordNow")
+            return now
+        }
     }
 
     @Test fun wordsWaitForTheFrameAfterTheRibbonsFirstThenShowAsTheyCome() {
@@ -546,6 +638,53 @@ class GlideOnsetTest {
         o.cap()
         o.frame()
         assertEquals(listOf("cap 600", "frame", "-frame", "-cap", "show we"), h.log)
+    }
+
+    @Test fun withNoWordWaitingTheFrameShowsTheOneDecodedNow() {
+        val h = Calls()
+        val o = GlideLiveOnset(h)
+        o.shown(100)
+        o.trailFirstFrame()
+        h.now = "we"
+        o.frame()
+        // Later words show as they come; the onset is live.
+        o.word("would")
+        assertEquals(listOf("cap 200", "frame", "wordNow", "-cap", "now we", "show would"), h.log)
+        assertEquals(GlideLiveOnset.Phase.LIVE, o.phase)
+        // No word decoded now either: live with nothing shown, the next word shows as it comes.
+        h.log.clear()
+        h.now = null
+        o.shown(500)
+        o.trailFirstFrame()
+        o.frame()
+        assertEquals(GlideLiveOnset.Phase.LIVE, o.phase)
+        o.word("he")
+        assertEquals(listOf("cap 600", "frame", "wordNow", "-cap", "show he"), h.log)
+    }
+
+    @Test fun aWaitingWordNeedsNoDecodeNowAndTheCapOrAnEndNeverAsksForOne() {
+        val h = Calls()
+        val o = GlideLiveOnset(h)
+        h.now = "now"
+        o.shown(100)
+        o.word("he")
+        o.trailFirstFrame()
+        o.frame()
+        assertEquals(listOf("cap 200", "frame", "-cap", "now he"), h.log)
+        h.log.clear()
+        // The cap with nothing waiting shows nothing, as before; so does a frame after an end.
+        o.shown(300)
+        o.cap()
+        o.frame()
+        o.shown(500)
+        o.trailFirstFrame()
+        o.end()
+        o.frame()
+        // A frame before the ribbon's first does not decode either.
+        o.shown(700)
+        o.frame()
+        assertEquals(listOf("cap 400", "-cap", "cap 600", "frame", "-frame", "-cap", "cap 800"), h.log)
+        assertTrue(h.log.none { it == "wordNow" })
     }
 
     @Test fun anEndDropsTheWaitingWordAndEveryRequest() {
