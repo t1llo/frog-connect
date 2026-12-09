@@ -430,8 +430,11 @@ object ToolbarIcons {
      * rest_text, both themes (48 px across at x 45-93, y 1557-1605): four rounded squares whose centres
      * sit [GRID_OFFSET] from the box centre on both axes, [GRID_OUTER_SIDE] across with
      * [GRID_OUTER_RADIUS] corners, each with a [GRID_HOLE_SIDE] hole with [GRID_HOLE_RADIUS] corners
-     * (a 4.7 px wall). The sides are the fit's widened by 0.01 unit a side, which brings the ink to
-     * Gboard's coverage (about 1120 px).
+     * (a 4.69 px wall). The sides are the fit's widened by 0.01 unit a side, which brings the ink to
+     * Gboard's coverage (about 1120 px). A fit of the top-left square alone (outer 7.371, radius 1.875,
+     * hole 4.086, radius 0.825, offset 4.821) renders lighter and further off: offline, docked SAD 8805
+     * and coverage 1099 against these values' 6729 and 1113, one-handed 15928 against 14628, floating
+     * 12000 against 11606, the same in both themes.
      */
     internal const val GRID_OFFSET = 4.822f
     internal const val GRID_OUTER_SIDE = 7.397f

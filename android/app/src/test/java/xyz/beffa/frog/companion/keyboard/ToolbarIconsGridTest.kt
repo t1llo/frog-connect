@@ -26,7 +26,10 @@ class ToolbarIconsGridTest {
         }
     }
 
-    @Test fun sidesAndRadiiAreGboards() {
+    @Test fun sidesAndRadiiAreTheFourSquareRefit() {
+        // The refit of all four squares together to r14c rest_text, walls widened 0.01 unit a side, not
+        // the single top-left square's fit (outer 7.371 r 1.875, hole 4.086 r 0.825, a 4.6 px wall):
+        // offline the refit scores docked SAD 6729 and coverage 1113 against that fit's 8805 and 1099.
         for (i in 0 until 4) {
             val outer = square(i, hole = false)
             val hole = square(i, hole = true)
@@ -36,7 +39,7 @@ class ToolbarIconsGridTest {
             assertEquals(4.046f, hole[2] - hole[0], 1e-5f)
             assertEquals(4.046f, hole[3] - hole[1], 1e-5f)
             assertEquals(0.85f, hole[4], 0f)
-            // A 4.7 px wall at 3x (Gboard's fit: 4.6 px), the same on every side.
+            // A 4.69 px wall at 3x (the single-square fit's: 4.60 px), the same on every side.
             val wall = (hole[0] - outer[0]) * pxPerUnit
             assertEquals(4.69f, wall, 0.02f)
             assertEquals(wall, (outer[3] - hole[3]) * pxPerUnit, 1e-4f)

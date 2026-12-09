@@ -499,6 +499,9 @@ class StripGeometryTest {
             assertTrue(abs(s.leftDiscX - 23f * d) <= 0.5f)
             assertTrue(abs(s.rightDiscX - (945f - 23f * d)) <= 0.5f)
             assertTrue(abs(s.discY(rowCenter) - (rowCenter + d / 6f)) <= 0.5f)
+            // The docked ⊞ glyph stays on its disc's snapped centre at every density.
+            assertEquals(s.menuDiscCenterX, s.menuGlyphX, 0f)
+            assertEquals(s.menuDiscCenterY(rowCenter), s.menuGlyphY(rowCenter), 0f)
         }
         // 2x with a whole radius (34 px): a row centre already on a whole pixel keeps its disc crisp,
         // where the bare 1/6 dp drop would have put both edges a third of a pixel off.
