@@ -133,6 +133,13 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     /** Where a held Delete settled with nothing composed (the service's heldDeleteWord). */
     val heldWord = HeldDeleteWord()
 
+    /** How each pick was learned (the service's learn in onPick): the word, its weight, and whether it was a next-word pick. */
+    data class Learned(val word: String, val weight: Int, val picked: Boolean)
+    val learned = ArrayList<Learned>()
+
+    /** The held Delete's fragment a pick completes (the service's behindPickTyped). */
+    private var behindPickTyped: String? = null
+
     /** The settle the last Delete release reached, for tests to look at. */
     var settle: DeleteSettle? = null
         private set
@@ -228,8 +235,8 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     }
 
     /**
-     * onDeleteRelease and settleAfterDelete, once the editor reported the last delete: the strip settles
-     * on the text as it stands ([DeleteSettle]).
+     * onDeleteRelease and settleAfterDelete, once the editor reported the last delete: a tap's strip
+     * follows the text as it stands, a held run's is one behind ([DeleteSettle]).
      */
     fun releaseDelete() {
         heldWord.clear()
@@ -252,7 +259,7 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
                 lastCommittedWord = s.context
                 if (s.afterWord) heldWord.settled(selStart, s.context)
             }
-            is DeleteSettle.Fragment -> {
+            is DeleteSettle.Behind -> {
                 lastCommittedWord = null
                 heldWord.settled(selStart, s)
             }
@@ -261,20 +268,21 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     }
 
     /**
-     * What the strip asks words for (rebuildStrip): the word being typed, the fragment a held Delete
-     * stopped inside, or "" for the next word; null when it shows none (chip or toolbar).
+     * What the strip asks words for (rebuildStrip): the word being typed, a held Delete's fragment as it
+     * stood before its last delete ([DeleteSettle.Behind.typed]), or "" for the next word; null when it
+     * shows none (chip or toolbar).
      */
     val stripAsks: String?
         get() = when {
             composing.isNotEmpty() -> composing.toString()
-            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.prefix ?: nextWordContext?.let { "" }
+            else -> heldWord.behindAt(cursorStart, cursorEnd, composing = false)?.typed ?: nextWordContext?.let { "" }
         }
 
     /** The context the strip's words are asked in: the word's, the fragment's or the next word's. */
     val stripContext: TypingContext?
         get() = when {
             composing.isNotEmpty() -> composingContext
-            else -> heldWord.fragmentAt(cursorStart, cursorEnd, composing = false)?.context ?: nextWordContext
+            else -> heldWord.behindAt(cursorStart, cursorEnd, composing = false)?.context ?: nextWordContext
         }
 
     /** A suggestion tapped: Strip.spaceBeforePick, onSpaceBeforePick, onPick and pickAfterHeldDelete. */
@@ -294,16 +302,24 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
 
     private fun onPick(word: String) {
         val cursor = cursorStart
-        val fragment = if (composing.isEmpty()) heldWord.fragmentAt(cursor, cursorEnd, composing = false) else null
-        if (fragment != null) {
-            // pickAfterHeldDelete: the fragment is taken up and replaced in the pick's own batch.
+        val behind = if (composing.isEmpty()) heldWord.behindAt(cursor, cursorEnd, composing = false) else null
+        if (behind != null) {
+            // pickAfterHeldDelete: what is left of the word is taken up and replaced in the pick's own batch;
+            // with nothing left the pick goes in at the cursor after the words before the fragment.
             heldWord.clear()
+            val left = behind.left
             editor.beginBatchEdit()
-            editor.setComposingRegion(cursor - fragment.prefix.length, cursor)
-            mirror.recomposed(fragment.prefix.length)
-            composing.append(fragment.prefix)
-            composingContext = fragment.context
+            if (left.isEmpty()) {
+                lastCommittedWord = behind.context
+            } else {
+                editor.setComposingRegion(cursor - left.length, cursor)
+                mirror.recomposed(left.length)
+                composing.append(left)
+                composingContext = behind.context
+            }
+            behindPickTyped = behind.typed
             onPick(word)
+            behindPickTyped = null
             editor.endBatchEdit()
             return
         }
@@ -314,6 +330,8 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
         editor.commitText("$word ")
         editor.endBatchEdit()
         mirror.committed("$word ")
+        val completed = behindPickTyped ?: typed
+        learned += Learned(word, StripModeRules.pickWeight(completed, word), StripModeRules.pickIsPrediction(completed))
         lastCommittedWord = context.then(word)
     }
 
