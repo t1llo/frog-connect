@@ -148,6 +148,8 @@ class FrogKeyboardService :
     private var deleteSettleHeld = false
     /** The first character the settling press's last delete took ([DeleteUndo.lastDeleted]). */
     private var deleteSettleStop: Char? = null
+    /** The held Delete's fragment a pick completes ([pickAfterHeldDelete]), for how [onPick] learns it. */
+    private var behindPickTyped: String? = null
     /** The word a held Delete stopped right after: predicted after, taken up again by the next letter. */
     private val heldDeleteWord = HeldDeleteWord()
     /** Where the cursor lands after the last delete outside a composing word, until onUpdateSelection reports it; -1 = known. */
@@ -1396,7 +1398,10 @@ class FrogKeyboardService :
             beforeCursor.deleted(left.length)
             lastCommittedWord = behind.context
         }
+        // It completes the fragment, even where none of it is left: learned as a completion, not a next word.
+        behindPickTyped = behind.typed
         onPick(index, word)
+        behindPickTyped = null
         ic.endBatchEdit()
         return true
     }
@@ -2027,7 +2032,8 @@ class FrogKeyboardService :
         clipChip.onWordCommitted()
         // Tapping the word as typed keeps it: autocorrect leaves it alone from now on. A next-word
         // prediction picked counts more than a word typed.
-        learn(word, context, if (typed.isNotEmpty() && word == typed) UserHistory.EXPLICIT else 1, picked = typed.isEmpty())
+        val completed = behindPickTyped ?: typed
+        learn(word, context, StripModeRules.pickWeight(completed, word), picked = StripModeRules.pickIsPrediction(completed))
         lastCommittedWord = context.then(word)
         correction = null
         doubleSpaceUndo = false

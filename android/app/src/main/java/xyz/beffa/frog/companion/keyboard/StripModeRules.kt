@@ -219,6 +219,18 @@ object StripModeRules {
     fun collapses(mode: StripMode, pad: Boolean): Boolean =
         pad && mode != StripMode.AUTOFILL && mode != StripMode.PANEL_HEADER
 
+    /**
+     * How a word picked from the strip is learned ([UserHistory.learn]). [completed] is what the strip
+     * completed: the word being typed, a held Delete's fragment as it stood ([DeleteSettle.Behind.typed],
+     * "f" though nothing of it is left in the field), or "" for a next-word prediction. That word picked
+     * as it stands is kept ([UserHistory.EXPLICIT]); only a next-word prediction counts as picked.
+     */
+    fun pickWeight(completed: String, word: String): Int =
+        if (completed.isNotEmpty() && word == completed) UserHistory.EXPLICIT else 1
+
+    /** A next-word prediction was picked ([pickWeight]): nothing was being completed. */
+    fun pickIsPrediction(completed: String): Boolean = completed.isEmpty()
+
     /** True when the slots hold something to draw: a toolbar shows instead of three empty slots. */
     fun hasWords(words: List<String>, emoji: List<String>): Boolean {
         if (emoji.isNotEmpty()) return true

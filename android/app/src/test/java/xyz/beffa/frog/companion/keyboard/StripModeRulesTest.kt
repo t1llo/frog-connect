@@ -543,6 +543,32 @@ class StripModeRulesTest {
         assertEquals("brown", typed.stripContext?.previous)
     }
 
+    @Test fun aPickFromAHeldDeletesFragmentIsLearnedAsACompletionEvenWithNothingLeft() {
+        // 71 deleted: "for" completes the "f" already gone, so it is not learned as a next-word pick.
+        val gone = heldRig(71)
+        gone.pick("for")
+        assertEquals(listOf(TypingRig.Learned("for", 1, picked = false)), gone.learned)
+        // "brow" with "bro" left: the same, and "brow" itself picked as it stood is kept.
+        val left = heldRig(holdText.length - "The quick bro".length)
+        left.pick("brown")
+        assertEquals(listOf(TypingRig.Learned("brown", 1, picked = false)), left.learned)
+        val verbatim = heldRig(71)
+        verbatim.pick("f")
+        assertEquals(listOf(TypingRig.Learned("f", UserHistory.EXPLICIT, picked = false)), verbatim.learned)
+        // A next-word prediction after the word a run stopped right after still counts as picked.
+        val after = heldRig(72)
+        after.pick("bag")
+        assertEquals(listOf(TypingRig.Learned("bag", 1, picked = true)), after.learned)
+    }
+
+    @Test fun pickLearningFollowsWhatTheStripCompleted() {
+        assertEquals(1, StripModeRules.pickWeight("f", "for"))
+        assertEquals(UserHistory.EXPLICIT, StripModeRules.pickWeight("brow", "brow"))
+        assertEquals(1, StripModeRules.pickWeight("", "the"))
+        assertFalse(StripModeRules.pickIsPrediction("f"))
+        assertTrue(StripModeRules.pickIsPrediction(""))
+    }
+
     @Test fun rigAfterTheSpaceADeleteTapOrSpaceFollowsTheText() {
         val tapped = heldRig(71)
         tapped.delete()

@@ -133,6 +133,13 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
     /** Where a held Delete settled with nothing composed (the service's heldDeleteWord). */
     val heldWord = HeldDeleteWord()
 
+    /** How each pick was learned (the service's learn in onPick): the word, its weight, and whether it was a next-word pick. */
+    data class Learned(val word: String, val weight: Int, val picked: Boolean)
+    val learned = ArrayList<Learned>()
+
+    /** The held Delete's fragment a pick completes (the service's behindPickTyped). */
+    private var behindPickTyped: String? = null
+
     /** The settle the last Delete release reached, for tests to look at. */
     var settle: DeleteSettle? = null
         private set
@@ -310,7 +317,9 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
                 composing.append(left)
                 composingContext = behind.context
             }
+            behindPickTyped = behind.typed
             onPick(word)
+            behindPickTyped = null
             editor.endBatchEdit()
             return
         }
@@ -321,6 +330,8 @@ class TypingRig(val editor: FakeEditor = FakeEditor(), private val mirrorKeepsRe
         editor.commitText("$word ")
         editor.endBatchEdit()
         mirror.committed("$word ")
+        val completed = behindPickTyped ?: typed
+        learned += Learned(word, StripModeRules.pickWeight(completed, word), StripModeRules.pickIsPrediction(completed))
         lastCommittedWord = context.then(word)
     }
 
