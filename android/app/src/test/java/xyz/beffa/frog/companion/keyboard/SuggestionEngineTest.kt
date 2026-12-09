@@ -51,6 +51,35 @@ class SuggestionEngineTest {
     private fun query(typed: String, context: TypingContext = TypingContext.NONE, languages: List<String> = listOf("en")) =
         SuggestionEngine.Query(typed, context, languages, KeyLayout.QWERTY, autoCorrect = true)
 
+    /**
+     * The engine's own worker raises its priority once, on its own thread, as it starts (on a device
+     * [android.os.Process.THREAD_PRIORITY_FOREGROUND]); a priority the system refuses leaves it answering.
+     */
+    @Test fun theWorkerRaisesItsPriorityOnceOnItsOwnThread() {
+        val calls = java.util.Collections.synchronizedList(ArrayList<String>())
+        val e = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = MemoryStore(),
+            deliver = direct,
+            raisePriority = { calls.add(Thread.currentThread().name) },
+        )
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        assertEquals("the", e.await(query("teh"), timeoutMs = 5_000)?.result?.autoCorrection)
+        e.learn("hello", TypingContext.NONE)
+        assertEquals("the", e.await(query("tge"), timeoutMs = 5_000)?.result?.autoCorrection)
+        e.close()
+        assertEquals(listOf("frog-suggestions"), calls)
+
+        val refused = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = MemoryStore(),
+            deliver = direct,
+            raisePriority = { throw SecurityException("not allowed") },
+        )
+        assertEquals("the", refused.await(query("teh"), timeoutMs = 5_000)?.result?.autoCorrection)
+        refused.close()
+    }
+
     @Test fun answersOnTheWorkerAndCachesTheAnswer() {
         val e = engine()
         val done = CountDownLatch(1)

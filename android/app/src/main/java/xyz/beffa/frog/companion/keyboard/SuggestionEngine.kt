@@ -1,5 +1,6 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.os.Process
 import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -21,16 +22,30 @@ import java.util.concurrent.atomic.AtomicReference
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
  * person's [UserHistory]; learning calls are queued to it as well. [StripTrace] logs each question's way
  * through the queue, the worker and back to [deliver], and every other worker task, when it is on.
+ *
+ * [worker] is the engine's own thread unless one is given (tests). That thread runs at
+ * [Process.THREAD_PRIORITY_FOREGROUND] ([raisePriority], called once on it as it starts), so a first
+ * letter's question is not starved by the app, its RenderThread and the key previews' frames (r16: the
+ * first words came 95-139 ms after the first key, with the predictor itself at a few ms). Never higher:
+ * DISPLAY and above would take time from the frames themselves.
  */
 class SuggestionEngine(
     private val openLexicon: (language: String) -> Lexicon?,
     private val store: HistoryStore,
     private val deliver: Executor,
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "frog-suggestions").apply { isDaemon = true }
-    },
+    worker: ExecutorService? = null,
     private val newPredictor: (lexicons: List<Lexicon>, history: UserHistory, keyLayout: KeyLayout) -> Predictor = ::WordPredictor,
+    /** Raises the calling thread's priority; the engine's own worker thread calls it once as it starts. A no-op on the JVM. */
+    raisePriority: () -> Unit = { Process.setThreadPriority(Process.THREAD_PRIORITY_FOREGROUND) },
 ) {
+    private val worker: ExecutorService = worker ?: Executors.newSingleThreadExecutor { r ->
+        Thread({
+            // A priority the system refuses leaves the thread as it was; the questions still run.
+            runCatching(raisePriority)
+            r.run()
+        }, "frog-suggestions").apply { isDaemon = true }
+    }
+
     /** Where the person's history lives between sessions. Called on the worker thread. */
     interface HistoryStore {
         fun load(): UserHistory
