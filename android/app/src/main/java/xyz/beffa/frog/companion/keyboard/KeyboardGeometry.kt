@@ -133,6 +133,9 @@ object KeyboardGeometry {
         val halfGap = (if (layout.units > 10.5f) m.halfGapDense else m.halfGap).let { if (oneHanded) OneHandedGeometry.halfGap(it) else it }
         val usable = (widthPx - sidePad * 2f).coerceAtLeast(1f)
         val unit = usable / layout.units
+        // The stand-alone number and phone pads' Delete and Enter faces take Gboard's sub-pixel edges
+        // ([PadFaceEdges]), docked only; not the phone pad's second page, which was never measured.
+        val padEdges = layout.standalonePad && layout.name == KeyLabels.PAD_PAGE && !oneHanded && m.keyArea == null
         val rows = layout.rows.mapIndexed { r, row ->
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
@@ -150,7 +153,7 @@ object KeyboardGeometry {
                     PxRect(round(left + halfGap), round(faceTop), round(right - halfGap), round(faceBottom))
                 } else {
                     PxRect(snap(left + halfGap), snap(faceTop), snap(right - halfGap), snap(faceBottom))
-                }
+                }.let { if (padEdges) PadFaceEdges.adjust(it, key.type, m.density / 3f) else it }
                 // Hit areas reach the screen edges and cover indents, so a touch never falls between keys.
                 val hit = PxRect(
                     if (i == 0) 0f else left,
@@ -192,6 +195,30 @@ object KeyboardGeometry {
 
     /** Gboard snaps key edges down to whole pixels (measured: never rounds up). */
     private fun snap(v: Float): Float = floor(v + 1e-3f)
+}
+
+/**
+ * The stand-alone number and phone pads' Delete and Enter faces moved off their whole-pixel edges
+ * (reference px, 1/3 dp), so the renderer's anti-aliased rows match Gboard's. The faces themselves are
+ * exact: [KeyboardGeometry.layout] floors them onto whole pixels (322, 471 and 603 px down the pad at
+ * 1080 px, screen rows 1969, 2118 and 2250), with no drift in the row sums to correct. What differs is
+ * the faint row the renderer draws at a whole-pixel pill edge. r07c-r11 rest_number and rest_phone,
+ * dark theme, blue channel at x 880-900: Delete's top row 1968 reads 38 on Frog against Gboard's 41
+ * (face 249 on 37), Enter's top row 2117 40 against 37 and its bottom row 2249 253 against 251 (face
+ * 255). Read as edges: Frog's land at 1968.995, 2117.986 and 2249.991, Gboard's at 1968.981, 2118.000
+ * and 2249.982. Light has the same coverage at a 5-11 level contrast, so nothing there changes.
+ */
+object PadFaceEdges {
+    const val DELETE_TOP = -0.014f
+    const val ENTER_TOP = 0.014f
+    const val ENTER_BOTTOM = -0.009f
+
+    /** [face] of a [type] key on a stand-alone pad with the edges above, [unit] px per reference px. */
+    fun adjust(face: PxRect, type: KeyType, unit: Float): PxRect = when (type) {
+        KeyType.DELETE -> face.copy(top = face.top + DELETE_TOP * unit)
+        KeyType.ENTER -> face.copy(top = face.top + ENTER_TOP * unit, bottom = face.bottom + ENTER_BOTTOM * unit)
+        else -> face
+    }
 }
 
 /**
@@ -714,6 +741,34 @@ object KeyLabels {
     const val PAD_PAGE = "numbers"
 
     /**
+     * How far lower (reference px) the number and phone pads ([PAD_PAGE]) draw Delete's and Enter's vector
+     * glyphs than their face centre: Delete half a pixel higher, Enter half a pixel lower (r11
+     * rest_number and rest_phone, both themes: a fractional fit takes Delete's SAD 29320 -> 19267 and
+     * Enter's check 10149 -> 4970, both with no horizontal move). The letters page's Delete and Enter
+     * already sit on Gboard's; other pages take 0. Vectors, so whatever the face.
+     */
+    fun padGlyphNudgeDy(type: KeyType, page: String): Float = if (page != PAD_PAGE) 0f else when (type) {
+        KeyType.DELETE -> -0.5f
+        KeyType.ENTER -> 0.5f
+        else -> 0f
+    }
+
+    /**
+     * How far lower (reference px) the lower-case "i"'s dot is drawn than the bundled face puts it, its
+     * stem staying: Gboard's dot sits a pixel lower (r11 rest_text, rest_url, rest_password, rest_email
+     * and rest_search, box 794-820 x 1686-1708: SAD 3079 -> 1161 light, 2398 -> 968 dark; the "j"'s dot
+     * and every corner hint, the 8 beside it too, are already at 0). Docked, bundled face only.
+     */
+    fun tittleDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "i") 1f else 0f
+
+    /**
+     * Where [tittleDy]'s dot is cut from the stem: this many reference px above the x-height, in the
+     * middle of the 9 px between them (the dot ends 1705.7 moved, the stem starts 1714 on r11).
+     */
+    const val TITTLE_CUT = 4f
+
+    /**
      * The phone pad's letter group drawn this far right of [padCaptionX] (reference px): "TUV" a pixel left
      * (r10 rest_phone, both themes: the box at x 430-510 the measurement named PQRS is the 8's TUV; 61-63%
      * closer to Gboard's ink).
@@ -1047,6 +1102,29 @@ object KeyLabels {
      * of Gboard's ink in light at the dark outline).
      */
     val SYMBOLS_KEY_ROW3 = LabelBox(97f, 34f, stroke = 0.85f, dx = -0.5f, dy = -0.5f, lightStroke = 1.15f)
+
+    /**
+     * [SYMBOLS_KEY_ROW3] drawn as an outline path ([symbolsRow3Path]) rather than as text: the text's
+     * glyphs snap to whole pixels and its hinting keeps their edges hard, where Gboard's are soft (r11
+     * symbols2, x 38-133 y 2017-2050: Gboard 922 full and 571 partial pixels, Frog's text 1031 and 346;
+     * a fractional fit moved Frog's light label -0.25, +0.25 px and its dark one 0, +0.5). A path is
+     * drawn where its numbers put it, in linear coverage like Gboard's (whose label has the same ink in
+     * both themes, 1195.9 light, 1195.6 dark), so one outline serves both themes: 0.6 px gives Gboard's
+     * ink (1.000x on an outline render of the bundled face), the 1.15 / 0.85 text outlines 1.07x and
+     * 1.02x. Placed by its outline's ink box, centred 0.375 px left of the key centre and level with
+     * it, where the render meets Gboard's with no fractional move left (dx 0.125 and dy 0.5 from
+     * [SYMBOLS_KEY_ROW3]'s centre). Partial: Gboard's softer edges are mostly its wider letterforms
+     * (its 2 is 25 px to the face's 21), so the path keeps about 1024 full and 388 partial pixels to
+     * Gboard's 922 / 571; blurring it to match those counts would not bring it closer (C141b).
+     */
+    val SYMBOLS_KEY_ROW3_PATH = LabelBox(97f, 34f, stroke = 0.6f, dx = -0.375f, dy = 0f)
+
+    /**
+     * Whether symbols page 2's third-row ?123 is drawn as [SYMBOLS_KEY_ROW3_PATH]: the bundled face on
+     * the docked keyboard, where it was measured. The bottom row's ?123 (its glyph-by-glyph pens) and the
+     * floating and one-handed ones keep their text.
+     */
+    fun symbolsRow3Path(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
 
     /** ABC on the bottom row: Gboard's is 88 x 34 px on the #C0C6DC key (drawn 88 x 34), a little heavier than the face. */
     val LETTERS_KEY = LabelBox(89f, 34.5f, stroke = 0.3f, dx = -1f, dy = -1.25f)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
@@ -364,7 +365,55 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         }
         text.numKeyTop = fitLabel(NUM_KEY_TOP, medium, KeyLabels.NUM_KEY_TOP, unit)
         text.numKeyBottom = fitLabel(NUM_KEY_BOTTOM, medium, KeyLabels.NUM_KEY_BOTTOM, unit)
+        layoutRow3SymbolsPath(medium, unit)
     }
+
+    /**
+     * Symbols page 2's third-row ?123 as an outline path ([KeyLabels.SYMBOLS_KEY_ROW3_PATH]), its ink box
+     * centred on the path's origin; [row3SymbolsSlot] is null where [KeyLabels.symbolsRow3Path] says no.
+     * Runs per layout, never in onDraw.
+     */
+    private fun layoutRow3SymbolsPath(medium: android.graphics.Typeface, unit: Float) {
+        row3SymbolsSlot = null
+        if (layout.padStyle || !KeyLabels.symbolsRow3Path(theme.keyLabelsFitted, keyArea)) return
+        val last = slots.lastIndex
+        val slot = slots.withIndex().firstNotNullOfOrNull { (r, row) ->
+            if (r == last) null else row.firstOrNull { it.key.type == KeyType.TO_SYMBOLS && (it.key.label ?: it.key.text) == KeyLabels.SYMBOLS_LABEL }
+        } ?: return
+        val label = KeyLabels.SYMBOLS_LABEL
+        val box = KeyLabels.SYMBOLS_KEY_ROW3_PATH
+        // The text fit before its drawn-size respacing: a path has no hinting to make up for.
+        ratioPaint.typeface = medium
+        ratioPaint.textSize = 1000f
+        ratioPaint.letterSpacing = 0f
+        ratioPaint.getTextBounds(label, 0, label.length, textBounds)
+        val fit = LabelFitter.fit(
+            textBounds.left.toFloat(), textBounds.top.toFloat(), textBounds.right.toFloat(), textBounds.bottom.toFloat(),
+            ratioPaint.measureText(label), 1000f, label.codePointCount(0, label.length), box, unit,
+        )
+        pathPaint.typeface = medium
+        pathPaint.textSize = fit.textSize
+        pathPaint.letterSpacing = fit.letterSpacing
+        row3SymbolsPath.reset()
+        pathPaint.getTextPath(label, 0, label.length, 0f, 0f, row3SymbolsPath)
+        row3SymbolsPath.computeBounds(pathBounds, true)
+        row3SymbolsPath.offset(-pathBounds.centerX(), -pathBounds.centerY())
+        row3SymbolsStroke = fit.stroke
+        row3SymbolsDx = box.dx * unit
+        row3SymbolsDy = box.dy * unit
+        row3SymbolsSlot = slot
+    }
+
+    /** Unhinted outlines at unrounded positions, for [layoutRow3SymbolsPath]. */
+    private val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        hinting = Paint.HINTING_OFF
+    }
+    private val pathBounds = RectF()
+    private val row3SymbolsPath = Path()
+    private var row3SymbolsSlot: Slot? = null
+    private var row3SymbolsStroke = 0f
+    private var row3SymbolsDx = 0f
+    private var row3SymbolsDy = 0f
 
     private fun fitLabel(label: String, face: android.graphics.Typeface, box: LabelBox, unit: Float): LabelFit {
         ratioPaint.typeface = face
@@ -652,6 +701,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         val cy = face.centerY()
         val unit = text.functionUnit
         val onSpecial = theme.onSpecialKey
+        // The number and phone pads' Delete and Enter glyphs sit half a pixel off their face centre ([KeyLabels.padGlyphNudgeDy]).
+        val glyphCy = if (layout.padStyle) cy + KeyLabels.padGlyphNudgeDy(key.type, layout.name) * unit else cy
 
         when (key.type) {
             KeyType.CHAR -> drawCharKey(canvas, slot, special, cx, cy, labelAlpha)
@@ -664,7 +715,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 KeyGlyphs.draw(canvas, glyph, cx, cy, unit, onSpecial, iconPaint)
             }
             // The path is already Gboard's: its point reaches further left than its body to the right.
-            KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, cy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
+            KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, glyphCy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
             KeyType.EMOJI -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI, cx, cy - 0.5f * unit, unit, theme.ink, iconPaint)
             KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, text.glyphUnit, theme.ink, iconPaint)
             KeyType.TO_NUMBERS -> if (theme.keyLabelsFitted) {
@@ -691,7 +742,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     canvas.save()
                     canvas.scale(-1f, 1f, cx, cy)
                 }
-                KeyGlyphs.draw(canvas, glyph, cx, cy, unit, action?.ink ?: theme.onEnterKey, iconPaint)
+                KeyGlyphs.draw(canvas, glyph, cx, glyphCy, unit, action?.ink ?: theme.onEnterKey, iconPaint)
                 if (mirror) canvas.restore()
             }
             KeyType.SPACE -> when {
@@ -736,6 +787,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     // Gboard sets "=" and "<" higher against "\" than the bundled face does: drawn as a fitted icon.
                     val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
                     KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
+                } else if (slot === row3SymbolsSlot) {
+                    // Symbols page 2's ?123 as an outline: soft-edged where Gboard's is ([KeyLabels.SYMBOLS_KEY_ROW3_PATH]).
+                    labelPaint.style = Paint.Style.FILL_AND_STROKE
+                    labelPaint.strokeWidth = row3SymbolsStroke
+                    labelPaint.strokeJoin = Paint.Join.ROUND
+                    canvas.save()
+                    canvas.translate(cx + row3SymbolsDx, cy + row3SymbolsDy)
+                    canvas.drawPath(row3SymbolsPath, labelPaint)
+                    canvas.restore()
+                    labelPaint.style = Paint.Style.FILL
                 } else if (fit != null) {
                     val pens = when {
                         layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS -> padSymbolsPens
@@ -870,11 +931,25 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     else -> KeyLabels.glyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit * scale
                 }
                 val clip = KeyLabels.tailClip(label, theme.keyLabelsFitted)
+                val tittleDy = KeyLabels.tittleDy(label, text.area, theme.keyLabelsFitted) * unit
                 if (clip != null) {
                     canvas.save()
                     canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, baseline + dy + clip * unit * scale)
                 }
-                drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                if (tittleDy != 0f) {
+                    // The "i"'s dot lower than its stem: drawn twice, cut on a whole pixel between the two.
+                    val cut = floor(baseline + dy - (text.letterX + KeyLabels.TITTLE_CUT * unit) * scale)
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, slot.face.top, slot.face.right, cut)
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy + tittleDy, slot.face)
+                    canvas.restore()
+                    canvas.save()
+                    canvas.clipRect(slot.face.left, cut, slot.face.right, slot.face.bottom)
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                    canvas.restore()
+                } else {
+                    drawPadGlyph(canvas, label, cx + inkDx, baseline + dy, slot.face)
+                }
                 if (clip != null) canvas.restore()
             }
         } else {

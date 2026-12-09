@@ -336,6 +336,84 @@ class KeyboardGeometryTest {
         assertEquals(grid.height, KeyboardGeometry.layout(Layouts.numbers(phone = true), 1080, ref).height)
     }
 
+    /**
+     * R12-02: the stand-alone pads' Delete and Enter faces, as the renderer draws them, land on Gboard's
+     * sub-pixel edges (r11 rest_number and rest_phone, the pad's view 1647 px down the screen). The
+     * renderer reads a whole-pixel pill edge [renderBias] px higher than it is (Frog r11: faces at 1969,
+     * 2118 and 2250 read 1968.995, 2117.986 and 2249.991), so the faces are moved by [PadFaceEdges].
+     */
+    @Test
+    fun padDeleteAndEnterLandOnGboardsSubPixelEdges() {
+        val viewTop = 1647f
+        val deleteTopBias = -0.005f
+        val enterTopBias = -0.014f
+        val enterBottomBias = -0.009f
+        for (pad in listOf(Layouts.numbers(phone = false), Layouts.numbers(phone = true))) {
+            val grid = KeyboardGeometry.layout(pad, 1080, ref)
+            val delete = grid.rows[2][3].face
+            val enter = grid.rows[3][3].face
+            assertEquals(KeyType.DELETE, pad.rows[2][3].type)
+            assertEquals(KeyType.ENTER, pad.rows[3][3].type)
+            // No drift to fix: before the move every edge is a whole pixel (322, 471, 603 down the pad).
+            assertEquals(322f, delete.top - PadFaceEdges.DELETE_TOP, 1e-4f)
+            assertEquals(471f, enter.top - PadFaceEdges.ENTER_TOP, 1e-4f)
+            assertEquals(603f, enter.bottom - PadFaceEdges.ENTER_BOTTOM, 1e-4f)
+            assertEquals("Delete top", 1968.981f, viewTop + delete.top + deleteTopBias, 0.003f)
+            assertEquals("Enter top", 2118.000f, viewTop + enter.top + enterTopBias, 0.003f)
+            assertEquals("Enter bottom", 2249.982f, viewTop + enter.bottom + enterBottomBias, 0.003f)
+            // Every other edge stays on its whole pixel.
+            grid.rows.forEachIndexed { r, row ->
+                row.forEachIndexed { c, box ->
+                    val f = box.face
+                    val edges = listOfNotNull(
+                        f.left, f.right,
+                        f.top.takeUnless { c == 3 && r >= 2 },
+                        f.bottom.takeUnless { c == 3 && r == 3 },
+                    )
+                    edges.forEach { assertEquals("pad row $r key $c", kotlin.math.floor(it), it, 0f) }
+                }
+            }
+        }
+        // Not on the letters, symbols or password pages, the in-keyboard pad, the phone pad's second page
+        // (unmeasured, and its glyphs take no padGlyphNudgeDy either), one-handed or floating.
+        val others = listOf(FieldKind.TEXT, FieldKind.PASSWORD).flatMap {
+            listOf(Layouts.letters(it, numberRow = false), Layouts.letters(it, numberRow = true), Layouts.symbols(it), Layouts.moreSymbols(it))
+        } + Layouts.numbers(phone = false, allowReturnToLetters = true) + Layouts.phoneSymbols()
+        for (page in others) {
+            KeyboardGeometry.layout(page, 1080, ref, KeyboardGeometry.referenceWeights(page, page)).rows.flatten().forEach { box ->
+                val f = box.face
+                listOf(f.left, f.top, f.right, f.bottom).forEach { assertEquals(page.name, kotlin.math.floor(it), it, 0f) }
+            }
+        }
+        val floating = FloatingGeometry.metrics(3f, 360f, 804f)
+        KeyboardGeometry.layout(Layouts.numbers(phone = false), 717, floating).rows.flatten().forEach { box ->
+            assertEquals(kotlin.math.floor(box.face.top), box.face.top, 0f)
+            assertEquals(kotlin.math.floor(box.face.bottom), box.face.bottom, 0f)
+        }
+        KeyboardGeometry.layout(Layouts.numbers(phone = false), 948, ref, oneHanded = true).rows.flatten().forEach { box ->
+            assertEquals(kotlin.math.floor(box.face.top), box.face.top, 0f)
+            assertEquals(kotlin.math.floor(box.face.bottom), box.face.bottom, 0f)
+        }
+        // At another density the move scales with it (px at 3x times density / 3).
+        val pixel = KeyboardMetrics(density = 2.625f, widthDp = 411f, heightDp = 914f, rows = KeyRows.WIDE)
+        val delete = KeyboardGeometry.layout(Layouts.numbers(phone = false), 1080, pixel).rows[2][3].face
+        assertEquals(PadFaceEdges.DELETE_TOP * 2.625f / 3f, delete.top - kotlin.math.round(delete.top), 1e-4f)
+    }
+
+    /** R12-04: the pads' Delete half a pixel up and Enter half a pixel down; nothing anywhere else. */
+    @Test
+    fun padDeleteAndEnterGlyphsTakeTheirHalfPixels() {
+        assertEquals(-0.5f, KeyLabels.padGlyphNudgeDy(KeyType.DELETE, KeyLabels.PAD_PAGE), 0f)
+        assertEquals(0.5f, KeyLabels.padGlyphNudgeDy(KeyType.ENTER, KeyLabels.PAD_PAGE), 0f)
+        assertEquals("numbers", Layouts.numbers(phone = true).name)
+        for (type in KeyType.entries.filter { it != KeyType.DELETE && it != KeyType.ENTER }) {
+            assertEquals(0f, KeyLabels.padGlyphNudgeDy(type, KeyLabels.PAD_PAGE), 0f)
+        }
+        for (page in listOf("letters", "symbols", "more", "phone_symbols")) {
+            for (type in KeyType.entries) assertEquals("$page $type", 0f, KeyLabels.padGlyphNudgeDy(type, page), 0f)
+        }
+    }
+
     @Test
     fun symbolsKeepTheLettersHeightWithTheNumberRowOn() {
         val letters = Layouts.letters(FieldKind.TEXT, numberRow = true)

@@ -86,6 +86,69 @@ class LabelMetricsTest {
         return box[2] - box[0]
     }
 
+    /**
+     * R12-05: symbols page 2's third-row ?123 is drawn as an outline path, one 0.6 px outline in both
+     * themes, its ink box centred 0.375 px left of the key centre and level with it; only there. The
+     * text box it replaces and every other ?123 keep their r11 values.
+     */
+    @Test
+    fun symbolsPage2QuestionLabelIsASoftPath() {
+        val path = KeyLabels.SYMBOLS_KEY_ROW3_PATH
+        assertEquals(97f, path.width, 0f)
+        assertEquals(34f, path.height, 0f)
+        assertEquals(0.6f, path.stroke, 0f)
+        assertSame(path, path.forTheme(dark = false))
+        assertSame(path, path.forTheme(dark = true))
+        assertEquals(-0.375f, path.dx, 0f)
+        assertEquals(0f, path.dy, 0f)
+        // Half a pixel right and down of the text box's centre, minus the eighth the render left.
+        val text = KeyLabels.SYMBOLS_KEY_ROW3
+        assertEquals(0.125f, path.dx - text.dx, 0f)
+        assertEquals(0.5f, path.dy - text.dy, 0f)
+        assertTrue(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = false, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.FLOATING))
+        assertFalse(KeyLabels.symbolsRow3Path(fittedFace = true, area = KeyArea.ONE_HANDED))
+        // The text box (Gboard's own face, floating and one-handed) is r11's.
+        assertEquals(0.85f, text.forTheme(dark = true).stroke, 0f)
+        assertEquals(1.15f, text.forTheme(dark = false).stroke, 0f)
+        assertEquals(-0.5f, text.dx, 0f)
+        assertEquals(-0.5f, text.dy, 0f)
+        // The letters page's ?123 is untouched: its box, its glyph-by-glyph pens and their offsets.
+        val bottom = KeyLabels.SYMBOLS_KEY
+        assertEquals(90.5f, bottom.width, 0f)
+        assertEquals(34f, bottom.height, 0f)
+        assertEquals(0f, bottom.stroke, 0f)
+        assertEquals(0.25f, bottom.dx, 0f)
+        assertEquals(-1f, bottom.dy, 0f)
+        assertEquals(-0.5f, KeyLabels.SYMBOLS_KEY_PENS_DX, 0f)
+        assertEquals(-1f, KeyLabels.symbolsKeyExtra("?123", 0), 0f)
+        assertTrue(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.DOCKED))
+        assertSame(bottom, KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = true))
+    }
+
+    /**
+     * R12-06: the lower-case "i"'s dot a pixel lower, docked with the bundled face; its stem, every
+     * other letter and every corner hint (the "8" on the same key included) stay where r11 put them.
+     */
+    @Test
+    fun theIDotDropsAPixelAndTheHintsStay() {
+        assertEquals(1f, KeyLabels.tittleDy("i", KeyArea.DOCKED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.DOCKED, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.FLOATING, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.tittleDy("i", KeyArea.ONE_HANDED, fittedFace = true), 0f)
+        for (label in listOf("I", "j", "J", "l", "!", "ï")) assertEquals(label, 0f, KeyLabels.tittleDy(label, KeyArea.DOCKED, true), 0f)
+        // Cut between the dot (ending 1705.7 once moved) and the stem (from 1714): 4 px above the x-height.
+        assertEquals(4f, KeyLabels.TITTLE_CUT, 0f)
+        for (hint in (0..9).map { it.toString() }) {
+            assertEquals(hint, 0f, KeyLabels.hintAreaDy(KeyArea.DOCKED, fittedFace = true), 0f)
+            assertEquals(hint, 0f, KeyLabels.hintAreaDx(hint, KeyArea.DOCKED, fittedFace = true), 0f)
+        }
+        assertEquals(0f, KeyLabels.hintDx("8"), 0f)
+        assertEquals(0.95f, KeyLabels.hintScaleX("8", fittedFace = true), 0f)
+        assertEquals(0.3f, KeyLabels.hintStroke("8", fittedFace = true), 0f)
+    }
+
     @Test
     fun singleGlyphNeedsNoSpacing() {
         val fit = LabelFitter.fit(10f, -700f, 410f, 0f, 420f, 1000f, glyphs = 1, targetWidth = 30f, targetHeight = 35f)
