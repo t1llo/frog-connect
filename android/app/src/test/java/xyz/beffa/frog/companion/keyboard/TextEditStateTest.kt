@@ -141,11 +141,25 @@ class TextEditStateTest {
         }
     }
 
+    @Test fun labelSizeFollowsTheFaceNotTypefaceIdentity() {
+        // Google Sans Text on the phone wins; else Frog Tile Sans; should that fail to load, the keys'
+        // bundled Frog Sans Regular keeps the 16.5 sp it needs, not Google Sans Text's 16 sp.
+        assertEquals(TextEditLabels.Face.SYSTEM, TextEditLabels.face(systemFace = true, tileFaceLoaded = false))
+        assertEquals(TextEditLabels.Face.SYSTEM, TextEditLabels.face(systemFace = true, tileFaceLoaded = true))
+        assertEquals(TextEditLabels.Face.FITTED, TextEditLabels.face(systemFace = false, tileFaceLoaded = true))
+        assertEquals(TextEditLabels.Face.BUNDLED, TextEditLabels.face(systemFace = false, tileFaceLoaded = false))
+        assertEquals(16f, TextEditLabels.sp(TextEditLabels.Face.SYSTEM), 0f)
+        assertEquals(51.5f, TextEditLabels.sp(TextEditLabels.Face.FITTED) * 3f, 1e-4f)
+        assertEquals(16.5f, TextEditLabels.sp(TextEditLabels.Face.BUNDLED), 0f)
+    }
+
     @Test fun greyedLabelsAreTheInkAtAnAlpha() {
         // 24 % of the ink over the cell, 25 % on a white key in the light theme (Gboard's #CFD3D5).
         assertEquals(0.25f, TextEditLabels.disabledAlpha(dark = false, tonal = false), 0f)
         assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = false, tonal = true), 0f)
-        assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = true, tonal = false), 0f)
+        // 24.7 % (alpha 63) on a dark key: 24 % inked 'Select' 3.1 % light against r08 dark.
+        assertEquals(0.247f, TextEditLabels.disabledAlpha(dark = true, tonal = false), 0f)
+        assertEquals(63, Math.round(TextEditLabels.disabledAlpha(dark = true, tonal = false) * 255f))
         assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = true, tonal = true), 0f)
     }
 }

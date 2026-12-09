@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.TextPaint
@@ -38,6 +39,25 @@ object TextEditLabels {
     const val FITTED_SP = 51.5f / 3f
     /** Google Sans Text, as Gboard draws them. */
     const val SYSTEM_SP = 16f
+    /** Frog Sans Regular, the keys' bundled face, should Frog Tile Sans fail to load: 16.5 sp for Gboard's ink. */
+    const val BUNDLED_SP = 16.5f
+
+    /** The face the labels draw in: the phone's Google Sans Text, Frog Tile Sans, or the keys' bundled face. */
+    enum class Face { SYSTEM, FITTED, BUNDLED }
+
+    /** Which [Face] the labels get, from whether the phone has Google Sans Text and whether Frog Tile Sans loaded. */
+    fun face(systemFace: Boolean, tileFaceLoaded: Boolean): Face = when {
+        systemFace -> Face.SYSTEM
+        tileFaceLoaded -> Face.FITTED
+        else -> Face.BUNDLED
+    }
+
+    /** The labels' size in sp in [face]. */
+    fun sp(face: Face): Float = when (face) {
+        Face.SYSTEM -> SYSTEM_SP
+        Face.FITTED -> FITTED_SP
+        Face.BUNDLED -> BUNDLED_SP
+    }
 
     private val NONE = Fit(0f, 0f)
     private val SELECT = Fit(0f, -1f)
@@ -64,10 +84,16 @@ object TextEditLabels {
 
     /**
      * A greyed label's alpha over its cell: 24 % of the ink, as the icons' mix (measured #CFD3D5 on
-     * white, #B6BDD2 on #DCE2F9, #5D5E64 on #33343A, #6A6B74 on #44464F); 25 % on a white key in the
-     * light theme, where Gboard's grey (#CFD3D5) is a shade darker than 24 % (#D1D3D7).
+     * white, #B6BDD2 on #DCE2F9, #5D5E64 on #33343A, #6A6B74 on #44464F), on the tonal cells. On a
+     * key a shade more: 25 % in the light theme, where Gboard's grey (#CFD3D5) is a shade darker than
+     * 24 % (#D1D3D7), and 24.7 % (alpha 63) in the dark one, where 24 % inked 'Select' 3.1 % light
+     * on a platform render against panel_textedit r08 dark (24.7 %: +0.7 %; 25 %: +2.1 %).
      */
-    fun disabledAlpha(dark: Boolean, tonal: Boolean): Float = if (!dark && !tonal) 0.25f else 0.24f
+    fun disabledAlpha(dark: Boolean, tonal: Boolean): Float = when {
+        tonal -> 0.24f
+        dark -> 0.247f
+        else -> 0.25f
+    }
 }
 
 /**
@@ -113,12 +139,16 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val labelFace = clipTileFace(context, theme, fitted = true)
-    /** Whether the labels draw in the bundled face, with [TextEditLabels.fit]'s per-label fits. */
-    private val fittedLabels = labelFace != theme.keyFace
+    private val labelFaceKind = TextEditLabels.face(
+        systemFace = Typeface.create("google-sans-text", Typeface.NORMAL) != Typeface.DEFAULT,
+        tileFaceLoaded = labelFace != theme.keyFace,
+    )
+    /** Whether the labels draw in Frog Tile Sans, with [TextEditLabels.fit]'s per-label fits. */
+    private val fittedLabels = labelFaceKind == TextEditLabels.Face.FITTED
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = labelFace
-        textSize = theme.sp(if (fittedLabels) TextEditLabels.FITTED_SP else TextEditLabels.SYSTEM_SP) * metrics.labelScale
+        textSize = theme.sp(TextEditLabels.sp(labelFaceKind)) * metrics.labelScale
     }
     private val baselineDy = textPaint.fontMetrics.let { -(it.ascent + it.descent) / 2f }
 
