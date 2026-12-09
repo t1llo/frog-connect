@@ -611,10 +611,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     }
 
     private fun drawPanelHeader(canvas: Canvas, cy: Float) {
-        val bx = leftAnchorX
-        // Gboard's header circles are key-coloured (white in the light theme).
+        // Gboard's header circles are key-coloured (white in the light theme), on its whole-pixel disc
+        // centres ([StripGeometry.leftDiscX]); the glyphs keep the anchors.
+        val dy = geometry.discY(cy)
         paint.color = if (pressedArea == Area.BACK) theme.pressedKey else theme.key
-        canvas.drawCircle(bx, cy, buttonR, paint)
+        canvas.drawCircle(geometry.leftDiscX, dy, buttonR, paint)
         ToolbarIcons.draw(canvas, ToolbarIcons.Kind.BACK, geometry.headerBackGlyphX, cy, iconBox, theme.ink, iconPaint)
 
         val clipEdit = activePanel == ActivePanel.CLIPBOARD && clipEditing
@@ -654,12 +655,12 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                 val tx = geometry.clipToggleX
                 if (!clipboardEnabled) drawPointer(canvas, tx)
                 paint.color = if (pressedArea == Area.CLIP_TOGGLE) theme.pressedKey else theme.key
-                canvas.drawCircle(tx, cy, buttonR, paint)
+                canvas.drawCircle(geometry.clipToggleDiscX, dy, buttonR, paint)
                 val toggle = if (clipboardEnabled) ChipGlyphs.Kind.TOGGLE_ON else ChipGlyphs.Kind.TOGGLE_OFF
                 ChipGlyphs.draw(canvas, toggle, tx, geometry.headerToggleGlyphY(cy), theme.dp(24f), theme.ink, iconPaint)
                 if (clipboardEnabled) {
                     paint.color = if (pressedArea == Area.CLIP_EDIT) theme.pressedKey else theme.key
-                    canvas.drawCircle(rightAnchorX, cy, buttonR, paint)
+                    canvas.drawCircle(geometry.rightDiscX, dy, buttonR, paint)
                     ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, geometry.headerPencilGlyphY(cy), iconBox, theme.ink, iconPaint)
                 } else {
                     ToolbarIcons.draw(canvas, ToolbarIcons.Kind.PENCIL_FILLED, rightAnchorX, geometry.headerPencilGlyphY(cy), iconBox, disabledInk(), iconPaint)
@@ -671,13 +672,13 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                 if (macPaired) {
                     val tx = geometry.clipToggleX
                     paint.color = if (pressedArea == Area.MAC_TOGGLE) theme.pressedKey else theme.key
-                    canvas.drawCircle(tx, cy, buttonR, paint)
+                    canvas.drawCircle(geometry.clipToggleDiscX, dy, buttonR, paint)
                     val toggle = if (macSendCopies) ChipGlyphs.Kind.TOGGLE_ON else ChipGlyphs.Kind.TOGGLE_OFF
                     ChipGlyphs.draw(canvas, toggle, tx, geometry.headerToggleGlyphY(cy), theme.dp(24f), theme.ink, iconPaint)
                 }
                 // Settings on a key-coloured circle, like the clipboard header's pencil.
                 paint.color = if (pressedArea == Area.GEAR) theme.pressedKey else theme.key
-                canvas.drawCircle(rightAnchorX, cy, buttonR, paint)
+                canvas.drawCircle(geometry.rightDiscX, dy, buttonR, paint)
                 ToolbarIcons.draw(canvas, ToolbarIcons.Kind.GEAR, rightAnchorX, cy, iconBox, theme.ink, iconPaint)
             }
             ActivePanel.LANGUAGE ->
@@ -715,15 +716,13 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
      * outlined grid in the on-accent colour; pressed, the disc darkens toward the ink.
      */
     private fun drawLeftMenuButton(canvas: Canvas, cy: Float) {
-        val cx = geometry.menuDiscCenterX
         paint.color = if (pressedArea == Area.MENU) {
             ColorUtils.blendARGB(theme.enterKey, theme.ink, StripGeometry.MENU_DISC_PRESSED_TINT)
         } else {
             theme.enterKey
         }
-        val dy = geometry.menuDiscCenterY(cy)
-        canvas.drawCircle(cx, dy, geometry.menuDiscRadius, paint)
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.GRID, cx, dy, iconBox, theme.onEnterKey, iconPaint)
+        canvas.drawCircle(geometry.menuDiscCenterX, geometry.menuDiscCenterY(cy), geometry.menuDiscRadius, paint)
+        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.GRID, geometry.menuGlyphX, geometry.menuGlyphY(cy), iconBox, theme.onEnterKey, iconPaint)
     }
 
     private fun drawMacButton(canvas: Canvas, cy: Float) {
@@ -735,7 +734,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             connected -> ColorUtils.blendARGB(theme.key, theme.good, if (theme.dark) 0.26f else 0.16f)
             else -> theme.key
         }
-        canvas.drawCircle(cx, cy, buttonR, paint)
+        // The disc on Gboard's whole-pixel centre ([StripGeometry.rightDiscX]), the glyph on the anchor.
+        canvas.drawCircle(geometry.rightDiscX, geometry.discY(cy), buttonR, paint)
         // The glyph shrinks with the button, as Gboard's mic does: 42 x 57 px docked, 33 x 44 floating
         // (the controls' 80 / 102), 39 x 52 one-handed.
         val k = theme.stripControlScale

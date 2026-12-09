@@ -199,6 +199,7 @@ class StripGeometryTest {
         assertEquals(66.5f - (-40f + 10f) / 2f, oneHanded.chipTextBaseline(66.5f, -40f, 10f), 0f)
         assertEquals(oneHanded.leftAnchorX, oneHanded.menuDiscCenterX, 0f)
         assertEquals(61.5f, oneHanded.menuDiscCenterY(61.5f), 0f)
+        assertEquals(oneHanded.leftAnchorX, oneHanded.menuGlyphX, 0f)
     }
 
     @Test fun floatingChipScalesWithTheControls() {
@@ -223,6 +224,8 @@ class StripGeometryTest {
         assertEquals(1f, floating.chipTextBaseline(37.5f, -30f, 8f) - (37.5f - (-30f + 8f) / 2f), 1e-4f)
         assertEquals(0.75f, floating.menuDiscCenterX - floating.leftAnchorX, 1e-4f)
         assertEquals(0.75f, floating.menuDiscCenterY(51f) - 51f, 1e-4f)
+        assertEquals(floating.menuDiscCenterX, floating.menuGlyphX, 0f)
+        assertEquals(floating.menuDiscCenterY(51f), floating.menuGlyphY(51f), 0f)
         // The room the cut measures is unchanged: it starts at chipTextX, not where the text is drawn.
         assertEquals(left + 28f * 3f * 80f / 102f, floating.chipTextX(left), 1e-3f)
     }
@@ -232,8 +235,10 @@ class StripGeometryTest {
         val k = 80f / 102f
         val scaledDocked = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, controlScale = k, textScale = k)
         assertEquals(scaledDocked.chipTextX(578f), scaledDocked.chipLabelX(578f, fits = false), 0f)
-        assertEquals(51f, scaledDocked.menuDiscCenterY(51f), 0f)
-        assertEquals(scaledDocked.leftAnchorX, scaledDocked.menuDiscCenterX, 0f)
+        assertEquals(scaledDocked.discY(51f), scaledDocked.menuDiscCenterY(51f), 0f)
+        assertEquals(scaledDocked.leftDiscX, scaledDocked.menuDiscCenterX, 0f)
+        assertEquals(scaledDocked.leftAnchorX, scaledDocked.menuGlyphX, 0f)
+        assertEquals(51f, scaledDocked.menuGlyphY(51f), 0f)
         assertEquals(0f, scaledDocked.chipTextLetterSpacing(fits = false))
         // A floating card whose controls were not scaled still takes its nudges.
         val unscaledCard = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, layout = StripLayout.FLOATING)
@@ -267,15 +272,15 @@ class StripGeometryTest {
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipLetterSpacing)
         // The docked label room is unchanged: 389 - 84 - 32 px.
         assertEquals(273f, g.chipTextLimit(734f, fits = false) - g.chipTextX(345f), 0.01f)
-        // Its text, baseline and ⊞ disc are where they were: the text 84 px in, centred on the chip.
+        // Its text, baseline and ⊞ glyph are where they were: the text 84 px in, centred on the chip.
         assertEquals(345f + 84f, g.chipTextX(345f), 0f)
         assertEquals(g.chipTextX(345f), g.chipLabelX(345f, fits = false), 0f)
         assertEquals(g.chipTextX(345f), g.chipLabelX(345f, fits = true), 0f)
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipTextLetterSpacing(fits = false))
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipTextLetterSpacing(fits = true))
         assertEquals(80.5f - (-41f + 11f) / 2f, g.chipTextBaseline(80.5f, -41f, 11f), 0f)
-        assertEquals(g.leftAnchorX, g.menuDiscCenterX, 0f)
-        assertEquals(65.5f, g.menuDiscCenterY(65.5f), 0f)
+        assertEquals(g.leftAnchorX, g.menuGlyphX, 0f)
+        assertEquals(65.5f, g.menuGlyphY(65.5f), 0f)
     }
 
     // The masked chip ----------------------------------------------------------------------------------------
@@ -416,17 +421,54 @@ class StripGeometryTest {
     }
 
     @Test fun menuDiscMatchesGboards() {
-        // Gboard's ⊞ disc: 102 px at x 18-119, y 1530-1631 (centre 69, 1581), in every bar state.
+        // Gboard's ⊞ disc: 102 px at x 18-120, y 1530-1632 (centre 69, 1581), in every bar state.
         assertEquals(51f, g.menuDiscRadius, 0.01f)
-        // Centred on the bar's left anchor, within a pixel of Gboard's.
-        near(69f, g.menuDiscCenterX, 1f)
-        near(1581f, stripTop + g.rowCenter, 1f)
-        assertEquals(g.leftAnchorX, g.menuDiscCenterX, 0f)
+        // On Gboard's whole-pixel centre; the glyph keeps the bar's left anchor and row centre.
+        assertEquals(69f, g.menuDiscCenterX, 1e-4f)
+        assertEquals(1581f, stripTop + g.menuDiscCenterY(g.rowCenter), 1e-4f)
+        assertEquals(g.leftAnchorX, g.menuGlyphX, 0f)
+        assertEquals(g.rowCenter, g.menuGlyphY(g.rowCenter), 0f)
         // One-handed it follows the bar's control scale: Gboard's 95-96 px disc centred 64.5 px in.
         val s = OneHandedGeometry.STRIP_CONTROL_SCALE
         val oh = StripGeometry(948f, 143f, 3f, 330f / 411f, 60f, 6f, controlScale = s)
         near(48f, oh.menuDiscRadius, 0.5f)
         assertEquals(51f * s, oh.menuDiscRadius, 0.01f)
         near(64.5f, oh.menuDiscCenterX, 0.5f)
+    }
+
+    // Round buttons' discs ----------------------------------------------------------------------------------
+
+    @Test fun dockedDiscsSitOnGboardsWholePixels() {
+        // r11/r12 rest_text, clip_strip, typing_partial, clipboard (both themes): Gboard's discs at
+        // x 18-120 and 960-1062, y 1530-1632, no partial edge pixel; Frog's anchors put them half a
+        // pixel left and up (17.5-119.5, 959.5-1061.5, 1529.5-1631.5).
+        assertEquals(69f, g.leftDiscX, 1e-4f)
+        assertEquals(1080f - 69f, g.rightDiscX, 1e-4f)
+        assertEquals(65.5f + 0.5f, g.discY(65.5f), 1e-4f)
+        val r = g.menuDiscRadius
+        assertEquals(18f, g.leftDiscX - r, 1e-3f)
+        assertEquals(120f, g.leftDiscX + r, 1e-3f)
+        assertEquals(960f, g.rightDiscX - r, 1e-3f)
+        assertEquals(1062f, g.rightDiscX + r, 1e-3f)
+        assertEquals(1530f, stripTop + g.discY(g.rowCenter) - r, 1e-3f)
+        assertEquals(1632f, stripTop + g.discY(g.rowCenter) + r, 1e-3f)
+        // The clipboard's switch circle: Gboard's x 810-912.
+        assertEquals(861f, g.clipToggleDiscX, 1e-3f)
+        // The glyphs keep their anchors.
+        assertEquals(68.49f, g.leftAnchorX, 0.01f)
+        assertEquals(1010.49f, g.rightAnchorX, 0.01f)
+        assertEquals(g.rightAnchorX - 150f, g.clipToggleX, 1e-4f)
+    }
+
+    @Test fun oneHandedAndFloatingDiscsKeepTheAnchors() {
+        // Gboard's own one-handed and floating disc edges fall on fractions, so nothing moves there.
+        for (s in listOf(oneHanded, floating)) {
+            assertEquals(s.leftAnchorX, s.leftDiscX, 0f)
+            assertEquals(s.rightAnchorX, s.rightDiscX, 0f)
+            assertEquals(51f, s.discY(51f), 0f)
+            assertEquals(s.clipToggleX, s.clipToggleDiscX, 0f)
+        }
+        assertEquals(oneHanded.leftAnchorX, oneHanded.menuDiscCenterX, 0f)
+        assertEquals(floating.leftAnchorX + 0.75f, floating.menuDiscCenterX, 1e-4f)
     }
 }
