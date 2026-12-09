@@ -349,8 +349,10 @@ class FirstLetterHold<A : Any> {
      * [choiceClosing]: the letter is a long-press panel's choice, typed as the panel starts to linger
      * ([ChoiceCloseGate.isClosing]). It starts no clock and ends any an earlier word left: the lingering
      * panel already covers the key's own frame, and the strip goes from it straight to the words in the
-     * frame the panel goes, as Gboard's does (rec_accent_cursor r09-r12, eight runs: never the chip alone
-     * after the panel). A clock there kept the chip on screen for the rest of [FirstLetterSwitch.MIN_MS]
+     * panel's last frame (KeyboardView.Listener.onChoicesLastFrame), or in the frame the panel goes when
+     * they come late, as Gboard's does (rec_accent_cursor r09-r12, eight runs: never the chip alone after
+     * the panel; r16, r07c-r15c: 15 of 20 runs show the panel's last frame over the words). A clock there
+     * kept the chip on screen for the rest of [FirstLetterSwitch.MIN_MS]
      * once the panel was gone (r12, both themes: one frame of the chip alone between panel and words).
      */
     fun noteLetter(nowMs: Long, wordLength: Int, replacesShowing: Boolean, choiceClosing: Boolean = false) {
