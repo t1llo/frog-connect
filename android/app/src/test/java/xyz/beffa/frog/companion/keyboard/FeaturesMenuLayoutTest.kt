@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 /** Gboard's menu, measured at 1080 px and 480 dpi (3 px per dp) with the keyboard top at y = 1515. */
 class FeaturesMenuLayoutTest {
@@ -18,6 +19,30 @@ class FeaturesMenuLayoutTest {
         val tileH = FeaturesMenuLayout.TOP_TILE_HEIGHT_DP * density
         assertEquals(1533f, keyboardTop + cy - tileH / 2f, 0.5f)
         assertEquals(1628f, keyboardTop + cy + tileH / 2f - 1f, 0.5f)
+    }
+
+    @Test fun dockedTopTilesSnapToGboardsWholePixels() {
+        // r13c menu, both themes: Gboard's fills are 139 x 96 px at lefts 156 / 313 / 470 / 627 / 784,
+        // y 1533-1628 (row 1532 empty, 1533 full), with 10 dp (30 px) corners.
+        val left = FeaturesMenuLayout.LEFT_ANCHOR_DP * density
+        val right = 1080f - FeaturesMenuLayout.RIGHT_ANCHOR_INSET_DP * density
+        val w = FeaturesMenuLayout.TOP_TILE_WIDTH_DP * density
+        val h = FeaturesMenuLayout.TOP_TILE_HEIGHT_DP * density
+        assertEquals(139, w.roundToInt())
+        assertEquals(139f, w, 1e-4f)
+        assertEquals(96f, h, 0f)
+        assertEquals(30f, FeaturesMenuLayout.TOP_TILE_RADIUS_DP * density, 0f)
+        val cy = FeaturesMenuLayout.rowCenterY(KeyboardGeometry.STRIP_ROW_CENTER_DP * density)
+        val top = FeaturesMenuLayout.dockedTileTop(cy, h)
+        assertEquals(1533f, keyboardTop + top, 0f)
+        assertEquals(1629f, keyboardTop + top + h.roundToInt(), 0f)
+        val lefts = (0 until ToolbarConfig.SLOTS).map { FeaturesMenuLayout.dockedTileLeft(FeaturesMenuLayout.slotCenterX(it, left, right), w) }
+        assertEquals(listOf(156f, 313f, 470f, 627f, 784f), lefts)
+        // The icons keep the unsnapped slot centres: the snapped fill is centred within 0.5 px of them.
+        for (i in 0 until ToolbarConfig.SLOTS) {
+            val cx = FeaturesMenuLayout.slotCenterX(i, left, right)
+            assertEquals(cx, lefts[i] + w.roundToInt() / 2f, 0.05f)
+        }
     }
 
     @Test fun labelsAndHintAreGboardsSize() {
@@ -160,21 +185,30 @@ class FeaturesMenuLayoutTest {
     }
 
     @Test fun dockedGridKeepsGboardsMeasurements() {
-        // Docked and one-handed the grid is as measured: Gboard's Floating tile (4th) centred at x 918,
-        // its first row's cards 47.3 dp tall from 30 dp under the 52 dp bar (centre y 1830).
+        // Docked and one-handed the grid is as measured on r13c menu (both themes): 226 x 144 px cards
+        // at x 37 / 293 / 549 / 805, 30 px apart, y 1760-1903, the second row at 1978 (218 px pitch).
         assertEquals(1f, FeaturesMenuLayout.gridScale(floating = false), 0f)
         assertEquals(1f, FeaturesMenuLayout.rowScale(floating = false, controlScale = 1f), 0f)
         assertEquals(1f, FeaturesMenuLayout.rowScale(floating = false, controlScale = OneHandedGeometry.STRIP_CONTROL_SCALE), 0f)
         val grid = FeaturesMenuLayout.grid(1080f, density, 1f)
-        assertEquals(917.5f, grid.centerX(3), 1f)
+        assertEquals(226f, grid.cardWidth, 0.01f)
+        assertEquals(144f, grid.cardHeight, 0.01f)
+        assertEquals(30f, grid.gap, 0.01f)
+        assertEquals(218f, grid.rowPitch, 0.01f)
+        assertEquals(listOf(37f, 293f, 549f, 805f), (0 until 4).map { Math.round(grid.left(it) * 100f) / 100f })
         assertEquals(1080f - FeaturesMenuLayout.GRID_PAD_RIGHT_DP * density, grid.left(3) + grid.cardWidth, 0.01f)
-        // The stretched docked card is the 75 dp the floating grid keeps.
-        assertEquals(FeaturesMenuLayout.GRID_CARD_WIDTH_DP * density, grid.cardWidth, 0.5f)
-        val firstRowCentre = keyboardTop + KeyboardGeometry.STRIP_DP * density + grid.top + grid.rowTop(0) + grid.cardHeight / 2f
-        assertEquals(1830f, firstRowCentre, 2.5f)
-        // The second row starts one 72.7 dp pitch down, back at the left column.
+        assertEquals(1031f, grid.left(3) + grid.cardWidth, 0.01f)
+        // Card centres 150 / 406 / 662 / 918, Gboard's.
+        assertEquals(150f, grid.centerX(0), 0.01f)
+        assertEquals(918f, grid.centerX(3), 0.01f)
+        val firstRowTop = keyboardTop + KeyboardGeometry.STRIP_DP * density + grid.top
+        assertEquals(1760f, firstRowTop, 0.01f)
+        assertEquals(1904f, firstRowTop + grid.cardHeight, 0.01f)
+        // The labels' baseline (Gboard's 'One-handed' caps end at y 1947) stays where it was.
+        assertEquals(1947f, firstRowTop + grid.cardHeight + grid.labelGap, 0.01f)
+        // The second row starts one 218 px pitch down, back at the left column.
         assertEquals(grid.left(0), grid.left(4), 0f)
-        assertEquals(72.7f * density, grid.rowTop(4), 0.01f)
+        assertEquals(1978f, firstRowTop + grid.rowTop(4), 0.01f)
     }
 
     /** The default floating card: 743 px flush right, 13 px insets, a 717 px menu from x 350. */
@@ -199,13 +233,14 @@ class FeaturesMenuLayoutTest {
         assertEquals(1683f, firstRowCentre, 2f)
         assertEquals(945f, floatingMenuLeft + grid.centerX(3), 7f)
         assertEquals(939f, floatingMenuLeft + grid.centerX(3), 1f)
-        // The docked grid's every measure at 0.6: 135 x 85 px cards, 18.6 px apart, centred.
-        val docked = FeaturesMenuLayout.grid(1080f, density, 1f)
-        assertEquals(docked.cardWidth * scale, grid.cardWidth, 0.5f)
-        assertEquals(docked.gap * scale, grid.gap, 0.01f)
-        assertEquals(docked.cardHeight * scale, grid.cardHeight, 0.01f)
-        assertEquals(docked.rowPitch * scale, grid.rowPitch, 0.01f)
-        assertEquals(docked.top * scale, grid.top, 0.01f)
+        // Round 12's docked grid at 0.6, unchanged by round 14's docked whole-pixel fit: 135 x 85 px
+        // cards, 18.6 px apart, centred, labels 26.5 px under them.
+        assertEquals(75f * density * scale, grid.cardWidth, 0.01f)
+        assertEquals(10.33f * density * scale, grid.gap, 0.01f)
+        assertEquals(47.3f * density * scale, grid.cardHeight, 0.01f)
+        assertEquals(72.7f * density * scale, grid.rowPitch, 0.01f)
+        assertEquals(30f * density * scale, grid.top, 0.01f)
+        assertEquals(14.7f * density * scale, grid.labelGap, 0.01f)
         assertEquals(floatingMenuWidth - (grid.left(3) + grid.cardWidth), grid.left(0), 0.01f)
         // Frog's tile order differs (One-handed and Text editing are pinned to its bar, no Translate):
         // its Floating tile is the 1st, column 1's centre at x 478, which Gboard gives its Translate tile.
