@@ -1495,14 +1495,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     )
     /**
      * The panel's last drawn frame time, [MoreKeysStyle.POP_IN_NOT_DRAWN] until its first, and its
-     * pop-in clock then ([MoreKeysStyle.popInElapsed]): the first drawn frame is the pop-in's 0 ms, and
-     * each later one moves it on by at most [popFrameMs], one frame of this display, or the pop-in's
-     * own cadence ([popCadence]) when its frames come slower than that ([MoreKeysStyle.popInStepCap]).
+     * pop-in clock then ([MoreKeysStyle.popInElapsed]): the first drawn frame is the pop-in's 0 ms, the
+     * second moves it on by at most [popFrameMs], one frame of this display, and every later one by
+     * the real time between frames.
      */
     private var choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
     private var popElapsed = 0L
-    /** The shortest step between the pop-in's frames so far ([MoreKeysStyle.popInCadence]), 0 before its second. */
-    private var popCadence = 0L
     private var popFrameMs = MoreKeysStyle.frameIntervalMs(60f)
     /**
      * A typed choice closed the panel: it is drawn in the next two frames, the strip under it unchanged,
@@ -1640,7 +1638,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         setChoices(panel, dx, dy, items)
         choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
         popElapsed = 0L
-        popCadence = 0L
         popFrameMs = MoreKeysStyle.frameIntervalMs(display?.refreshRate ?: 60f)
         popTraceCount = 0
         panelClose.reset()
@@ -1857,8 +1854,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
         // Gboard's pop-in: from 43% of its size and translucent to full, about the pressed key's top
         // centre. Only the drawing grows; the cells are hit-tested at full size at once.
-        popElapsed = MoreKeysStyle.popInElapsed(popElapsed, choicesShownAt, now, popFrameMs, popCadence)
-        popCadence = MoreKeysStyle.popInCadence(popCadence, choicesShownAt, now)
+        popElapsed = MoreKeysStyle.popInElapsed(popElapsed, choicesShownAt, now, popFrameMs)
         choicesShownAt = now
         val elapsed = popElapsed
         if (elapsed < MoreKeysStyle.POP_IN_MS) {
