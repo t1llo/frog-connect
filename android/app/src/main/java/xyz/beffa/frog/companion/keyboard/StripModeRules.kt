@@ -511,6 +511,9 @@ class StripGeometry(
 ) {
     private fun dp(v: Float) = v * density
 
+    /** The floating card's strip: it alone scales its text with its controls ([textScale]). */
+    private val floatingStrip: Boolean get() = textScale != 1f
+
     val leftAnchorX: Float get() = dp(22.83f) * controlScale
     val rightAnchorX: Float get() = width - dp(23.17f) * controlScale
     val sideHit: Float get() = dp(46f * widthScale)
@@ -519,7 +522,15 @@ class StripGeometry(
 
     /** Gboard's accent disc behind the ⊞ glyph: 102 px (x 18-119) at 3x, 96 px one-handed. */
     val menuDiscRadius: Float get() = dp(MENU_DISC_DP) * controlScale
-    val menuDiscCenterX: Float get() = leftAnchorX
+    /**
+     * The disc's centre. Floating, Gboard's disc and ⊞ sit [FLOATING_MENU_DISC_NUDGE_DP] right of and
+     * below the bar's anchor and row centre: on r10's panel_floating its disc edges are 0.2 px right and
+     * 0.6 px lower than Frog's, its ⊞ ink 1 px right and 0.5 px lower, and the pair matches best moved
+     * (0.75, 0.75) px in both themes. Docked and one-handed it is the anchor and the row centre.
+     */
+    val menuDiscCenterX: Float get() = if (floatingStrip) leftAnchorX + dp(FLOATING_MENU_DISC_NUDGE_DP) else leftAnchorX
+    fun menuDiscCenterY(rowCenterY: Float): Float =
+        if (floatingStrip) rowCenterY + dp(FLOATING_MENU_DISC_NUDGE_DP) else rowCenterY
 
     // Chip ------------------------------------------------------------------------------------------
     // Gboard scales the whole chip (height, radius, glyph, text and its paddings) like its round side
@@ -570,6 +581,19 @@ class StripGeometry(
     fun chipLeft(chipWidth: Float): Float = floor((width - chipWidth) / 2f)
     fun chipIconCenterX(chipLeft: Float): Float = chipLeft + dp(CHIP_ICON_DP) * controlScale
     fun chipTextX(chipLeft: Float): Float = chipLeft + chipTextStart
+
+    /**
+     * Where the label's text is drawn: [chipTextX], floating [FLOATING_CHIP_TEXT_DX_DP] left of it.
+     * The cut and the masked dots keep [chipTextX] as their room's start, so the cut is the same.
+     */
+    fun chipLabelX(chipLeft: Float): Float = chipTextX(chipLeft) + if (floatingStrip) dp(FLOATING_CHIP_TEXT_DX_DP) else 0f
+
+    /**
+     * The label's baseline in a chip centred on [chipCenterY], for a face whose metrics are [ascent] and
+     * [descent]: the text's box centred on the chip, and floating [FLOATING_CHIP_TEXT_DY_DP] lower.
+     */
+    fun chipTextBaseline(chipCenterY: Float, ascent: Float, descent: Float): Float =
+        chipCenterY - (ascent + descent) / 2f + if (floatingStrip) dp(FLOATING_CHIP_TEXT_DY_DP) else 0f
 
     /**
      * Right edge the label may reach. A long clip's label (with its ellipsis) may run to 32 px before
@@ -744,6 +768,15 @@ class StripGeometry(
         const val CHIP_ELLIPSIS_END_DP = 32f / 3f
         /** Room after a scaled chip's ellipsis, in dp before [controlScale] ([chipTextLimit]). */
         const val CHIP_SCALED_ELLIPSIS_END_DP = 13f
+        /**
+         * Floating chip text (r10 panel_floating, both themes): Gboard's "Call Ann…" glyphs start 2 px
+         * left of Frog's (C at 644 against 646, A 710 against 712, the dots 772 against 775) and sit on a
+         * baseline 1 px lower (1532 against 1531), so it is drawn 2 px left and 1 px lower.
+         */
+        const val FLOATING_CHIP_TEXT_DX_DP = -2f / 3f
+        const val FLOATING_CHIP_TEXT_DY_DP = 1f / 3f
+        /** Floating, the ⊞ disc's move right and down ([menuDiscCenterX]): 0.75 px at 3 px per dp. */
+        const val FLOATING_MENU_DISC_NUDGE_DP = 0.25f
         /** Narrowest chip ("Undo" and short clips are wider). */
         const val CHIP_MIN_DP = 64f
         /** The key column the widest chip is measured against: a 360 dp phone's, (360 - 2 x 2) / 10 dp. */

@@ -706,8 +706,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         } else {
             theme.enterKey
         }
-        canvas.drawCircle(cx, cy, geometry.menuDiscRadius, paint)
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.GRID, cx, cy, iconBox, theme.onEnterKey, iconPaint)
+        val dy = geometry.menuDiscCenterY(cy)
+        canvas.drawCircle(cx, dy, geometry.menuDiscRadius, paint)
+        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.GRID, cx, dy, iconBox, theme.onEnterKey, iconPaint)
     }
 
     private fun drawMacButton(canvas: Canvas, cy: Float) {
@@ -794,7 +795,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         chipPaint.color = theme.ink
         val shown = chipCut(limit - textX)
         chipPaint.getFontMetrics(fontMetrics)
-        canvas.drawText(shown, textX, rect.centerY() - (fontMetrics.ascent + fontMetrics.descent) / 2f, chipPaint)
+        val baseline = geometry.chipTextBaseline(rect.centerY(), fontMetrics.ascent, fontMetrics.descent)
+        canvas.drawText(shown, geometry.chipLabelX(rect.left), baseline, chipPaint)
     }
 
     // The chip label as drawn, cut once per label, room and size ([StripGeometry.cutLabel]).

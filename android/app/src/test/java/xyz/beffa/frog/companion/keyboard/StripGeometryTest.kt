@@ -136,8 +136,11 @@ class StripGeometryTest {
     /** One-handed: a 948 px keyboard, the full keyboard's 6 px key side pad (93.6 px key columns). */
     private val oneHanded = StripGeometry(948f, 143f, 3f, 330f / 411f, 61.5f, 6f, controlScale = OneHandedGeometry.STRIP_CONTROL_SCALE)
 
-    /** Floating: a 743 px keyboard with 14.3 px key side pads (71.4 px key columns), controls at 80 / 102. */
-    private val floating = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, controlScale = 80f / 102f)
+    /**
+     * Floating: a 743 px keyboard with 14.3 px key side pads (71.4 px key columns), controls and text
+     * at 80 / 102, as the strip builds it.
+     */
+    private val floating = StripGeometry(743f, 120f, 3f, 250f / 411f, 51f, 14.3f, controlScale = 80f / 102f, textScale = 80f / 102f)
 
     // Advances of the labels in Frog Strip Sans Chip (res/font/strip_chip.ttf, with kerning): one-handed
     // (42.07 px) and floating (35.06 px) without letter spacing, as the scaled chips draw them.
@@ -159,6 +162,14 @@ class StripGeometryTest {
         assertEquals(0f, oneHanded.chipLetterSpacing)
     }
 
+    @Test fun oneHandedChipTextIsUnchanged() {
+        val left = 429f
+        assertEquals(oneHanded.chipTextX(left), oneHanded.chipLabelX(left), 0f)
+        assertEquals(66.5f - (-40f + 10f) / 2f, oneHanded.chipTextBaseline(66.5f, -40f, 10f), 0f)
+        assertEquals(oneHanded.leftAnchorX, oneHanded.menuDiscCenterX, 0f)
+        assertEquals(61.5f, oneHanded.menuDiscCenterY(61.5f), 0f)
+    }
+
     @Test fun floatingChipScalesWithTheControls() {
         // Gboard floating: a 261 x 75 px chip whose label reads "Call Ann…".
         val w = floating.chipWidth(1000f)!!
@@ -170,6 +181,18 @@ class StripGeometryTest {
         assertTrue("room $avail", avail >= callAnn + 5f && avail < callAnnaDot - 5f)
         // Without the docked letter spacing the label's ink is Gboard's 148-149 px (153 with it).
         assertEquals(0f, floating.chipLetterSpacing)
+    }
+
+    @Test fun floatingChipTextAndDiscSitWhereGboardsDo() {
+        // r10 panel_floating: Gboard's "Call Ann…" 2 px left of Frog's and 1 px lower; its ⊞ disc and
+        // glyph best matched 0.75 px right and down.
+        val left = 578f
+        assertEquals(-2f, floating.chipLabelX(left) - floating.chipTextX(left), 1e-4f)
+        assertEquals(1f, floating.chipTextBaseline(37.5f, -30f, 8f) - (37.5f - (-30f + 8f) / 2f), 1e-4f)
+        assertEquals(0.75f, floating.menuDiscCenterX - floating.leftAnchorX, 1e-4f)
+        assertEquals(0.75f, floating.menuDiscCenterY(51f) - 51f, 1e-4f)
+        // The room the cut measures is unchanged: it starts at chipTextX, not where the text is drawn.
+        assertEquals(left + 28f * 3f * 80f / 102f, floating.chipTextX(left), 1e-3f)
     }
 
     @Test fun aCutLabelKeepsItsSpaceBeforeTheEllipsis() {
@@ -195,6 +218,12 @@ class StripGeometryTest {
         assertEquals(StripGeometry.CHIP_LETTER_SPACING, g.chipLetterSpacing)
         // The docked label room is unchanged: 389 - 84 - 32 px.
         assertEquals(273f, g.chipTextLimit(734f, fits = false) - g.chipTextX(345f), 0.01f)
+        // Its text, baseline and ⊞ disc are where they were: the text 84 px in, centred on the chip.
+        assertEquals(345f + 84f, g.chipTextX(345f), 0f)
+        assertEquals(g.chipTextX(345f), g.chipLabelX(345f), 0f)
+        assertEquals(80.5f - (-41f + 11f) / 2f, g.chipTextBaseline(80.5f, -41f, 11f), 0f)
+        assertEquals(g.leftAnchorX, g.menuDiscCenterX, 0f)
+        assertEquals(65.5f, g.menuDiscCenterY(65.5f), 0f)
     }
 
     // The masked chip ----------------------------------------------------------------------------------------
