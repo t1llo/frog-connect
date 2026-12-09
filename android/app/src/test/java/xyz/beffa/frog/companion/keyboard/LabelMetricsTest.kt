@@ -879,4 +879,17 @@ class LabelMetricsTest {
         // Its size is the other bottom-row symbols' again (r10's 41/40 larger "/" was further from Gboard's).
         assertEquals(KeyLabels.BOTTOM_SYMBOL_SCALE, KeyLabels.bottomSymbolScale("/"), 0f)
     }
+
+    @Test
+    fun equalsIsTwoVectorBarsWithTheBundledFaceOnly() {
+        // r10 symbols2: the bundled face's "=" is 29.5 px wide with its bars 12.6 px apart, Gboard's 30.6 and
+        // 14.6. Rendered, the vector's edges land within 0.05 px of Gboard's light, 0.1 px dark (28348 -> 811 light).
+        assertTrue(KeyLabels.vectorEquals(pad = false, fittedFace = true))
+        assertFalse(KeyLabels.vectorEquals(pad = true, fittedFace = true))
+        assertFalse(KeyLabels.vectorEquals(pad = false, fittedFace = false))
+        // Gboard's dark bars are a quarter pixel heavier all round, as its other dark text ink.
+        assertEquals(KeyLabels.EQUALS_DARK_WEIGHT, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EQUALS, dark = true), 0f)
+        assertTrue(KeyLabels.EQUALS_DARK_WEIGHT in 0.2f..0.4f)
+        assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EQUALS, dark = false), 0f)
+    }
 }

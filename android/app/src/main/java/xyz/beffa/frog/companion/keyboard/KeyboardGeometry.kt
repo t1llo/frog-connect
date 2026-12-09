@@ -715,6 +715,12 @@ object KeyLabels {
     /** Whether ';' is drawn as [KeyGlyphs.Glyph.SEMICOLON], only in place of the bundled face's curled one. */
     fun vectorSemicolon(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
 
+    /** Whether "=" is drawn as [KeyGlyphs.Glyph.EQUALS], only in place of the bundled face's narrower one (not on the pads). */
+    fun vectorEquals(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
+
+    /** [KeyGlyphs.Glyph.EQUALS]' outline on dark: Gboard's dark bars are 0.35 px thicker and wider than its light ones (r10 symbols2). */
+    const val EQUALS_DARK_WEIGHT = 0.25f
+
     /** Gboard's bottom-row @ / < > sit this much left of the key centre (their advance is centred there). */
     const val BOTTOM_SYMBOL_DX = -1.25f
 
@@ -776,6 +782,7 @@ object KeyLabels {
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> if (dark) 0.26f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> if (dark) 0.455f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
+        KeyGlyphs.Glyph.EQUALS -> if (dark) EQUALS_DARK_WEIGHT else 0f
         else -> 0f
     }
 

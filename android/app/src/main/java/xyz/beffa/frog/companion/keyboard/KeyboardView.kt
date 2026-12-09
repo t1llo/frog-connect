@@ -834,6 +834,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EURO, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EURO, theme.dark))
             return
         }
+        if (label == "=" && KeyLabels.vectorEquals(layout.padStyle, theme.keyLabelsFitted)) {
+            // The key font's bars are a pixel narrower and two closer together than Gboard's.
+            KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EQUALS, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.EQUALS, theme.dark))
+            return
+        }
         if (label == "∆") {
             // Not in the key font either; the fallback face's is 8 px wider than Gboard's.
             KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELTA, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.DELTA, theme.dark))
