@@ -120,18 +120,33 @@ class KeyVibrator private constructor(private val vibrator: Vibrator) {
  * Plays the keyboard's haptics, on any Android version: through [KeyVibrator] where [KeyHaptics.path]
  * says so, else through the given view, and nothing while Frog's vibrate setting is off
  * ([KeyHaptics.play]). The vibrator is looked up on the first haptic played. Allocates nothing per haptic.
+ * UI thread only.
  */
-class KeyHapticPlayer(context: Context) {
-    private val app = context.applicationContext
-    private val power: PowerManager? = app.getSystemService(PowerManager::class.java)
-    private val vibrator: KeyVibrator? by lazy(LazyThreadSafetyMode.NONE) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KeyVibrator.create(app) else null
+class KeyHapticPlayer internal constructor(private val sdk: Int, private val output: KeyHaptics.Output) {
+    constructor(context: Context) : this(Build.VERSION.SDK_INT, DeviceOutput(context.applicationContext))
+
+    /** The device side, when this plays on the real device; it takes the view a haptic falls back to. */
+    private val device = output as? DeviceOutput
+
+    /**
+     * One haptic for the view haptic [constant] with Frog's vibrate setting [vibrate], played on [view] when
+     * the vibrator is not used.
+     */
+    fun perform(view: View?, constant: Int, vibrate: Boolean) {
+        device?.view = view
+        KeyHaptics.play(vibrate, sdk, constant, output)
+        device?.view = null
     }
 
-    /** The view the haptic being played falls back to; set only during [perform]. */
-    private var view: View? = null
+    private class DeviceOutput(private val app: Context) : KeyHaptics.Output {
+        private val power: PowerManager? = app.getSystemService(PowerManager::class.java)
+        private val vibrator: KeyVibrator? by lazy(LazyThreadSafetyMode.NONE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KeyVibrator.create(app) else null
+        }
 
-    private val output = object : KeyHaptics.Output {
+        /** The view the haptic being played falls back to; set only during [perform]. */
+        var view: View? = null
+
         override fun hasVibrator(): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && vibrator != null
         override fun isPowerSave(): Boolean = power?.isPowerSaveMode == true
@@ -143,13 +158,32 @@ class KeyHapticPlayer(context: Context) {
         }
     }
 
-    /**
-     * One haptic for the view haptic [constant] with Frog's vibrate setting [vibrate], played on [view] when
-     * the vibrator is not used.
-     */
-    fun perform(view: View?, constant: Int, vibrate: Boolean) {
-        this.view = view
-        KeyHaptics.play(vibrate, Build.VERSION.SDK_INT, constant, output)
-        this.view = null
+    companion object {
+        private var shared: KeyHapticPlayer? = null
+
+        /**
+         * The one player the keyboard's panels, strip, menus and frames share ([keyHaptic]), made on first
+         * use on [context]'s application context. UI thread only.
+         */
+        fun shared(context: Context): KeyHapticPlayer = shared ?: KeyHapticPlayer(context).also { shared = it }
+
+        /**
+         * [keyHaptic]'s routing, apart from the view so it can be unit tested: with [vibrate] off (the
+         * default) it returns before [player] is even made, else plays [constant] through it on [view].
+         */
+        internal inline fun route(view: View?, constant: Int, vibrate: Boolean, player: () -> KeyHapticPlayer) {
+            if (!vibrate) return
+            player().perform(view, constant, vibrate = true)
+        }
     }
+}
+
+/**
+ * Every keyboard surface's tap haptic (strip, panels, menus, one-handed and floating frames, autofill
+ * chips): the same path and effect as a key press ([KeyHapticPlayer], [KeyHaptics.effectFor]), so on
+ * Android 13+ they buzz with the system's touch feedback off, exactly as the keys do. Nothing at all
+ * while [vibrate], Frog's vibrate setting, is off (the default).
+ */
+fun View.keyHaptic(constant: Int, vibrate: Boolean) {
+    KeyHapticPlayer.route(this, constant, vibrate) { KeyHapticPlayer.shared(context) }
 }
