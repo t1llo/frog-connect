@@ -11,9 +11,11 @@ package xyz.beffa.frog.companion.keyboard
  * So a response's logins are laid out off the strip first ([AutofillRow.stage]) and come on with the lead
  * chip and the strip's AUTOFILL mode in one frame ([AutofillRow.reveal]), once
  * 1. their surfaces are made ([onSurfaceCreated]) and one frame went by ([Step.AWAIT_FRAME], [onFrame]),
- * 2. and the service's process holds their next frames, which then show with the keyboard's frame that
- *    reveals them ([Step.SYNC], [onSynced], [AutofillRow.holdFrames]; from Android 16, where the keyboard
- *    can reach them: before, nothing tells when they are drawn, and step 1 alone decides),
+ * 2. and the service's process drew their next frames on their surfaces, still off the window, so the
+ *    keyboard's next frame reveals them drawn ([Step.SYNC], [onSynced], [AutofillRow.awaitFrames]; from
+ *    Android 16, where the keyboard can reach them: before, nothing tells when they are drawn, and step 1
+ *    alone decides, which still leaves short half-built rows there). The keyboard's own window never
+ *    joins that sync, so its frames never wait for the service's process,
  * or [timeoutMs] after the response at the latest, should either never come. Until then the strip keeps
  * what it shows: its own mode, or the logins of the response before.
  *
@@ -36,7 +38,7 @@ class AutofillReveal(private val timeoutMs: Long = TIMEOUT_MS) {
         /** Every surface is made: call [onFrame] on the next frame. */
         AWAIT_FRAME,
 
-        /** Have the logins' next frames held, then call [onSynced] (at once where they can't be). */
+        /** Wait for the logins' next frames to be drawn off the window, then call [onSynced] (at once where that can't be told). */
         SYNC,
 
         /** Put the logins, the lead chip and the strip's mode on screen together, in this frame. */
@@ -88,7 +90,7 @@ class AutofillReveal(private val timeoutMs: Long = TIMEOUT_MS) {
         return Step.SYNC
     }
 
-    /** The logins' frames asked for by [Step.SYNC] for [generation] are held, or can't be. */
+    /** The logins' frames asked for by [Step.SYNC] for [generation] are drawn, or that can't be told. */
     fun onSynced(generation: Int): Step {
         if (!holds(generation) || !syncAsked) return Step.NONE
         cancel()

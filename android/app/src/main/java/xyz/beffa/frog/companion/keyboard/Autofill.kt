@@ -52,8 +52,9 @@ import kotlin.math.roundToInt
  * The chips are surfaces the service's process draws, made only some frames after their views are laid
  * out in a visible window, and drawn by that process some frames later still. So a response's logins are
  * laid out off the strip first ([stage]) and come on in one frame once their surfaces exist and their
- * frames are held to show with it ([reveal], [holdFrames], [AutofillReveal]): the row has two pages, the
- * front one (the logins on the strip) and the back one (the next logins, off the window), and swaps them.
+ * next frames are drawn on them, still off the window ([reveal], [awaitFrames], [AutofillReveal]): the
+ * row has two pages, the front one (the logins on the strip) and the back one (the next logins, off the
+ * window), and swaps them.
  * Logins kept off the strip while a panel is open ([onStrip]) stay laid out the same way, off the window.
  */
 @SuppressLint("ViewConstructor")
@@ -161,7 +162,7 @@ class AutofillRow(
     }
 
     /**
-     * The staged logins' contents ([stage]), the autofill service's process draws, for [holdFrames]: null
+     * The staged logins' contents ([stage]), the autofill service's process draws, for [awaitFrames]: null
      * where the keyboard can't reach them (before Android 16) or none is staged; empty while one is still
      * on its way to its login (handed over the moment the login is put in the window).
      */
@@ -444,18 +445,25 @@ class AutofillRow(
         }
 
         /**
-         * Has the autofill service's process hold the next frame of each of [contents] ([stagedContents]),
-         * so they show with the keyboard's frame that reveals them ([HeldFrames]), and hands them to [then]
-         * on [handler]'s thread. Asking waits for that process (up to a second each, while it draws), so
-         * it is done on a worker thread. A content that can't be held is left out.
+         * Has the autofill service's process draw the next frame of each of [contents] ([stagedContents])
+         * and calls [then] on [handler]'s thread once SurfaceFlinger committed those frames to the logins'
+         * surfaces, still off the window, so the reveal on the keyboard's next frame shows them drawn. Only
+         * the logins join the sync, never the keyboard's window: its frames (the slide-in, key previews,
+         * typed text) never wait for that process, nor are its RenderThread animations paused for it.
+         * Asking waits for that process (up to a second each), so it is done on a worker thread. A content
+         * that can't be synced is left out; with none, [then] comes at once.
          */
         @RequiresApi(36)
-        fun holdFrames(contents: List<SurfaceControlViewHost.SurfacePackage>, handler: Handler, then: (HeldFrames) -> Unit) {
+        fun awaitFrames(contents: List<SurfaceControlViewHost.SurfacePackage>, handler: Handler, then: () -> Unit) {
             framesWorker.execute {
                 val group = SurfaceSyncGroup("FrogAutofill")
                 for (content in contents) runCatching { group.add(content, null) }
-                val held = SyncedFrames(group)
-                if (!handler.post { then(held) }) held.release()
+                // With no parent, the group applies the logins' frames itself, with this transaction merged
+                // in: its listener hears once SurfaceFlinger committed them.
+                val done = SurfaceControl.Transaction()
+                done.addTransactionCommittedListener({ task -> handler.post(task) }) { then() }
+                group.addTransaction(done)
+                group.markSyncReady()
             }
         }
 
@@ -474,36 +482,6 @@ class AutofillRow(
         }
         /** Space between two chips, and between the leading chip and the first login. */
         const val CHIP_GAP_DP = 8f
-    }
-}
-
-/**
- * Logins' next frames, from the autofill service's process, held to show with the keyboard's frame that
- * reveals them ([AutofillRow.holdFrames]), so no frame shows a login's slot before its login is drawn.
- */
-interface HeldFrames {
-    /** The next frame of the window [view] is in shows with the held ones. */
-    fun joinWindowOf(view: View)
-
-    /** Lets the held frames show (with the window's next one, if joined). Called once, joined or not. */
-    fun release()
-}
-
-/** [HeldFrames] as one SurfaceSyncGroup: the logins' frames, and the keyboard window's once joined. */
-@RequiresApi(36)
-private class SyncedFrames(private val group: SurfaceSyncGroup) : HeldFrames {
-    private var released = false
-
-    override fun joinWindowOf(view: View) {
-        if (released) return
-        val window = view.rootSurfaceControl ?: return
-        runCatching { group.add(window, null) }
-    }
-
-    override fun release() {
-        if (released) return
-        released = true
-        group.markSyncReady()
     }
 }
 

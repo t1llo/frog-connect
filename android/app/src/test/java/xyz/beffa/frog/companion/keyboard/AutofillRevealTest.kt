@@ -7,7 +7,7 @@ import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.AutofillReveal.Step
 
 class AutofillRevealTest {
-    @Test fun allSurfacesMadeThenAFrameThenTheirFramesHeldReveals() {
+    @Test fun allSurfacesMadeThenAFrameThenTheirFramesDrawnReveals() {
         val gate = AutofillReveal()
         assertEquals(Step.HOLD, gate.onLogins(generation = 1, count = 2, now = 1_000))
         assertTrue(gate.holding)
@@ -21,7 +21,7 @@ class AutofillRevealTest {
         assertEquals(Step.SYNC, gate.onFrame(1))
         assertEquals(Step.NONE, gate.onFrame(1))
         assertTrue(gate.holding)
-        // Held (or not holdable), they reveal, once.
+        // Drawn (or where that cannot be told), they reveal, once.
         assertEquals(Step.REVEAL, gate.onSynced(1))
         assertFalse(gate.holding)
         assertEquals(Step.NONE, gate.onSynced(1))
@@ -122,7 +122,7 @@ class AutofillRevealTest {
         gate.onLogins(1, 1, 0)
         assertEquals(Step.AWAIT_FRAME, gate.onSurfaceCreated(1, 0))
         assertEquals(Step.SYNC, gate.onFrame(1))
-        // A newer response comes before the first one's frames are held: they reveal nothing.
+        // A newer response comes before the first one's frames are drawn: they reveal nothing.
         assertEquals(Step.HOLD, gate.onLogins(2, 2, 100))
         assertEquals(Step.NONE, gate.onSynced(1))
         assertEquals(Step.NONE, gate.onTimeout(1, 300))
