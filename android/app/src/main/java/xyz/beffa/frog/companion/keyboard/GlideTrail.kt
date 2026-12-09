@@ -121,7 +121,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
             return false
         }
         // The frame of recognition, and those just after it, hold the new stroke back.
-        val firstFrame = points.beginFrame(now)
+        points.beginFrame(now)
         val n = points.shownSize
         var left = Float.MAX_VALUE
         var top = Float.MAX_VALUE
@@ -166,7 +166,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
             },
         )
         canvas.restoreToCount(saved)
-        if (firstFrame) onFirstFrame?.run()
+        // The stroke's ribbon drew for the first time (a hold ending on an empty frame waits for this one).
+        if (points.takeFirstDrawn()) onFirstFrame?.run()
         return true
     }
 
