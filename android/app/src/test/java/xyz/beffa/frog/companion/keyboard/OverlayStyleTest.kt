@@ -498,14 +498,15 @@ class OverlayStyleTest {
      * A fake frame clock for the long-press panel's close, wired as [KeyOverlay] and the service wire it.
      * Frame callbacks posted before a frame run in it, in order (Choreographer's animation callbacks; one
      * removed before the frame does not run), then the overlay draws if it was invalidated or asked for
-     * the frame. Its draw counts the lingering frames ([PanelClose]): after the first it posts the last
-     * frame's callback, which opens the strip's gate ([ChoiceCloseGate]) and rebuilds the strip before
-     * that frame is drawn (onChoicesLastFrame); after the last it posts the callback that removes the
-     * panel (onChoicesClosed). Records per frame what is on screen, P for the panel, then C for the old
-     * strip (the clip chip) or W for the new words, and in [log] what ran, by frame number.
+     * the frame. The close's bookkeeping is the overlay's own ([LingerClose], posting here instead of on
+     * Choreographer), so only the view's glue is copied. Its draw counts the lingering frames
+     * ([PanelClose]): after the first it posts the last frame's callback, which opens the strip's gate
+     * ([ChoiceCloseGate]) and rebuilds the strip before that frame is drawn (onChoicesLastFrame); after
+     * the last it posts the callback that removes the panel (onChoicesClosed). Records per frame what is
+     * on screen, P for the panel, then C for the old strip (the clip chip) or W for the new words, and in
+     * [log] what ran, by frame number.
      */
     private class CloseTimeline(private var wordsIn: Boolean = true) {
-        val panel = PanelClose()
         val gate = ChoiceCloseGate()
         var now = 1_000L
         private var frameNo = 0
@@ -551,58 +552,38 @@ class OverlayStyleTest {
             if (gate.release()) strip.runNow()
         }
 
-        // KeyOverlay's close state.
-        private var choicesClosed: Runnable? = null
-        private var choicesLastFrame: Runnable? = null
-        private var closePosted = false
-        private var lastPosted = false
+        /** The overlay's frame callbacks for [close]: KeyOverlay's lastFrame and closeFrame (finishClose). */
+        private val lastFrame: Runnable = Runnable { close.runLastFrame(panelUp = panelOpen) }
+        private val closeFrame: Runnable = Runnable { if (close.closeFrameRan(panelUp = panelOpen)) dropChoices() }
 
-        /** KeyOverlay.finishClose. */
-        private val closeFrame = Runnable {
-            closePosted = false
-            if (panelOpen && panel.framesLeft == 0) dropChoices()
-        }
-
-        /** KeyOverlay.runLastFrame. */
-        private val lastFrame = Runnable {
-            lastPosted = false
-            val last = choicesLastFrame ?: return@Runnable
-            choicesLastFrame = null
-            if (panelOpen && panel.isClosing) last.run()
-        }
+        /** KeyOverlay's own close bookkeeping, posting on this fake clock instead of Choreographer. */
+        val close: LingerClose = LingerClose(object : LingerClose.Frames {
+            override fun post(last: Boolean) {
+                callbacks += if (last) lastFrame else closeFrame
+            }
+            override fun remove(last: Boolean) {
+                val c = if (last) lastFrame else closeFrame
+                callbacks.removeAll { it === c }
+            }
+        })
 
         /** KeyOverlay.hideChoices; [hook] false passes no onLastFrame. */
         private fun hideChoices(linger: Boolean, hook: Boolean = true): Boolean {
             if (!panelOpen) return false
-            if (linger && !panel.isClosing) {
-                panel.choiceTyped()
-                choicesClosed = onClosed
-                choicesLastFrame = if (hook) onLastFrame else null
+            if (linger) {
+                if (!close.choiceTyped(onClosed, if (hook) onLastFrame else null)) return false
                 overlayDirty = true
                 return true
-            } else if (!linger) {
-                dropChoices()
             }
+            dropChoices()
             return false
         }
 
-        /** KeyOverlay.dropChoices with closeDone: pending callbacks go, the hook is forgotten, onClosed runs once. */
+        /** KeyOverlay.dropChoices: the panel is forgotten and its close is done ([LingerClose.done]). */
         fun dropChoices() {
             panelOpen = false
             overlayDirty = true
-            panel.reset()
-            if (closePosted) {
-                closePosted = false
-                callbacks.removeAll { it === closeFrame }
-            }
-            if (lastPosted) {
-                lastPosted = false
-                callbacks.removeAll { it === lastFrame }
-            }
-            choicesLastFrame = null
-            val closed = choicesClosed ?: return
-            choicesClosed = null
-            closed.run()
+            close.done()
         }
 
         /**
@@ -625,21 +606,10 @@ class OverlayStyleTest {
             if (waitingForWords) rebuild()
         }
 
-        /** KeyOverlay.onDraw's panel block. */
+        /** KeyOverlay.onDraw's panel block: a frame asked for is drawn ([postInvalidateOnAnimation]). */
         private fun draw() {
             log += "$frameNo draw"
-            if (panel.framesLeft != 0) panel.frame()
-            if (panel.takeLastFrame() && choicesLastFrame != null && !lastPosted) {
-                lastPosted = true
-                callbacks += lastFrame
-            }
-            if (!panel.isClosing) return
-            if (panel.framesLeft != 0) {
-                overlayDirty = true
-            } else if (!closePosted) {
-                closePosted = true
-                callbacks += closeFrame
-            }
+            if (close.drawn()) overlayDirty = true
         }
 
         fun frame() {
@@ -796,6 +766,86 @@ class OverlayStyleTest {
         assertEquals(1, t.lastFrameRuns)
         assertEquals(1, t.closedRuns)
         assertEquals(1, t.rebuilds)
+    }
+
+    /** Records [LingerClose]'s posts and removals: "+last", "+close", "-last", "-close". */
+    private class RecordingFrames : LingerClose.Frames {
+        val ops = ArrayList<String>()
+        override fun post(last: Boolean) {
+            ops += if (last) "+last" else "+close"
+        }
+        override fun remove(last: Boolean) {
+            ops += if (last) "-last" else "-close"
+        }
+    }
+
+    @Test fun aLingeringCloseRunsEachHookOnceAndPostsEachCallbackOnce() {
+        val frames = RecordingFrames()
+        val close = LingerClose(frames)
+        val ran = ArrayList<String>()
+        val onLast = Runnable { ran += "last" }
+        val onClosed = Runnable { ran += "closed" }
+        // An open panel posts nothing and asks for no frame of its own.
+        assertFalse(close.drawn())
+        assertTrue(close.choiceTyped(onClosed, onLast))
+        // A second typed choice while closing keeps the first close's hooks.
+        assertFalse(close.choiceTyped(Runnable { ran += "other" }, Runnable { ran += "other" }))
+        // The lift's frame: the last frame's callback is posted, the next frame asked for.
+        assertTrue(close.drawn())
+        assertEquals(listOf("+last"), frames.ops)
+        close.runLastFrame(panelUp = true)
+        assertEquals(listOf("last"), ran)
+        // Run once only, even if its callback came again.
+        close.runLastFrame(panelUp = true)
+        assertEquals(listOf("last"), ran)
+        // The last frame: the close's callback is posted once, however often it is drawn again.
+        assertFalse(close.drawn())
+        assertFalse(close.drawn())
+        assertEquals(listOf("+last", "+close"), frames.ops)
+        assertTrue(close.closeFrameRan(panelUp = true))
+        close.done()
+        assertEquals(listOf("last", "closed"), ran)
+        // Nothing was left posted to remove; a later done runs nothing more.
+        close.done()
+        assertEquals(listOf("+last", "+close"), frames.ops)
+        assertEquals(listOf("last", "closed"), ran)
+        assertFalse(close.isClosing)
+    }
+
+    @Test fun aLingeringCloseDroppedEarlyRemovesItsCallbackAndNeverRunsTheLastFrameHook() {
+        val frames = RecordingFrames()
+        val close = LingerClose(frames)
+        val ran = ArrayList<String>()
+        close.choiceTyped(Runnable { ran += "closed" }, Runnable { ran += "last" })
+        close.drawn()
+        // Dropped (a key typed, a new panel, a reset) before the last frame's callback ran.
+        close.done()
+        assertEquals(listOf("+last", "-last"), frames.ops)
+        assertEquals(listOf("closed"), ran)
+        // A callback already on its way finds nothing to run.
+        close.runLastFrame(panelUp = true)
+        assertFalse(close.closeFrameRan(panelUp = false))
+        assertEquals(listOf("closed"), ran)
+
+        // A panel gone without done (its view detached): the hook is forgotten unrun.
+        val gone = LingerClose(RecordingFrames())
+        gone.choiceTyped(null, Runnable { ran += "last2" })
+        gone.drawn()
+        gone.runLastFrame(panelUp = false)
+        gone.runLastFrame(panelUp = true)
+        assertEquals(listOf("closed"), ran)
+
+        // No hook passed: nothing is posted before the last frame, the close's callback still is.
+        val plain = RecordingFrames()
+        val noHook = LingerClose(plain)
+        noHook.choiceTyped(Runnable { ran += "closed3" }, null)
+        assertTrue(noHook.drawn())
+        // A close callback before the last frame was drawn leaves the panel up.
+        assertFalse(noHook.closeFrameRan(panelUp = true))
+        assertFalse(noHook.drawn())
+        assertEquals(listOf("+close"), plain.ops)
+        // Its last frame drawn, the close's callback takes the panel.
+        assertTrue(noHook.closeFrameRan(panelUp = true))
     }
 
     @Test fun aClosingPanelCountsFramesAndCanBeReset() {

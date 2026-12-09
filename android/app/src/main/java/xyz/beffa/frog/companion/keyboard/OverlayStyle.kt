@@ -397,3 +397,91 @@ class PanelClose {
         lastFrameDue = false
     }
 }
+
+/**
+ * [KeyOverlay]'s side of a typed choice's close: the [PanelClose] frame count, the listener hooks passed
+ * with the linger, and the two frame callbacks they run in, posted through [Frames] (Choreographer in the
+ * overlay, a fake frame clock in tests, so the tests drive this very bookkeeping). In order: [choiceTyped]
+ * on the lift; [drawn] in every draw with the panel up, which after the lift's frame posts the last
+ * frame's callback ([runLastFrame]: onLastFrame, before the panel's last frame is drawn) and after that
+ * frame the close's ([closeFrameRan]: the overlay drops the panel); [done] whenever the panel goes,
+ * however (removed, dropped, replaced, reset), which removes what is still posted, forgets onLastFrame
+ * and runs onClosed once. Allocation-free.
+ */
+class LingerClose(private val frames: Frames) {
+    /** Posts (or removes) the callback of the next frame that calls [runLastFrame] ([last]) or [closeFrameRan]. */
+    interface Frames {
+        fun post(last: Boolean)
+        fun remove(last: Boolean)
+    }
+
+    val panel = PanelClose()
+    private var onClosed: Runnable? = null
+    private var onLastFrame: Runnable? = null
+    private var closePosted = false
+    private var lastPosted = false
+
+    val isClosing: Boolean get() = panel.isClosing
+
+    /**
+     * The panel's text choice is being typed: it lingers ([PanelClose]), [onLastFrame] runs before its last
+     * frame is drawn, [onClosed] once it goes. False (nothing kept) when it was already closing.
+     */
+    fun choiceTyped(onClosed: Runnable?, onLastFrame: Runnable?): Boolean {
+        if (panel.isClosing) return false
+        panel.choiceTyped()
+        this.onClosed = onClosed
+        this.onLastFrame = onLastFrame
+        return true
+    }
+
+    /**
+     * The overlay draws with the panel up: a closing panel uses up a lingering frame (one drawn again after
+     * its last, outside the frame clock, is left to the close's callback). True when it needs the next frame.
+     */
+    fun drawn(): Boolean {
+        if (panel.framesLeft != 0) panel.frame()
+        if (panel.takeLastFrame() && onLastFrame != null && !lastPosted) {
+            lastPosted = true
+            frames.post(last = true)
+        }
+        if (!panel.isClosing) return false
+        if (panel.framesLeft != 0) return true
+        if (!closePosted) {
+            closePosted = true
+            frames.post(last = false)
+        }
+        return false
+    }
+
+    /** The panel's last frame, before it is drawn: onLastFrame runs once, if the panel is still up and closing. */
+    fun runLastFrame(panelUp: Boolean) {
+        lastPosted = false
+        val last = onLastFrame ?: return
+        onLastFrame = null
+        if (panelUp && panel.isClosing) last.run()
+    }
+
+    /** The close's frame, before it is drawn: true when the panel goes now (the overlay drops it, then [done]). */
+    fun closeFrameRan(panelUp: Boolean): Boolean {
+        closePosted = false
+        return panelUp && panel.framesLeft == 0
+    }
+
+    /** The panel went, however: pending callbacks are removed, onLastFrame is forgotten unrun, onClosed runs once. */
+    fun done() {
+        panel.reset()
+        if (closePosted) {
+            closePosted = false
+            frames.remove(last = false)
+        }
+        if (lastPosted) {
+            lastPosted = false
+            frames.remove(last = true)
+        }
+        onLastFrame = null
+        val closed = onClosed ?: return
+        onClosed = null
+        closed.run()
+    }
+}
