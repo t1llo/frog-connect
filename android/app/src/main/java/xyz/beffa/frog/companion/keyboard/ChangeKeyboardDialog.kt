@@ -375,7 +375,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
             title.layout(0, 0, w, listTop)
             val listBottom = listTop + scroll.measuredHeight
             scroll.layout(rowInset, listTop, w - rowInset, listBottom)
-            // The button's text ends 36 dp from the card's right edge (its 12 dp padding 24 dp in), its
+            // The button's text ends 35 dp from the card's right edge (its 12 dp padding 23 dp in), its
             // baseline 42.87 dp under the list.
             val textEnd = w - look.dp(BUTTON_TEXT_END_DP)
             val baseline = listBottom + look.dp(BUTTON_BASELINE_DP)
@@ -542,7 +542,7 @@ class ChangeKeyboardDialog(private val context: Context, private val listener: L
         /** The button's baseline under the list, and the card's bottom under that baseline. */
         private const val BUTTON_BASELINE_DP = 42.87f
         private const val BOTTOM_DP = 33.13f
-        private const val BUTTON_TEXT_END_DP = 36f
+        private const val BUTTON_TEXT_END_DP = 35f
         private const val BUTTON_PAD_DP = 12f
         private const val BUTTON_HEIGHT_DP = 40f
         private const val BUTTON_TOUCH_DP = 48f
