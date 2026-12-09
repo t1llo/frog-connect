@@ -115,4 +115,37 @@ class TextEditStateTest {
             assertFalse("action $a", EditorActions.entersNewline(a))
         }
     }
+
+    @Test fun labelsAreFittedToGboardsInTheBundledFaceOnly() {
+        // Gboard's four labels; the other cells are glyphs.
+        assertEquals("Select all", TextEditLabels.label(TextEditAction.SELECT_ALL))
+        assertEquals("Paste", TextEditLabels.label(TextEditAction.PASTE))
+        assertEquals(null, TextEditLabels.label(TextEditAction.LEFT))
+        // Frog Tile Sans at 51.5 px (3 px per dp), each label with its own spacing and centring,
+        // measured on panel_textedit r08: every ink box within 1 px of Gboard's.
+        assertEquals(51.5f, TextEditLabels.FITTED_SP * 3f, 1e-4f)
+        val selectAll = TextEditLabels.fit(TextEditAction.SELECT_ALL, fitted = true)
+        assertEquals(0f, selectAll.letterSpacing, 0f)
+        assertEquals(1f, selectAll.dxRef, 0f)
+        val copy = TextEditLabels.fit(TextEditAction.COPY, fitted = true)
+        assertEquals(-0.0175f, copy.letterSpacing, 0f)
+        assertEquals(-1f, copy.dxRef, 0f)
+        assertEquals(-1f, TextEditLabels.fit(TextEditAction.SELECT, fitted = true).dxRef, 0f)
+        assertEquals(-0.0175f, TextEditLabels.fit(TextEditAction.PASTE, fitted = true).letterSpacing, 0f)
+        // Google Sans Text on the phone: Gboard's own 16 sp, no fits.
+        assertEquals(16f, TextEditLabels.SYSTEM_SP, 0f)
+        for (a in TextEditAction.entries) {
+            val f = TextEditLabels.fit(a, fitted = false)
+            assertEquals(0f, f.letterSpacing, 0f)
+            assertEquals(0f, f.dxRef, 0f)
+        }
+    }
+
+    @Test fun greyedLabelsAreTheInkAtAnAlpha() {
+        // 24 % of the ink over the cell, 25 % on a white key in the light theme (Gboard's #CFD3D5).
+        assertEquals(0.25f, TextEditLabels.disabledAlpha(dark = false, tonal = false), 0f)
+        assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = false, tonal = true), 0f)
+        assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = true, tonal = false), 0f)
+        assertEquals(0.24f, TextEditLabels.disabledAlpha(dark = true, tonal = true), 0f)
+    }
 }
