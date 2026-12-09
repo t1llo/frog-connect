@@ -397,6 +397,39 @@ class KeyTouchMachine<S : Any>(
         return at
     }
 
+    /**
+     * When the earliest letter long-press still to come is due, the one that will open a panel
+     * ([fireLongPress]), or [NO_DEADLINE]. The view prepares that panel's drawing a little before.
+     */
+    fun upcomingMoreKeysAt(): Long = upcomingMoreKeys()?.longPressAt ?: NO_DEADLINE
+
+    /**
+     * Lays [into] out as the [upcomingMoreKeysAt] panel will be when its long-press fires (unless the
+     * finger moves on first), and returns its key; null when no letter long-press is pending.
+     */
+    fun layoutUpcomingMoreKeys(into: MoreKeysPanel): S? {
+        val p = upcomingMoreKeys() ?: return null
+        val n = board.keyOf(p.slot).popup.size
+        if (n == 0) return null
+        layoutMoreKeys(into, p.slot, n)
+        return p.slot
+    }
+
+    private fun upcomingMoreKeys(): Pointer<S>? {
+        var due: Pointer<S>? = null
+        for (i in 0 until active.size) {
+            val p = active[i]
+            if (p.ignored || p.released || p.longPressAt == NO_DEADLINE) continue
+            if (board.keyOf(p.slot).type != KeyType.CHAR) continue
+            if (due == null || p.longPressAt < due.longPressAt) due = p
+        }
+        return due
+    }
+
+    private fun layoutMoreKeys(panel: MoreKeysPanel, slot: S, count: Int) {
+        panel.layout(count, board.faceCenterX(slot), board.faceTop(slot), board.boardWidth, board.popupMinTop, config.moreKeys)
+    }
+
     /** Runs long-presses and Delete repeats due at [now]. */
     fun onTimer(now: Long) {
         var guard = 0
@@ -570,7 +603,7 @@ class KeyTouchMachine<S : Any>(
                 if (items.isEmpty()) return
                 p.longPressed = true
                 p.choices = items
-                moreKeys.layout(items.size, board.faceCenterX(p.slot), board.faceTop(p.slot), board.boardWidth, board.popupMinTop, config.moreKeys)
+                layoutMoreKeys(moreKeys, p.slot, items.size)
                 moreKeys.beginTracking(p.lastX, p.lastY)
                 moreKeysOwner = p
                 out.hidePreview(p.id, linger = false)

@@ -84,6 +84,7 @@ class KeyTouchMachineTest {
     private val typed = StringBuilder()
     private var heldShift = false
     private var moreKeysItems: List<String> = emptyList()
+    private var moreKeysPanel: MoreKeysPanel? = null
     /** What [KeyTouchMachine.isSymbolKeyHeld] said each time something was typed (the service asks then). */
     private val symbolHeldWhenTyped = ArrayList<Boolean>()
     /** Keys drawn pressed right now. */
@@ -155,6 +156,7 @@ class KeyTouchMachineTest {
         override fun showMoreKeys(pointer: Int, slot: Slot, items: List<String>, panel: MoreKeysPanel) {
             events += "moreKeys:${items.joinToString("")}"
             moreKeysItems = items
+            moreKeysPanel = panel
         }
         override fun selectMoreKey(index: Int) { events += "select:$index" }
         override fun hideMoreKeys() { events += "hideMoreKeys" }
@@ -833,6 +835,44 @@ class KeyTouchMachineTest {
         machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { 990L }))
         down(0, "e", 1_000)
         assertEquals(1_300L, machine.nextDeadline())
+    }
+
+    /** The view prepares the panel's drawing ahead of its long-press: laid out exactly as it opens. */
+    @Test fun theUpcomingPanelIsLaidOutAsItWillOpen() {
+        down(0, "e", 0)
+        assertEquals(300L, machine.upcomingMoreKeysAt())
+        val ahead = MoreKeysPanel()
+        assertEquals("e", machine.layoutUpcomingMoreKeys(ahead).toString())
+        machine.onTimer(300)
+        val shown = moreKeysPanel!!
+        assertEquals(shown.count, ahead.count)
+        for ((a, b) in listOf(ahead.left to shown.left, ahead.top to shown.top, ahead.right to shown.right, ahead.bottom to shown.bottom, ahead.pivotX to shown.pivotX, ahead.pivotY to shown.pivotY)) {
+            assertEquals(b, a, 0f)
+        }
+        for (i in 0 until shown.count) {
+            assertEquals(shown.cellLeft(i), ahead.cellLeft(i), 0f)
+            assertEquals(shown.cellTop(i), ahead.cellTop(i), 0f)
+        }
+        assertEquals(shown.selected, ahead.selected)
+        // Open now: nothing is still to come.
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        assertEquals(null, machine.layoutUpcomingMoreKeys(ahead))
+    }
+
+    @Test fun onlyAHeldLetterWithChoicesHasAnUpcomingPanel() {
+        val ahead = MoreKeysPanel()
+        down(0, "a", 0)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        lift(0, 50)
+        down(1, "e", 100)
+        lift(1, 160)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        assertEquals(null, machine.layoutUpcomingMoreKeys(ahead))
+        // Delete's repeat is a deadline too, but opens no panel.
+        down(2, "DELETE", 200)
+        assertTrue(machine.nextDeadline() != KeyTouchMachine.NO_DEADLINE)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        lift(2, 250)
     }
 
     @Test fun releasingWithoutMovingTypesTheDefault() {

@@ -878,14 +878,34 @@ object MoreKeysStyle {
     const val EASE_Y1 = 0.45f
     const val EASE_X2 = 0.4f
 
-    /** The panel's pop-in clock before its first frame is drawn. */
+    /** The panel's last drawn frame before its first is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
 
     /**
-     * When the pop-in started, drawing at [now] with the clock at [shownAt]: the first drawn frame
-     * starts it, so that frame shows [POP_IN_FROM_SCALE] however late it comes after the long-press.
+     * The pop-in's clock for a frame at [now], the last one drawn at [lastFrame] with the clock at
+     * [elapsed]: 0 in the first drawn frame (so it shows [POP_IN_FROM_SCALE] however late it comes
+     * after the long-press), then on by the time between frames but never by more than one frame
+     * interval, [frameMs]. A frame that comes late or a vsync that is skipped (the first frame used to
+     * record the panel's layers and rasterise its shadows) then does not jump the curve: every step
+     * of it is shown, as in Gboard's frames (r08 rec_accent_cursor, light: 0.43, 0.65, 0.96 and full at
+     * 0, 27, 54 and 73 ms after its first; dark the same sizes at 0, 27, 56 and 77 ms), where Frog's
+     * light panel went 0.43, 0.98 and full at 0, 26 and 44 ms. With frames on time the clock is the
+     * frame clock.
      */
-    fun popInStart(shownAt: Long, now: Long): Long = if (shownAt == POP_IN_NOT_DRAWN) now else shownAt
+    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long): Long =
+        if (lastFrame == POP_IN_NOT_DRAWN) 0L else elapsed + (now - lastFrame).coerceIn(0L, frameMs)
+
+    /**
+     * One frame interval in whole ms on a display refreshing at [refreshRate] Hz, rounded up so a frame
+     * on time is never held back (17 at 60 Hz, whose vsyncs come 16 and 17 ms apart; 9 at 120 Hz).
+     */
+    fun frameIntervalMs(refreshRate: Float): Long {
+        val hz = if (refreshRate.isFinite() && refreshRate >= MIN_REFRESH_HZ) refreshRate else DEFAULT_REFRESH_HZ
+        return kotlin.math.ceil(1000f / hz).toLong()
+    }
+
+    private const val MIN_REFRESH_HZ = 20f
+    private const val DEFAULT_REFRESH_HZ = 60f
 
     /** Eased progress 0..1 of the pop-in, [elapsed] ms after its first frame ([cubicBezier]). */
     fun popInProgress(elapsed: Long): Float {
