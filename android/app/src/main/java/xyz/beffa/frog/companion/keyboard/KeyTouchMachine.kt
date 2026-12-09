@@ -35,6 +35,8 @@ interface TouchOutput<S : Any> {
     fun haptic(kind: TouchHaptic)
     /** Types the character of [slot] (cased by the current Shift state). */
     fun commitKey(slot: S)
+    /** [commitKey], the finger having lifted at ([x], [y]): where on the key it was tapped. */
+    fun commitKey(slot: S, x: Float, y: Float) = commitKey(slot)
     /** Types a long-press choice (cased by the current Shift state). */
     fun commitChoice(text: String)
     /**
@@ -725,7 +727,7 @@ class KeyTouchMachine<S : Any>(
                         out.hideMoreKeys()
                     }
                 } else {
-                    out.commitKey(slot)
+                    out.commitKey(slot, p.lastX, p.lastY)
                     out.hidePreview(p.id, linger = true)
                 }
                 if (p.slid) endModifierSlide(p, time)

@@ -881,7 +881,7 @@ class FrogKeyboardService :
             resumeWordAfterHeldDelete()
             if (composing.isEmpty()) startWord()
             lastCommittedWord = null
-            composing.append(text)
+            ComposingTaps.append(composing, text)
             ic.setComposingText(composingText(composing), 1)
             beforeCursor.composing(composing.length)
         } else {

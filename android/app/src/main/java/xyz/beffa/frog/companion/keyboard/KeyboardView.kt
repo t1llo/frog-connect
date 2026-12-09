@@ -980,6 +980,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             listener.onText(display(slot.key.text))
             listener.onKeyReleaseFeedback()
         }
+        override fun commitKey(slot: Slot, x: Float, y: Float) {
+            // Where on its key the letter was tapped, in key widths, for the error model.
+            val mid = slots.getOrNull(slot.row)?.let { it.getOrNull(it.size / 2) }
+            val unit = if (mid != null && mid.key.width > 0f) mid.hit.width() / mid.key.width else 0f
+            if (unit > 0f) {
+                ComposingTaps.tapped((x - slot.face.centerX()) / unit, (y - slot.face.centerY()) / unit)
+            }
+            commitKey(slot)
+            ComposingTaps.tapped(Float.NaN, Float.NaN)
+        }
         override fun commitChoice(text: String) = Choice.route(text, onShortcut = { listener.onShortcut(it) }) {
             listener.onText(display(it))
             listener.onKeyReleaseFeedback()

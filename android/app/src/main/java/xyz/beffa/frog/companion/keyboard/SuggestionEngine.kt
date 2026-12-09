@@ -295,11 +295,17 @@ class SuggestionEngine(
         val answer = when {
             p == null -> Answer(query, WordPredictor.Result.EMPTY, emptyList(), gen)
             query.typed.isEmpty() -> Answer(query, WordPredictor.Result.EMPTY, p.predict(query.context, PREDICTIONS), gen)
-            else -> Answer(query, p.suggest(query.typed, query.context, query.autoCorrect), emptyList(), gen)
+            else -> Answer(query, suggest(p, query), emptyList(), gen)
         }
         last = answer
         synchronized(answered) { answered.notifyAll() }
         return answer
+    }
+
+    /** [query]'s word, priced by where its letters were tapped when the keyboard typed them ([ComposingTaps]). */
+    private fun suggest(p: Predictor, query: Query): WordPredictor.Result {
+        val taps = ComposingTaps.of(query.typed) ?: return p.suggest(query.typed, query.context, query.autoCorrect)
+        return p.suggest(query.typed, query.context, query.autoCorrect, taps)
     }
 
     private fun predictorFor(languages: List<String>, keyLayout: KeyLayout): Predictor? {
