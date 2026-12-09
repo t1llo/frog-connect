@@ -83,8 +83,9 @@ class GlideInput(private val host: Host) {
 
         /**
          * The glide so far, for live suggestions: the moment it shows (right after [onGlideShown]), then
-         * at most every [UPDATE_MS] while it grows ([UPDATE_KEYS] of path, or a key the path has newly
-         * reached), and once more for the last stretch the finger drew when the moves stop coming.
+         * at most every [UPDATE_MS] while it grows by [UPDATE_KEYS] of path, a frame
+         * ([KEY_UPDATE_MS]) after the last when the path reaches a new key, and once more for the last
+         * stretch the finger drew when the moves stop coming.
          * Gboard has its first live word up a frame or two after the trail.
          */
         fun onGlideUpdate(stroke: GlideStroke)
@@ -136,8 +137,10 @@ class GlideInput(private val host: Host) {
     private var lastUpdateLength = 0f
     /** The key nearest the end of the path at the last live update ([GlideKeyboard.nearestKey]). */
     private var lastUpdateKey = -1
-    /** The path has grown since the last live update, which waits for [UPDATE_MS] to pass ([onTimer]). */
+    /** The path has grown since the last live update, which waits until [updateDueAt] ([onTimer]). */
     private var updatePending = false
+    /** When the pending live update may run: [UPDATE_MS] after the last, [KEY_UPDATE_MS] for a newly reached key. */
+    private var updateDueAt = 0L
     private var timerAt = NO_TIMER
     private var trail: GlideTrail? = null
     private val trailOffset = FloatArray(2)
@@ -218,16 +221,20 @@ class GlideInput(private val host: Host) {
         host.invalidateTrail()
         val kb = keyboard ?: return true
         if (pathLength <= lastUpdateLength) return true
-        // A key the path has newly reached is worth a live word as much as a quarter key of path: the
-        // short last stretch into the word's last key gets its update before the lift.
-        val grown = pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS || kb.nearestKey(lastX, lastY) != lastUpdateKey
-        if (eventTime - lastUpdateTime >= UPDATE_MS && grown) {
+        // A key the path has newly reached gets its live word a frame after the last one, not UPDATE_MS:
+        // the move into a word's last key is often the stroke's last, the lift a frame or two later, and
+        // an update still waiting then is cancelled by it (r08: "work" on the strip until "world" lifted).
+        val newKey = kb.nearestKey(lastX, lastY) != lastUpdateKey
+        val grown = newKey || pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS
+        val due = lastUpdateTime + if (newKey) KEY_UPDATE_MS else UPDATE_MS
+        if (grown && eventTime >= due) {
             update(eventTime)
-        } else if (!updatePending) {
-            // Too soon for another live word: this stretch is decoded when the interval is up, whether
-            // or not another move comes by then, so the strip catches up with where the finger stopped.
+        } else if (!updatePending || due < updateDueAt) {
+            // Too soon for another live word: this stretch is decoded when it is due, whether or not
+            // another move comes by then, so the strip catches up with where the finger stopped.
             updatePending = true
-            schedule(lastUpdateTime + UPDATE_MS)
+            updateDueAt = due
+            schedule(due)
         }
         return true
     }
@@ -237,7 +244,7 @@ class GlideInput(private val host: Host) {
         timerAt = NO_TIMER
         if (!isShown) return
         if (updatePending) {
-            if (now - lastUpdateTime >= UPDATE_MS) update(now) else schedule(lastUpdateTime + UPDATE_MS)
+            if (now >= updateDueAt) update(now) else schedule(updateDueAt)
         }
     }
 
@@ -391,8 +398,15 @@ class GlideInput(private val host: Host) {
 
         /** Live updates at most this often (the decode runs on a worker; stale results are dropped)... */
         const val UPDATE_MS = 50L
-        /** ...and only once the path has grown this many key widths or reached another key (or when the moves stop, [onTimer]). */
+        /** ...and only once the path has grown this many key widths (or when the moves stop, [onTimer])... */
         const val UPDATE_KEYS = 0.25f
+        /**
+         * ...or, when the path has reached a key the last update's didn't end on, a frame after it: the
+         * live word for a word's last key lands before a lift a frame or two later, on a worker taking up
+         * to 25 ms a decode (GlideLiveTest). A request still waiting for the worker is replaced by
+         * the next, so the decodes never pile up.
+         */
+        const val KEY_UPDATE_MS = 16L
         /**
          * How far from the start key's centre (in key widths / rows) counts as having left it: a glide
          * shows only then. The detector's half a key after a fast move is past it on every replayed
