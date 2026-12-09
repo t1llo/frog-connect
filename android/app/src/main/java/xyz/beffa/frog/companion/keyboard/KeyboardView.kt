@@ -1244,7 +1244,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         return builder.build(pitch, if (rowPitch > 0f) rowPitch else rowHeight)
     }
 
-    /** [GlideInput.onTimer] at the time it asked for (its onset, a live update the finger's stop left waiting). */
+    /** [GlideInput.onTimer] at the time it asked for (a live update the finger's stop left waiting). */
     private val glideTick = Runnable {
         dispatching = true
         try {
@@ -1260,7 +1260,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
         override fun onGlideStarted(pointerId: Int) {
             // The machine's rollover, chord releases and long-press no longer type the key under the
-            // glide; its press and preview stay, following the finger, until the glide shows.
+            // glide; its press and preview stay until the glide shows (at once, once out of its key).
             machine.glideStarted(pointerId)
         }
 

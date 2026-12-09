@@ -17,16 +17,16 @@ class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKey
  * [MotionEvent] sample (historical ones included), feeds the trail, and hands the stroke to its
  * [Listener]. Everything else about the touch (taps, slides to a neighbour, accents) stays the view's.
  *
- * Recognising a glide and showing it are two moments, as on Gboard. The detector decides early (a
- * fast move half a key from the touch-down), and from then on the touch is the glide's: no rollover,
- * long-press or chord types its key. But the glide shows only [ONSET_MS] after the touch-down, once
- * the finger is out of its first key ([LEAVE_KEYS]): until then the touch keeps the key preview of a
- * slide, following the finger onto the next key ([Host.onGlideFollow]), and the strip stays as it was.
- * At the onset the preview goes and the trail appears with the whole path since the touch-down
- * ([Host.onGlideShown]), then the live word ([Listener.onGlideShown], [Listener.onGlideUpdate]).
- * Gboard's rec_glide: the 'h' preview at the touch-down, 'g' as the finger crosses it, the trail
- * about 110 ms after the touch-down and the first live word a frame or two after it. A glide lifted
- * before its onset still types its word, with no trail flashed.
+ * The glide shows the moment it is recognised, as on Gboard: [GestureStartDetector]'s LatinIME rule (a
+ * fast move, then half a key from the touch-down 20 ms after it). From then on the touch is the
+ * glide's (no rollover, long-press or chord types its key), its preview goes and the trail appears
+ * with the whole path since the touch-down ([Host.onGlideShown]), then the live word
+ * ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before that the touch is a slide, its preview on
+ * the key it went down on and at most the next one. Gboard's r08 rec_glide at about 40 ms per injected
+ * event: the start key's preview, one hop ('g'), one frame with nothing, then the trail at the second
+ * move event, 1.2 to 2.4 key widths from the touch-down; a fixed delay after the touch-down instead
+ * would let more keys go by at a faster pace. A glide that lifts without ever leaving its first key
+ * ([LEAVE_KEYS]) was a rolled tap: its trail and live word go and the view types its key.
  *
  * Only one glide runs at a time, on the newest letter touch.
  */
@@ -37,13 +37,14 @@ class GlideInput(private val host: Host) {
 
         /**
          * Touch [pointerId] was just recognised as a glide: drop its long-press and mark it done so
-         * nothing else types its key. Its press highlight and preview stay until [onGlideShown].
+         * nothing else types its key. [onGlideShown] follows at the end of the same move.
          */
         fun onGlideStarted(pointerId: Int)
 
         /**
-         * Until the glide on [pointerId] shows, its key preview follows the finger, now at ([x], [y]),
-         * onto the next key as a slide's does.
+         * The key preview of the glide on [pointerId] follows the finger, now at ([x], [y]), onto the
+         * next key as a slide's does. Not called since round 9: a glide shows the moment it is
+         * recognised ([onGlideShown]), so there is no stretch between the two for a preview to follow.
          */
         fun onGlideFollow(pointerId: Int, x: Float, y: Float) = Unit
 
@@ -52,7 +53,7 @@ class GlideInput(private val host: Host) {
 
         /**
          * Asks for [GlideInput.onTimer] at [time] (the touch events' uptime clock), replacing the last
-         * request; [NO_TIMER] cancels it.
+         * request; [NO_TIMER] cancels it. For the live update a stopped finger leaves waiting.
          */
         fun scheduleGlideTimer(time: Long) = Unit
 
@@ -73,7 +74,7 @@ class GlideInput(private val host: Host) {
     }
 
     interface Listener {
-        /** A touch was recognised as a glide; nothing of it shows yet ([onGlideShown]). */
+        /** A touch was recognised as a glide; [onGlideShown] follows at once. */
         fun onGlideStart()
 
         /** The glide shows: its trail appears now, its first live word comes next ([onGlideUpdate]). */
@@ -81,8 +82,10 @@ class GlideInput(private val host: Host) {
 
         /**
          * The glide so far, for live suggestions: the moment it shows (right after [onGlideShown]), then
-         * about every [UPDATE_MS] while it grows, and once more for the last stretch the finger drew
-         * when the moves stop coming. Gboard has its first live word up a frame or two after the trail.
+         * at most every [UPDATE_MS] while it grows by [UPDATE_KEYS] of path, a frame
+         * ([KEY_UPDATE_MS]) after the last when the path reaches a new key, and once more for the last
+         * stretch the finger drew when the moves stop coming.
+         * Gboard has its first live word up a frame or two after the trail.
          */
         fun onGlideUpdate(stroke: GlideStroke)
 
@@ -108,7 +111,7 @@ class GlideInput(private val host: Host) {
     var isGliding = false
         private set
 
-    /** True once the glide shows (its trail and live word), from its onset until it lifts or is cancelled. */
+    /** True once the glide shows (its trail and live word), until it lifts or is cancelled. */
     var isShown = false
         private set
 
@@ -118,20 +121,25 @@ class GlideInput(private val host: Host) {
     private var shiftAtStart = ShiftState.OFF
     private var startX = 0f
     private var startY = 0f
-    private var downTime = 0L
     private var lastX = 0f
     private var lastY = 0f
     private var leftStartKey = false
     private var lastLetterUpTime = Long.MIN_VALUE / 2
     private var xs = FloatArray(256)
     private var ys = FloatArray(256)
+    /** When each point of the path was sampled (the touch events' clock), for the trail's ageing. */
+    private var ts = LongArray(256)
     private var count = 0
     private var minStep = 1f
     private var pathLength = 0f
     private var lastUpdateTime = 0L
     private var lastUpdateLength = 0f
-    /** The path has grown since the last live update, which waits for [UPDATE_MS] to pass ([onTimer]). */
+    /** The key nearest the end of the path at the last live update ([GlideKeyboard.nearestKey]). */
+    private var lastUpdateKey = -1
+    /** The path has grown since the last live update, which waits until [updateDueAt] ([onTimer]). */
     private var updatePending = false
+    /** When the pending live update may run: [UPDATE_MS] after the last, [KEY_UPDATE_MS] for a newly reached key. */
+    private var updateDueAt = 0L
     private var timerAt = NO_TIMER
     private var trail: GlideTrail? = null
     private val trailOffset = FloatArray(2)
@@ -151,7 +159,6 @@ class GlideInput(private val host: Host) {
         val key = kb.nearestKey(x, y)
         startX = kb.centerX[key]
         startY = kb.centerY[key]
-        downTime = time
         lastX = x
         lastY = y
         leftStartKey = false
@@ -159,7 +166,7 @@ class GlideInput(private val host: Host) {
         pathLength = 0f
         minStep = kb.keyWidth / 12f
         detector.down(x, y, time, kb.keyWidth, lastLetterUpTime)
-        record(x, y, force = true)
+        record(x, y, time, force = true)
     }
 
     /**
@@ -192,13 +199,13 @@ class GlideInput(private val host: Host) {
 
     /** One sample of the current move; see [startMove]. */
     fun sample(x: Float, y: Float, time: Long) {
-        record(x, y, force = false)
+        record(x, y, time, force = false)
         lastX = x
         lastY = y
         if (isShown) {
-            trail?.add(x + trailOffset[0], y + trailOffset[1])
+            trail?.add(x + trailOffset[0], y + trailOffset[1], time)
         } else if (!isGliding && detector.move(x, y, time)) {
-            begin(time)
+            begin()
         }
     }
 
@@ -206,36 +213,38 @@ class GlideInput(private val host: Host) {
     fun finishMove(eventTime: Long): Boolean {
         if (!isGliding) return false
         if (!isShown) {
-            if (onsetDue(eventTime)) show(eventTime) else host.onGlideFollow(pointerId, lastX, lastY)
+            // Recognised in this move: it shows now, even with the finger still in its first key; a rolled
+            // tap that never leaves it is handed back at the lift ([up]).
+            show(eventTime)
             return true
         }
         host.invalidateTrail()
         val kb = keyboard ?: return true
         if (pathLength <= lastUpdateLength) return true
-        if (eventTime - lastUpdateTime >= UPDATE_MS && pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS) {
+        // A key the path has newly reached gets its live word a frame after the last one, not UPDATE_MS:
+        // the move into a word's last key is often the stroke's last, the lift a frame or two later, and
+        // an update still waiting then is cancelled by it (r08: "work" on the strip until "world" lifted).
+        val newKey = kb.nearestKey(lastX, lastY) != lastUpdateKey
+        val grown = newKey || pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS
+        val due = lastUpdateTime + if (newKey) KEY_UPDATE_MS else UPDATE_MS
+        if (grown && eventTime >= due) {
             update(eventTime)
-        } else if (!updatePending) {
-            // Too soon for another live word: this stretch is decoded when the interval is up, whether
-            // or not another move comes by then, so the strip catches up with where the finger stopped.
+        } else if (!updatePending || due < updateDueAt) {
+            // Too soon for another live word: this stretch is decoded when it is due, whether or not
+            // another move comes by then, so the strip catches up with where the finger stopped.
             updatePending = true
-            schedule(lastUpdateTime + UPDATE_MS)
+            updateDueAt = due
+            schedule(due)
         }
         return true
     }
 
-    /**
-     * The time asked for with [Host.scheduleGlideTimer] has come ([now]): the glide's onset, or the live
-     * update a stretch of path has waited for.
-     */
+    /** The time asked for with [Host.scheduleGlideTimer] has come ([now]): the live update a stretch of path has waited for. */
     fun onTimer(now: Long) {
         timerAt = NO_TIMER
-        if (!isGliding) return
-        if (!isShown) {
-            if (onsetDue(now)) show(now)
-            return
-        }
+        if (!isShown) return
         if (updatePending) {
-            if (now - lastUpdateTime >= UPDATE_MS) update(now) else schedule(lastUpdateTime + UPDATE_MS)
+            if (now >= updateDueAt) update(now) else schedule(updateDueAt)
         }
     }
 
@@ -257,10 +266,11 @@ class GlideInput(private val host: Host) {
         isShown = false
         updatePending = false
         schedule(NO_TIMER)
-        record(x, y, force = true)
+        record(x, y, time, force = true)
         val kb = keyboard
         if (!leftStartKey || kb == null) {
-            trail?.clear()
+            trail?.cancelStroke()
+            trail = null
             host.invalidateTrail()
             listener?.onGlideCancel()
             host.onGlideReverted(pointerId, x, y, retarget = false)
@@ -269,7 +279,8 @@ class GlideInput(private val host: Host) {
         }
         val typed = listener?.onGlideEnd(snapshot(kb)) ?: false
         if (!typed) {
-            trail?.clear()
+            trail?.cancelStroke()
+            trail = null
             host.invalidateTrail()
             lastLetterUpTime = time
             // A short slide with no word for it types the letter it ended on, as a slide to the
@@ -278,9 +289,8 @@ class GlideInput(private val host: Host) {
             host.onGlideReverted(pointerId, x, y, retarget = true)
             return false
         }
-        // A glide lifted before its onset typed its word without showing a trail (trail is null). A
-        // lifted trail fades out on its own: the next touch going down doesn't cut it short.
-        trail?.lift(time)
+        // A lifted trail ages out on its own: the next touch or glide doesn't cut it short.
+        trail?.lift()
         trail = null
         host.invalidateTrail()
         return true
@@ -302,7 +312,7 @@ class GlideInput(private val host: Host) {
         isShown = false
         updatePending = false
         pointerId = NO_POINTER
-        trail?.clear()
+        trail?.cancelStroke()
         trail = null
         if (timerAt != NO_TIMER) schedule(NO_TIMER)
         if (was) {
@@ -311,21 +321,16 @@ class GlideInput(private val host: Host) {
         }
     }
 
-    /** The touch is recognised as a glide at [time]: it is the glide's from now on, shown or not. */
-    private fun begin(time: Long) {
+    /** The touch is recognised as a glide: it is the glide's from now on and shows at the end of this move ([finishMove]). */
+    private fun begin() {
         isGliding = true
         isShown = false
         updatePending = false
-        // The trail of the last glide may still be fading; this one gets its own at its onset.
+        // The trail of the last glide may still be ageing out; this one starts a stroke of its own when it shows.
         trail = null
         host.onGlideStarted(pointerId)
         listener?.onGlideStart()
-        val onset = downTime + ONSET_MS
-        if (time < onset) schedule(onset)
     }
-
-    /** The onset: [ONSET_MS] after the touch-down, with the finger out of its first key. */
-    private fun onsetDue(now: Long): Boolean = isGliding && leftStartKey && now - downTime >= ONSET_MS
 
     /** The glide shows at [time]: its preview goes, its trail appears with the whole path so far, then its first live word. */
     private fun show(time: Long) {
@@ -335,7 +340,8 @@ class GlideInput(private val host: Host) {
         trail = if (showTrail) host.glideTrail(trailOffset) else null
         trail?.let { tr ->
             tr.start()
-            for (i in 0 until count) tr.add(xs[i] + trailOffset[0], ys[i] + trailOffset[1])
+            // Each point as old as its sample: the first ones are a few tens of ms old by now.
+            for (i in 0 until count) tr.add(xs[i] + trailOffset[0], ys[i] + trailOffset[1], ts[i])
         }
         host.invalidateTrail()
         listener?.onGlideShown()
@@ -347,6 +353,7 @@ class GlideInput(private val host: Host) {
         val kb = keyboard ?: return
         lastUpdateTime = time
         lastUpdateLength = pathLength
+        lastUpdateKey = kb.nearestKey(lastX, lastY)
         updatePending = false
         listener?.onGlideUpdate(snapshot(kb))
     }
@@ -356,7 +363,7 @@ class GlideInput(private val host: Host) {
         host.scheduleGlideTimer(time)
     }
 
-    private fun record(x: Float, y: Float, force: Boolean) {
+    private fun record(x: Float, y: Float, time: Long, force: Boolean) {
         val kb = keyboard ?: return
         if (count > 0) {
             val dx = x - xs[count - 1]
@@ -368,9 +375,11 @@ class GlideInput(private val host: Host) {
         if (count == xs.size) {
             xs = xs.copyOf(count * 2)
             ys = ys.copyOf(count * 2)
+            ts = ts.copyOf(count * 2)
         }
         xs[count] = x
         ys[count] = y
+        ts[count] = time
         count++
         // Leaving the start key's cell (by a margin): a "glide" that never does is a rolled tap.
         if (!leftStartKey && (abs(x - startX) > kb.keyWidth * LEAVE_KEYS || abs(y - startY) > kb.rowHeight * LEAVE_KEYS)) {
@@ -386,17 +395,23 @@ class GlideInput(private val host: Host) {
         /** [Host.scheduleGlideTimer]'s "no timer". */
         const val NO_TIMER = Long.MIN_VALUE
 
-        /**
-         * How long after the touch-down a glide shows (its trail, its live word), at the earliest: Gboard's
-         * trail comes about 110 ms after the touch-down on rec_glide, the slide's key preview until then.
-         */
-        const val ONSET_MS = 110L
-
         /** Live updates at most this often (the decode runs on a worker; stale results are dropped)... */
         const val UPDATE_MS = 50L
-        /** ...and only once the path has grown this many key widths (or when the moves stop, [onTimer]). */
+        /** ...and only once the path has grown this many key widths (or when the moves stop, [onTimer])... */
         const val UPDATE_KEYS = 0.25f
-        /** How far from the start key's centre (in key widths / rows) counts as having left it. */
+        /**
+         * ...or, when the path has reached a key the last update's didn't end on, a frame after it: the
+         * live word for a word's last key lands before a lift a frame or two later, on a worker taking up
+         * to 25 ms a decode (GlideLiveTest). A request still waiting for the worker is replaced by
+         * the next, so the decodes never pile up.
+         */
+        const val KEY_UPDATE_MS = 16L
+        /**
+         * How far from the start key's centre (in key widths / rows) counts as having left it: a glide
+         * that lifts without ever doing so was a rolled tap and types its key. It does not hold back the
+         * show: r08 showed only past it, which on the eval's strokes glided in 0.7 s kept 46 of 120
+         * glides hidden 16 to 233 ms after they were recognised (GlideLiveTest).
+         */
         const val LEAVE_KEYS = 0.65f
         /** Up to this path length (key widths) a glide that found no word falls back to typing a key. */
         private const val SHORT_SLIDE_KEYS = 2.5f

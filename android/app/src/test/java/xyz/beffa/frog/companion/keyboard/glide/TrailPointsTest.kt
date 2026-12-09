@@ -6,227 +6,326 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.GlideTrail
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class TrailPointsTest {
     /**
-     * Gboard's ribbon measured across its width in the rec_glide recording (1080 px wide phone, light
-     * theme, h-e-l-l-o then w-o-r-l-d), by the age of the trail point in ms: (width px, accent opacity).
-     * Past 665 ms the ribbon holds as a thin line (see aWholeWordStaysVisibleWhileItIsDrawn).
+     * Gboard's ribbon by the age of its sample: r08 rec_glide, light, the path point at x = 600 on h-e
+     * (drawn at about 0.80 s) followed frame by frame. Width: the pixels of a vertical cut with blue minus
+     * red more than 12 above the key; opacity: the cut's core excess as a share of the head's (71).
      */
     private val gboard = listOf(
-        0L to (39f to 0.97f),
-        150L to (34f to 0.89f),
-        215L to (29f to 0.80f),
-        280L to (26f to 0.73f),
-        350L to (23f to 0.66f),
-        415L to (21f to 0.58f),
-        480L to (17f to 0.50f),
-        580L to (14f to 0.40f),
-        665L to (9f to 0.29f),
+        0L to (40f to 1f), 90L to (40f to 1f), 140L to (36f to 0.89f), 190L to (33f to 0.86f),
+        230L to (32f to 0.79f), 290L to (32f to 0.75f), 350L to (28f to 0.69f), 400L to (26f to 0.65f),
+        460L to (21f to 0.58f), 500L to (20f to 0.54f), 560L to (17f to 0.44f), 600L to (16f to 0.38f),
+        670L to (12f to 0.32f), 710L to (9f to 0.25f), 790L to (6f to 0.24f), 840L to (2f to 0.18f),
+        870L to (0f to 0.13f),
     )
-    /**
-     * Gboard's ribbon width by the age of the trail point, measured again on rec_glide (round 3, light)
-     * at eleven fixed points of 'world', each followed frame by frame while the finger was down: the
-     * ribbon's width across its axis at half its colour, in px. Frog's 39 px head measures 36 px the
-     * same way on its own recording, so the widths are scaled by 39/36 to compare with
-     * [TrailPoints.widthAt]. (Gboard keeps narrowing past 600 ms; Frog holds 16 px from there, see
-     * aWholeWordStaysVisibleWhileItIsDrawn.)
-     *
-     * The round-4 brief asked for 26-32 px on the newest segment; these measurements put Gboard's at
-     * 34-36 px in matched frames (its head is 36 px across at half its colour, 42 px at the stroke's
-     * fastest), so Frog follows the measurement: 33-39 px on the newest 150 ms, see
-     * theHeadIsBarelyWiderThanTheRibbonBehindIt.
-     */
-    private val gboardWidth = listOf(
-        0L to 36f,
-        100L to 34f,
-        200L to 30.5f,
-        300L to 26.5f,
-        400L to 23f,
-        500L to 19f,
-        600L to 16f,
-    )
-    private val head = 39f
-    /** The tapers on the 1080 px capture, where a key-area dp is 3 px (as [GlideTrail.HEAD_WIDTH_DP]). */
-    private val widthTaper = GlideTrail.WIDTH_TAPER_DP * 3f
-    private val alphaTaper = GlideTrail.ALPHA_TAPER_DP * 3f
-    /**
-     * px of path a millisecond along the last stretch of 'world' as rec_glide draws it (keyboard_capture.py's
-     * glide_path: r-l-d, 1250 px in 12 events 33 ms apart), where the points followed frame by frame
-     * aged: Gboard's measurements by age read as lengths behind the fingertip.
-     */
-    private val pace = 3.15f
 
-    @Test fun widthFollowsGboardsRibbon() {
-        assertEquals(39f, GlideTrail.HEAD_WIDTH_DP * 3f, 0.5f) // 13 dp at the 360 dp reference = 39 px
-        for ((age, measured) in gboardWidth) {
-            val w = TrailPoints.widthAt(age * pace, widthTaper, head)
-            assertEquals("width at $age ms", measured * head / 36f, w, 3f)
-        }
-        // Further back is never wider.
-        var last = Float.MAX_VALUE
-        for (d in 0..20_000 step 10) {
-            val w = TrailPoints.widthAt(d.toFloat(), widthTaper, head)
-            assertTrue(w <= last)
-            last = w
-        }
-    }
+    /** The head on the 1080 px capture, where a key-area dp is 3 px. */
+    private val head = GlideTrail.HEAD_WIDTH_DP * 3f
 
-    @Test fun theHeadIsBarelyWiderThanTheRibbonBehindIt() {
-        // Gboard's head is a round end on a near-constant ribbon, not a blob: at most 1.15x the newest
-        // segment (the last 150 ms of the path).
-        val newest = (0..150).map { TrailPoints.widthAt(it * pace, widthTaper, head) }.average().toFloat()
-        assertTrue("newest segment $newest px", newest in 33f..39f)
-        assertTrue("head ${head / newest}x the newest segment", head / newest <= 1.15f)
-    }
+    /** A vertical cut through h-e (from (647,1877) to (272,1726)) is 1 / cos 22 degrees as long as the ribbon is wide. */
+    private val heSlant = 1f / cos(atan2(151f, 375f))
 
-    @Test fun opacityFollowsGboardsRibbon() {
+    @Test fun widthAndOpacityAgeAsGboards() {
+        val wrong = ArrayList<String>()
         for ((age, measured) in gboard) {
-            val a = TrailPoints.alphaAt(age * pace, alphaTaper, GlideTrail.HEAD_ALPHA)
-            assertEquals("opacity at $age ms", measured.second, a, 0.06f)
+            val w = TrailPoints.widthAt(age, head) * heSlant
+            val a = TrailPoints.alphaAt(age, 1f)
+            if (abs(w - measured.first) > 3f) wrong.add("width at $age ms: $w, Gboard ${measured.first}")
+            if (abs(a - measured.second) > 0.06f) wrong.add("opacity at $age ms: $a, Gboard ${measured.second}")
         }
-        var last = Float.MAX_VALUE
-        for (d in 0..20_000 step 10) {
-            val a = TrailPoints.alphaAt(d.toFloat(), alphaTaper, GlideTrail.HEAD_ALPHA)
-            assertTrue(a <= last)
-            last = a
-        }
-    }
-
-    @Test fun aWholeWordStaysVisibleWhileItIsDrawn() {
-        // Gboard keeps a word's whole path on screen during the stroke (h-e-l-l-o all visible), the
-        // older segments as a ribbon of 16 px or more, never a hairline, at about 30% opacity, however
-        // far back: the taper is by position, and nothing ages while the finger is down.
-        for (d in 0..100_000 step 25) {
-            assertTrue("width $d px back", TrailPoints.widthAt(d.toFloat(), widthTaper, head) >= 16f)
-            assertTrue("opacity $d px back", TrailPoints.alphaAt(d.toFloat(), alphaTaper, GlideTrail.HEAD_ALPHA) >= 0.25f)
-        }
-        assertEquals(17f, TrailPoints.widthAt(widthTaper, widthTaper, head), 0.5f)
-        assertEquals(TrailPoints.MIN_ALPHA, TrailPoints.alphaAt(alphaTaper, alphaTaper, GlideTrail.HEAD_ALPHA), 0f)
-    }
-
-    /**
-     * The trail's constants as fitted to Gboard's rec_glide recordings (GlideTrailInkTest holds the fit:
-     * peak ink, and the ink after the lift): a change here is a change to how the trail looks, to be
-     * measured again.
-     */
-    @Test fun theTrailIsDrawnWithTheFittedConstants() {
-        assertEquals(13f, GlideTrail.HEAD_WIDTH_DP, 0f)
-        assertEquals(0.97f, GlideTrail.HEAD_ALPHA, 0f)
-        assertEquals(1f, GlideTrail.HEAD_ALPHA_DARK, 0f)
-        assertEquals(990f, GlideTrail.WIDTH_TAPER_DP, 0f)
-        assertEquals(945f, GlideTrail.ALPHA_TAPER_DP, 0f)
-        assertEquals(0.44f, TrailPoints.MIN_WIDTH, 0f)
-        assertEquals(0.3f, TrailPoints.MIN_ALPHA, 0f)
-        assertEquals(500f, TrailPoints.LIFT_FADE_MS, 0f)
-        assertEquals(700f, TrailPoints.LIFT_ALPHA_MS, 0f)
-    }
-
-    @Test fun afterTheLiftTheRibbonThinsQuicklyThenGentlyAndHoldsItsColourAtFirst() {
-        assertEquals(1f, TrailPoints.liftWidth(0), 0f)
-        assertEquals(1f, TrailPoints.liftAlpha(0), 0f)
-        // The width about halves by 200 ms and keeps thinning ever more slowly.
-        assertEquals(0.52f, TrailPoints.liftWidth(200), 0.02f)
-        assertTrue(TrailPoints.liftWidth(50) - TrailPoints.liftWidth(100) > TrailPoints.liftWidth(400) - TrailPoints.liftWidth(450))
-        // The colour holds at first, then goes ever faster: the faint tail drops out of sight first.
-        assertEquals(0.98f, TrailPoints.liftAlpha(100), 0.01f)
-        assertEquals(0.67f, TrailPoints.liftAlpha(400), 0.02f)
-        assertTrue(TrailPoints.liftWidth(TrailPoints.LIFT_FADE_MS.toLong() - 10) > 0f)
-        assertTrue(TrailPoints.liftAlpha(TrailPoints.LIFT_FADE_MS.toLong() - 10) > 0f)
-        assertEquals(0f, TrailPoints.liftWidth(TrailPoints.LIFT_FADE_MS.toLong()), 0f)
-        assertEquals(0f, TrailPoints.liftAlpha(TrailPoints.LIFT_FADE_MS.toLong()), 0f)
+        assertTrue("$wrong", wrong.isEmpty())
+        // Gone by about 930 ms (Gboard): nothing drawn from LIFETIME_MS on, whatever happens.
+        for (age in TrailPoints.LIFETIME_MS..5_000L step 10) assertEquals("width at $age ms", 0f, TrailPoints.widthAt(age, head), 0f)
+        assertTrue(TrailPoints.LIFETIME_MS in 870L..930L)
+        // The head's width and colour for the first 90 ms (a sample a frame newer than the clock too), then
+        // ever thinner and paler: no floor.
+        assertEquals(head, TrailPoints.widthAt(-5, head), 0f)
+        assertEquals(GlideTrail.HEAD_ALPHA, TrailPoints.alphaAt(TrailPoints.HOLD_MS, GlideTrail.HEAD_ALPHA), 0f)
         var lastW = Float.MAX_VALUE
         var lastA = Float.MAX_VALUE
-        for (t in -10L..1_000L) {
-            val w = TrailPoints.liftWidth(t)
-            val a = TrailPoints.liftAlpha(t)
+        for (age in 0L..1_200L) {
+            val w = TrailPoints.widthAt(age, head)
+            val a = TrailPoints.alphaAt(age, 1f)
             assertTrue(w <= lastW && a <= lastA)
             lastW = w
             lastA = a
         }
+        assertTrue(TrailPoints.widthAt(800, head) < head * 0.15f)
+        assertTrue(TrailPoints.alphaAt(800, 1f) < 0.25f)
+    }
+
+    /** The trail's constants as fitted to Gboard's r08 rec_glide (GlideTrailInkTest holds the fit). */
+    @Test fun theTrailIsDrawnWithTheFittedConstants() {
+        assertEquals(12f, GlideTrail.HEAD_WIDTH_DP, 0f)
+        assertEquals(0.97f, GlideTrail.HEAD_ALPHA, 0f)
+        assertEquals(0.94f, GlideTrail.HEAD_ALPHA_DARK, 0f)
+        assertEquals(90L, TrailPoints.HOLD_MS)
+        assertEquals(920L, TrailPoints.WIDTH_END_MS)
+        assertEquals(960L, TrailPoints.ALPHA_END_MS)
+        assertEquals(TrailPoints.WIDTH_END_MS, TrailPoints.LIFETIME_MS)
+    }
+
+    /**
+     * The head's core as the recording shows it: the enter key's colour records (175,195,252) on its own,
+     * the keys and the background below it as (251,251,253) and (236,236,239) in light, (46,48,52) and
+     * (26,28,32) in dark. Gboard's core records (179,196,250) in light and (166,186,238) in dark (166-168,
+     * 186-188, 238-240 over the keys and between them); r08's opaque dark head recorded (175,195,252).
+     */
+    @Test fun theHeadsCoreRecordsAsGboards() {
+        val enter = intArrayOf(175, 195, 252)
+        fun over(under: IntArray, alpha: Float) = IntArray(3) { c -> (under[c] + alpha * (enter[c] - under[c])).roundToInt() }
+        fun near(a: IntArray, b: IntArray) = (0 until 3).all { abs(a[it] - b[it]) <= 3 }
+        for (under in listOf(intArrayOf(251, 251, 253), intArrayOf(236, 236, 239))) {
+            val core = over(under, GlideTrail.HEAD_ALPHA)
+            assertTrue("light ${core.toList()}", near(core, intArrayOf(179, 196, 250)))
+        }
+        for (under in listOf(intArrayOf(46, 48, 52), intArrayOf(26, 28, 32))) {
+            val core = over(under, GlideTrail.HEAD_ALPHA_DARK)
+            assertTrue("dark ${core.toList()}", near(core, intArrayOf(166, 186, 238)))
+        }
+    }
+
+    /** One straight stroke along x, a sample every [stepMs] ms 40 px apart from [t0]; returns the time of the last. */
+    private fun stroke(p: TrailPoints, samples: Int, t0: Long, stepMs: Long, x0: Float = 0f, y: Float = 0f): Long {
+        for (i in 0 until samples) p.add(x0 + i * 40f, y, t0 + i * stepMs, minStep = 3f, subStep = 9f)
+        return t0 + (samples - 1) * stepMs
+    }
+
+    private class Piece(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val time: Long)
+
+    private fun pieces(p: TrailPoints): List<Piece> {
+        val out = ArrayList<Piece>()
+        p.forEachPiece { x0, y0, x1, y1, time -> out.add(Piece(x0, y0, x1, y1, time)) }
+        return out
     }
 
     @Test fun theRibbonReachesTheFingertip() {
         val p = TrailPoints(256)
         // Sparse samples, a key apart, as the eval's injected events come.
         val xs = floatArrayOf(0f, 107f, 214f, 321f)
-        for (i in xs.indices) p.add(xs[i], 0f, minStep = 3f, subStep = 9f)
+        for (i in xs.indices) p.add(xs[i], 0f, 1_000L + 40L * i, minStep = 3f, subStep = 9f)
         assertTrue(p.hasHead)
-        val pieces = ArrayList<FloatArray>()
-        p.forEachPiece { x0, y0, d0, x1, y1, d1 -> pieces.add(floatArrayOf(x0, y0, d0, x1, y1, d1)) }
+        val pieces = pieces(p)
         assertEquals(p.drawnSize - 1, pieces.size)
-        // One after the other, oldest first, from the first sample to the fingertip: no dot a sample ahead.
-        assertEquals(0f, pieces.first()[0], 0f)
+        // One after the other, oldest first, from the first sample to the fingertip.
+        assertEquals(0f, pieces.first().x0, 0f)
         for (i in 1 until pieces.size) {
-            assertEquals(pieces[i - 1][3], pieces[i][0], 0f)
-            assertTrue(pieces[i][2] >= pieces[i - 1][2])
+            assertEquals(pieces[i - 1].x1, pieces[i].x0, 0f)
+            assertTrue(pieces[i].time >= pieces[i - 1].time)
         }
         val last = pieces.last()
-        assertEquals(p.headX, last[3], 0f)
-        assertEquals(p.headY, last[4], 0f)
-        // Its far end is the fingertip, the whole path's length along (a straight one here).
-        assertEquals(321f, last[5], 0.01f)
-        assertEquals(p.headDistance, last[5], 0f)
+        assertEquals(p.headX, last.x1, 0f)
+        assertEquals(p.headY, last.y1, 0f)
+        // Its newer end is the fingertip's sample, the newest time.
+        assertEquals(1_120L, last.time)
+        assertEquals(p.headTime, last.time)
         // Its straight last piece starts where the smoothed ribbon ends (the sample before the head).
-        assertEquals(p.x(p.size - 1), last[0], 0f)
-        assertEquals(214f, last[0], 1e-3f)
-        // A single point has no pieces: GlideTrail draws it as a dot.
+        assertEquals(214f, last.x0, 1e-3f)
+        // A single point is one piece with both ends on it: a dot.
         val one = TrailPoints(16)
-        one.add(5f, 5f, minStep = 3f, subStep = 9f)
-        var count = 0
-        one.forEachPiece { _, _, _, _, _, _ -> count++ }
-        assertEquals(1, one.drawnSize)
-        assertEquals(0, count)
+        one.add(5f, 5f, 7L, minStep = 3f, subStep = 9f)
+        val dot = pieces(one).single()
+        assertTrue(dot.x0 == dot.x1 && dot.y0 == dot.y1)
+        assertEquals(7L, dot.time)
     }
 
-    @Test fun smoothedPointsFollowTheSamplesInOrder() {
+    /** Each smoothed point is as old as the samples around it: times run on with the path, between theirs. */
+    @Test fun smoothedPointsFollowTheSamplesInOrderAndInTime() {
         val p = TrailPoints(256)
-        // A right angle sampled coarsely: (0,0) → (40,0) → (80,0) → (80,40) → (80,80).
+        // A right angle sampled coarsely: (0,0) → (40,0) → (80,0) → (80,40) → (80,80), 16 ms apart.
         val xs = floatArrayOf(0f, 40f, 80f, 80f, 80f)
         val ys = floatArrayOf(0f, 0f, 0f, 40f, 80f)
-        for (i in xs.indices) p.add(xs[i], ys[i], minStep = 1f, subStep = 5f)
+        for (i in xs.indices) p.add(xs[i], ys[i], 100L + 16L * i, minStep = 1f, subStep = 5f)
         assertTrue(p.hasHead)
         assertEquals(80f, p.headX, 0f)
         assertEquals(80f, p.headY, 0f)
+        assertEquals(164L, p.headTime)
         p.finish(subStep = 5f)
         assertFalse(p.hasHead)
-        // Starts and ends on the samples, passes every sample, each point as far along as the path to it.
+        // Starts and ends on the samples, passes every sample at its own time.
         assertEquals(0f, p.x(0), 0f)
         assertEquals(80f, p.y(p.size - 1), 1e-3f)
         for (i in xs.indices) {
-            val hit = (0 until p.size).any { abs(p.x(it) - xs[i]) < 1e-3f && abs(p.y(it) - ys[i]) < 1e-3f }
-            assertTrue("sample $i on the curve", hit)
+            val at = (0 until p.size).firstOrNull { abs(p.x(it) - xs[i]) < 1e-3f && abs(p.y(it) - ys[i]) < 1e-3f }
+            assertTrue("sample $i on the curve", at != null)
+            assertEquals(100L + 16L * i, p.time(at!!))
         }
-        assertEquals(0f, p.distance(0), 0f)
         for (i in 1 until p.size) {
-            val step = hypot(p.x(i) - p.x(i - 1), p.y(i) - p.y(i - 1))
-            assertEquals(p.distance(i - 1) + step, p.distance(i), 1e-3f)
-            assertTrue("gap at $i", step <= 8f)
+            assertTrue(p.time(i) >= p.time(i - 1))
+            assertTrue("gap at $i", hypot(p.x(i) - p.x(i - 1), p.y(i) - p.y(i - 1)) <= 8f)
         }
-        // About the samples' path (the curve rounds the corner a little).
-        assertEquals(160f, p.headDistance, 4f)
+    }
+
+    /**
+     * A finger resting on a spot keeps it fresh with every event it sends there, adding no points: on
+     * Gboard's rec_glide the finger holds 'l' for six events (41 ms apart, the last at about 1.475 s), the
+     * core there stays at 69 over the key until the finger leaves (1.501 to 1.622 s) while the stretch
+     * before it fades, then fades from that last event: 56 at 1.729 s, 34 at 1.992 s.
+     */
+    @Test fun aRestingFingerKeepsItsSpotFreshWhileItsEventsCome() {
+        val p = TrailPoints(256)
+        val last = stroke(p, 6, 1_000L, 40L)
+        val size = p.size
+        assertEquals(TrailPoints.NO_REST, p.restTime)
+        // Six more events on the same spot, a pixel off at most.
+        var rest = last
+        for (k in 1..6) {
+            rest = last + 41L * k
+            p.add(200f + (k % 2), 0.5f, rest, minStep = 3f, subStep = 9f)
+        }
+        assertEquals(size, p.size)
+        assertEquals(last, p.headTime)
+        assertEquals(rest, p.restTime)
+        // Drawn as before, then a dot on the head as fresh as the last event: the head keeps all its
+        // colour while the ribbon behind it ages.
+        val resting = pieces(p)
+        val dot = resting.last()
+        assertTrue(dot.x0 == 200f && dot.x1 == 200f && dot.y0 == 0f && dot.y1 == 0f)
+        assertEquals(rest, dot.time)
+        assertEquals(last, resting[resting.size - 2].time)
+        assertEquals(1f, TrailPoints.alphaAt(rest + 30L - dot.time, 1f), 0f)
+        // Still to be drawn a lifetime after the last move, while the events come.
+        assertTrue(p.dropExpired(rest - 1L))
+        // The finger moves on: the spot stays in the ribbon as fresh as its last event and fades from it.
+        p.add(240f, 0f, rest + 41L, minStep = 3f, subStep = 9f)
+        p.add(280f, 0f, rest + 82L, minStep = 3f, subStep = 9f)
+        assertEquals(TrailPoints.NO_REST, p.restTime)
+        val moved = pieces(p)
+        val spot = moved.single { it.x0 == 200f && it.x1 == 200f && it.time == rest }
+        // The segment after it ages from when the finger left the spot, not from when it came.
+        val after = moved.filter { it.x1 > 200f && it.x1 < 240f }
+        assertTrue(after.isNotEmpty() && after.all { it.time in rest..rest + 41L })
+        val heldAt69 = 69f
+        assertEquals(56f / heldAt69, TrailPoints.alphaAt(1_729L - 1_475L, 1f), 0.06f)
+        assertEquals(34f / heldAt69, TrailPoints.alphaAt(1_992L - 1_475L, 1f), 0.06f)
+        // 300 ms on, the spot is still wider than the stretch before it, which aged from the last move.
+        val now = rest + 300L
+        assertTrue(TrailPoints.widthAt(now - spot.time, 36f) > TrailPoints.widthAt(now - last, 36f))
+    }
+
+    /** A finger that sends no events adds nothing: the whole ribbon ages, its head too, and is gone a lifetime later. */
+    @Test fun aSilentFingerLetsItsHeadAge() {
+        val p = TrailPoints(256)
+        val last = stroke(p, 6, 1_000L, 40L)
+        assertTrue(p.hasHead)
+        assertEquals(TrailPoints.NO_REST, p.restTime)
+        assertTrue(p.dropExpired(last - 1L))
+        assertFalse(p.dropExpired(last))
+    }
+
+    /**
+     * After the lift only ageing changes the ribbon: the same pieces, the tail's going first, and the last
+     * segment gone 0.9 s after the lift when the lift comes 40 ms after the last move, as on Gboard's
+     * rec_glide (its last segment fades out 0.7 to 0.9 s after the lift).
+     */
+    @Test fun afterTheLiftTheRibbonOnlyAges() {
+        val p = TrailPoints(256)
+        val last = stroke(p, 12, 1_000L, 40L)
+        val lift = last + 40L
+        p.finish(subStep = 9f)
+        val atLift = pieces(p)
+        assertTrue(atLift.size > 10)
+        var shown = atLift.size
+        for (now in lift..lift + 1_000L step 20) {
+            val alive = p.dropExpired(now - TrailPoints.LIFETIME_MS)
+            val after = pieces(p)
+            // What is left is the newest part of the ribbon as it was at the lift, piece for piece.
+            val offset = atLift.size - after.size
+            for ((k, piece) in after.withIndex()) {
+                val was = atLift[offset + k]
+                assertTrue(piece.x0 == was.x0 && piece.x1 == was.x1 && piece.time == was.time)
+            }
+            assertTrue(after.size <= shown)
+            shown = after.size
+            // Every piece still held is still to be seen.
+            for (piece in after) assertTrue(TrailPoints.widthAt(now - piece.time, 36f) > 0f || now - piece.time >= TrailPoints.LIFETIME_MS)
+            if (now < last + TrailPoints.LIFETIME_MS) assertTrue("at +${now - lift} ms", alive)
+        }
+        assertFalse(p.dropExpired(lift + 900L - TrailPoints.LIFETIME_MS + 1))
+        assertEquals(0, p.size)
+        // The tail went first: 700 ms after the lift the older half of a 440 ms stroke is gone (its samples
+        // a lifetime old), the newer half still there.
+        val q = TrailPoints(256)
+        stroke(q, 12, 1_000L, 40L)
+        q.finish(subStep = 9f)
+        assertTrue(q.dropExpired(lift + 700L - TrailPoints.LIFETIME_MS))
+        assertTrue("${q.x(0)}", q.x(0) in 200f..300f)
+    }
+
+    /** A new stroke is never joined to what is left of the last one, which ages out on its own. */
+    @Test fun aNewStrokeLeavesTheLastOneToAgeOut() {
+        val p = TrailPoints(256)
+        val end = stroke(p, 6, 1_000L, 40L)
+        p.finish(subStep = 9f)
+        val first = p.size
+        p.start()
+        stroke(p, 4, end + 700L, 40L, x0 = 500f, y = 300f)
+        val pieces = pieces(p)
+        // No piece from the old stroke's end (200, 0) to the new one's start (500, 300).
+        assertTrue(pieces.none { it.x0 <= 200f && it.y0 == 0f && it.y1 == 300f })
+        assertTrue(p.startsStroke(first))
+        assertEquals(500f, p.x(first), 0f)
+        // The old stroke goes first; the new one stays.
+        assertTrue(p.dropExpired(end + 10L))
+        assertEquals(500f, p.x(0), 0f)
+        assertTrue(p.startsStroke(0))
+        // Dropping the new stroke (a glide that typed nothing) leaves nothing of it.
+        p.dropStroke()
+        assertEquals(0, p.drawnSize)
+    }
+
+    @Test fun droppingAStrokeKeepsTheOneBefore() {
+        val p = TrailPoints(256)
+        stroke(p, 6, 1_000L, 40L)
+        p.finish(subStep = 9f)
+        val kept = p.size
+        p.start()
+        // Started, nothing added yet: nothing of it to drop.
+        p.dropStroke()
+        assertEquals(kept, p.size)
+        p.start()
+        stroke(p, 5, 2_000L, 40L, x0 = 400f)
+        assertTrue(p.size > kept)
+        p.dropStroke()
+        assertEquals(kept, p.size)
+        assertFalse(p.hasHead)
+        assertEquals(200f, p.x(kept - 1), 1e-3f)
     }
 
     @Test fun samplesCloserThanTheMinimumStepAreSkipped() {
         val p = TrailPoints(64)
-        p.add(0f, 0f, minStep = 3f, subStep = 5f)
-        p.add(1f, 1f, minStep = 3f, subStep = 5f)
+        p.add(0f, 0f, 0L, minStep = 3f, subStep = 5f)
+        p.add(1f, 1f, 16L, minStep = 3f, subStep = 5f)
         assertEquals(1, p.size)
         assertFalse(p.hasHead)
+        assertEquals(0L, p.time(0))
+        // Only its time counts: the first spot is fresh as of then.
+        assertEquals(16L, p.restTime)
+        assertEquals(listOf(0L, 16L), pieces(p).map { it.time })
+        // Left, the spot keeps that time in the ribbon, and the way from it starts then.
+        p.add(10f, 0f, 32L, minStep = 3f, subStep = 5f)
+        assertEquals(listOf(0L, 16L), (0 until p.size).map { p.time(it) })
+        p.add(20f, 0f, 48L, minStep = 3f, subStep = 5f)
+        assertTrue((2 until p.size).all { p.time(it) in 16L..32L })
     }
 
     @Test fun theOldestPointsGoFirstAndTheRingNeverOverflows() {
         val p = TrailPoints(32)
-        for (i in 0 until 200) p.add(i * 10f, 0f, minStep = 1f, subStep = 100f)
+        for (i in 0 until 200) p.add(i * 10f, 0f, i.toLong(), minStep = 1f, subStep = 100f)
         assertEquals(32, p.size)
-        // The newest points, still placed along the whole path.
-        assertEquals(1990f, p.headDistance, 0.01f)
-        assertEquals(p.x(0), p.distance(0), 0.01f)
+        // The newest points, the oldest left beginning what is left of the stroke.
         assertTrue(p.x(0) > 1500f)
+        assertTrue(p.startsStroke(0))
+        assertEquals(1990f, p.headX, 0f)
         p.clear()
-        assertEquals(0f, p.headDistance, 0f)
         assertEquals(0, p.size)
+        assertEquals(0, p.drawnSize)
         assertFalse(p.hasHead)
     }
 }

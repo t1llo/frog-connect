@@ -118,16 +118,16 @@ class GlideLiveTest {
         for (path in GlideTestKit.evalPaths().filter { it.word in setOf("world", "hello") && it.set != "holdout" }) {
             val r = replay(path)
             assertTrue("${path.set} ${path.word} never glided", r.startedAt >= 0)
-            // Recognised early, shown (trail, live word) at the onset, never before it.
-            assertTrue("${path.set} ${path.word} shown at ${r.shownAt}", r.shownAt >= GlideInput.ONSET_MS && r.shownAt >= r.startedAt)
+            // Shown (trail, live word) the moment it is recognised.
+            assertEquals("${path.set} ${path.word} shown", r.startedAt, r.shownAt)
             // The first update is the moment the glide shows: no live word before its trail.
             assertEquals(r.shownAt, r.updates.first())
             val first = r.guesses.firstOrNull()
             assertNotNull("${path.set} ${path.word}: no live word", first)
             println("first live word ${path.set} ${path.word}: ${first!!.second} at +${first.first - r.shownAt} ms after the trail")
             assertTrue("${path.set} ${path.word}: first live word at +${first.first - r.shownAt} ms", first.first - r.shownAt <= 100)
-            // Then at most every 50 ms.
-            for (i in 1 until r.updates.size) assertTrue(r.updates[i] - r.updates[i - 1] >= 50)
+            // Then at most every 50 ms, or a frame after the last on reaching a new key.
+            for (i in 1 until r.updates.size) assertTrue(r.updates[i] - r.updates[i - 1] >= GlideInput.KEY_UPDATE_MS)
         }
     }
 
@@ -171,15 +171,16 @@ class GlideLiveTest {
      * one `input motionevent` every [eventMs]): each live update decoded at once and shown unless
      * [GlideLiveGuess] keeps the last word, then the word the lift types.
      */
-    private fun recLive(word: String, eventMs: Long, context: GestureDecoder.Context? = null): Pair<List<String>, String?> {
+    private fun recLive(word: String, eventMs: Long, context: GestureDecoder.Context? = null, liftAfter: Long = 16): Pair<List<String>, String?> {
         val path = GlideTestKit.recGlidePath(word)
-        return glideLive(decoder, path.xs, path.ys, LongArray(path.size) { 5_000L + it * eventMs }, context = context)
+        return glideLive(decoder, path.xs, path.ys, LongArray(path.size) { 5_000L + it * eventMs }, context = context, liftAfter = liftAfter)
     }
 
     /**
      * The words the strip shows while [xs], [ys] (touch samples at times [ts]) are glided over [kb] with
      * [decoder] (each live update decoded at once, the way GlideEngine's worker does, through a
-     * [GlideLiveGuess] as FrogKeyboardService does), then the word the lift types.
+     * [GlideLiveGuess] as FrogKeyboardService does), then the word the lift types, [liftAfter] ms after
+     * the last sample.
      */
     private fun glideLive(
         decoder: GestureDecoder,
@@ -188,6 +189,7 @@ class GlideLiveTest {
         ts: LongArray,
         open: GestureDecoder? = beginnings,
         context: GestureDecoder.Context? = null,
+        liftAfter: Long = 16,
     ): Pair<List<String>, String?> {
         val shown = ArrayList<String>()
         var typed: String? = null
@@ -224,9 +226,172 @@ class GlideLiveTest {
                 input.finishMove(ts[i])
             }
         }
-        timer.runUntil(input, ts.last() + 16)
-        input.up(0, xs.last(), ys.last(), ts.last() + 16)
+        timer.runUntil(input, ts.last() + liftAfter)
+        input.up(0, xs.last(), ys.last(), ts.last() + liftAfter)
         return shown to typed
+    }
+
+    /**
+     * r08's rec_glide left "work" on the strip until the lift typed "world": the last stretch into d
+     * came after the last live update. A key the path newly reaches now brings an update of its own
+     * (a frame after the last, [GlideInput.KEY_UPDATE_MS]), so the last live word is the word the lift types, at
+     * the capture's 40 ms per event and at 20 ms, the lift one event's time after the last move.
+     */
+    @Test fun theLastLiveWordIsTheGlidedOneAtBothPaces() {
+        val wrong = ArrayList<String>()
+        for (pace in longArrayOf(40L, 20L)) {
+            for (word in listOf("world", "hello")) {
+                val (shown, typed) = recLive(word, pace, liftAfter = pace)
+                println("rec_glide $word @${pace}ms, lifted $pace ms after the last move: $shown -> $typed")
+                assertEquals(word, typed)
+                if (shown.lastOrNull() != word) wrong.add("$word @$pace: $shown")
+            }
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * The strip as the device shows it: GlideEngine decodes each live update on its worker, one at a
+     * time, [decodeMs] each, a request still waiting replaced by a newer one, and FrogKeyboardService
+     * drops a result that lands once the glide has lifted. [xs], [ys] at times [ts], lifted [liftAfter]
+     * ms after the last sample; returns the live words shown before the lift.
+     */
+    private fun glideLiveOnWorker(xs: FloatArray, ys: FloatArray, ts: LongArray, decodeMs: Long, liftAfter: Long): List<String> {
+        val shown = ArrayList<String>()
+        val liveGuess = GlideLiveGuess()
+        val timer = GlideTestKit.GlideTimer()
+        var now = 0L
+        // The decode running (its stroke, when it is done) and the one waiting for the worker.
+        var running: GlideStroke? = null
+        var runningEnd = Long.MAX_VALUE
+        var waiting: GlideStroke? = null
+        lateinit var input: GlideInput
+        fun post(stroke: GlideStroke) {
+            if (running == null) {
+                running = stroke
+                runningEnd = now + decodeMs
+            } else {
+                waiting = stroke
+            }
+        }
+        val host = object : GlideInput.Host {
+            override val shift = ShiftState.OFF
+            override fun glideKeyboard(): GlideKeyboard = kb
+            override fun onGlideStarted(pointerId: Int) = Unit
+            override fun scheduleGlideTimer(time: Long) = timer.schedule(time)
+            override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) = Unit
+            override fun glideTrail(offset: FloatArray): GlideTrail? = null
+            override fun invalidateTrail() = Unit
+        }
+        input = GlideInput(host)
+        input.listener = object : GlideInput.Listener {
+            override fun onGlideStart() = liveGuess.reset()
+            override fun onGlideUpdate(stroke: GlideStroke) = post(stroke)
+            override fun onGlideEnd(stroke: GlideStroke): Boolean {
+                running = null
+                waiting = null
+                return true
+            }
+            override fun onGlideCancel() = Unit
+        }
+        // The handler's timer and the worker's results, in time order, up to [to].
+        fun advance(to: Long) {
+            while (true) {
+                val t = minOf(if (timer.at == GlideInput.NO_TIMER) Long.MAX_VALUE else timer.at, runningEnd)
+                if (t > to) break
+                now = t
+                if (t == runningEnd) {
+                    val done = running!!
+                    running = null
+                    runningEnd = Long.MAX_VALUE
+                    val result = liveDecode(decoder, done.xs, done.ys, done.size)
+                    if (input.isGliding) liveGuess.next(result)?.let { if (shown.lastOrNull() != it) shown.add(it) }
+                    waiting?.let {
+                        waiting = null
+                        post(it)
+                    }
+                } else {
+                    timer.runUntil(input, t)
+                }
+            }
+            now = to
+        }
+        input.enabled = true
+        input.down(0, xs[0], ys[0], ts[0], letterKey = true)
+        for (i in 1 until xs.size) {
+            advance(ts[i])
+            if (input.startMove(0, blocked = false)) {
+                input.sample(xs[i], ys[i], ts[i])
+                input.finishMove(ts[i])
+            }
+        }
+        advance(ts.last() + liftAfter)
+        input.up(0, xs.last(), ys.last(), ts.last() + liftAfter)
+        return shown
+    }
+
+    /**
+     * The r08 device case GlideLiveTest's at-once decodes can't show: rec_glide's 'world' left "work"
+     * on the strip until the lift. A live update waiting out [GlideInput.UPDATE_MS] when the last moves
+     * came was cancelled by the lift, and one already on the worker landed after it and was dropped.
+     * A newly reached key decodes a frame after the last update ([GlideInput.KEY_UPDATE_MS]), so with
+     * the worker taking 8 or 25 ms per decode the last live word is the glided one, at 16, 20 and 40 ms
+     * per event and the lift 5 ms or one event after the last move. (With updates every 50 ms whatever
+     * the key, 'world' at 16 ms per event ended on "working" in three of these four runs.)
+     */
+    @Test fun theLastLiveWordBeatsTheLiftWhenDecodesTakeTime() {
+        val wrong = ArrayList<String>()
+        for (pace in longArrayOf(16L, 20L, 40L)) for (lift in longArrayOf(5L, pace)) for (decodeMs in longArrayOf(8L, 25L)) {
+            for (word in listOf("world", "hello")) {
+                val path = GlideTestKit.recGlidePath(word)
+                val shown = glideLiveOnWorker(path.xs, path.ys, LongArray(path.size) { 5_000L + it * pace }, decodeMs, liftAfter = lift)
+                println("rec_glide $word @${pace}ms, decodes of $decodeMs ms, lifted after $lift ms: $shown")
+                if (shown.lastOrNull() != word) wrong.add("$word @$pace, $decodeMs ms decodes, lift +$lift: $shown")
+            }
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * Over the eval's 30 clean strokes, glided in 0.6 s and in 1.2 s at 60 Hz (as keyboard_quality.py
+     * does on the emulator) and lifted a frame after the last move or after resting 100 ms on the last
+     * key: whenever the finger reached the word's last key 50 ms or more before the lift, the last live
+     * word is the word the lift types.
+     */
+    @Test fun overTheCleanStrokesTheLastLiveWordIsTheTypedOne() {
+        val wrong = ArrayList<String>()
+        var checked = 0
+        for (path in GlideTestKit.evalPaths().filter { it.set == "clean" }) {
+            for (strokeMs in longArrayOf(600L, 1_200L)) for (liftAfter in longArrayOf(16L, 100L)) {
+                val cum = FloatArray(path.size)
+                for (i in 1 until path.size) cum[i] = cum[i - 1] + hypot(path.xs[i] - path.xs[i - 1], path.ys[i] - path.ys[i - 1])
+                val frames = (strokeMs * 60 / 1000).toInt()
+                val xs = FloatArray(frames + 1)
+                val ys = FloatArray(frames + 1)
+                val ts = LongArray(frames + 1) { 5_000L + it * 1000L / 60 }
+                var seg = 1
+                for (f in 0..frames) {
+                    val d = f.toFloat() / frames * cum.last()
+                    while (seg < path.size - 1 && cum[seg] < d) seg++
+                    val span = (cum[seg] - cum[seg - 1]).coerceAtLeast(1e-3f)
+                    val k = ((d - cum[seg - 1]) / span).coerceIn(0f, 1f)
+                    xs[f] = path.xs[seg - 1] + (path.xs[seg] - path.xs[seg - 1]) * k
+                    ys[f] = path.ys[seg - 1] + (path.ys[seg] - path.ys[seg - 1]) * k
+                }
+                val lift = ts.last() + liftAfter
+                val lastKey = kb.nearestKey(xs.last(), ys.last())
+                var reached = frames
+                while (reached > 0 && kb.nearestKey(xs[reached - 1], ys[reached - 1]) == lastKey) reached--
+                val (shown, typed) = glideLive(decoder, xs, ys, ts, liftAfter = liftAfter)
+                if (lift - ts[reached] < 50) continue
+                checked++
+                if (shown.lastOrNull() != typed) wrong.add("${path.word} in $strokeMs ms, lifted after $liftAfter: $shown -> $typed")
+            }
+        }
+        println("clean strokes: the last live word is the typed one in ${checked - wrong.size} of $checked; $wrong")
+        // Every stroke that rests before the lift, and most of those lifted on the move.
+        assertTrue("$checked", checked >= 80)
+        assertTrue("$wrong", wrong.isEmpty())
     }
 
     /**
@@ -287,7 +452,7 @@ class GlideLiveTest {
                 // Short common words on w-o, would among them, then wor- words.
                 val early = world.takeWhile { !it.startsWith("wor") }
                 if (early.any { it !in setOf("we", "were", "will", "would", "who") }) wrong.add("world @$eventMs early: $early")
-                // At twice the capture's pace the path is past w-o by the onset (110 ms in).
+                // At 17 ms per event the glide shows a move later (the detector's 20 ms), the path past w-o by then.
                 if (eventMs >= 27) {
                     if (world.firstOrNull() !in setOf("we", "would", "work")) wrong.add("world @$eventMs starts ${world.firstOrNull()}")
                     if ("would" !in early) wrong.add("world @$eventMs: no would in $early")

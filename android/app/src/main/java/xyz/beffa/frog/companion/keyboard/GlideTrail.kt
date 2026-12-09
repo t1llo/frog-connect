@@ -12,34 +12,33 @@ import kotlin.math.min
  * The glide trail Gboard draws under the finger: a translucent ribbon in the accent container tone
  * (the enter key's colour, system_accent1_200 #B0C6FF on the baseline palette, in light and dark
  * alike, so the key labels show through it), [HEAD_WIDTH_DP] wide and nearly opaque at the
- * fingertip ([HEAD_ALPHA]; [HEAD_ALPHA_DARK] over dark keys, where Gboard's core reads a little
- * stronger). The enter key is accent1_200 in both themes once the round-4 keys palette is merged
- * (its KeyPaletteTest pins it); until then the trail takes whatever colour the enter key has.
+ * fingertip ([HEAD_ALPHA]; [HEAD_ALPHA_DARK] over dark keys).
  *
- * It narrows and fades from the fingertip back along the path ([TrailPoints.widthAt],
- * [TrailPoints.alphaAt] of the path length behind the fingertip, over [WIDTH_TAPER_DP] and
- * [ALPHA_TAPER_DP]) down to a ribbon still 16 px wide (never a hairline) that holds to the start of
- * the path. Nothing in it ages while the finger is down: a finger that rests, or a word drawn slowly,
- * keeps its whole trail as it was, up to the ring's [CAPACITY] (round 7: Frog's trail aged and shrank
- * while the finger still moved, Gboard's grew to the end of the stroke). Once the finger lifts the
- * ribbon, as it was at the lift, narrows and loses colour as a whole, every part in the same
- * proportion, gone [TrailPoints.LIFT_FADE_MS] after the lift ([TrailPoints.liftWidth],
- * [TrailPoints.liftAlpha]).
+ * Every part of it ages from the moment its touch sample was taken (the MotionEvent's time, historical
+ * samples included), whether the finger moves on, rests or has lifted: it keeps the head's width and
+ * colour for [TrailPoints.HOLD_MS], then narrows evenly to nothing at [TrailPoints.WIDTH_END_MS] and
+ * loses its colour evenly towards [TrailPoints.ALPHA_END_MS] ([TrailPoints.widthAt],
+ * [TrailPoints.alphaAt]). So the older path behind the finger is thinner and paler; a finger resting
+ * on a spot keeps that spot fresh with each event it sends there, as Gboard's head does on rec_glide's
+ * 'l' (all its colour through the hold, fading from the last event there once the finger moves on);
+ * after the lift nothing changes but the ageing: the tail retracts and the last segment is gone
+ * [TrailPoints.LIFETIME_MS] after its sample. A new glide starts
+ * a stroke of its own beside what is left of the last one, which ages out undisturbed.
  *
- * Measured on Gboard's recording (rec_glide, 1080 px wide, h-e-l-l-o and w-o-r-l-d, the same points
- * of the path followed frame by frame): 36 px wide and 97% of the colour at the head, 34 px 100 ms of
- * stroke behind it, 30 px and 80% at 200 ms, 26 px at 300 ms, 23 px and 60% at 400 ms, 19 px and 50%
- * at 500 ms, 16 px at 600 ms; the colour over the keys (185,203,250) in light, #98ADDB in dark. The
- * tapers are those lengths of 'world' at the recording's pace, fitted to Gboard's ink with the finger
- * at 'd' (GlideTrailInkTest). Where the path crosses itself the newer part covers the older one, it
- * does not darken.
+ * Measured on Gboard's r08 rec_glide (1080 px wide, light, the path point at x = 600 on h-e followed
+ * frame by frame from about 0.80 s; widths are the pixels with blue minus red over 12 in a vertical cut,
+ * opacity the core's share of the head's): 40 px and all the colour up to 90 ms old, 36 px and 0.89 at
+ * 140 ms, 32 px and 0.75 at 290, 26 px and 0.65 at 400, 20 px and 0.54 at 500, 16 px and 0.38 at 600,
+ * 9 px and 0.25 at 710, 2 px and 0.18 at 840, nothing to see from 870 ms; e-l, l-o, w-o-r-l-d and the
+ * dark recording age the same (TrailPointsTest, GlideTrailInkTest). The cut crosses h-e 22 degrees off
+ * horizontal, so 40 px there is a ribbon 37 px across: Gboard's head is 36-38 px wide wherever it is cut
+ * across, Frog's r08 head (13 dp, 39 px) 2 to 4 px wider on the same cuts and frames.
  *
- * Drawn by [KeyOverlay] as one round-capped stroke per piece of the smoothed path into a layer the size
- * of the trail, each replacing what is under it (SRC), so joints and crossings never double up; nothing
- * is allocated while drawing. The newest touch sample, not yet smoothed in (that needs the sample after
- * it), is joined to the ribbon by a straight piece ([TrailPoints.forEachPiece]), so the ribbon reaches
- * the fingertip: no dot a sample ahead of it, a key apart with the eval's sparse events. A trail of a
- * single point is a round dot.
+ * Drawn by [KeyOverlay] under previews and popups, as one round-capped stroke per piece of the smoothed
+ * path into a layer the size of the trail, each replacing what is under it (SRC), so joints and
+ * crossings never double up (the newer part covers the older one); nothing is allocated while drawing.
+ * The newest touch sample, not yet smoothed in (that needs the sample after it), is joined to the
+ * ribbon by a straight piece ([TrailPoints.forEachPiece]), so the ribbon reaches the fingertip.
  */
 class GlideTrail(private val theme: KeyboardTheme) {
     private val points = TrailPoints(CAPACITY)
@@ -51,51 +50,51 @@ class GlideTrail(private val theme: KeyboardTheme) {
     }
     private val headWidth = theme.metrics.glyph(HEAD_WIDTH_DP)
     private val headAlpha = if (theme.dark) HEAD_ALPHA_DARK else HEAD_ALPHA
-    private val widthTaper = theme.metrics.glyph(WIDTH_TAPER_DP)
-    private val alphaTaper = theme.metrics.glyph(ALPHA_TAPER_DP)
     private val minStep = theme.dp(1f)
     private val subStep = theme.dp(3f)
-    private var lifted = false
-    private var liftedAt = 0L
+    /** A stroke is being drawn: the finger is down. */
+    private var drawing = false
 
-    /** The lift's factors for the width and the opacity in the frame being drawn (1 while the finger is down). */
-    private var widthFade = 1f
-    private var alphaFade = 1f
-
-    /** Starts a new trail, dropping what is left of the last one. */
+    /** Starts a new stroke; what is left of the last one keeps ageing out beside it. */
     fun start() {
-        points.clear()
-        lifted = false
+        points.start()
+        drawing = true
     }
 
-    fun add(x: Float, y: Float) {
-        if (lifted) return
-        points.add(x, y, minStep, subStep)
+    /** A touch sample at ([x], [y]), taken at [time] (the MotionEvent's, on the uptime clock). */
+    fun add(x: Float, y: Float, time: Long) {
+        if (drawing) points.add(x, y, time, minStep, subStep)
     }
 
-    /** The finger lifted at [time]: the trail stops growing and fades away. */
-    fun lift(time: Long) {
-        if (lifted) return
+    /** The finger lifted: the stroke stops growing and ages out like the rest. */
+    fun lift() {
+        if (!drawing) return
         points.finish(subStep)
-        lifted = true
-        liftedAt = time
+        drawing = false
+    }
+
+    /** Drops the stroke being drawn (a glide that typed nothing or was cancelled), keeping older ones. */
+    fun cancelStroke() {
+        if (!drawing) return
+        points.dropStroke()
+        drawing = false
     }
 
     fun clear() {
         points.clear()
-        lifted = false
+        drawing = false
     }
 
-    /** Draws the trail as of [now]; true while it still needs frames (fading after the lift). */
+    /**
+     * Draws the trail as of [now] (SystemClock.uptimeMillis, the touch events' clock); true while some of
+     * it is still to be seen, as it ages from frame to frame.
+     */
     fun draw(canvas: Canvas, now: Long): Boolean {
-        val n = points.drawnSize
-        widthFade = if (lifted) TrailPoints.liftWidth(now - liftedAt) else 1f
-        alphaFade = if (lifted) TrailPoints.liftAlpha(now - liftedAt) else 1f
-        // Nothing left to see: nothing drawn yet, or faded after the lift.
-        if (n == 0 || widthFade <= 0f || alphaFade <= 0f) {
-            if (lifted) clear()
+        if (!points.dropExpired(now - TrailPoints.LIFETIME_MS)) {
+            if (!drawing) points.clear()
             return false
         }
+        val n = points.drawnSize
         var left = Float.MAX_VALUE
         var top = Float.MAX_VALUE
         var right = -Float.MAX_VALUE
@@ -106,61 +105,54 @@ class GlideTrail(private val theme: KeyboardTheme) {
             top = min(top, points.pointY(i))
             bottom = max(bottom, points.pointY(i))
         }
+        if (points.restTime != TrailPoints.NO_REST) {
+            left = min(left, points.headX)
+            right = max(right, points.headX)
+            top = min(top, points.headY)
+            bottom = max(bottom, points.headY)
+        }
         val pad = headWidth
         val saved = canvas.saveLayer(left - pad, top - pad, right + pad, bottom + pad, null)
         paint.color = theme.enterKey
-        val head = points.headDistance
-        if (n == 1) {
-            setStyleFor(0f, 0f)
-            canvas.drawPoint(points.pointX(0), points.pointY(0), paint)
-        } else {
-            // Oldest first: each piece replaces whatever older part of the trail lies under it; the last
-            // one reaches the fingertip.
-            points.forEachPiece { x0, y0, d0, x1, y1, d1 ->
-                setStyleFor(head - d0, head - d1)
-                if (paint.strokeWidth > 0f) canvas.drawLine(x0, y0, x1, y1, paint)
+        // Oldest first: each piece replaces whatever older part of the trail lies under it; the last one
+        // reaches the fingertip. A piece takes the width and colour of its newer end's age.
+        points.forEachPiece { x0, y0, x1, y1, time ->
+            val age = now - time
+            val width = TrailPoints.widthAt(age, headWidth)
+            if (width > 0f) {
+                paint.strokeWidth = width
+                paint.alpha = (TrailPoints.alphaAt(age, headAlpha) * 255f).toInt().coerceIn(0, 255)
+                if (x0 == x1 && y0 == y1) canvas.drawPoint(x0, y0, paint) else canvas.drawLine(x0, y0, x1, y1, paint)
             }
         }
         canvas.restoreToCount(saved)
-        // While the finger is down the trail changes only with a new sample, which asks for a frame.
-        return lifted
-    }
-
-    /** Width and opacity of a piece whose ends lie [olderFromHead] and [newerFromHead] px of path behind the fingertip. */
-    private fun setStyleFor(olderFromHead: Float, newerFromHead: Float) {
-        paint.strokeWidth = TrailPoints.pieceWidth(olderFromHead, newerFromHead, widthTaper, headWidth) * widthFade
-        paint.alpha = (TrailPoints.alphaAt(newerFromHead, alphaTaper, headAlpha) * alphaFade * 255f).toInt().coerceIn(0, 255)
+        return true
     }
 
     companion object {
         /**
          * Points held, one per 3 dp of path: about 2300 dp, six widths of the keyboard, more than the
-         * longest word's path; past that the oldest part of the path is dropped first.
+         * fastest finger draws in [TrailPoints.LIFETIME_MS]; past that the oldest points go first.
          */
         const val CAPACITY = 768
-        /** Width at the fingertip in key-area dp: 39 px on a 1080 px wide phone, drawn, it measures as Gboard's head on the recordings (36 px across at half its colour). */
-        const val HEAD_WIDTH_DP = 13f
-        /** Opacity of the colour at the fingertip. */
+        /**
+         * Width at the fingertip in key-area dp: 36 px on a 1080 px wide phone. Gboard's head on r08's
+         * rec_glide, against r08 Frog's 13 dp in the same frames: the rested 'l' (a vertical cut at
+         * x = 968) 36-38 px to 38; horizontal cuts through l-o at y = 1760 and 1800 with the finger at o
+         * 38-40 px (36-38 dark) to 42. 13 dp is 0-2 px wide on the dot and 2-4 on l-o, 12 dp 1-2 narrow
+         * on the dot and even on l-o. Every cross-section GlideTrailInkTest follows, light and dark,
+         * within 3 px (13 dp misses l-o by 4).
+         */
+        const val HEAD_WIDTH_DP = 12f
+        /** Opacity of the colour at the fingertip: its core records (178,196,251) over the light keys, Gboard's (179,196,250). */
         const val HEAD_ALPHA = 0.97f
 
         /**
-         * The same over dark keys: rec_glide's core (the trail's strongest pixels) reads (167,189,243) on
-         * Gboard and (164,184,235) on Frog at [HEAD_ALPHA], about 0.945 of the colour over the keys
-         * against 0.915; 3% more opacity, so the fingertip is fully opaque, closes it.
+         * The same over dark keys: Gboard's core records (166-168,186-188,238-240) on r08's dark
+         * rec_glide, where the enter key's colour alone records (175,195,252); 0.94 of it over the recorded
+         * keys (46,48,52) and background (26,28,32) gives (167,186,240) and (166,185,239). r08's 1 (fully
+         * opaque) recorded the colour alone, hiding the labels under it.
          */
-        const val HEAD_ALPHA_DARK = 1f
-
-        /**
-         * The path length (key-area dp, as [HEAD_WIDTH_DP]) over which the width, narrowing evenly from
-         * the head, would reach nothing; it stops at [TrailPoints.MIN_WIDTH] first, about 555 dp back
-         * (five keys). Round 5's taper by age (925 ms, fitted to Gboard's ink with the finger at 'd')
-         * along the last stretch of 'world' as rec_glide draws it (r-l-d, 1.05 dp a millisecond):
-         * Gboard's peak ink within 4% (GlideTrailInkTest), and its widths measured by age at that pace
-         * (TrailPointsTest).
-         */
-        const val WIDTH_TAPER_DP = 990f
-
-        /** The same for the opacity ([TrailPoints.alphaAt]): about round 5's 850 ms. */
-        const val ALPHA_TAPER_DP = 945f
+        const val HEAD_ALPHA_DARK = 0.94f
     }
 }
