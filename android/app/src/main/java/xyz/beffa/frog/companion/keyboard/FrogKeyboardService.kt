@@ -3254,7 +3254,7 @@ class FrogKeyboardService :
         }
     }
 
-    /** A touch is a glide; it shows a moment later ([onGlideShown]): the strip stays as it is till then. */
+    /** A touch is a glide; it shows at once ([onGlideShown]) unless the finger is still in its first key. */
     override fun onGlideStart() {
         glideLive = emptyList()
         glideLiveGuess.reset()
@@ -3314,7 +3314,7 @@ class FrogKeyboardService :
             return true
         }
         val ic = currentInputConnection ?: return false
-        // A glide lifted before it showed is input all the same.
+        // A glide lifted before it showed (it never left its first key) is input all the same.
         onGlideShown()
         // What precedes the glided word once the word before it is finished (a composing word ends in a
         // letter), and the words before it for the suggestion history.

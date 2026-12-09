@@ -9,6 +9,7 @@ import xyz.beffa.frog.companion.keyboard.GlideInput
 import xyz.beffa.frog.companion.keyboard.GlideStroke
 import xyz.beffa.frog.companion.keyboard.GlideTrail
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import kotlin.math.hypot
 
 /** [GlideInput]'s touch state machine, fed samples the way KeyboardView feeds it MotionEvents. */
 class GlideInputTest {
@@ -16,7 +17,7 @@ class GlideInputTest {
 
     private class Revert(val pointerId: Int, val x: Float, val y: Float, val retarget: Boolean)
 
-    private inner class FakeHost : GlideInput.Host {
+    private inner class FakeHost(private val board: GlideKeyboard = kb) : GlideInput.Host {
         val started = ArrayList<Int>()
         val reverted = ArrayList<Revert>()
         /** Where the not yet shown glide's preview was sent, in order. */
@@ -24,13 +25,22 @@ class GlideInputTest {
         /** When each glide showed (the test clock), and how often a trail was asked for. */
         val shownAt = ArrayList<Long>()
         var trails = 0
+        /** The view's side of a follow and a show, for tests that model its previews. */
+        var onFollow: ((Float, Float) -> Unit)? = null
+        var onShown: (() -> Unit)? = null
         val timer = GlideTestKit.GlideTimer()
         var now = 0L
         override var shift = ShiftState.OFF
-        override fun glideKeyboard(): GlideKeyboard? = kb
+        override fun glideKeyboard(): GlideKeyboard? = board
         override fun onGlideStarted(pointerId: Int) { started.add(pointerId) }
-        override fun onGlideFollow(pointerId: Int, x: Float, y: Float) { followed.add(x) }
-        override fun onGlideShown(pointerId: Int) { shownAt.add(now) }
+        override fun onGlideFollow(pointerId: Int, x: Float, y: Float) {
+            followed.add(x)
+            onFollow?.invoke(x, y)
+        }
+        override fun onGlideShown(pointerId: Int) {
+            shownAt.add(now)
+            onShown?.invoke()
+        }
         override fun scheduleGlideTimer(time: Long) = timer.schedule(time)
         override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) { reverted.add(Revert(pointerId, x, y, retarget)) }
         override fun glideTrail(offset: FloatArray): GlideTrail? {
@@ -46,9 +56,16 @@ class GlideInputTest {
         var cancels = 0
         val ended = ArrayList<GlideStroke>()
         val updates = ArrayList<Int>()
+        /** The path length of each live update's stroke. */
+        val lengths = ArrayList<Float>()
         override fun onGlideStart() { starts++ }
         override fun onGlideShown() { shows++ }
-        override fun onGlideUpdate(stroke: GlideStroke) { updates.add(stroke.size) }
+        override fun onGlideUpdate(stroke: GlideStroke) {
+            updates.add(stroke.size)
+            var length = 0f
+            for (i in 1 until stroke.size) length += hypot(stroke.xs[i] - stroke.xs[i - 1], stroke.ys[i] - stroke.ys[i - 1])
+            lengths.add(length)
+        }
         override fun onGlideEnd(stroke: GlideStroke): Boolean {
             ended.add(stroke)
             return typesWord
@@ -257,88 +274,157 @@ class GlideInputTest {
     }
 
     /**
-     * Gboard's rec_glide: the trail shows about 110 ms after the touch-down, the key preview of a slide
-     * until then. Recognised at once (no other finger or long-press takes the touch), shown at the
-     * first event from [GlideInput.ONSET_MS] on, its first live word with it, its trail drawn from the
-     * touch-down.
+     * Recognised and shown at once, as on Gboard: at the move where [GestureStartDetector] starts the
+     * glide its preview goes, its trail appears with the whole path since the touch-down, and its first
+     * live word comes with it. No time floor: the faster the finger, the sooner.
      */
-    @Test fun aGlideShowsAtItsOnsetNotWhenItIsRecognised() {
+    @Test fun aGlideShowsTheMomentItIsRecognised() {
+        // h to f in 96 ms, 8 ms a sample, until it is recognised.
         glide.down(1, cx('h'), cy('h'), 0L, letterKey = true)
-        var t = slide(1, cx('h'), cy('h'), cx('g'), cy('g'), 0L, 48)
+        var t = 0L
+        var x = cx('h')
+        while (!glide.isGliding && t < 96L) {
+            t += 8
+            x = cx('h') - (cx('h') - cx('f')) * t / 96f
+            moveTo(1, x, cy('h'), t)
+        }
         assertTrue(glide.isGliding)
-        assertEquals(listOf(1), host.started)
-        assertEquals(1, listener.starts)
-        // Recognised, not shown: no trail, no live word, the preview still on the keys.
-        assertFalse(glide.isShown)
-        assertEquals(0, host.trails)
-        assertEquals(0, listener.shows)
-        assertTrue(listener.updates.isEmpty())
-        t = slide(1, cx('g'), cy('g'), cx('f'), cy('f'), t, 96)
-        assertEquals(1, host.shownAt.size)
-        val onset = host.shownAt.single()
-        assertTrue("shown at $onset", onset >= GlideInput.ONSET_MS && onset < GlideInput.ONSET_MS + 8)
         assertTrue(glide.isShown)
+        assertEquals(listOf(t), host.shownAt)
         assertEquals(1, host.trails)
         assertEquals(1, listener.shows)
+        assertTrue(host.followed.isEmpty())
         // The first live word with the trail, the whole path since the touch-down in it.
-        assertTrue(listener.updates.first() >= 8)
+        assertEquals(1, listener.updates.size)
+        assertTrue(listener.lengths.single() >= cx('h') - x - kb.keyWidth / 12f)
+        assertEquals(GlideInput.NO_TIMER, host.timer.at)
+        t = slide(1, x, cy('h'), cx('f'), cy('f'), t, 64)
         assertTrue(glide.up(1, cx('f'), cy('f'), t + 8))
         assertFalse(glide.isShown)
     }
 
-    /** A finger that stops after leaving its key: the glide shows on time all the same, from the timer. */
-    @Test fun aGlideShowsOnTimeWhenTheFingerStops() {
-        glide.down(1, cx('h'), cy('h'), 0L, letterKey = true)
-        slide(1, cx('h'), cy('h'), cx('j'), cy('j'), 0L, 48)
-        assertTrue(glide.isGliding)
-        assertEquals(GlideInput.ONSET_MS, host.timer.at)
-        clock(300L)
-        assertEquals(listOf(GlideInput.ONSET_MS), host.shownAt)
-        assertEquals(1, listener.updates.size)
+    /**
+     * Gboard's r08 rec_glide ([GlideTimingReference.GboardOnset]): the start key's preview, at most one
+     * hop, a frame with nothing, then the trail at the second move event, 1.2 to 2.4 key widths from the
+     * touch-down. Replayed as the capture draws 'hello' and 'world' ([GlideTestKit.recGlidePath]: six
+     * events per pair of letters between the capture's key centres) at Gboard's 40 ms per event and at
+     * 20 ms: shown at the second move both times, the start key's preview and one hop at most before it
+     * (the view's slide before the detection, modelled here by the key nearest the finger), none after it,
+     * at the lift or between the glides, and the first trail at most 2.5 key widths of path. r08 waited
+     * 110 ms after the touch-down: at 20 ms per event six keys went by first.
+     */
+    @Test fun aRecGlideShowsAtItsSecondMoveAfterOneHopAtMost() {
+        val board = GlideTestKit.captureKeyboard()
+        val wrong = ArrayList<String>()
+        for (pace in longArrayOf(GlideTimingReference.GboardOnset.EVENT_MS, 20L)) {
+            val h = FakeHost(board)
+            val l = FakeListener()
+            val g = GlideInput(h).also {
+                it.listener = l
+                it.enabled = true
+            }
+            // The previews the view shows, as (time, key).
+            val previews = ArrayList<Pair<Long, Int>>()
+            var previewKey = -1
+            fun preview(x: Float, y: Float) {
+                val k = board.nearestKey(x, y)
+                if (k == previewKey) return
+                previewKey = k
+                previews.add(h.now to k)
+            }
+            h.onFollow = { x, y -> preview(x, y) }
+            h.onShown = { previewKey = -1 }
+            var t0 = 1_000L
+            for (word in listOf("hello", "world")) {
+                val path = GlideTestKit.recGlidePath(word)
+                val before = previews.size
+                val updatesBefore = l.lengths.size
+                h.now = t0
+                g.down(1, path.xs[0], path.ys[0], t0, letterKey = true)
+                previewKey = -1
+                preview(path.xs[0], path.ys[0])
+                var shownAtMove = -1
+                var shownAt = -1L
+                for (i in 1 until path.size) {
+                    val t = t0 + i * pace
+                    h.timer.runUntil(g, t)
+                    h.now = t
+                    var owned = false
+                    if (g.startMove(1, blocked = false)) {
+                        g.sample(path.xs[i], path.ys[i], t)
+                        owned = g.finishMove(t)
+                    }
+                    // A move the glide doesn't own is the view's: a slide, its preview on the key under the finger.
+                    if (!owned) preview(path.xs[i], path.ys[i])
+                    if (g.isShown && shownAtMove < 0) {
+                        shownAtMove = i
+                        shownAt = t
+                    }
+                }
+                val lift = t0 + path.size * pace
+                h.timer.runUntil(g, lift)
+                h.now = lift
+                if (!g.up(1, path.xs.last(), path.ys.last(), lift)) wrong.add("$word @$pace: typed nothing")
+                previewKey = -1
+                val mine = previews.subList(before, previews.size).toList()
+                val hops = mine.drop(1).map { board.chars[it.second] }
+                println("rec_glide $word @${pace}ms: shown at move $shownAtMove, previews ${mine.map { board.chars[it.second] }}, first trail ${"%.2f".format(l.lengths[updatesBefore] / board.keyWidth)} key widths")
+                if (shownAtMove != GlideTimingReference.GboardOnset.SHOWN_AT_MOVE) wrong.add("$word @$pace: shown at move $shownAtMove")
+                if (board.chars[mine.first().second] != word[0]) wrong.add("$word @$pace: start preview ${board.chars[mine.first().second]}")
+                if (hops.size > GlideTimingReference.GboardOnset.HOPS) wrong.add("$word @$pace: hops $hops")
+                if (mine.any { it.first >= shownAt }) wrong.add("$word @$pace: a preview from the show on: $mine")
+                if (l.lengths[updatesBefore] > board.keyWidth * GlideTimingReference.GboardOnset.FIRST_TRAIL_MAX_KEYS) wrong.add("$word @$pace: first trail ${l.lengths[updatesBefore] / board.keyWidth} key widths")
+                // Nothing until the next glide's touch-down.
+                t0 = lift + 400L
+                h.timer.runUntil(g, t0)
+                if (previews.size != before + mine.size) wrong.add("$word @$pace: a preview after the lift")
+            }
+            assertEquals(2, h.trails)
+            assertEquals(2, l.ended.size)
+        }
+        assertTrue("$wrong", wrong.isEmpty())
     }
 
-    /** Never before the finger is out of its first key, however long it takes to get there. */
-    @Test fun aGlideShowsOnlyOnceTheFingerHasLeftItsKey() {
+    /**
+     * A touch recognised before it leaves its key (a rolled tap so far) shows only once it does, however
+     * long it takes to get there; until then its preview follows the finger ([GlideInput.Host.onGlideFollow]).
+     */
+    @Test fun aRolledTapShowsOnlyOnceItLeavesItsKey() {
         // A quick roll inside g (recognised as a glide), held, then on to h.
         val x0 = cx('g') - kb.keyWidth * 0.45f
         glide.down(1, x0, cy('g'), 0L, letterKey = true)
         var t = slide(1, x0, cy('g'), cx('g') + kb.keyWidth * 0.3f, cy('g'), 0L, 40)
         assertTrue(glide.isGliding)
+        assertFalse(glide.isShown)
+        assertTrue(host.followed.isNotEmpty())
         clock(200L)
         assertTrue(host.shownAt.isEmpty())
-        t = slide(1, cx('g') + kb.keyWidth * 0.3f, cy('g'), cx('h'), cy('h'), 200L, 64)
-        val onset = host.shownAt.single()
-        assertTrue("shown at $onset", onset in 200L..t)
-        // Shown the moment the finger crossed LEAVE_KEYS: no later than the event that took it there.
-        assertTrue(onset <= 200L + 64)
+        val followed = host.followed.size
+        val from = cx('g') + kb.keyWidth * 0.3f
+        t = slide(1, from, cy('g'), cx('h'), cy('h'), 200L, 64)
+        // Shown at the move that took the finger past LEAVE_KEYS, followed until then, never after.
+        var crossing = 208L
+        while (from + (cx('h') - from) * (crossing - 200L) / 64f - cx('g') <= kb.keyWidth * GlideInput.LEAVE_KEYS) crossing += 8
+        assertEquals(listOf(crossing), host.shownAt)
+        assertTrue(host.followed.size > followed)
+        val atShow = host.followed.size
+        t = slide(1, cx('h'), cy('h'), cx('k'), cy('k'), t, 64)
+        assertEquals(atShow, host.followed.size)
+        assertTrue(glide.up(1, cx('k'), cy('k'), t + 8))
     }
 
-    /** Until the onset the preview follows the finger to the next keys; after it, nothing more. */
-    @Test fun thePreviewFollowsTheFingerUntilTheOnset() {
-        glide.down(1, cx('q'), cy('q'), 0L, letterKey = true)
-        val t = slide(1, cx('q'), cy('q'), cx('r'), cy('r'), 0L, 104)
+    /** A glide that leaves its key only as it lifts types its word with no trail flashed and no live word. */
+    @Test fun aGlideLiftedBeforeItShowsTypesWithoutATrail() {
+        val x0 = cx('g') - kb.keyWidth * 0.45f
+        glide.down(1, x0, cy('g'), 0L, letterKey = true)
+        val t = slide(1, x0, cy('g'), cx('g') + kb.keyWidth * 0.3f, cy('g'), 0L, 40)
         assertTrue(glide.isGliding)
-        assertTrue(host.shownAt.isEmpty())
-        assertTrue(host.followed.isNotEmpty())
-        // Every move from the detection to the onset, ending near r.
-        assertTrue(host.followed.last() > cx('e'))
-        val before = host.followed.size
-        slide(1, cx('r'), cy('r'), cx('y'), cy('y'), t, 120)
-        assertEquals(1, host.shownAt.size)
-        assertEquals(before, host.followed.size)
-    }
-
-    /** A glide lifted before its onset types its word with no trail flashed and no live word. */
-    @Test fun aGlideLiftedBeforeItsOnsetTypesWithoutATrail() {
-        glide.down(1, cx('q'), cy('q'), 0L, letterKey = true)
-        val t = slide(1, cx('q'), cy('q'), cx('t'), cy('t'), 0L, 88)
-        assertTrue(glide.isGliding)
-        assertTrue(glide.up(1, cx('t'), cy('t'), t + 8))
+        assertFalse(glide.isShown)
+        assertTrue(glide.up(1, cx('j'), cy('j'), t + 8))
         assertEquals(1, listener.ended.size)
         assertEquals(0, host.trails)
         assertTrue(host.shownAt.isEmpty())
         assertTrue(listener.updates.isEmpty())
-        // Its onset timer is gone with it.
         assertEquals(GlideInput.NO_TIMER, host.timer.at)
     }
 

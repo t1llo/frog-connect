@@ -118,8 +118,9 @@ class GlideLiveTest {
         for (path in GlideTestKit.evalPaths().filter { it.word in setOf("world", "hello") && it.set != "holdout" }) {
             val r = replay(path)
             assertTrue("${path.set} ${path.word} never glided", r.startedAt >= 0)
-            // Recognised early, shown (trail, live word) at the onset, never before it.
-            assertTrue("${path.set} ${path.word} shown at ${r.shownAt}", r.shownAt >= GlideInput.ONSET_MS && r.shownAt >= r.startedAt)
+            // Shown (trail, live word) the moment it is recognised, or once the finger is out of its first
+            // key when it is recognised before (the hard hello starts hesitantly: 16 ms later).
+            assertTrue("${path.set} ${path.word} shown at ${r.shownAt}", r.shownAt >= r.startedAt && r.shownAt - r.startedAt <= 34)
             // The first update is the moment the glide shows: no live word before its trail.
             assertEquals(r.shownAt, r.updates.first())
             val first = r.guesses.firstOrNull()
@@ -287,7 +288,7 @@ class GlideLiveTest {
                 // Short common words on w-o, would among them, then wor- words.
                 val early = world.takeWhile { !it.startsWith("wor") }
                 if (early.any { it !in setOf("we", "were", "will", "would", "who") }) wrong.add("world @$eventMs early: $early")
-                // At twice the capture's pace the path is past w-o by the onset (110 ms in).
+                // At 17 ms per event the glide shows a move later (the detector's 20 ms), the path past w-o by then.
                 if (eventMs >= 27) {
                     if (world.firstOrNull() !in setOf("we", "would", "work")) wrong.add("world @$eventMs starts ${world.firstOrNull()}")
                     if ("would" !in early) wrong.add("world @$eventMs: no would in $early")
