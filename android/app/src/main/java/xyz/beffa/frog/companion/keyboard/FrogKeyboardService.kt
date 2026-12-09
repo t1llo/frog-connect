@@ -3125,6 +3125,7 @@ class FrogKeyboardService :
         clipPanel?.visibility = View.GONE
         quickPanel?.visibility = View.GONE
         emoji?.visibility = View.GONE
+        keyboardFrame?.emojiShadow = false
         featuresMenu?.visibility = View.GONE
         textEditPanel?.visibility = View.GONE
         resizePanel?.visibility = View.GONE
@@ -3168,6 +3169,7 @@ class FrogKeyboardService :
         )
         e.keepRecents = keepsEmojiRecents()
         e.open()
+        keyboardFrame?.emojiShadow = true
         k.visibility = View.INVISIBLE
         showPanelAnimated(e, animate)
         strip?.activePanel = Strip.ActivePanel.EMOJI

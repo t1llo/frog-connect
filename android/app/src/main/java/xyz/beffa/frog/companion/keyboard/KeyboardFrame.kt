@@ -137,9 +137,19 @@ class KeyboardFrame(
     private val shadowPaint = Paint()
     private val shadowAlphas = TopShadow.alphas(pad = false, scale = shadowHeight / TopShadow.LETTERS_ROWS)
     private val padShadowAlphas = TopShadow.alphas(pad = true, scale = shadowHeight / TopShadow.LETTERS_ROWS)
+    private val emojiShadowAlphas = TopShadow.alphas(TopShadow.Profile.EMOJI, scale = shadowHeight / TopShadow.LETTERS_ROWS)
 
     /** True while a stand-alone number or phone pad shows without the strip: Gboard's shorter shadow. */
     var padShadow = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** True while the emoji panel shows: Gboard's longer, darker shadow above it. */
+    var emojiShadow = false
         set(value) {
             if (field != value) {
                 field = value
@@ -416,10 +426,15 @@ class KeyboardFrame(
 
     /**
      * Gboard's shadow, row by row ([TopShadow]): up to 4% black at the edge in both themes, 11 rows
-     * (at 1080 px) above the strip, 9 above a stand-alone pad ([padShadow]).
+     * (at 1080 px) above the strip, 9 above a stand-alone pad ([padShadow]), 17 and up to 5% above
+     * the emoji panel ([emojiShadow]).
      */
     private fun drawTopShadow(canvas: Canvas, edge: Float) {
-        val alphas = if (padShadow) padShadowAlphas else shadowAlphas
+        val alphas = when {
+            emojiShadow -> emojiShadowAlphas
+            padShadow -> padShadowAlphas
+            else -> shadowAlphas
+        }
         val top = edge - alphas.size
         for (i in alphas.indices) {
             shadowPaint.color = alphas[i] shl 24
