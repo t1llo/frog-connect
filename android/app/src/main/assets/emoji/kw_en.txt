@@ -9,7 +9,6 @@
 🙂	slightly smiling face	face|happy|slightly|smile|smiling
 🙃	upside-down face	face|hehe|smile|upside-down
 🫠	melting face	disappear|dissolve|embarrassed|face|haha|heat|hot|liquid|lol|melt|melting|sarcasm|sarcastic
-🫫	cracking face	breaking|crumbling|masking|resilience|reveal|tension|transformation
 😉	winking face	face|flirt|heartbreaker|sexy|slide|tease|wink|winking|winks
 😊	smiling face with smiling eyes	blush|eye|eyes|face|glad|satisfied|smile|smiling
 😇	smiling face with halo	angel|angelic|angels|blessed|face|fairy|fairytale|fantasy|halo|happy|innocent|peaceful|smile|smiling|spirit|tale
@@ -84,7 +83,6 @@
 😯	hushed face	epic|face|hushed|omg|stunned|surprised|whoa|woah
 😲	astonished face	astonished|cost|face|no|omg|shocked|totally|way
 😳	flushed face	amazed|awkward|crazy|dazed|dead|disbelief|embarrassed|face|flushed|geez|heat|hot|impressed|jeez|what|wow
-🫪	distorted face	anxiety|bloated|panic|shocked|surprised|vulnerable
 🥺	pleading face	begging|big|eyes|face|mercy|not|pleading|please|pretty|puppy|sad|why
 🥹	face holding back tears	admiration|aww|back|cry|embarrassed|face|feelings|grateful|gratitude|holding|joy|please|proud|resist|sad|tears
 😦	frowning face with open mouth	caught|face|frown|frowning|guard|mouth|open|scared|scary|surprise|what|wow
@@ -158,7 +156,6 @@
 💋	kiss mark	dating|emotion|heart|kiss|kissing|lips|mark|romance|sexy
 💯	hundred points	100|a+|agree|clearly|definitely|faithful|fleek|full|hundred|keep|perfect|point|score|TRUE|truth|yup
 💢	anger symbol	anger|angry|comic|mad|symbol|upset
-🫯	fight cloud	argument|brawl|debate|disagreement|fight|ruckus|wrestle
 💥	collision	bomb|boom|collide|comic|explode
 💫	dizzy	comic|shining|shooting|star|stars
 💦	sweat droplets	comic|drip|droplet|droplets|drops|splashing|squirt|sweat|water|wet|work|workout
@@ -199,8 +196,6 @@
 🫵	index pointing at the viewer	at|finger|hand|index|pointing|poke|viewer|you
 👍	thumbs up	+1|good|hand|like|thumb|up|yes
 👎	thumbs down	-1|bad|dislike|down|good|hand|no|nope|thumb|thumbs
-🫹	leftwards thumb sign	grip|left|neutral|point|that|this
-🫺	rightwards thumb sign	grip|neutral|point|right|that|this
 ✊	raised fist	clenched|fist|hand|punch|raised|solidarity
 👊	oncoming fist	absolutely|agree|boom|bro|bruh|bump|clenched|correct|fist|hand|knuckle|oncoming|pound|punch|rock|ttyl
 🤛	left-facing fist	fist|left-facing|leftwards
@@ -405,7 +400,6 @@
 🧟‍♂️	man zombie	apocalypse|dead|halloween|horror|man|scary|undead|walking|zombie
 🧟‍♀️	woman zombie	apocalypse|dead|halloween|horror|scary|undead|walking|woman|zombie
 🧌	troll	fairy|fantasy|monster|tale|trolling
-🫈	hairy creature	bigfoot|cryptid|forest|giant|hairy|sasquatch|woodwose|yeti
 💆	person getting massage	face|getting|headache|massage|person|relax|relaxing|salon|soothe|spa|tension|therapy|treatment
 💆‍♂️	man getting massage	face|getting|headache|man|massage|relax|relaxing|salon|soothe|spa|tension|therapy|treatment
 💆‍♀️	woman getting massage	face|getting|headache|massage|relax|relaxing|salon|soothe|spa|tension|therapy|treatment|woman
@@ -451,7 +445,6 @@
 🏃‍➡️	person running: facing right	facing|fast|hurry|marathon|move|person|quick|race|racing|right|run|rush|speed
 🏃‍♀️‍➡️	woman running: facing right	facing|fast|hurry|marathon|move|quick|race|racing|right|run|rush|speed|woman
 🏃‍♂️‍➡️	man running: facing right	facing|fast|hurry|man|marathon|move|quick|race|racing|right|run|rush|speed
-🧑‍🩰	ballet dancer	ballet|dancer
 💃	woman dancing	dance|dancer|dancing|elegant|festive|flair|flamenco|groove|let’s|salsa|tango|woman
 🕺	man dancing	dance|dancer|dancing|elegant|festive|flair|flamenco|groove|let’s|man|salsa|tango
 🕴️	person in suit levitating	business|levitating|person|suit
@@ -660,7 +653,6 @@
 🐳	spouting whale	animal|beach|face|ocean|spouting|whale
 🐋	whale	animal|beach|ocean
 🐬	dolphin	animal|beach|flipper|ocean
-🫍	orca	marine|ocean|whale
 🦭	seal	animal|lion|ocean|sea
 🐟	fish	animal|dinner|fishes|fishing|Pisces|zodiac
 🐠	tropical fish	animal|fish|fishes|tropical
@@ -677,7 +669,6 @@
 🦪	oyster	diving|pearl
 🐌	snail	animal|escargot|garden|nature|slug
 🦋	butterfly	insect|pretty
-🫌	monarch butterfly	caterpillar|change|fragile|hope|insect|metamorphosis|migration|transformation
 🐛	bug	animal|garden|insect
 🐜	ant	animal|garden|insect
 🐝	honeybee	animal|bee|bumblebee|honey|insect|nature|spring
@@ -749,7 +740,6 @@
 🌶️	hot pepper	hot|pepper
 🫑	bell pepper	bell|capsicum|food|pepper|vegetable
 🥒	cucumber	food|pickle|vegetable
-🫝	pickle	brine|condiment|cucumber|ferment|gherkin|relish|trouble
 🥬	leafy green	bok|burgers|cabbage|choy|green|kale|leafy|lettuce|salad
 🥦	broccoli	cabbage|wild
 🧄	garlic	flavoring
@@ -862,7 +852,6 @@
 🧭	compass	direction|magnetic|navigation|orienteering
 🏔️	snow-capped mountain	cold|mountain|snow|snow-capped
 ⛰️	mountain	
-🛘	landslide	avalanche|danger|disaster|earthquake|mountain|mudslide|rocks
 🌋	volcano	eruption|mountain|nature
 🗻	mount fuji	fuji|mount|mountain|nature
 🏕️	camping	
@@ -970,7 +959,6 @@
 🚦	vertical traffic light	drove|intersection|light|signal|stop|stoplight|traffic|vertical
 🛑	stop sign	octagonal|sign|stop
 🚧	construction	barrier
-🛙	lighthouse	beacon|enlightenment|guidance|hope|light|maritime|navigation|sea|signal
 ⚓	anchor	ship|tool
 🛟	ring buoy	buoy|float|life|lifesaver|preserver|rescue|ring|safety|save|saver|swim
 ⛵	sailboat	boat|resort|sailing|sea|yacht
@@ -1070,7 +1058,6 @@
 ☃️	snowman	cold|man|snow
 ⛄	snowman without snow	cold|man|snow|snowman
 ☄️	comet	space
-🪋	meteor	apocalypse|falling|fireball|gravity|rock|space|star
 🔥	fire	af|burn|flame|hot|lit|litaf|tool
 💧	droplet	cold|comic|drop|nature|sad|sweat|tear|water|weather
 🌊	water wave	nature|ocean|surf|surfer|surfing|water|wave
@@ -1226,7 +1213,6 @@
 📻	radio	entertainment|tbt|video
 🎷	saxophone	instrument|music|sax
 🎺	trumpet	instrument|music
-🪊	trombone	brass|instrument|jazz|music|sad|slide
 🪗	accordion	box|concertina|instrument|music|squeeze|squeezebox
 🎸	guitar	instrument|music|strat
 🎹	musical keyboard	instrument|keyboard|music|musical|piano
@@ -1292,7 +1278,6 @@
 🏷️	label	tag
 🪙	coin	dollar|euro|gold|metal|money|rich|silver|treasure
 💰	money bag	bag|bank|bet|billion|cash|cost|dollar|gold|million|money|moneybag|paid|paying|pot|rich|win
-🪎	treasure chest	gem|gold|jewels|loot|money|prize|silver|valuables|wealth
 💴	yen banknote	bank|banknote|bill|currency|money|note|yen
 💵	dollar banknote	bank|banknote|bill|currency|dollar|money|note
 💶	euro banknote	100|bank|banknote|bill|currency|euro|money|note|rich
@@ -1321,7 +1306,6 @@
 🖌️	paintbrush	painting
 🖍️	crayon	
 📝	memo	communication|media|notes|pencil
-🪌	eraser	correction|delete|drawing|erase|error|mistake|remove|rub|undo|writing
 💼	briefcase	office
 📁	file folder	file|folder
 📂	open file folder	file|folder|open
@@ -1351,7 +1335,6 @@
 🔐	locked with key	bike|closed|key|lock|locked|secure
 🔑	key	keys|lock|major|password|unlock
 🗝️	old key	clue|key|lock|old
-🪍	net with handle	catch|collect|mesh|trap
 🔨	hammer	home|improvement|repairs|tool
 🪓	axe	ax|chop|hatchet|split|wood
 ⛏️	pick	hammer|mining|tool

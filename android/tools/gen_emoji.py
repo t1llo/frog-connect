@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates Frog Keyboard's emoji assets (app/src/main/assets/emoji/).
 
-usage: gen_emoji.py [--cache DIR]
+usage: gen_emoji.py [--cache DIR] [--max-version 16.0]
 
 Sources (all fetched over HTTPS, pinned to exact versions so the output is reproducible):
 - Unicode emoji-test.txt 18.0 (Unicode License v3): the full set of RGI emoji, their names, groups,
@@ -22,8 +22,13 @@ Outputs:
 - related.txt  query<TAB>emoji first<TAB>emoji last, from tools/emoji_related.tsv.
 - NOTICE.txt  Licences and attribution for the bundled data.
 
-The keyboard filters out, at runtime, every emoji the phone's font cannot draw (Paint.hasGlyph),
-so shipping the newest Unicode version never shows empty boxes on older phones.
+Version cap: the data comes from the newest emoji-test.txt, but the picker stops at the Emoji
+version Gboard's own picker ships (PICKER_MAX_VERSION, or --max-version): Gboard 15.1 lists nothing
+from Emoji 17.0, even on a phone whose font draws it, so every emoji newer than the cap is left out
+of every output file (cells, tone and gender forms, keywords, aliases, related picks).
+
+On top of that the keyboard filters out, at runtime, every emoji the phone's font cannot draw
+(Paint.hasGlyph), so older phones never show empty boxes either.
 """
 import argparse
 import json
@@ -34,6 +39,9 @@ import tempfile
 import urllib.request
 
 EMOJI_VERSION = "18.0"
+# The newest Emoji version the picker offers: Gboard 15.1's picker has no Emoji 17.0 (no ballet dancer,
+# hairy creature, fight cloud or toned wrestlers). One constant, also settable with --max-version.
+PICKER_MAX_VERSION = "16.0"
 CLDR_VERSION = "49.0.0"
 EMOJI2_COMMIT = "b008eda1e641fde75b0dbed672062b0a440621b5"
 
@@ -93,8 +101,13 @@ def strip_tones(s):
     return "".join(c for c in s if ord(c) not in TONES)
 
 
+def version(v):
+    """"16.0" -> (16, 0), so versions compare as numbers."""
+    return tuple(int(x) for x in v.split("."))
+
+
 def parse_emoji_test(text):
-    """Returns the fully-qualified emoji in file order as (emoji, group, name)."""
+    """Returns the fully-qualified emoji in file order as (emoji, group, name, Emoji version)."""
     out = []
     group = None
     for line in text.splitlines():
@@ -108,8 +121,10 @@ def parse_emoji_test(text):
         if status.strip() != "fully-qualified":
             continue
         emoji = "".join(chr(int(c, 16)) for c in cps.split())
-        m = re.match(r"\s*\S+\s+E\d+\.\d+\s+(.*)", comment)
-        out.append((emoji, group, m.group(1).strip() if m else ""))
+        m = re.match(r"\s*\S+\s+E(\d+\.\d+)\s+(.*)", comment)
+        if not m:
+            sys.exit(f"emoji-test line without an Emoji version: {line!r}")
+        out.append((emoji, group, m.group(2).strip(), version(m.group(1))))
     return out
 
 
@@ -176,12 +191,24 @@ def apply_two_person_grids(cats, grids):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=os.path.join(tempfile.gettempdir(), "frog-emoji-cache"))
+    ap.add_argument("--max-version", default=PICKER_MAX_VERSION,
+                    help=f"newest Emoji version the picker offers (default {PICKER_MAX_VERSION})")
     args = ap.parse_args()
+    if not re.fullmatch(r"\d+\.\d+", args.max_version):
+        sys.exit(f"--max-version wants a version like 16.0, not {args.max_version!r}")
+    cap_label = args.max_version
+    cap = version(cap_label)
     os.makedirs(args.cache, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
 
-    tests = parse_emoji_test(fetch(EMOJI_TEST_URL, args.cache))
-    tests = [t for t in tests if t[1] != "Component"]
+    every = [t for t in parse_emoji_test(fetch(EMOJI_TEST_URL, args.cache)) if t[1] != "Component"]
+    # Every emoji emoji-test knows (lookup key -> its Emoji version), and the ones above the cap.
+    known = {key(e): v for e, _, _, v in every}
+    too_new = {k for k, v in known.items() if v > cap}
+    # From here on only emoji up to the cap exist, for every output below.
+    tests = [(e, g, n) for e, g, n, v in every if v <= cap]
+    print(f"cap Emoji {cap_label}: {len(every) - len(tests)} of {len(every)} emoji-test emoji are newer "
+          "and left out", file=sys.stderr)
     canonical = {key(e): e for e, _, _ in tests}
     names = {e: n for e, _, n in tests}
 
@@ -196,10 +223,15 @@ def main():
                 continue
             fq = []
             for x in items:
-                e = canonical.get(key(x))
-                if e is None:
+                if key(x) not in known:
                     sys.exit(f"emoji2 lists {x!r} which emoji-test {EMOJI_VERSION} does not have")
-                fq.append(e)
+                if key(x) in too_new:
+                    # Newer than the cap: left out, and so are its tone forms (they are newer still).
+                    continue
+                fq.append(canonical[key(x)])
+            # A cell whose own emoji is too new goes; the next form in its line is not promoted.
+            if key(items[0]) in too_new or not fq:
+                continue
             cell, variants = fq[0], fq[1:]
             if cell in placed:
                 continue
@@ -256,7 +288,8 @@ def main():
 
     total_cells = sum(len(c) for _, c in cats)
     with open(os.path.join(OUT, "emoji.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"# Frog Keyboard emoji, generated by tools/gen_emoji.py: Unicode emoji {EMOJI_VERSION}, "
+        f.write(f"# Frog Keyboard emoji, generated by tools/gen_emoji.py: Unicode emoji {EMOJI_VERSION} data, "
+                f"picker capped at Emoji {cap_label} like Gboard 15.1, "
                 f"ordered like androidx emoji2-emojipicker ({EMOJI2_COMMIT[:12]}). Do not edit.\n")
         for cid, cells in cats:
             f.write(f"@{cid}\n")
@@ -294,6 +327,9 @@ def main():
             if line.startswith("#") or not line.strip():
                 continue
             e, words = line.rstrip("\n").split("\t", 1)
+            if key(e) in too_new:
+                print(f"emoji_aliases.tsv: {e!r} is newer than Emoji {cap_label}, left out", file=sys.stderr)
+                continue
             e = canonical.get(key(e), e)
             f.write(f"{e}\t{words.strip()}\n")
 
@@ -308,6 +344,10 @@ def main():
             for emojis in lists:
                 fq = []
                 for e in emojis.split():
+                    if key(e) in too_new:
+                        print(f"emoji_related.tsv: {e!r} ({query.strip()}) is newer than Emoji {cap_label}, "
+                              "left out", file=sys.stderr)
+                        continue
                     if key(e) not in canonical:
                         sys.exit(f"emoji_related.tsv: {e!r} is not an emoji in emoji-test {EMOJI_VERSION}")
                     fq.append(canonical[key(e)])
@@ -321,6 +361,7 @@ def main():
             "========================\n\n"
             "The files in this folder are generated by android/tools/gen_emoji.py from:\n\n"
             f"- Unicode emoji-test.txt, version {EMOJI_VERSION} ({EMOJI_TEST_URL})\n"
+            f"  The picker keeps only emoji up to Emoji {cap_label}, like Gboard 15.1's picker.\n"
             f"- Unicode CLDR {CLDR_VERSION.rsplit('.', 1)[0]} annotations and derived annotations for "
             f"{', '.join(LANGS)} (cldr-json)\n"
             "  Both are Copyright (c) Unicode, Inc. and used under the Unicode License v3, reproduced below.\n"
@@ -339,6 +380,35 @@ def main():
         f.write(fetch(UNICODE_LICENSE_URL, args.cache).strip() + "\n\n")
         f.write("----------------------------------------------------------------------------------------\n\n")
         f.write(fetch(APACHE_LICENSE_URL, args.cache).strip() + "\n")
+
+    self_check(too_new, cap_label)
+    for cid, cells in cats:
+        print(f"  {cid}: {len(cells)} cells", file=sys.stderr)
+
+
+def self_check(too_new, cap_label):
+    """Reads every written file back and stops if any emoji in it is newer than the cap."""
+    found = []
+    for name in sorted(os.listdir(OUT)):
+        if not name.endswith(".txt") or name == "NOTICE.txt":
+            continue
+        with open(os.path.join(OUT, name), encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                line = line.rstrip("\n")
+                # Comments start "# " (a keycap such as #️⃣ starts with "#" too); "@" starts a category.
+                if not line or line.startswith("# ") or line.startswith("@"):
+                    continue
+                cols = line.split("\t")
+                if name == "emoji.txt":
+                    tokens = line.split(" ")
+                elif name == "related.txt":
+                    tokens = " ".join(cols[1:]).split()
+                else:  # kw_*.txt, aliases.txt: the emoji is the first column
+                    tokens = cols[:1]
+                found += [f"{name}:{n} {t!r}" for t in tokens if key(t) in too_new]
+    if found:
+        sys.exit(f"self-check: {len(found)} emoji newer than Emoji {cap_label} in the output, e.g. {found[:5]}")
+    print(f"self-check: no emoji newer than Emoji {cap_label} in {OUT}", file=sys.stderr)
 
 
 if __name__ == "__main__":

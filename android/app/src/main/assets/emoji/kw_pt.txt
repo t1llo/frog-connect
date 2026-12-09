@@ -9,7 +9,6 @@
 🙂	rosto levemente sorridente	feliz|rosto|rosto sorrindo|sorriso|sorriso leve
 🙃	rosto de cabeça para baixo	de cabeça para baixo|rosto invertido
 🫠	rosto derretendo	calor|derretendo|derreter|desaparecer|dissolver|envergonhada|haha|quente|sarcasmo|sarcástica|vergonha
-🫫	rosto rachando	decepção|quebrar|quebrar a cara|resiliência|revelação|tensão|transformação
 😉	rosto com olho piscando	flerte|piscada|rosto|rosto piscando
 😊	rosto sorridente com olhos sorridentes	alegre|encabulada|envergonhada|feliz|fofo|ruborizar|satisfeita|sim|sorriso|vergonha
 😇	rosto sorridente com auréola	anjinho|anjo|auréola|inocente|rosto|sorriso|sorriso com auréola
@@ -84,7 +83,6 @@
 😯	rosto surpreso	espantado|rosto|surpreso|uau
 😲	rosto espantado	chocado|estupefato|rosto|totalmente chocado
 😳	rosto ruborizado	atordoado|deslumbrado|horrorizado|impressionado|rosto|ruborizado|vergonha
-🫪	rosto distorcido	ansiedade|chocado|inchado|pânico|surpreso|vulnerável
 🥺	rosto implorando	implorando|olhar de cachorrinho|olhos grandes|perdão|por favor|por que não|pq não|rosto|triste
 🥹	rosto segurando as lágrimas	admiração|alegria|chorar|com raiva|emoção|gratidão|iti malia|lágrimas|orgulho|por favor|resistir|tristeza
 😦	rosto franzido com boca aberta	aberta|assustado|boca|decepcionado|inesperado|rosto assustado|uau
@@ -158,7 +156,6 @@
 💋	marca de beijo	beijo|lábios|romance
 💯	cem pontos	100|cem|certamente|certeza|conte comigo|pontos|sem dúvida|top|total
 💢	símbolo de raiva	com raiva|emoção|engraçado|raiva
-🫯	nuvem de briga	briga|debate|desacordo|discussão|luta|tumulto
 💥	colisão	emoção|engraçado|explosão|símbolo de colisão
 💫	zonzo	brilhante|emoção|engraçado|estrelas|olhando para as estrelas
 💦	pingos de suor	borrifo|com suor|emoção|engraçado|splash|suor
@@ -199,8 +196,6 @@
 🫵	indicador apontando para o visualizador	aí|apontar|cutucar|dedo|indicador|mão|tu|você
 👍	polegar para cima	beleza|cima|concordo|dedão|joia|mão|ok|polegar|sim|sinal|valeu
 👎	polegar para baixo	dedão|dedão para baixo|desaprovação|desaprovado|mão|não|não gostei|para baixo|ruim|sinal
-🫹	sinal de polegar para a esquerda	apontar|aquele|aquilo|esquerda|essa|esse|esta|este|isso|isto|lado|neutro
-🫺	sinal de polegar para a direita	apontar|aquele|aquilo|direita|essa|esse|esta|este|isso|isto|lado|neutro
 ✊	punho levantado	pedra|punho|punho erguido|solidariedade
 👊	soco	beleza|fechado|força|mão|punho|tá ligado
 🤛	punho esquerdo	esquerdo|fechada|mão|punho|soco
@@ -405,7 +400,6 @@
 🧟‍♂️	homem zumbi	cazumbi
 🧟‍♀️	mulher zumbi	cazumbi
 🧌	troll	conto|fadas|fantasia|gigante|monstro|ogro
-🫈	criatura peluda	críptido|EUA|floresta|gigante|pé grande|pé‑grande|peludo|sasquatch|yeti
 💆	pessoa recebendo massagem facial	dor de cabeça|massagem|massagem facial|pele|relaxar|rosto|spa|tensão
 💆‍♂️	homem recebendo massagem facial	acalmar|dor de cabeça|homem|massagem|menino|relaxamento|relaxar|rosto|salão|tensão|tenso
 💆‍♀️	mulher recebendo massagem facial	massagem|mulher|relaxamento
@@ -451,7 +445,6 @@
 🏃‍➡️	pessoa correndo: de frente para a direita	a|correndo|correr|corrida|de|direita|esporte|frente|maratona|maratonista|para|pessoa|pressa
 🏃‍♀️‍➡️	mulher correndo: de frente para a direita	a|corredora|correndo|corrida|de|direita|esporte|frente|garota|guria|maratona|menina|mulher|para|pressa|rápida|rápido
 🏃‍♂️‍➡️	homem correndo: de frente para a direita	a|corrida|de|direita|esporte|frente|homem|homem correndo|maratona|para
-🧑‍🩰	bailarina	bailarino|balé|ballet|dançarina|dançarino
 💃	mulher dançando	bailarina|dança|dançando|flamenco|mulher|pessoas|salsa|tango|vamos dançar
 🕺	homem dançando	dançando|homem
 🕴️	homem de terno levitando	homem|homem de terno|terno
@@ -660,7 +653,6 @@
 🐳	baleia esguichando água	animal|baleia|esguicho
 🐋	baleia	animal|mar|oceano
 🐬	golfinho	animal|oceano
-🫍	orca	baleia|marinho|oceano
 🦭	foca	animal|animal marinho|leão marinho|leão-marinho|oceano
 🐟	peixe	animal|Peixes|pesca|pescar|signo de peixes|zodíaco
 🐠	peixe tropical	animal|peixe
@@ -677,7 +669,6 @@
 🦪	ostra	frutos do mar|mar|mergulho|pérola
 🐌	caracol	animal|escargot
 🦋	borboleta	beleza|inseto
-🫌	borboleta-monarca	esperança|frágil|inseto|lagarta|metamorfose|migração|mudança|transformação
 🐛	inseto	animal|centopeia|lagarta
 🐜	formiga	animal|inseto
 🐝	abelha	animal|inseto|natureza
@@ -749,7 +740,6 @@
 🌶️	pimenta	apimentada|apimentado|tempero
 🫑	pimentão	alimento|capsicum|comida|pimenta|pimentão verde|vegetal
 🥒	pepino	comida|fome|legume|picles|salada|vegetal
-🫝	picles	condimento|conserva|fermentar|pepino|problema|salmoura
 🥬	verdura	alface|bok choy|comida|couve|hambúrguer|repolho|repolho chinês|salada
 🥦	brócolis	brócoli
 🧄	alho	tempero
@@ -862,7 +852,6 @@
 🧭	bússola	bússola magnética|direção|ímã|magnético|navegação|norte|orientação|pontos cardeais
 🏔️	montanha com neve	alpes|frio|montanha|neve
 ⛰️	montanha	natureza
-🛘	deslizamento	avalanche|desastre|montanha|perigo|rochas|terremoto
 🌋	vulcão	erupção vulcânica|lava|natureza
 🗻	Monte Fuji	montanha
 🏕️	acampamento	barraca
@@ -970,7 +959,6 @@
 🚦	semáforo vertical	cruzamento|luz|semáforo|sinal|sinaleira|trânsito|vertical
 🛑	sinal de pare	pare|sinal
 🚧	em construção	construção|símbolo|símbolo para “em construção”
-🛙	farol	esperança|iluminação|luz|mar|marítimo|navegação|orientação|sinal
 ⚓	âncora	marinha|navegar|sinal
 🛟	boia	colete|flutuar|guarda-vidas|guardar|nadar|resgate|salva|salva-vidas|segurança|vidas
 ⛵	barco a vela	barco|iate|navegar|oceano|praia|resort|vela
@@ -1070,7 +1058,6 @@
 ☃️	boneco de neve	boneco|clima|frio|inverno|neve
 ⛄	boneco de neve sem neve	boneco|frio|inverno|neve
 ☄️	cometa	espaço|estrela cadente|meteoro|satélite
-🪋	meteoro	apocalipse|bola de fogo|espaço|estrela|gravidade|queda|rocha
 🔥	fogo	chama
 💧	gota	com suor|engraçado|gota de suor|suor
 🌊	onda	água|mar|oceano|praia|surfe|tsunami
@@ -1226,7 +1213,6 @@
 📻	rádio	radiola|som|vídeo
 🎷	saxofone	instrumento|instrumento musical|música|sax
 🎺	trompete	instrumento|instrumento musical|música
-🪊	trombone	instrumento|jazz|música|sopro|triste
 🪗	acordeão	concertina|instrumento|música|sanfona
 🎸	guitarra	instrumento|instrumento musical|música
 🎹	teclado musical	instrumento|instrumento musical|música|piano|teclado
@@ -1292,7 +1278,6 @@
 🏷️	etiqueta	identificar|rótulo
 🪙	moeda	dinheiro|dólar|euro|metal|ouro|prata|real|rica|rico|tesouro
 💰	saco de dinheiro	dinheiro|dólares|saco
-🪎	baú de tesouro	dinheiro|joia|joias|ouro|prata|prêmio|riqueza|tesouro
 💴	nota de iene	cédula|dinheiro|grana|iene|moeda|nota
 💵	nota de dólar	dinheiro|dólar|moeda|nota|nota bancária
 💶	nota de euro	cédula|dinheiro|euro|grana|moeda|nota
@@ -1321,7 +1306,6 @@
 🖌️	pincel	pintando|pintar
 🖍️	giz de cera	cera|desenho|giz|vermelho
 📝	memorando	anotações|caderno|comunicação|lápis|notas
-🪌	borracha	apagar|correção|desenho|desfazer|equívoco|erro|escrita|excluir|passar|remover
 💼	maleta	mala|pasta
 📁	pasta de arquivos	arquivo|pasta
 📂	pasta de arquivos aberta	aberta|abrir|arquivo|pasta
@@ -1351,7 +1335,6 @@
 🔐	cadeado fechado com chave	cadeado|chave|fechado|seguro|trancado
 🔑	chave	senha|trancado|trancar
 🗝️	chave antiga	antiga|chave|fechadura
-🪍	rede com cabo	armadilha|capturar|coletar|malha
 🔨	martelo	construção|ferramenta|martelada|reparo
 🪓	machado	cortar|madeira|partir
 ⛏️	picareta	ferramenta|mineração

@@ -9,7 +9,6 @@
 🙂	faccina con sorriso accennato	contento|faccina|faccina che sorride|felice|mezzo sorriso|ok|sorrisetto|sorriso|sorriso a bocca chiusa|sorriso accennato|va bene
 🙃	faccina sottosopra	ah ah|ah ah ah|ahah|ahahah|arrabbiato|capovolto|faccina|sarcastico|scombussolata|sottosopra|triste
 🫠	faccina che si scioglie	afa|caldo|dissolversi|liquefarsi|liquido|sciogliendo|sciogliersi|sciolto|sparire|squagliando|squagliarsi
-🫫	faccia screpolata	maschera|resilienza|rivelare|rottura|sgretolamento|tensione|trasformazione
 😉	faccina che fa l’occhiolino	capirsi|faccina|fare l’occhiolino|flirtare|intesa|occhio|occhiolino|sexy|strizzare l’occhio
 😊	faccina con occhi sorridenti	arrossire|bocca|faccina|felice|felicità|imbarazzato|occhi|occhi sorridenti|sorriso|timido
 😇	faccina con sorriso e aureola	angelo|angioletto|aureola|faccina sorridente con aureola|innocente|santarellino|santo|sorriso con aureola|spirito
@@ -84,7 +83,6 @@
 😯	faccina sorpresa	faccina|incredulo|omg|sbalordito|sorpresa|sorpreso|wow
 😲	faccina stupita	cosa?|davvero|faccina|non ci credo|oddio|omg|scioccato|sorpresa|sorpreso|stupito
 😳	faccina imbarazzata	confuso|faccina|faccina arrossata|faccina con guance rosse|faccina con occhi aperti|guance rosse|imbarazzato|occhi
-🫪	faccina stravolta	ansia|panico|scioccato|sconvolto|sorpresa|vulnerabile
 🥺	faccina supplichevole	faccina implorante|faccina sull’orlo delle lacrime|lacrime|occhi da cucciolo|occhioni|per favore|per piacere|supplicare|triste
 🥹	faccina che trattiene le lacrime	ammirazione|faccina con gli occhi umidi|fiero|gioia|gratitudine|grato|imbarazzato|lacrime|orgoglioso|per favore|piangere|resistere|sentimenti|trattenere|triste
 😦	faccina imbronciata con bocca aperta	bocca aperta|corrucciata|male|no|noo|paura|sorpresa|wow
@@ -158,7 +156,6 @@
 💋	impronta della bocca	bacio|labbra|romanticismo|romantico|rossetto|segno delle labbra|sexy
 💯	100 punti	100|cento|d’accordo|massimo|punteggio|punteggio pieno|punti|sicuro|tutto
 💢	rabbia	arrabbiato|emozione|fumetto|simbolo
-🫯	nuvoletta di zuffa	confusione|dibattito|disaccordo|discussione|lotta|rissa|zuffa
 💥	collisione	bomba|boom|emozione|esplodere|esplosione|fumetto|simbolo collisione
 💫	stella con scia	fumetto|stella cadente|vertiginoso|vorticoso
 💦	gocce di sudore	acqua|allenamento|fumetto|gocce|gocciolare|schizzo|sudata|sudato|sudore
@@ -199,8 +196,6 @@
 🫵	indice verso l’osservatore	dito puntato|indicare|indice puntato|mano|puntare|tu
 👍	pollice in su	+1|bene|capito|certo|d’accordo|dito|mi piace|ok|perfetto|sì|va bene
 👎	pollice verso	giù|in basso|mano|no|non mi piace|pollice|pollice abbassato|pollice in giù|segno
-🫹	segno del pollice a sinistra	indicare|neutro|presa|quello|questo|sinistra
-🫺	segno del pollice a destra	destra|indicare|neutro|presa|quello|questo
 ✊	pugno	alzato|lotta|mano|pugno chiuso|sasso|solidarietà
 👊	pugno chiuso	d’accordo|mano|ok|patto|pugno|rock|sì
 🤛	pugno a sinistra	mano|mano chiusa|pugno|sinistra
@@ -405,7 +400,6 @@
 🧟‍♂️	zombie uomo	morto vivente
 🧟‍♀️	zombie donna	morto vivente
 🧌	troll	fantasia|favola|fiaba|mostro
-🫈	creatura pelosa	bigfoot|criptide|foresta|gigante|peloso|sasquatch|scimmione|yeti
 💆	persona che riceve un massaggio	centro estetico|estetista|faccia|mal di testa|massaggio|massaggio facciale|relax|spa|testa
 💆‍♂️	uomo che riceve un massaggio	centro estetico|mal di testa|massaggio al viso per uomo|persona|relax|spa|tensione|testa|viso
 💆‍♀️	donna che riceve un massaggio	donna|faccia|massaggio|massaggio al viso per donna|viso
@@ -451,7 +445,6 @@
 🏃‍➡️	persona che corre: a destra	a|correre|corsa|destra|di corsa|gara|jogging|maratona|persona|persona che corre|sport
 🏃‍♀️‍➡️	donna che corre: a destra	a|correre|corsa|destra|di corsa|donna|donna che corre|maratona|persona|sport|veloce
 🏃‍♂️‍➡️	uomo che corre: a destra	a|correre|corsa|destra|sport|uomo|uomo che corre
-🧑‍🩰	persona che danza	ballerina|ballerino|balletto
 💃	donna che balla	ballare|ballerina|ballo|donna|flamenco|lavoro|olé|salsa|tango
 🕺	uomo che balla	ballare|ballo|disco|discoteca|lavoro|uomo
 🕴️	uomo con completo che levita	abbigliamento|abito|business man|cravatta|giacca|lavoro|persona|uomo|uomo elegante che levita|vestito elegante
@@ -660,7 +653,6 @@
 🐳	balena che spruzza acqua	animale|animali|balena|balenottera|cetaceo|mare|oceano|spruzzare
 🐋	balena	animale|animali|cetaceo|mare|oceano
 🐬	delfino	animale|cetaceo|mare|oceano|spiaggia
-🫍	orca	animale|cetaceo|marino|oceano
 🦭	foca	animale|leone marino|mare|oceano|otaria
 🐟	pesce	animale|animali|mare|oceano|pesci|segno zodiacale dei Pesci
 🐠	pesce tropicale	animale|animali|mare|oceano|pesce
@@ -677,7 +669,6 @@
 🦪	ostrica	alimento|cibo|mollusco|ostrea|perla
 🐌	lumaca	animale|giardino|lentezza|lento|lumachina|lumacone|natura
 🦋	farfalla	ali|animale|colorata|insetto
-🫌	farfalla monarca	bruco|cambiamento|fragile|insetto|metamorfosi|migrazione|speranza|trasformazione
 🐛	insetto	animale|bruco|giardino|millepiedi
 🐜	formica	animale|formichina|insetto|lavorare
 🐝	ape	animale|bombo|giardino|insetto|miele|natura|primavera|regina|vespa
@@ -749,7 +740,6 @@
 🌶️	peperoncino	cibo|hot|piccante|verdura
 🫑	peperone	cibo|ortaggio|peperone verde|verdure
 🥒	cetriolo	cetriolino sottaceto|cibo|ortaggio|sott’aceto|sotto aceto|verdura
-🫝	sottaceto	cetriolino|cetriolo|condimento|fermentare|salamoia|salsa
 🥬	verdure a foglia	bok choy|cavolo|cavolo cinese|cavolo nero|foglia verde|hamburger|insalata|kale|lattuga|verdura|verza
 🥦	broccoli	broccolo|cavolo nero|cibo|verde|verdura
 🧄	aglio	alimento|cibo|condimento|insaporire|insaporitore|spicchio d’aglio
@@ -862,7 +852,6 @@
 🧭	bussola	direzione|magnetica|navigazione|orientamento
 🏔️	montagna innevata	cima|ghiacciaio|inverno|montagna|paesaggio
 ⛰️	montagna	arrampicata|cima|vetta
-🛘	frana	disastro|montagna|pericolo|rocce|smottamento|terremoto|valanga
 🌋	vulcano	eruzione|etna|Etna|lava|natura|Vesuvio|vulcano in eruzione
 🗻	Monte Fuji	Fuji|Giappone|montagna|monte|natura|paesaggio
 🏕️	campeggio	lago|montagna|tenda|vacanza
@@ -970,7 +959,6 @@
 🚦	semaforo verticale	incrocio|luce|segnale|semaforo|stop|traffico|verticale
 🛑	segnale di stop	geometria|ottagonale|ottagono|rosso|segnale|stop
 🚧	area cantiere	costruzione|giallo e nero|simbolo|simbolo area cantiere
-🛙	faro	guida|illuminazione|luce|mare|marittimo|navigazione|segnale|speranza
 ⚓	ancora	mare|marina|marinaio|nave|simbolo
 🛟	salvagente	ciambella|galleggiante|gonfiabile|nuotare|salvare|salvataggio|sicurezza|soccorso
 ⛵	barca a vela	barca|località balneare|mare|sport|vacanza|vela|yacht
@@ -1070,7 +1058,6 @@
 ☃️	pupazzo di neve	freddo|inverno|meteo|neve|pupazzo|pupazzo innevato
 ⛄	pupazzo di neve senza neve	inverno|natura|neve|pupazzo|pupazzo di neve
 ☄️	cometa	natura|spazio|stella cometa
-🪋	meteora	apocalisse|caduta|gravità|palla di fuoco|roccia|spazio|stella
 🔥	fuoco	bruciare|caldo|calore|esplosione|falò|fiamma|fiamme|inferno|passione
 💧	goccia	acqua|freddo|fumetto|lacrima|natura|sudore|triste
 🌊	onda	acqua|la grande onda|mare|natura|oceano|onda d’acqua|onda del mare|surf
@@ -1226,7 +1213,6 @@
 📻	radio	ascoltare|ascoltare la radio|musica|stazioni radio
 🎷	sassofono	blues|jazz|musica|sax|strumento|strumento musicale|suonare
 🎺	tromba	band|banda|blues|concerto|gruppo|jazz|musica|strumento|strumento musicale
-🪊	trombone	coulisse|jazz|musica|ottone|strumento|tiro
 🪗	fisarmonica	concertina|musica|organetto|strumento musicale
 🎸	chitarra	band|basso|corde|elettrica|musica|rock|strumento|strumento musicale|suonare
 🎹	piano	classica|comporre|jazz|musica|pianoforte|strumento|strumento musicale|suonare|tastiera
@@ -1292,7 +1278,6 @@
 🏷️	etichetta	identificativo|prezzo|talloncino
 🪙	moneta	argento|denaro|dollaro|euro|metallo|oro|ricco|soldi|tesoro
 💰	sacco di soldi	banca|borsa|contanti|denaro|dollari|oro|pagare|ricchezza|ricco|sacco per soldi|soldi|tesoro
-🪎	forziere	argento|bottino|denaro|gemme|gioielli|oro|premio|ricchezza|valori
 💴	banconota Yen	banca|banconota|denaro|Giappone|soldi|valuta|Yen
 💵	banconota Dollaro	banca|banconota|banconote|contanti|denaro|Dollaro|moneta|soldi|valuta
 💶	banconota Euro	banca|banconota|cash|crisi|denaro|Euro|milionario|soldi|valuta
@@ -1321,7 +1306,6 @@
 🖌️	pennello	arte|artista|colorare|dipingere|pennellare|pittore|pittrice
 🖍️	pastello a cera	colorare|colorare con pastelli|colori|disegnare|pastello|scrivere|scuola
 📝	memo	appunti|blocco note|block notes|comunicazione|matita|nota|scrivere|taccuino
-🪌	gomma per cancellare	annullare|cancellare|correzione|disegno|eliminare|errore|rimuovere|sbaglio|scrittura|strofinare
 💼	valigetta 24 ore	24 ore|borsa|documenti|lavoro|porta documenti|ufficio|valigetta
 📁	cartella file	archiviare|archivio|cartella|computer|file|ufficio
 📂	cartella aperta	aperta|cartella|file
@@ -1351,7 +1335,6 @@
 🔐	lucchetto chiuso con chiave	chiave|chiuso a chiave|lucchetto|lucchetto chiuso|lucchetto chiuso a chave|segreto|sicurezza|sicuro
 🔑	chiave	casa|lucchetto|password|segreto|sicuro
 🗝️	chiave antica	chiave|chiudere a chiave|indizio|segreto|serratura
-🪍	retino	catturare|raccogliere|rete|trappola
 🔨	martello	attrezzo|bricolage|falegname|lavoro|meccanico|muratore|operaio|riparare|riparazioni|utensile
 🪓	ascia	accetta|boscaiolo|taglialegna
 ⛏️	piccone	attrezzo|miniera|picconare|scalare|scavare|utensile

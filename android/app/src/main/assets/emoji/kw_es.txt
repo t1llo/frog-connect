@@ -9,7 +9,6 @@
 🙂	cara sonriendo ligeramente	cara|sonrisa
 🙃	cara al revés	cara|revés
 🫠	cara derritiéndose	calor|derretido|derretirse|desaparecer|fundirse|líquido
-🫫	cara resquebrajándose	desmoronar|enmascarar|resiliencia|revelar|romper|tensión|transformación
 😉	cara guiñando el ojo	cara|guiño
 😊	cara feliz con ojos sonrientes	cara|ojo|rubor|sonrisa
 😇	cara sonriendo con aureola	ángel|cara|halo|sonrisa
@@ -84,7 +83,6 @@
 😯	cara estupefacta	alucinado|cara|estupefacto|sorprendido
 😲	cara asombrada	alucinado|asombrado|cara|pasmado
 😳	cara sonrojada	cara|colorado|sonrojado
-🫪	cara deformada	ansiedad|conmocionado|hinchado|pánico|sorprendido|vulnerable
 🥺	cara suplicante	implorar|ojos adorables|piedad|por favor
 🥹	cara aguantándose las lágrimas	emoción|emocionado|llorar|orgulloso|resistir|triste
 😦	cara con el ceño fruncido y la boca abierta	boca abierta|cara|ceño fruncido con boca abierta
@@ -158,7 +156,6 @@
 💋	marca de beso	beso|labios|romance
 💯	cien puntos	100|pleno|puntos
 💢	símbolo de enfado	cómic|enfadado|enfado
-🫯	nube de pelea	alboroto|altercado|bronca|desacuerdo|discusión|lucha|pelea
 💥	colisión	cómic
 💫	símbolo de mareo	cómic|emoción|estrella|mareo
 💦	gotas de sudor	cómic|emoción|sudor
@@ -199,8 +196,6 @@
 🫵	dedo índice apuntándote a ti	apuntar|ti|tú
 👍	pulgar hacia arriba	arriba|mano|pulgar|señal
 👎	pulgar hacia abajo	abajo|mano|pulgar|señal
-🫹	pulgar hacia la izquierda	agarrar|eso|esto|izquierda|neutral|señalar
-🫺	pulgar hacia la derecha	agarrar|derecha|eso|esto|neutral|señalar
 ✊	puño en alto	cerrado|mano|puñetazo|puño
 👊	puño cerrado	puñetazo|puño
 🤛	puño hacia la izquierda	izquierda|puño
@@ -405,7 +400,6 @@
 🧟‍♂️	zombi hombre	caminante|muerto viviente|no muerto
 🧟‍♀️	zombi mujer	caminante|muerta viviente|no muerta
 🧌	trol	cuento de hadas|fantasía|monstruo
-🫈	criatura peluda	bigfoot|bosque|críptido|gigante|monstruo|peludo|sasquatch|yeti
 💆	persona recibiendo masaje	cara|facial|masaje|salón
 💆‍♂️	hombre recibiendo masaje	cara|facial|masaje|salón
 💆‍♀️	mujer recibiendo masaje	cara|facial|masaje|salón
@@ -451,7 +445,6 @@
 🏃‍➡️	persona corriendo: hacia la derecha	carrera|deporte|derecha|hacia|la|maratón|persona corriendo
 🏃‍♀️‍➡️	mujer corriendo: hacia la derecha	carrera|correr|derecha|hacia|la|maratón|mujer|mujer corriendo
 🏃‍♂️‍➡️	hombre corriendo: hacia la derecha	carrera|correr|derecha|hacia|hombre|hombre corriendo|la|maratón
-🧑‍🩰	bailarina de ballet	bailarín|bailarina|ballet
 💃	mujer bailando	bailar|mujer
 🕺	hombre bailando	bailar|hombre
 🕴️	persona trajeada levitando	levitar|negocios|persona|traje
@@ -660,7 +653,6 @@
 🐳	ballena soltando un chorro	ballena|chorro de agua
 🐋	ballena	cachalote|cetáceo
 🐬	delfín	cetáceo
-🫍	orca	ballena|mar|marino|océano
 🦭	foca	león marino
 🐟	pez	pececillo|pescado|piscis|zodiaco
 🐠	pez tropical	pez|tropical
@@ -677,7 +669,6 @@
 🦪	ostra	buceo|perla
 🐌	caracol	caracola|molusco
 🦋	mariposa	bonito|insecto
-🫌	mariposa monarca	cambio|esperanza|frágil|insecto|metamorfosis|migración|oruga|transformación
 🐛	bicho	gusano|insecto
 🐜	hormiga	antenas|insecto
 🐝	abeja	insecto|miel
@@ -749,7 +740,6 @@
 🌶️	chile picante	chile|picante|planta
 🫑	pimiento	ají|chile|morrón|rojo|verdura
 🥒	pepino	comida|pepinillo|verdura
-🫝	pepinillo	aperitivo|condimento|encurtido|fermentar|pepino|salmuera
 🥬	verdura de hoja verde	bok choy|col|kale|lechuga|pak choi
 🥦	brócoli	col|repollo
 🧄	ajo	condimento|vampiro
@@ -862,7 +852,6 @@
 🧭	brújula	compás|magnético|navegación|orientación
 🏔️	montaña con nieve	frío|montaña|nieve
 ⛰️	montaña	monte
-🛘	desprendimiento	alud|avalancha|desastre|montaña|peligro|rocas|terremoto
 🌋	volcán	erupción|erupción volcánica
 🗻	monte Fuji	Fuji|montaña|monte|naturaleza
 🏕️	camping	acampada|campamento|vacaciones
@@ -970,7 +959,6 @@
 🚦	semáforo	luz|semáforo vertical|señales de tráfico|tráfico
 🛑	señal de stop	octágono|parada|señal|stop
 🚧	obras	construcción|señal|señal de obras
-🛙	faro	baliza|esperanza|guía|iluminación|luz|mar|marítimo|navegación|señal
 ⚓	ancla	barco|gancho
 🛟	salvavidas	flotador|rescate|seguridad|socorrista
 ⛵	velero	barco|barco de vela|yate
@@ -1070,7 +1058,6 @@
 ☃️	muñeco de nieve con nieve	nieve
 ⛄	muñeco de nieve	muñeco de nieve sin nieve|nieve
 ☄️	cometa espacial	cometa|espacio|meteorito
-🪋	meteorito	apocalipsis|bola de fuego|caída|espacio|estrella|gravedad|roca
 🔥	fuego	llama
 💧	gota	agua|cómic|sudor
 🌊	ola de mar	mar|océano|ola
@@ -1226,7 +1213,6 @@
 📻	radio	
 🎷	saxofón	instrumento|instrumento musical|música|saxo
 🎺	trompeta	instrumento|instrumento musical|música
-🪊	trombón	instrumento|jazz|metal|música|triste|viento
 🪗	acordeón	concertina
 🎸	guitarra	instrumento|instrumento musical|música
 🎹	teclado musical	instrumento|instrumento musical|música|piano|teclado
@@ -1292,7 +1278,6 @@
 🏷️	etiqueta	
 🪙	moneda	dinero|metal|oro|plata|tesoro
 💰	bolsa de dinero	bolsa|bolsa de dólares|dinero
-🪎	cofre de tesoro	botín|dinero|joyas|objetos de valor|oro|piedras preciosas|plata|premio|riqueza
 💴	billete de yen	billete|billete de banco|dinero|yen
 💵	billete de dólar	billete|billete de banco|dinero|dólar
 💶	billete de euro	billete|billete de banco|dinero|euro
@@ -1321,7 +1306,6 @@
 🖌️	pincel	pintar
 🖍️	lápiz de cera	cera|lápiz
 📝	cuaderno de notas	comunicación
-🪌	goma de borrar	borrar|corrección|deshacer|dibujar|eliminar|equivocación|error|escribir|goma|quitar
 💼	maletín	cartera|documentos
 📁	carpeta de archivos	archivo|carpeta
 📂	carpeta de archivos abierta	abierta|archivo|carpeta
@@ -1351,7 +1335,6 @@
 🔐	candado cerrado y llave	candado|cerrado|llave|seguro
 🔑	llave	contraseña
 🗝️	llave antigua	antigua|llave
-🪍	red con mango	atrapar|capturar|cazamariposas|cazar|malla|pescar|red
 🔨	martillo	herramienta
 🪓	hacha	cortar|dividir|hachuela|madera|talar
 ⛏️	pico	herramienta|mina

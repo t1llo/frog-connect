@@ -9,7 +9,6 @@
 🙂	leicht lächelndes Gesicht	Gesicht|lächeln|leicht|Smiley
 🙃	umgekehrtes Gesicht	auf dem Kopf|Gesicht|lächeln|Smiley|stehen|umgekehrt
 🫠	schmelzendes Gesicht	auflösen|beschämt|flüssig|Gesicht|Hitze|Sarkasmus|sarkastisch|schmelzen|schwitzen|Smiley|verschwinden
-🫫	Zerbrechendes Gesicht	Spannung|Verwandlung|widerstandsfähig|zerbrechend|zerfallend
 😉	zwinkerndes Gesicht	Auge|flirten|Gesicht|sexy|Smiley|zudrücken|zugedrückt|zukneifen|zuzwinkern|Zwinkern
 😊	lächelndes Gesicht mit lachenden Augen	Augen|erröten|Freude|freundlich|Gesicht|glücklich|lächeln|lachen|rot|Wangen
 😇	lächelndes Gesicht mit Heiligenschein	brav|Engel|Gesicht|glücklich|Heiligenschein|Lächeln|lieb|seelig|Smiley
@@ -84,7 +83,6 @@
 😯	verdutztes Gesicht	erstaunt|Gesicht|omg|Smiley|sprachlos|verdutzt
 😲	erstauntes Gesicht	erstaunt|Gesicht|nee|omg|schockiert|Smiley|verwundert
 😳	errötetes Gesicht mit großen Augen	Augen|erröten|Gesicht|groß|peinlich|rot|Scham|schämen|Smiley|überrascht|verlegen|Wangen
-🫪	verzerrtes Gesicht	Angst|ängstlich|aufgedunsen|besorgt|Panik|panisch|schockiert|überrascht
 🥺	bettelndes Gesicht	anflehen|Augen|betteln|bettelnd|bitte|bitten|flehend|Gesicht|groß|Kulleraugen|Smiley|traurig|Welpenaugen
 🥹	Gesicht, das Tränen zurückhält	aufgebracht|dankbar|Freude|Freudentränen|gerührt|Gesicht|Rührung|Smiley|stolz|Tränen|weinen|zurückhalten
 😦	entsetztes Gesicht	entsetzt|Gesicht|Mund|offen|schockiert|Smiley|verwundert
@@ -158,7 +156,6 @@
 💋	Kussabdruck	Gefühl|Knutsch|Kuss|küssen|Liebe|Lippen|Lippenstift|romantisch|sexy
 💯	100 Punkte	100|Punktestand|volle Punktzahl
 💢	Ärger	Comic|Wut
-🫯	Kampfwolke	Handgemenge|Kampf|Krawall|Prügelei|Rauferei|Schlägerei|Streit|Wortgefecht
 💥	Zusammenstoß	Bombe|Boom|Comic|explodieren|Explosion|kollidieren|Kollision|zusammenstoßen
 💫	schwindlig	benommen|Benommenheit|Comic|Komet|Stern|Sterne|Sternschnuppe
 💦	Schweißtropfen	Comic|feucht|nass|Schweiß|schwitzen|trainieren|Training|Tropfen|Wasser
@@ -199,8 +196,6 @@
 🫵	auf Betrachter zeigender Zeigefinger	deuten|du|Finger|Fingerzeig|Hand|Handgeste|Sie|stupsen|Zeigefinger|zeigen
 👍	Daumen hoch	Daumen|einverstanden|Finger|gut|Hand|in Ordnung|jawohl|klar|klasse|like|nach oben|ok|super|top
 👎	Daumen runter	Daumen|Hand|nach unten|schlecht
-🫹	Daumen nach links	geschlossene Finger|neutral|zeigen
-🫺	Daumen nach rechts	geschlossene Finger|neutral|zeigen
 ✊	erhobene Faust	erhoben|Faust|Hand|Kampf|Solidarität
 👊	geballte Faust	absolut|Bro|Faust|geballt|Hand|korrekt|zustimmen
 🤛	Faust nach links	Faust|Hand|nach links
@@ -405,7 +400,6 @@
 🧟‍♂️	männlicher Zombie	Untoter|wandelnder Toter
 🧟‍♀️	weiblicher Zombie	Untote|wandelnde Tote
 🧌	Troll	Fantasy|gruslig|Kobold|Märchen|Monster|Ork|Ungeheuer
-🫈	haariges Wesen	Bigfoot|Fabelwesen|Gigant|haarig|Kryptid|Riese|Sasquatch|Wald|wilder Mann|Woodwose|Yeti
 💆	Person, die eine Kopfmassage bekommt	Behandlung|die eine Kopfmassage bekommt|entspannen|Kopfmassage|Kopfschmerzen|Massage|Migräne|Person|Salon|Spa|Therapie
 💆‍♂️	Mann, der eine Kopfmassage bekommt	der eine Kopfmassage bekommt|entspannen|Kopfmassage|Kopfschmerzen|Mann|Massage|Salon
 💆‍♀️	Frau, die eine Kopfmassage bekommt	Behandlung|entspannen|entspannend|Frau|Gesicht|Kopf|Kopfmassage|Kopfschmerzen|Kopfweh|lindern|Massage|relaxen|Salon|Spa|Therapie|Verspannung
@@ -451,7 +445,6 @@
 🏃‍➡️	laufende Person: nach rechts	eilig|joggen|laufen|Laufen|laufende Person|Läufer|Läuferin|Marathon|nach|Person|rechts|rennen|schnell|Sport
 🏃‍♀️‍➡️	laufende Frau: nach rechts	Athlet|Athletin|Frau|joggen|Joggerin|laufen|Laufen|laufende Frau|Läufer|Läuferin|Marathon|nach|rechts|rennen|Renner|Rennerin|rennt|schell
 🏃‍♂️‍➡️	laufender Mann: nach rechts	joggen|Jogger|laufen|laufender Mann|Marathon|nach|rechts
-🧑‍🩰	Balletttänzerin	Ballett|Tänzerin
 💃	tanzende Frau	elegant|festlich|Flair|Flamenco|Frau|Salsa|Schwung|Tango|Tanz|Tanzen|Tänzerin
 🕺	tanzender Mann	elegant|festlich|Flair|Flamenco|Mann|Salsa|Schwung|Tango|Tanz|Tanzen|Tänzer
 🕴️	schwebender Mann im Anzug	Anzug|geschäftlich|Mann
@@ -660,7 +653,6 @@
 🐳	blasender Wal	Meer|Ozean|Tier|Wal
 🐋	Wal	Ozean|Tier
 🐬	Delfin	Meer|Ozean|Strand|Tier
-🫍	Orca	Meer|Meeressäuger|Meerestier|Orka|Ozean|Wal
 🦭	Seehund	Meer|Ozean|Robbe|Seelöwe|Tier
 🐟	Fisch	Aquarium|Fische|Meehr|Sternzeichen|Tier|Tierkreis
 🐠	Tropenfisch	Fisch|Tier
@@ -677,7 +669,6 @@
 🦪	Auster	Meer|Muschel|Perle|tauchen|Tier
 🐌	Schnecke	langsam|Tier
 🦋	Schmetterling	Insekt|schön
-🫌	Monarchfalter	Hoffnung|Insekt|Metamorphose|Raupe|Veränderung|Verwandlung|Wechsel|zart
 🐛	Raupe	gefräßig|Insekt|Tier
 🐜	Ameise	Insekt|Tier
 🐝	Biene	Honig|Honigbiene|Hummel|Insekt|Maja|Natur|Summ|Tier
@@ -749,7 +740,6 @@
 🌶️	Peperoni	Chili|Paprika|Pfeffer|Pflanze|scharf
 🫑	Paprika	Essen|Gemüse|Gemüsepaprika|grün|Lebensmittel|Nahrung|Peperoni
 🥒	Gurke	Essen|Gemüse|Scheiben
-🫝	Saure Gurke	eingelegt|Essig|Gewürzgurke|Gurke
 🥬	Blattgemüse	blattgrün|Essen|Gemüse|Grünkohl|Grünzeug|Kohl|Kraut|Mangold|Pak Choi|Pok Choi|Salat|Salatblatt|Spinat
 🥦	Brokkoli	Broccoli|essen|Gemüse|Gemüsekohl|Kohl
 🧄	Knoblauch	Essen|Geschmack|Lebensmittel|Nahrung|Würze|Zutat
@@ -862,7 +852,6 @@
 🧭	Kompass	Himmelsrichtung|magnetisch|Navigation|Orientierung|Richtung|Windrose
 🏔️	schneebedeckter Berg	Berg|Gebirge|kalt|Schnee
 ⛰️	Berg	Gebirge
-🛘	Erdrutsch	Berg|Erdbeben|Felsen|Gefahr|Katastrophe|Lawine|Murenabgang|Murgang|Schlammlawine
 🌋	Vulkan	Ausbruch|Berg|Lava|Vulkanausbruch|Wetter
 🗻	Fuji	Berg|Vulkan
 🏕️	Camping	campen|Zelt|zelten
@@ -970,7 +959,6 @@
 🚦	vertikale Verkehrsampel	Ampel|horizontal|Verkehrsampel
 🛑	Stoppschild	achteckig|Schild|Stopp
 🚧	Baustellenabsperrung	Baustelle|Baustellenschild|Schild
-🛙	Leuchtturm	Hoffnung|Leuchtfeuer|Licht|Meer|Orientierung|Schiffe|Seefahrt|Wegweiser
 ⚓	Anker	Hafen|Meer
 🛟	Rettungsring	Leben retten|Lebensretter|retten|Rettung|Schwimmring|Sicherheit
 ⛵	Segelboot	Boot
@@ -1070,7 +1058,6 @@
 ☃️	Schneemann im Schnee	Schnee|Schneemann
 ⛄	Schneemann ohne Schneeflocken	kalt|Schnee|Schneemann|Winter
 ☄️	Komet	Weltall
-🪋	Meteor	Atmosphäre|Feuerkugel|Gestein|Sternschnuppe|verglühen
 🔥	Feuer	brennen|Flamme|heiß
 💧	Tropfen	Schweiß|Träne|Wasser|Wassertropfen
 🌊	Welle	Meer
@@ -1226,7 +1213,6 @@
 📻	Radio	Musik
 🎷	Saxofon	Instrument|Musik|Musikinstrument
 🎺	Trompete	Instrument|Musik|Musikinstrument
-🪊	Posaune	Blasinstrument|Blechbläser|Blechblasinstrument|Instrument|Jazz|Musik|schieben|traurig|ziehen
 🪗	Akkordeon	Akkordeons|Concertina|Harmonika|Instrument|Musik|Musikinstrument|Quetschkommode|Quetschkommoden|Schifferklavier|spielen|Ziehharmonika|Ziehharmonikas
 🎸	Gitarre	Instrument|Musik|Musikinstrument
 🎹	Klaviatur	Instrument|Klavier|Musik|Musikinstrument|Piano|Tastatur|Tasten
@@ -1292,7 +1278,6 @@
 🏷️	Etikett	Label|Marke
 🪙	Münze	bezahlen|Dollar|Euro|Geld|Gold|Goldesel|Metall|reich|Schatz|Silber|sparen
 💰	Geldsack	Geld|Moneten|reich|Sack
-🪎	Schatztruhe	Beute|Edelstein|Geld|Gold|Juwelen|Preis|Reichtum|Silber|Wertgegenstände
 💴	Yen-Banknote	Geld|Geldschein|Yen
 💵	Dollar-Banknote	Dollar|Geld|Geldschein|Währung
 💶	Euro-Banknote	Euro|Euroschein|Geld|Geldschein
@@ -1321,7 +1306,6 @@
 🖌️	Pinsel	Kunst|malen
 🖍️	Wachsmalstift	Buntstift|Filzstift
 📝	Papier und Bleistift	Bleistift|Kurzmitteilung|Nachricht|Notiz|Papier|Schreibblock|schreiben
-🪌	Radiergummi	ausradieren|Bleistift|Fehler|radieren|Radierer|Ratzefummel|wegradieren
 💼	Aktentasche	Tasche
 📁	Ordner	Akten|Büro|Dokument|geschlossen
 📂	geöffneter Ordner	Dokument|offen|Ordner
@@ -1351,7 +1335,6 @@
 🔐	Schloss mit Schlüssel	Datenschutz|privat|Sicherheit
 🔑	Schlüssel	Passwort|schließen
 🗝️	alter Schlüssel	alt|Schloss|Schlüssel
-🪍	Kescher	einsammeln|fangen|herausholen|keschern
 🔨	Hammer	Werkzeug
 🪓	Axt	Beil|hacken|Holz|spalten|Werkzeug
 ⛏️	Pickel	Werkzeug
