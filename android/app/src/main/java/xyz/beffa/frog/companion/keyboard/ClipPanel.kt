@@ -103,12 +103,18 @@ object ClipPanelModel {
     const val LABEL_X_DP = 30f / 3f
 
     /**
-     * The labels' type: Gboard's caps are medium weight, 27 px tall and tightly tracked ("RECENT" inks
-     * x 33-171 with 5 px between R and E). The bundled medium face at 12.1 sp and 0.02 em matches its
-     * box within 1 px and its ink within 3 %; the regular face at 0.1 em had the width but 25 % less ink.
+     * The labels' type: Gboard's caps are medium weight, 28 px tall and tightly tracked ("RECENT" inks
+     * x 33-173, "TIPS" 31-108 on clipboard r08). The bundled medium face at 12.2 sp and 0.025 em puts
+     * RECENT within a pixel and 0.4 % ink of it; the regular face at 0.1 em had the width but 25 % less
+     * ink. "TIPS" is drawn wider ([labelLetterSpacing]): the bundled P and S are a pixel narrower than
+     * Gboard's, which left it 3 px short at the shared spacing.
      */
-    const val LABEL_SP = 12.1f
-    const val LABEL_LETTER_SPACING = 0.02f
+    const val LABEL_SP = 12.2f
+    const val LABEL_LETTER_SPACING = 0.025f
+    const val TIPS_LETTER_SPACING = 0.05f
+
+    /** [text]'s letter spacing as a section label. */
+    fun labelLetterSpacing(text: String): Float = if (text == "TIPS") TIPS_LETTER_SPACING else LABEL_LETTER_SPACING
 
     /**
      * A card's text: 14.8 sp, a clip's in Frog Tile Sans ([clipTileFace]; every word of the demo clips within
@@ -785,8 +791,10 @@ class ClipPanel(
     private inner class LabelView(private val text: String, private val baselineFromTop: Float) : View(context) {
         /** [text], cut with an ellipsis when it is wider than the panel (a long Mac name). */
         private var shown = text
+        private val spacing = ClipPanelModel.labelLetterSpacing(text)
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            labelPaint.letterSpacing = spacing
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val avail = w - 2 * theme.dp(ClipPanelModel.LABEL_X_DP)
             shown = if (avail > 0f && labelPaint.measureText(text) > avail) {
@@ -798,6 +806,7 @@ class ClipPanel(
         }
 
         override fun onDraw(canvas: Canvas) {
+            labelPaint.letterSpacing = spacing
             canvas.drawText(shown, theme.dp(ClipPanelModel.LABEL_X_DP), baselineFromTop, labelPaint)
         }
     }

@@ -72,12 +72,21 @@ class ClipPanelThumbTest {
     }
 
     @Test fun labelsAreGboardsMediumTightlyTrackedCaps() {
-        // Gboard's RECENT: medium caps 27 px tall, 139 px of ink from x 33. The bundled medium face at
-        // 12.1 sp (36.3 px) and 0.02 em matches it; the old 12 sp regular at 0.1 em had 25 % less ink.
-        assertEquals(36.3f, ClipPanelModel.LABEL_SP * 3f, 0.01f)
+        // Gboard's RECENT: medium caps 28 px tall, 140 px of ink from x 33 (clipboard r08). The bundled
+        // medium face at 12.2 sp (36.6 px) and 0.025 em matches it within a pixel; the old 12 sp regular
+        // at 0.1 em had 25 % less ink.
+        assertEquals(36.6f, ClipPanelModel.LABEL_SP * 3f, 0.01f)
         assertTrue(ClipPanelModel.LABEL_LETTER_SPACING < 0.05f)
-        // Tracking 0.08 em less closes RECENT's 5 gaps by about 14 px, what the wider medium letters take.
-        assertEquals(-14.5f, FeaturesMenuLayout.trackingDelta(6, 36.3f, ClipPanelModel.LABEL_LETTER_SPACING - 0.1f), 0.5f)
+        // Tracking 0.075 em less closes RECENT's 5 gaps by about 14 px, what the wider medium letters take.
+        assertEquals(-13.7f, FeaturesMenuLayout.trackingDelta(6, 36.6f, ClipPanelModel.LABEL_LETTER_SPACING - 0.1f), 0.5f)
+        // TIPS (77 px of ink on Gboard) is drawn wider: its three gaps about 2.7 px more, the 3 px it was short.
+        assertEquals(ClipPanelModel.LABEL_LETTER_SPACING, ClipPanelModel.labelLetterSpacing("RECENT"), 0f)
+        assertEquals(ClipPanelModel.LABEL_LETTER_SPACING, ClipPanelModel.labelLetterSpacing("SEND TO MAC"), 0f)
+        assertEquals(
+            2.7f,
+            FeaturesMenuLayout.trackingDelta(4, 36.6f, ClipPanelModel.labelLetterSpacing("TIPS") - ClipPanelModel.LABEL_LETTER_SPACING),
+            0.1f,
+        )
         // Labels still start 30 px in, so 'R' inks from x 33 as on Gboard.
         assertEquals(30f, ClipPanelModel.LABEL_X_DP * 3f, 0.01f)
     }
