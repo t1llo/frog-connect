@@ -232,9 +232,11 @@ class MoreKeysPanelTest {
     /** Drives the pop-in clock through frames drawn at [frames] (ms), as the overlay does; the clock per frame. */
     private fun clock(frames: LongArray, frameMs: Long = 17L): LongArray {
         var elapsed = 0L
+        var cadence = 0L
         var last = MoreKeysStyle.POP_IN_NOT_DRAWN
         return LongArray(frames.size) { i ->
-            elapsed = MoreKeysStyle.popInElapsed(elapsed, last, frames[i], frameMs)
+            elapsed = MoreKeysStyle.popInElapsed(elapsed, last, frames[i], frameMs, cadence)
+            cadence = MoreKeysStyle.popInCadence(cadence, last, frames[i])
             last = frames[i]
             elapsed
         }
@@ -266,6 +268,36 @@ class MoreKeysPanelTest {
         val full = c.indexOfFirst { MoreKeysStyle.popInScale(it) >= 1f }
         assertEquals(4, full)
         for (gboard in listOf(73L, 77L)) assertTrue("$gboard", kotlin.math.abs(frames[full] - gboard) <= 17L)
+    }
+
+    /**
+     * A display that reports 120 Hz while the window is drawn at 60 (a frame-rate override, power
+     * saving): only the first step is held to the reported 9 ms; from the second on the clock runs on
+     * the window's own 16-17 ms cadence, so the pop-in is full one 120 Hz frame after real time (a
+     * frame after it would be at 60 Hz), not at twice its length.
+     */
+    @Test fun aWindowSlowerThanTheReportedRateRunsOnItsOwnCadence() {
+        val frames = LongArray(10) { 1_000L + it * 50L / 3L }
+        val c = clock(frames, frameMs = MoreKeysStyle.frameIntervalMs(120f))
+        assertEquals(listOf(0L, 9L, 26L, 43L, 59L, 76L), c.take(6))
+        for (i in 1 until c.size) assertTrue("behind real time at $i", (frames[i] - frames[0]) - c[i] <= 9L)
+        assertEquals(5, c.indexOfFirst { MoreKeysStyle.popInScale(it) >= 1f })
+        // Once the cadence is known a late frame still steps one window frame, not two.
+        val late = clock(longArrayOf(1_000, 1_017, 1_034, 1_068, 1_085), frameMs = 9L)
+        assertEquals(listOf(0L, 9L, 26L, 44L, 61L), late.toList())
+        assertEquals(17L, MoreKeysStyle.popInStepCap(9L, cadenceMs = 16L))
+        assertEquals(17L, MoreKeysStyle.popInStepCap(17L, cadenceMs = 0L))
+        assertEquals(17L, MoreKeysStyle.popInStepCap(17L, cadenceMs = 8L))
+    }
+
+    @Test fun thePopInCadenceIsItsShortestStep() {
+        assertEquals(0L, MoreKeysStyle.popInCadence(0L, MoreKeysStyle.POP_IN_NOT_DRAWN, 1_000L))
+        assertEquals(33L, MoreKeysStyle.popInCadence(0L, 1_000L, 1_033L))
+        assertEquals(17L, MoreKeysStyle.popInCadence(33L, 1_033L, 1_050L))
+        assertEquals(17L, MoreKeysStyle.popInCadence(17L, 1_050L, 1_084L))
+        // Drawn twice in one vsync, or a clock read behind the last frame: no step.
+        assertEquals(17L, MoreKeysStyle.popInCadence(17L, 1_084L, 1_084L))
+        assertEquals(17L, MoreKeysStyle.popInCadence(17L, 1_084L, 1_080L))
     }
 
     @Test fun frameIntervalRoundsUp() {

@@ -964,9 +964,33 @@ object MoreKeysStyle {
      * 0, 27, 54 and 73 ms after its first; dark the same sizes at 0, 27, 56 and 77 ms), where Frog's
      * light panel went 0.43, 0.98 and full at 0, 26 and 44 ms. With frames on time the clock is the
      * frame clock.
+     *
+     * [cadenceMs] is the pop-in's own frame spacing so far ([popInCadence]), 0 before its second frame:
+     * a window drawn slower than the display reports (a 120 Hz mode while the app is held to 60 by a
+     * frame-rate override or power saving) runs on its real 16-17 ms steps from its second step on,
+     * not 9 ms ones, so its pop-in ends at most one reported frame late instead of taking twice as long.
      */
-    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long): Long =
-        if (lastFrame == POP_IN_NOT_DRAWN) 0L else elapsed + (now - lastFrame).coerceIn(0L, frameMs)
+    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long, cadenceMs: Long = 0L): Long =
+        if (lastFrame == POP_IN_NOT_DRAWN) 0L else elapsed + (now - lastFrame).coerceIn(0L, popInStepCap(frameMs, cadenceMs))
+
+    /**
+     * The largest step [popInElapsed] takes: one display frame, [frameMs], or the shortest step the
+     * pop-in's frames have come at so far plus the 1 ms a vsync's whole-ms time jitters by, whichever is
+     * longer. That shortest step is the window's cadence: a frame later than it never jumps the curve.
+     */
+    fun popInStepCap(frameMs: Long, cadenceMs: Long): Long = kotlin.math.max(frameMs, if (cadenceMs > 0L) cadenceMs + 1L else 0L)
+
+    /**
+     * The pop-in's cadence once a frame is drawn at [now] after one at [lastFrame]: the shortest step
+     * between its frames so far ([cadenceMs] before this one, 0 while there is none). A frame drawn
+     * twice in one vsync (no step) leaves it as it was.
+     */
+    fun popInCadence(cadenceMs: Long, lastFrame: Long, now: Long): Long {
+        if (lastFrame == POP_IN_NOT_DRAWN) return 0L
+        val step = now - lastFrame
+        if (step <= 0L) return cadenceMs
+        return if (cadenceMs == 0L) step else min(cadenceMs, step)
+    }
 
     /**
      * One frame interval in whole ms on a display refreshing at [refreshRate] Hz, rounded up so a frame
