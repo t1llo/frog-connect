@@ -788,6 +788,53 @@ class KeyTouchMachineTest {
         assertTrue(machine.isMoreKeysOpen)
     }
 
+    /**
+     * LatinIME (and Gboard) arm the long-press as they handle the touch-down, as Delete's first repeat
+     * is ([TouchConfig.handledAt]): a down handled 12 ms after its event opens its panel 300 ms after
+     * that, in step with the key bubble drawn as it is handled.
+     */
+    @Test fun letterLongPressIsArmedWhenTheDownIsHandled() {
+        var now = 1_012L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "e", 1_000)
+        assertEquals(1_312L, machine.nextDeadline())
+        now = 1_311L
+        machine.onTimer(now)
+        assertFalse(machine.isMoreKeysOpen)
+        now = 1_312L
+        machine.onTimer(now)
+        assertTrue(machine.isMoreKeysOpen)
+    }
+
+    @Test fun slidingOntoAnotherLetterArmsItsLongPressWhenHandled() {
+        var now = 0L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "w", 0)
+        val (x, y) = center("e")
+        now = 108L
+        move(0, x, y, 100)
+        assertEquals(408L, machine.nextDeadline())
+    }
+
+    @Test fun globeAndSpaceLongPressesAreArmedWhenHandled() {
+        board.rows = place(lettersWithGlobe)
+        var now = 2_005L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "LANGUAGE", 2_000)
+        assertEquals(2_005L + TouchConfig.LONG_PRESS_MS, machine.nextDeadline())
+        lift(0, 2_050)
+        machine.config.spaceLongPressEnabled = true
+        now = 3_009L
+        down(1, "SPACE", 3_000)
+        assertEquals(3_009L + machine.config.spaceLongPressMs, machine.nextDeadline())
+    }
+
+    @Test fun aHandlingClockBehindTheEventArmsFromTheEvent() {
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { 990L }))
+        down(0, "e", 1_000)
+        assertEquals(1_300L, machine.nextDeadline())
+    }
+
     @Test fun releasingWithoutMovingTypesTheDefault() {
         down(0, "e", 0)
         machine.onTimer(300)

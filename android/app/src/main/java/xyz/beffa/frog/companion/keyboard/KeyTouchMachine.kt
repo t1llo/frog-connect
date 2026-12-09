@@ -239,8 +239,8 @@ class KeyTouchMachine<S : Any>(
                 p.released = true
                 out.switchKey(type)
             }
-            KeyType.SPACE -> if (config.spaceLongPressEnabled) p.longPressAt = time + config.spaceLongPressMs
-            KeyType.LANGUAGE -> p.longPressAt = time + config.longPressMs
+            KeyType.SPACE -> if (config.spaceLongPressEnabled) p.longPressAt = config.handledAt(time) + config.spaceLongPressMs
+            KeyType.LANGUAGE -> p.longPressAt = config.handledAt(time) + config.longPressMs
             KeyType.EMOJI, KeyType.ENTER -> Unit
         }
     }
@@ -474,8 +474,9 @@ class KeyTouchMachine<S : Any>(
 
     private fun scheduleLongPress(p: Pointer<S>, time: Long) {
         val key = board.keyOf(p.slot)
-        // Same test as Key.popup.isNotEmpty(), without building the list on every key press.
-        p.longPressAt = if (key.hint != null || key.more.isNotEmpty()) time + config.longPressMs else NO_DEADLINE
+        // Same test as Key.popup.isNotEmpty(), without building the list on every key press. Counted from
+        // when the touch is handled, as LatinIME arms it (sendMessageDelayed) and as Delete's repeat is.
+        p.longPressAt = if (key.hint != null || key.more.isNotEmpty()) config.handledAt(time) + config.longPressMs else NO_DEADLINE
     }
 
     /**
