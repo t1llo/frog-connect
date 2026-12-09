@@ -583,6 +583,25 @@ class LabelMetricsTest {
         assertEquals(0f, shifts[2], 1e-4f)
     }
 
+    /**
+     * r10 rest_text, shift, capslock, rest_url, rest_password, lang_globe and panel_resize, both themes:
+     * Gboard's bottom-row "?" sits where Frog's does (x 41-60), its "1", "2" and "3" a pixel left of
+     * Frog's. A Robolectric render of the glyph-by-glyph label with no extra is pixel-identical to the
+     * whole label; with these pens the "?" is unchanged and "123" exactly a pixel left.
+     */
+    @Test
+    fun bottomRowQuestionLabelMovesItsDigitsAPixelLeft() {
+        // Frog Key Sans Medium advances of "?123" at the fitted size, letter spacing included.
+        val shifts = penShifts(KeyLabels.SYMBOLS_LABEL, floatArrayOf(19.6f, 13.9f, 21.2f, 21.5f), KeyLabels.SYMBOLS_KEY_PENS_DX, KeyLabels::symbolsKeyExtra)
+        assertEquals(0f, shifts[0], 1e-4f)
+        for (i in 1..3) assertEquals("${KeyLabels.SYMBOLS_LABEL[i]}", -1f, shifts[i], 1e-4f)
+        // Only the docked keyboard's own mode key, the box measured (Clean and Dynamic Color).
+        assertTrue(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.symbolsKeyPens(ownModeKey = false, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.ONE_HANDED))
+        assertFalse(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.FLOATING))
+    }
+
     @Test
     fun onlyTheBundledFacesPadOneIsCut() {
         // At the pads' 65 px caps (90.8 px text) the cut falls 4 px right of the glyph's origin, where

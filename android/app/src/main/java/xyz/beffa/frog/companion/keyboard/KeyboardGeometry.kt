@@ -778,6 +778,28 @@ object KeyLabels {
      */
     val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
 
+    /** The page key's label Gboard draws as ?123. */
+    const val SYMBOLS_LABEL = "?123"
+
+    /**
+     * Whether the bottom row's ?123 is drawn glyph by glyph ([symbolsKeyExtra]): on the docked
+     * keyboard's own mode key ([SYMBOLS_KEY]), the one measured; a function key's ?123, symbols page
+     * 2's third-row one and the one-handed and floating ones keep the whole label.
+     */
+    fun symbolsKeyPens(ownModeKey: Boolean, area: KeyArea): Boolean = ownModeKey && area == KeyArea.DOCKED
+
+    /**
+     * Extra advance (reference px) after the character at [index] of the bottom row's ?123, with
+     * [SYMBOLS_KEY_PENS_DX] recentring it: its "?" stays where the fitted label puts it and "123" is
+     * drawn a pixel further left. Gboard's "?" is at x 41-60 like Frog's, its "1", "2" and "3" a pixel
+     * left of Frog's (r10 rest_text, shift, capslock, rest_url, rest_password, lang_globe and
+     * panel_resize, both themes: 65-77, 85-105, 109-130 against 66-78, 86-105, 110-131).
+     */
+    fun symbolsKeyExtra(label: CharSequence, index: Int): Float =
+        if (label[index] == '?' && index + 1 < label.length) -1f else 0f
+
+    const val SYMBOLS_KEY_PENS_DX = -0.5f
+
     /**
      * ?123 on a theme's function key (themes without a mode-key fill of their own, light or dark): the
      * 86 x 33 px an older Gboard drew, half a pixel lower; no 15.1 capture of these themes moves it.
