@@ -607,6 +607,7 @@ class LabelMetricsTest {
             assertEquals(1f, KeyLabels.charLabelScale(area), 0f)
             assertEquals(1f, KeyLabels.charLetterScale(area), 0f)
             assertEquals(0f, KeyLabels.charLabelDy(area), 0f)
+            assertEquals(0f, KeyLabels.vectorDigitDy(area), 0f)
             assertEquals(0f, KeyLabels.bottomSymbolDy(area), 0f)
             assertEquals(0f, KeyLabels.periodWeight(area), 0f)
             for (l in listOf("r", "k", "h", "c", "e")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area), 0f)
@@ -622,6 +623,9 @@ class LabelMetricsTest {
         assert(letters < 0.42f * 105f / 50f) { "$letters" }
         // A pixel higher; the bottom row's punctuation back down to the docked rule's height.
         assertEquals(-1f, KeyLabels.charLabelDy(KeyArea.ONE_HANDED), 0f)
+        // The symbols page's vector digits get the text digits' lift once, from drawCharKey, and their own
+        // pixel on top for those digits' whole-pixel baselines: 2 px in all, never a third from the lift twice.
+        assertEquals(-1f, KeyLabels.vectorDigitDy(KeyArea.ONE_HANDED), 0f)
         assert(KeyLabels.bottomSymbolDy(KeyArea.ONE_HANDED) in 1f..2f)
         assert(KeyLabels.periodWeight(KeyArea.ONE_HANDED) < 0f)
     }

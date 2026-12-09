@@ -277,6 +277,20 @@ object KeyLabels {
     const val ONE_HANDED_LETTER_DY = -1f
 
     /**
+     * How far (reference px, negative is up) the symbols page's vector digits ([VectorDigits]) sit
+     * from the [charLabelDy] their text neighbours get. Text glyphs are drawn on whole-pixel
+     * baselines and the vectors at fractional ones: one-handed, the shrunk text digits' baseline
+     * rounds about 0.7 px above where the docked fit puts it, so the vectors rise a further pixel
+     * with them. Robolectric render, both themes: the one-handed number row's ink bottoms
+     * then repeat the docked row's pattern (2, 7 and 9 a pixel above the 3, 8 and 0; 6 level with
+     * 5), and each vector digit's ink centre sits within 0.2 px of its neighbour's docked offset,
+     * scaled; with only [charLabelDy] they sat 0.6-0.85 px low and the 6 a pixel below the 5.
+     */
+    fun vectorDigitDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_VECTOR_DIGIT_DY else 0f
+
+    const val ONE_HANDED_VECTOR_DIGIT_DY = -1f
+
+    /**
      * How far (reference px) the bottom row's punctuation is drawn below the docked rule's height:
      * one-handed, the comma and period shrink with [charLabelScale] towards the key centre, and
      * Gboard's stay where the docked rule puts them (r09 panel_onehanded: shrunk, Frog's comma

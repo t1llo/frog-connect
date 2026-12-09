@@ -256,6 +256,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         text.area = keyArea
         text.charScale = if (pad) 1f else min(1f, 50f * unit * KeyLabels.charLetterScale(keyArea) / text.letterCap)
         text.charDy = if (pad) 0f else KeyLabels.charLabelDy(keyArea) * unit
+        text.vectorDigitDy = if (pad) 0f else KeyLabels.vectorDigitDy(keyArea) * unit
         text.modCap = 33f * unit
         text.modSize = text.modCap / capM
         text.subCap = 29f * unit
@@ -728,10 +729,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * the key, everything else (capitals, digits, symbols, punctuation) centres the cap height, so
      * commas, periods and underscores land where the font puts them rather than in the middle.
      */
-    /** A [VectorDigits] digit centred at ([x], [cy]), scaled with the label's cap height like the text it replaces. */
+    /**
+     * A [VectorDigits] digit centred at ([x], [cy]), scaled with the label's cap height like the text it replaces.
+     * [cy] already carries the one-handed lift ([KeyText.charDy]) the text digits beside it get; the vectors add
+     * their own ([KeyLabels.vectorDigitDy]) to follow those digits' whole-pixel baselines.
+     */
     private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) {
         val unit = text.letterCap * text.charScale / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
-        val y = cy + text.charDy
+        val y = cy + text.vectorDigitDy
         // A digit fitted a pixel large is drawn smaller about its ink's bottom-right corner ([VectorDigits.shrinkX]).
         val sx = VectorDigits.shrinkX(digit)
         val sy = VectorDigits.shrinkY(digit)
@@ -1453,6 +1458,8 @@ private class KeyText {
     var charScale = 1f
     /** Character keys' labels moved down by this (px; [KeyLabels.charLabelDy]); the corner hints stay. */
     var charDy = 0f
+    /** The symbols page's vector digits moved down by this on top of [charDy] (px; [KeyLabels.vectorDigitDy]). */
+    var vectorDigitDy = 0f
     var area = KeyArea.DOCKED
     var modSize = 0f
     var modCap = 0f
