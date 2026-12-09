@@ -593,4 +593,55 @@ class LabelMetricsTest {
         assertNull(KeyLabels.padLeftClip("1", pad = true, fittedFace = false))
         for (s in listOf("2", "7", "4", "0")) assertNull(s, KeyLabels.padLeftClip(s, pad = true, fittedFace = true))
     }
+
+    @Test
+    fun oneHandedLettersAndHintsShrinkLikeTheRows() {
+        // r09 panel_onehanded: Gboard's one-handed "q" is 29 x 45 px against 34 x 52 docked, its "i" 46
+        // px tall against 53, its hints 19-20 px against 22-23: 0.866 of docked, the layout's 0.917
+        // times the rows' 0.944. Docked and floating keep their labels.
+        assertEquals(OneHandedGeometry.ROW_SCALE, KeyLabels.charLabelScale(KeyArea.ONE_HANDED), 0f)
+        for (area in listOf(KeyArea.DOCKED, KeyArea.FLOATING)) {
+            assertEquals(1f, KeyLabels.charLabelScale(area), 0f)
+            assertEquals(1f, KeyLabels.charLetterScale(area), 0f)
+            assertEquals(0f, KeyLabels.charLabelDy(area), 0f)
+            assertEquals(0f, KeyLabels.bottomSymbolDy(area), 0f)
+            assertEquals(0f, KeyLabels.periodWeight(area), 0f)
+            for (l in listOf("r", "k", "h", "c", "e")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, area), 0f)
+            for (h in listOf("1", "3", "4", "5", "7", "8", "0")) {
+                assertEquals(h, KeyLabels.hintStroke(h, fittedFace = true), KeyLabels.hintStroke(h, true, area), 0f)
+                assertEquals(h, KeyLabels.hintScaleX(h, fittedFace = true), KeyLabels.hintScaleX(h, true, area), 0f)
+            }
+        }
+        // The letters' 50 px caps one-handed, against the docked keyboard's: within a pixel of Gboard's
+        // 0.866 on the 53 px "i" (the face's 0.42 rule alone drew 0.88: 3-5% more ink than Gboard's).
+        val letters = KeyLabels.charLetterScale(KeyArea.ONE_HANDED) * OneHandedGeometry.LAYOUT_WIDTH_FRACTION
+        assertEquals(0.866f, letters, 1f / 53f)
+        assert(letters < 0.42f * 105f / 50f) { "$letters" }
+        // A pixel higher; the bottom row's punctuation back down to the docked rule's height.
+        assertEquals(-1f, KeyLabels.charLabelDy(KeyArea.ONE_HANDED), 0f)
+        assert(KeyLabels.bottomSymbolDy(KeyArea.ONE_HANDED) in 1f..2f)
+        assert(KeyLabels.periodWeight(KeyArea.ONE_HANDED) < 0f)
+    }
+
+    @Test
+    fun oneHandedHintsAndLettersTakeTheirOwnCorrections() {
+        val oh = KeyArea.ONE_HANDED
+        // Shrunk, "r", "k", "h" and "c" sat 1.5 px right of Gboard's; the other letters stay.
+        for (l in listOf("r", "k", "h", "c")) assert(KeyLabels.charLetterDx(l, oh) in -2f..-1f) { l }
+        for (l in listOf("q", "e", "o", "R", "K")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, oh), 0f)
+        // The small 8 drew 1.16x Gboard's ink with its docked outline, the 5 1.07x, the 0 0.97x.
+        assertEquals(0f, KeyLabels.hintStroke("8", true, oh), 0f)
+        assert(KeyLabels.hintScaleX("8", true, oh) < KeyLabels.hintScaleX("8", fittedFace = true))
+        assert(KeyLabels.hintScaleX("5", true, oh) < 1f)
+        assert(KeyLabels.hintStroke("0", true, oh) > 0f)
+        for (h in listOf("1", "3", "4", "7")) {
+            assertEquals(h, KeyLabels.hintStroke(h, fittedFace = true), KeyLabels.hintStroke(h, true, oh), 0f)
+            assertEquals(h, KeyLabels.hintScaleX(h, fittedFace = true), KeyLabels.hintScaleX(h, true, oh), 0f)
+        }
+        // Gboard's own face takes none of it.
+        for (h in listOf("5", "8", "0")) {
+            assertEquals(h, 0f, KeyLabels.hintStroke(h, false, oh), 0f)
+            assertEquals(h, 1f, KeyLabels.hintScaleX(h, false, oh), 0f)
+        }
+    }
 }

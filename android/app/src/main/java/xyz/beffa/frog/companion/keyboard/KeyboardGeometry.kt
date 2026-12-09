@@ -244,6 +244,85 @@ object KeyLabels {
     const val HINT_CAP = 22.5f
 
     /**
+     * How much smaller than the layout's labels the character keys' letters and corner hints are
+     * drawn: one-handed, Gboard shrinks them like its rows ([OneHandedGeometry.ROW_SCALE]), to 0.866
+     * of their docked size (r09 panel_onehanded, both themes: "q" 29 x 45 px against 34 x 52 docked,
+     * "i" 46 px tall against 53, the hints 19-20 px against 22-23), where the narrowed layout's
+     * labels alone came out 0.88 (letter ink 3-5% heavier than Gboard's, hints 1-2 px taller and
+     * 10-24% heavier). Docked and floating keep theirs.
+     */
+    fun charLabelScale(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) OneHandedGeometry.ROW_SCALE else 1f
+
+    /**
+     * How far (reference px, negative is up) the one-handed letters sit from where the docked rules
+     * put them at [charLetterScale]: Gboard's are a pixel higher (r09 panel_onehanded, both themes;
+     * the corner hints, shrunk from the face's top, land on Gboard's without it).
+     */
+    fun charLabelDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_LETTER_DY else 0f
+
+    const val ONE_HANDED_LETTER_DY = -1f
+
+    /**
+     * How far (reference px) the bottom row's punctuation is drawn below the docked rule's height:
+     * one-handed, the comma and period shrink with [charLabelScale] towards the key centre, and
+     * Gboard's stay where the docked rule puts them (r09 panel_onehanded: shrunk, Frog's comma
+     * ended 2 px above Gboard's; at the docked size it had 1.14x its ink, the period 1.2x).
+     */
+    fun bottomSymbolDy(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_BOTTOM_DY else 0f
+
+    const val ONE_HANDED_BOTTOM_DY = 1.5f
+
+    /**
+     * Outline (reference px) added to the bottom row's period one-handed: shrunk, Frog's dot still
+     * carried 1.09-1.11x the ink of Gboard's 6 x 7 px one (r09 panel_onehanded), so it is drawn a
+     * little smaller.
+     */
+    fun periodWeight(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_PERIOD_WEIGHT else 0f
+
+    const val ONE_HANDED_PERIOD_WEIGHT = -0.25f
+
+    /**
+     * [charLabelScale]'s letters as a share of the unclamped 50 px caps (one-handed the face's 0.42
+     * rule, not the caps, sets the layout's letter size): a touch over [OneHandedGeometry.ROW_SCALE],
+     * where the bundled face's letters land on Gboard's tops and baselines (r09 panel_onehanded:
+     * every non-descender within 0 px vertically, letter ink within 3%).
+     */
+    fun charLetterScale(area: KeyArea): Float = if (area == KeyArea.ONE_HANDED) ONE_HANDED_LETTER_SCALE else 1f
+
+    const val ONE_HANDED_LETTER_SCALE = 0.948f
+
+    /**
+     * [letterGlyphDx] on top, one-handed (reference px): at the shrunk size these letters' ink lands
+     * 1.5 px right of Gboard's (r09 panel_onehanded, both themes: "r" and "k" 2 px past its right
+     * edge, "h" and "c" past its left).
+     */
+    fun charLetterDx(label: String, area: KeyArea): Float = if (area != KeyArea.ONE_HANDED) 0f else when (label) {
+        "k" -> -2f
+        "r", "h", "c" -> -1.25f
+        else -> 0f
+    }
+
+    /**
+     * [hintStroke] one-handed: Gboard's smaller hints draw lighter than its docked ones, the 8 by its
+     * outline and the 0 heavier (r09 panel_onehanded: at the docked outlines Frog's 8 had 1.16x its
+     * ink, its 0 0.97x).
+     */
+    fun hintStroke(hint: String, fittedFace: Boolean, area: KeyArea): Float = when {
+        area != KeyArea.ONE_HANDED || !fittedFace -> hintStroke(hint, fittedFace)
+        hint == "8" -> 0f
+        hint == "0" -> 0.15f
+        else -> hintStroke(hint, fittedFace)
+    }
+
+    /** [hintScaleX] one-handed: Gboard's small 5 is lighter (Frog's had 1.07x its ink at the same box). */
+    fun hintScaleX(hint: String, fittedFace: Boolean, area: KeyArea): Float = when {
+        area != KeyArea.ONE_HANDED || !fittedFace -> hintScaleX(hint, fittedFace)
+        hint == "5" -> 0.94f
+        hint == "8" -> 0.89f
+        else -> hintScaleX(hint, fittedFace)
+    }
+
+    /**
      * The two-language space label ("EN • ES") in Frog Key Sans: letter spacing (em) that lands its ink
      * box on Gboard's (530-654 x 2172-2201 at 1080 px), then an outline (reference px) per theme. Gboard's dark label carries 0.85x the ink of its light one (208k / 178k on r05, 213k /
      * 181k on r06). On r06 the earlier 0.8% smaller, unoutlined light label came out 3 px narrow with
