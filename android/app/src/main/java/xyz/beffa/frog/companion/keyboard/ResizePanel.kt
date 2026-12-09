@@ -235,7 +235,7 @@ class ResizePanel(context: Context, private val theme: KeyboardTheme, private va
     private fun dragTo(s: ResizeState, event: MotionEvent) {
         val wasDefault = s.scale == KeyboardResize.DEFAULT_SCALE
         if (s.drag(event.rawX - downX, downY - event.rawY, rootWidth)) {
-            if (!wasDefault && s.scale == KeyboardResize.DEFAULT_SCALE && theme.vibrateEnabled) {
+            if (!wasDefault && s.scale == KeyboardResize.DEFAULT_SCALE) {
                 keyHaptic(HapticFeedbackConstants.CLOCK_TICK, theme.vibrateEnabled)
             }
             if (!livePosted) {
