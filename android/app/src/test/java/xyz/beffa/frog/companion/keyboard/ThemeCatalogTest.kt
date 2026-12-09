@@ -347,9 +347,12 @@ class ThemeCatalogTest {
             }
         }
         // The page's own tones without Material You (background, label), as in ThemeScreen; Gboard's
-        // thumb at x 1072 in the r06 captures: (150, 150, 159) light, (65, 66, 72) dark.
+        // thumb at x 1072: (150, 150, 159) light, (111, 112, 119) dark in r09, its least faded capture.
         assertNear(0xFF96969F.toInt(), ThemeScrollbar.color(0xFFEEEDF4.toInt(), 0xFF44464F.toInt(), dark = false))
-        assertNear(0xFF414248.toInt(), ThemeScrollbar.color(0xFF1E1F25.toInt(), 0xFFC5C6D0.toInt(), dark = true))
+        val dark = ThemeScrollbar.color(0xFF1E1F25.toInt(), 0xFFC5C6D0.toInt(), dark = true)
+        for ((shift, want) in listOf(16 to 112, 8 to 113, 0 to 121)) {
+            assertTrue("dark channel ${shift / 8}: ${(dark shr shift) and 0xFF}", abs(((dark shr shift) and 0xFF) - want) <= 2)
+        }
         // Shown about 2 s on open (see the open timing below), 300 ms after the page stops, then a 250 ms fade.
         assertTrue(ThemeScrollbar.holdMs(opening = true) in 1200L..2500L)
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false))

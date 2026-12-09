@@ -265,6 +265,8 @@ class FrogKeyboardService :
     }
     /** The debug build's fake Mac link ([KeyboardDemo]); always null in release. */
     private var demoLink: CompanionStatus? = null
+    /** The debug demo's Mac clip, shown on the Mac page while [demoLink] is live ([MacDemoClip]). */
+    private var demoMacClip: String? = null
     /** The strip is rebuilt once per frame, after a key's edit reached the app ([refreshStrip]). */
     private val stripFrame: Choreographer.FrameCallback = Choreographer.FrameCallback { stripRefresher.frame() }
     private val stripRefresher: FrameCoalescer = FrameCoalescer(
@@ -687,7 +689,8 @@ class FrogKeyboardService :
         demoLink = KeyboardDemo.status(this)
         // The pretend Mac's clip goes with the demo; a real Mac clip keeps the normal rules.
         if (demoLink == null) clipChip.onDemoEnded(SystemClock.elapsedRealtime())
-        KeyboardDemo.takeMacClip(this)?.let { clipChip.onMacClip(it, SystemClock.elapsedRealtime(), demo = true) }
+        val demoClip = KeyboardDemo.takeMacClip(this)?.also { clipChip.onMacClip(it, SystemClock.elapsedRealtime(), demo = true) }
+        demoMacClip = MacDemoClip.kept(demoMacClip, demoClip, live = demoLink != null)
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         val flags = info.inputType and InputType.TYPE_MASK_FLAGS
@@ -2906,7 +2909,8 @@ class FrogKeyboardService :
         val paired = link.paired
         val clips = if (paired) {
             val now = System.currentTimeMillis()
-            MacPageModel.macClips(localClips.history.mergedWith(history, now, clipRetention()))
+            val mac = MacPageModel.macClips(localClips.history.mergedWith(history, now, clipRetention()))
+            MacDemoClip.merged(mac, demoMacClip.takeIf { demoLink != null }, now)
         } else {
             emptyList()
         }
@@ -3149,6 +3153,7 @@ class FrogKeyboardService :
         clipPanel?.visibility = View.GONE
         quickPanel?.visibility = View.GONE
         emoji?.visibility = View.GONE
+        keyboardFrame?.emojiShadow = false
         featuresMenu?.visibility = View.GONE
         textEditPanel?.visibility = View.GONE
         resizePanel?.visibility = View.GONE
@@ -3192,6 +3197,7 @@ class FrogKeyboardService :
         )
         e.keepRecents = keepsEmojiRecents()
         e.open()
+        keyboardFrame?.emojiShadow = true
         k.visibility = View.INVISIBLE
         showPanelAnimated(e, animate)
         strip?.activePanel = Strip.ActivePanel.EMOJI

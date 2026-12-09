@@ -198,12 +198,23 @@ object KeyboardGeometry {
  * Gboard's elevation shadow above the keyboard's top edge: black at these alphas (0-255), one per
  * pixel row from the top of the shadow down to the edge, read off the r04 captures at 1080 px
  * (light #EEEDF4 and dark #1E1F25 both). Above the strip it is 11 rows easing in; above a
- * stand-alone number or phone pad (no strip) it is 9 rows, one grey level per row in light. Drawn as
- * whole rows, so no gradient dithering moves a level.
+ * stand-alone number or phone pad (no strip) it is 9 rows, one grey level per row in light; above the
+ * emoji panel it is 17 rows, longer and darker at the edge. Drawn as whole rows, so no gradient
+ * dithering moves a level.
  */
 object TopShadow {
+    /** Which edge the shadow sits on. */
+    enum class Profile { LETTERS, PAD, EMOJI }
+
     private val LETTERS = intArrayOf(1, 1, 2, 2, 3, 4, 5, 7, 8, 9, 10)
     private val PAD = intArrayOf(1, 2, 3, 4, 5, 6, 7, 9, 10)
+
+    /**
+     * Above the emoji panel (r07c, r08 and r09 alike, x300-800 over #EEEDF4): rows y1126-1142 read
+     * 237 x6, 236 236 235 235 234 232 231 231 229 228 227, and in dark the last 7 rows a level under
+     * #1E1F25, which these alphas reproduce exactly in both themes.
+     */
+    private val EMOJI = intArrayOf(1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 10, 11, 12)
 
     /** Rows at 1080 px (one reference pixel each). */
     const val LETTERS_ROWS = 11
@@ -212,8 +223,15 @@ object TopShadow {
      * The alpha of every pixel row above the edge, top first, for a [pad] (strip hidden) or not, at
      * [scale] view pixels per reference pixel: the measured rows, resampled when [scale] is not 1.
      */
-    fun alphas(pad: Boolean, scale: Float): IntArray {
-        val profile = if (pad) PAD else LETTERS
+    fun alphas(pad: Boolean, scale: Float): IntArray = alphas(if (pad) Profile.PAD else Profile.LETTERS, scale)
+
+    /** The alpha of every pixel row above the edge for [kind], as [alphas] above. */
+    fun alphas(kind: Profile, scale: Float): IntArray {
+        val profile = when (kind) {
+            Profile.LETTERS -> LETTERS
+            Profile.PAD -> PAD
+            Profile.EMOJI -> EMOJI
+        }
         if (kotlin.math.abs(scale - 1f) < 1e-3f) return profile.copyOf()
         val n = kotlin.math.max(1, Math.round(profile.size * scale))
         return IntArray(n) { i ->
