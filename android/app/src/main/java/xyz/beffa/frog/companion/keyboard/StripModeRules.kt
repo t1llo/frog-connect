@@ -312,6 +312,80 @@ object FirstLetterSwitch {
         StripMode.CHIP, StripMode.UNDO, StripMode.TOOLBAR, StripMode.NUMBER_ROW, StripMode.EMPTY -> true
         StripMode.SUGGESTIONS, StripMode.AUTOFILL, StripMode.PANEL_HEADER -> false
     }
+
+    /**
+     * The strip for an earlier prefix's [suggestions] while [typed] is the word ([Decision.Show] stale):
+     * the word as typed on the left, as a pick of it commits it, never the prefix ("hel", not "h", so a
+     * tap there never cuts the word back to it); the prefix's words after it but the prefix itself and
+     * anything else the word already goes past ("h", "he" with "hel" typed), none of them bold and no
+     * emoji (both were the prefix's, not the word's).
+     */
+    fun staleSlots(typed: String, suggestions: List<String>): TextRules.StripSlots =
+        TextRules.arrangeStrip(typed, suggestions.filter { !typed.startsWith(it, ignoreCase = true) }, autoCorrection = null)
+}
+
+/**
+ * The service's wait for a first letter's words ([FirstLetterSwitch]), over answers of type [A]: when the
+ * letter was committed ([since]), the words kept for the switch at the floor ([buffered]), and what an
+ * answer in hand does ([offer]). Pure, so the service's steps are tested on the JVM with a fake clock.
+ */
+class FirstLetterHold<A : Any> {
+    /** When the first letter was committed (uptime ms); -1 when no first letter waits. */
+    var since = -1L
+        private set
+
+    /** The best words in hand for the switch at the floor ([Step.Wait]); a newer one replaces them. */
+    var buffered: A? = null
+        private set
+
+    val active: Boolean get() = since >= 0
+
+    /**
+     * A key made the word [wordLength] letters long at [nowMs]; [replacesShowing] when the strip shows a
+     * state its words replace ([StripModeRules.waitsForWords]). A first letter there starts the clock. A
+     * clock older than [StripModeRules.SETTLE_MS] is an earlier word's whose hold never reached its end
+     * (a rebuild a space-bar drag froze): it restarts, so this word never switches in its key's frame.
+     */
+    fun noteLetter(nowMs: Long, wordLength: Int, replacesShowing: Boolean) {
+        if (wordLength != 1 || !replacesShowing) return
+        if (since >= 0 && nowMs - since <= StripModeRules.SETTLE_MS) return
+        since = nowMs
+        buffered = null
+    }
+
+    /** What the strip does with an answer while a first letter waits ([offer]). */
+    sealed class Step<out A> {
+        /** Show [answer] now; [stale] when it is not the word's own ([FirstLetterSwitch.staleSlots]). */
+        data class Show<A>(val answer: A, val stale: Boolean) : Step<A>()
+
+        /** Keep the state shown; switch at [untilMs] to [buffered]. */
+        data class Wait(val untilMs: Long) : Step<Nothing>()
+
+        /** Not for this wait: the strip goes on as it would without one. */
+        object Pass : Step<Nothing>()
+    }
+
+    /**
+     * [candidate], answering [candidateTyped] ([exact] when it answers the strip's question itself, its
+     * context included), offered at [nowMs] while [currentTyped] is the word and the strip shows [showing].
+     */
+    fun offer(nowMs: Long, candidate: A, candidateTyped: String, exact: Boolean, currentTyped: String, showing: StripMode): Step<A> {
+        if (!active) return Step.Pass
+        return when (val d = FirstLetterSwitch.decide(since, nowMs, candidateTyped, currentTyped, showing)) {
+            is FirstLetterSwitch.Decision.Show -> Step.Show(candidate, d.stale || !exact)
+            is FirstLetterSwitch.Decision.Wait -> {
+                buffered = candidate
+                Step.Wait(d.untilMs)
+            }
+            FirstLetterSwitch.Decision.Drop -> Step.Pass
+        }
+    }
+
+    /** The wait is over: the words showed, the cap gave up on them, or the strip went elsewhere. */
+    fun end() {
+        since = -1L
+        buffered = null
+    }
 }
 
 /**

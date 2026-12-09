@@ -111,4 +111,151 @@ class StripFirstLetterTest {
         assertEquals(listOf("h (stale)", "hel"), shown)
         assertEquals(StripMode.SUGGESTIONS, showing)
     }
+
+    @Test fun anEarlierPrefixsWordsKeepTheWordAsTypedOnTheLeft() {
+        // "h"'s words with "hel" typed: the left slot is "hel" (a tap there commits the word, never "h"),
+        // nothing bold, no emoji, and the prefix itself is not offered.
+        val slots = FirstLetterSwitch.staleSlots("hel", listOf("h", "how", "He", "hey", "H"))
+        assertEquals(listOf("hel", "how", "hey"), slots.words)
+        assertEquals(-1, slots.autoIndex)
+        assertEquals(null, slots.emoji)
+        // A prefix answer that holds the word itself in another case does not offer it twice.
+        assertEquals(listOf("hel", "hello", "help"), FirstLetterSwitch.staleSlots("hel", listOf("Hel", "hello", "help")).words)
+        // Nothing but the word: it shows alone, in the centre, not bold.
+        assertEquals(TextRules.StripSlots(listOf("", "hel", "")), FirstLetterSwitch.staleSlots("hel", listOf("hel")))
+    }
+
+    /** An answer for the service's steps: the word as typed when it was asked, and its words. */
+    private data class Ans(val typed: String, val words: List<String>)
+
+    /**
+     * The service's first-letter steps ([FirstLetterHold]) on a fake clock: the strip over a clip chip,
+     * "h", "e", "l" typed, answers in at set times. What the strip shows after each step is recorded.
+     */
+    private class StripRig {
+        val hold = FirstLetterHold<Ans>()
+        var showing = StripMode.CHIP
+        var typed = ""
+        var slots: TextRules.StripSlots? = null
+        var postedAt = -1L
+        val modes = ArrayList<StripMode>()
+
+        fun key(now: Long, c: Char) {
+            typed += c
+            hold.noteLetter(now, typed.length, StripModeRules.waitsForWords(typed = true, showing = showing))
+        }
+
+        /** rebuildStrip with [answer] arrived (or the buffered one), as the service runs it. */
+        fun rebuild(now: Long, answer: Ans?) {
+            val candidate = answer ?: hold.buffered
+            if (hold.active && candidate != null && StripModeRules.waitsForWords(typed = true, showing = showing)) {
+                when (val step = hold.offer(now, candidate, candidate.typed, candidate.typed == typed, typed, showing)) {
+                    is FirstLetterHold.Step.Show -> show(step.answer, step.stale)
+                    is FirstLetterHold.Step.Wait -> postedAt = step.untilMs
+                    FirstLetterHold.Step.Pass -> Unit
+                }
+            } else if (answer != null && answer.typed == typed) {
+                // Over words only the word's own replace them (onWordsAnswer).
+                show(answer, stale = false)
+            }
+            modes += showing
+        }
+
+        /** The switch posted at the floor. */
+        fun fire(now: Long) {
+            if (postedAt in 0..now) {
+                postedAt = -1L
+                if (hold.active) rebuild(now, hold.buffered)
+            }
+        }
+
+        private fun show(a: Ans, stale: Boolean) {
+            slots = if (stale) FirstLetterSwitch.staleSlots(typed, a.words) else TextRules.arrangeStrip(typed, a.words, autoCorrection = null)
+            showing = StripMode.SUGGESTIONS
+            hold.end()
+        }
+    }
+
+    @Test fun theServiceWaitsForTheFloorShowsThePrefixsWordsThenTheWordsOwn() {
+        val rig = StripRig()
+        rig.key(0, 'h')
+        // "h"'s words in at 10 ms: the chip stays, one switch is posted for 45 ms.
+        rig.rebuild(10, Ans("h", listOf("how", "hey", "hi")))
+        assertEquals(StripMode.CHIP, rig.showing)
+        assertEquals(45L, rig.postedAt)
+        // "e" at 30 ms: still the chip, still the one switch at 45 ms, "h"'s words in hand.
+        rig.key(30, 'e')
+        rig.rebuild(30, null)
+        assertEquals(StripMode.CHIP, rig.showing)
+        assertEquals(45L, rig.postedAt)
+        // At 45 ms: "h"'s words, with "he" on the left and nothing bold.
+        rig.fire(45)
+        assertEquals(StripMode.SUGGESTIONS, rig.showing)
+        assertEquals(listOf("he", "how", "hey"), rig.slots!!.words)
+        assertEquals(-1, rig.slots!!.autoIndex)
+        assertFalse(rig.hold.active)
+        // "l" at 70 ms; "he"'s late words are dropped, "hel"'s replace the stale ones.
+        rig.key(70, 'l')
+        rig.rebuild(80, Ans("he", listOf("hey", "her")))
+        assertEquals(listOf("he", "how", "hey"), rig.slots!!.words)
+        rig.rebuild(120, Ans("hel", listOf("hello", "help")))
+        assertEquals(listOf("hel", "hello", "help"), rig.slots!!.words)
+        // Once the words showed, the chip never came back.
+        val first = rig.modes.indexOf(StripMode.SUGGESTIONS)
+        assertTrue(first > 0)
+        assertTrue(rig.modes.drop(first).all { it == StripMode.SUGGESTIONS })
+    }
+
+    @Test fun aNewerExactAnswerReplacesTheBufferedOne() {
+        val rig = StripRig()
+        rig.key(0, 'h')
+        rig.rebuild(5, Ans("h", listOf("how")))
+        rig.key(20, 'e')
+        rig.rebuild(25, Ans("he", listOf("hey", "her")))
+        assertEquals(Ans("he", listOf("hey", "her")), rig.hold.buffered)
+        rig.fire(45)
+        assertEquals(listOf("he", "hey", "her"), rig.slots!!.words)
+    }
+
+    @Test fun aClockAnEarlierWordLeftRestartsAtTheNextFirstLetter() {
+        // The cap's rebuild found the strip frozen by a space-bar drag and never reached the end of the
+        // hold: the next word's first letter must not run on that old clock (a switch in its own frame).
+        val hold = FirstLetterHold<Ans>()
+        hold.noteLetter(0, 1, replacesShowing = true)
+        hold.noteLetter(500, 1, replacesShowing = true)
+        assertEquals(500L, hold.since)
+        assertEquals(FirstLetterHold.Step.Wait(545), hold.offer(505, Ans("w", emptyList()), "w", true, "w", StripMode.CHIP))
+        // Within the cap the first clock stands (a letter deleted and typed again), and a longer word or a
+        // strip showing words starts none.
+        val again = FirstLetterHold<Ans>()
+        again.noteLetter(0, 1, replacesShowing = true)
+        again.noteLetter(100, 1, replacesShowing = true)
+        assertEquals(0L, again.since)
+        val none = FirstLetterHold<Ans>()
+        none.noteLetter(0, 2, replacesShowing = true)
+        none.noteLetter(0, 1, replacesShowing = false)
+        assertFalse(none.active)
+        assertEquals(FirstLetterHold.Step.Pass, none.offer(60, Ans("w", emptyList()), "w", true, "w", StripMode.CHIP))
+    }
+
+    @Test fun theCapEndsTheWaitSoTheNextWordStartsItsOwnClock() {
+        // wordsCap's finally ends the hold (endWordsHold), whatever its rebuild did.
+        val hold = FirstLetterHold<Ans>()
+        hold.noteLetter(0, 1, replacesShowing = true)
+        hold.offer(10, Ans("h", emptyList()), "h", true, "h", StripMode.CHIP)
+        hold.end()
+        assertFalse(hold.active)
+        assertEquals(null, hold.buffered)
+        hold.noteLetter(160, 1, replacesShowing = true)
+        assertEquals(160L, hold.since)
+    }
+
+    @Test fun anAnswerWithTheWordsLettersButAnotherContextShowsStale() {
+        // Asked before the word's context was read: shown, but as a prefix's (not bold, word on the left).
+        val hold = FirstLetterHold<Ans>()
+        hold.noteLetter(0, 1, replacesShowing = true)
+        val a = Ans("h", listOf("how"))
+        assertEquals(FirstLetterHold.Step.Show(a, stale = true), hold.offer(60, a, "h", exact = false, currentTyped = "h", showing = StripMode.CHIP))
+        assertEquals(FirstLetterHold.Step.Show(a, stale = false), hold.offer(60, a, "h", exact = true, currentTyped = "h", showing = StripMode.CHIP))
+    }
 }
