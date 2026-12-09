@@ -891,10 +891,11 @@ class FrogKeyboardService :
             if (composing.isEmpty()) beforeCursor.notComposing()
             if (TextRules.attachesToWord(text)) separatorAfterUncomposedWord(ic, readAfter = true)
             ic.beginBatchEdit()
-            // The mirror says whether the pick's space is still there. While it follows the cursor, a pick's
-            // space lasts until a move elsewhere (onUpdateSelection), so only an unfollowed cursor reads one char.
+            // The mirror says whether the pick's space is still there. Once the editor reported the pick where
+            // the keyboard expected it, with the cursor followed since, the space lasts until a move elsewhere
+            // (onUpdateSelection); before that report (an editor may drop the space) one char is read.
             if (autoSpace && TextRules.takesPickedSpace(text, exactField) &&
-                (beforeCursor.known()?.endsWith(" ") ?: (beforeCursor.tracking || ic.getTextBeforeCursor(1, 0)?.toString() == " "))
+                (beforeCursor.known()?.endsWith(" ") ?: ((beforeCursor.tracking && autoSpaceReports > 0) || ic.getTextBeforeCursor(1, 0)?.toString() == " "))
             ) {
                 // In an address the mark joins the word ("github."); elsewhere the space moves after it.
                 val moved = TextRules.movesPickedSpace(text, exactField)
