@@ -139,15 +139,19 @@ object OverlayStyle {
 
     /**
      * After a text choice is typed the panel stays for this many frames, the first frame after the lift
-     * and the one after it, and is gone in the third. The strip keeps what it showed meanwhile
-     * ([ChoiceCloseGate]) and shows the typed text's words in that third frame, the panel's removal and
-     * the strip's rebuild running as callbacks of the same frame. Gboard 15.1 (r09 rec_accent_cursor,
-     * releasing on "é"): light, the commit at 2.303 s and the frame after it show the panel over the old
-     * strip (the clip chip), and at 2.359 s the panel is gone and the new words show; dark the same,
-     * 2.276 and 2.297 s. (r06 had suggested the strip changes under the panel; Frog doing so in r09 showed
-     * the new words under the panel for two frames.) A shortcut choice (emoji, one-handed, settings) and
-     * a panel left without a choice close at once. The key under it is back at full strength at once.
-     * Nothing types or hit-tests meanwhile.
+     * and the one after it, and is gone in the third. The strip keeps what it showed in the first
+     * ([ChoiceCloseGate]) and shows the typed text's words in the second, under the panel: its gate
+     * opens in that frame's callbacks, before it is drawn ([PanelClose.takeLastFrame]); the panel's
+     * removal runs in the third frame's callbacks. Gboard 15.1 (rec_accent_cursor, releasing on "é"),
+     * 15 of 20 runs r07c to r15c (both themes): one frame of the panel over the old strip (the clip
+     * chip), one of the panel over the new words, then the words alone; r15c light 2.262, 2.296 and
+     * 2.329 s. The other five (r09 light and dark, r10 dark, r12 light, r15c dark) skip the middle
+     * frame, which is what r09 measured and Frog showed r09 to r15 (old strip under the panel in both
+     * frames, words in the third); before that Frog (r06, r07) rebuilt the strip under the panel in the
+     * lift's own frame and so showed the words under it for two. Words not in hand by the second frame
+     * keep the old strip until they come (the strip's own hold). A shortcut choice (emoji, one-handed,
+     * settings) and a panel left without a choice close at once. The key under it is back at full
+     * strength at once. Nothing types or hit-tests meanwhile.
      */
     const val CLOSE_LINGER_FRAMES = 2
 
@@ -337,18 +341,24 @@ object OverlayStyle {
 /**
  * The close of a long-press panel whose text choice was typed, counted in drawn frames instead of
  * time ([OverlayStyle.CLOSE_LINGER_FRAMES]): [choiceTyped] on the lift, then [frame] once per frame
- * the overlay draws, which says whether the panel is in that frame. Allocation-free.
+ * the overlay draws, which says whether the panel is in that frame, and [takeLastFrame] after it, which
+ * says once that the next frame is the panel's last. Allocation-free.
  */
 class PanelClose {
     /** Frames the closing panel is still drawn in, or [OverlayStyle.NOT_CLOSING]. */
     var framesLeft = OverlayStyle.NOT_CLOSING
         private set
 
+    /** The last [frame] left the panel exactly one more frame and [takeLastFrame] has not said so yet. */
+    private var lastFrameDue = false
+
     val isClosing: Boolean get() = framesLeft != OverlayStyle.NOT_CLOSING
 
     /** The panel's text choice was just typed: it stays for [OverlayStyle.CLOSE_LINGER_FRAMES] more frames. */
     fun choiceTyped() {
-        if (!isClosing) framesLeft = OverlayStyle.CLOSE_LINGER_FRAMES
+        if (isClosing) return
+        framesLeft = OverlayStyle.CLOSE_LINGER_FRAMES
+        lastFrameDue = false
     }
 
     /**
@@ -359,14 +369,119 @@ class PanelClose {
         if (!isClosing) return true
         if (framesLeft == 0) {
             framesLeft = OverlayStyle.NOT_CLOSING
+            lastFrameDue = false
             return false
         }
         framesLeft--
+        // Only a frame that leaves one of two or more: a single linger frame is the lift's own, which
+        // must not change the strip, so it has none before it.
+        lastFrameDue = framesLeft == 1
+        return true
+    }
+
+    /**
+     * True exactly once per close, right after the [frame] that left the panel one more frame: the next
+     * frame is its last, and whatever is told in that frame's callbacks (before it is drawn) shows under
+     * the panel in it. Never after the last frame itself, with [OverlayStyle.CLOSE_LINGER_FRAMES] 1, or
+     * after [reset].
+     */
+    fun takeLastFrame(): Boolean {
+        if (!lastFrameDue) return false
+        lastFrameDue = false
         return true
     }
 
     /** The panel went (closed at once, replaced, or the keyboard was reset). */
     fun reset() {
         framesLeft = OverlayStyle.NOT_CLOSING
+        lastFrameDue = false
+    }
+}
+
+/**
+ * [KeyOverlay]'s side of a typed choice's close: the [PanelClose] frame count, the listener hooks passed
+ * with the linger, and the two frame callbacks they run in, posted through [Frames] (Choreographer in the
+ * overlay, a fake frame clock in tests, so the tests drive this very bookkeeping). In order: [choiceTyped]
+ * on the lift; [drawn] in every draw with the panel up, which after the lift's frame posts the last
+ * frame's callback ([runLastFrame]: onLastFrame, before the panel's last frame is drawn) and after that
+ * frame the close's ([closeFrameRan]: the overlay drops the panel); [done] whenever the panel goes,
+ * however (removed, dropped, replaced, reset), which removes what is still posted, forgets onLastFrame
+ * and runs onClosed once. Allocation-free.
+ */
+class LingerClose(private val frames: Frames) {
+    /** Posts (or removes) the callback of the next frame that calls [runLastFrame] ([last]) or [closeFrameRan]. */
+    interface Frames {
+        fun post(last: Boolean)
+        fun remove(last: Boolean)
+    }
+
+    val panel = PanelClose()
+    private var onClosed: Runnable? = null
+    private var onLastFrame: Runnable? = null
+    private var closePosted = false
+    private var lastPosted = false
+
+    val isClosing: Boolean get() = panel.isClosing
+
+    /**
+     * The panel's text choice is being typed: it lingers ([PanelClose]), [onLastFrame] runs before its last
+     * frame is drawn, [onClosed] once it goes. False (nothing kept) when it was already closing.
+     */
+    fun choiceTyped(onClosed: Runnable?, onLastFrame: Runnable?): Boolean {
+        if (panel.isClosing) return false
+        panel.choiceTyped()
+        this.onClosed = onClosed
+        this.onLastFrame = onLastFrame
+        return true
+    }
+
+    /**
+     * The overlay draws with the panel up: a closing panel uses up a lingering frame (one drawn again after
+     * its last, outside the frame clock, is left to the close's callback). True when it needs the next frame.
+     */
+    fun drawn(): Boolean {
+        if (panel.framesLeft != 0) panel.frame()
+        if (panel.takeLastFrame() && onLastFrame != null && !lastPosted) {
+            lastPosted = true
+            frames.post(last = true)
+        }
+        if (!panel.isClosing) return false
+        if (panel.framesLeft != 0) return true
+        if (!closePosted) {
+            closePosted = true
+            frames.post(last = false)
+        }
+        return false
+    }
+
+    /** The panel's last frame, before it is drawn: onLastFrame runs once, if the panel is still up and closing. */
+    fun runLastFrame(panelUp: Boolean) {
+        lastPosted = false
+        val last = onLastFrame ?: return
+        onLastFrame = null
+        if (panelUp && panel.isClosing) last.run()
+    }
+
+    /** The close's frame, before it is drawn: true when the panel goes now (the overlay drops it, then [done]). */
+    fun closeFrameRan(panelUp: Boolean): Boolean {
+        closePosted = false
+        return panelUp && panel.framesLeft == 0
+    }
+
+    /** The panel went, however: pending callbacks are removed, onLastFrame is forgotten unrun, onClosed runs once. */
+    fun done() {
+        panel.reset()
+        if (closePosted) {
+            closePosted = false
+            frames.remove(last = false)
+        }
+        if (lastPosted) {
+            lastPosted = false
+            frames.remove(last = true)
+        }
+        onLastFrame = null
+        val closed = onClosed ?: return
+        onClosed = null
+        closed.run()
     }
 }

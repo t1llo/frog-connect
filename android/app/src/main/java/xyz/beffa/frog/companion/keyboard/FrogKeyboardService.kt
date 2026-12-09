@@ -3976,7 +3976,8 @@ class FrogKeyboardService :
 
     /**
      * Holds the strip while a typed long-press choice's panel lingers, so the strip shows the typed
-     * text's words in the frame the panel goes, as Gboard's does ([ChoiceCloseGate], [rebuildStrip]).
+     * text's words from the panel's last frame on, never in the lift's own, as Gboard's does
+     * ([ChoiceCloseGate], [rebuildStrip]).
      */
     private val choiceClose = ChoiceCloseGate()
 
@@ -3993,10 +3994,19 @@ class FrogKeyboardService :
     }
 
     /**
+     * The lingering panel's last frame is about to be drawn (its frame callback): the gate opens and the
+     * strip is rebuilt now, so the typed text's words show under the panel for that one frame and the
+     * panel goes over them in the next, as Gboard's does (15 of 20 runs r07c-r15c). Words not yet in:
+     * the strip's own hold keeps what it shows until they come. [onChoicesClosed] then finds the gate open
+     * and rebuilds nothing more.
+     */
+    override fun onChoicesLastFrame() = onChoicesClosed()
+
+    /**
      * The panel is gone (in the frame callback that removed it) or was dropped (hidden, replaced, the
-     * keyboard reset for a new or finished field): the strip is rebuilt now, so it changes in this frame.
-     * The typed text's words are normally in hand (asked for at the commit); if not, the strip's own
-     * hold for words keeps what it shows until they come.
+     * keyboard reset for a new or finished field): the strip is rebuilt now, so it changes in this frame,
+     * unless [onChoicesLastFrame] already did. The typed text's words are normally in hand (asked for at
+     * the commit); if not, the strip's own hold for words keeps what it shows until they come.
      */
     override fun onChoicesClosed() {
         mainHandler.removeCallbacks(choiceCloseCap)
@@ -4014,9 +4024,9 @@ class FrogKeyboardService :
 
     /**
      * A rebuild held by [choiceClose]: the typed text's words are asked for now, also where [prefetchWord]
-     * asks for none (no autocorrection), so they are usually in hand when the panel goes and the strip
-     * changes in that frame. Nothing is shown. Not before the word's context is read: that question
-     * would be replaced by the one asked with it.
+     * asks for none (no autocorrection), so they are usually in hand by the panel's last frame and the
+     * strip changes in that frame ([onChoicesLastFrame]). Nothing is shown. Not before the word's
+     * context is read: that question would be replaced by the one asked with it.
      */
     private fun prefetchHeldWords() {
         if (composing.isEmpty() || emojiSearchActive || composingContext == null) return
