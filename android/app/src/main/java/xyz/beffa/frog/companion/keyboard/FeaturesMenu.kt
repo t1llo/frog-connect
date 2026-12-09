@@ -217,7 +217,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         // centred on the bar's own content row so nothing moves when the menu opens.
         // Floating, the row's tiles shrink with the card's bar ([rowScale]).
         val pitch = (rightAnchorX - leftAnchorX) / (ToolbarConfig.SLOTS + 1)
-        val tileW = min(theme.dp(FeaturesMenuLayout.TOP_TILE_WIDTH_DP) * rowScale, pitch - theme.dp(6f) * rowScale)
+        val tileW = min(theme.dp(FeaturesMenuLayout.topTileWidthDp(rowScale)) * rowScale, pitch - theme.dp(6f) * rowScale)
         val tileH = theme.dp(FeaturesMenuLayout.TOP_TILE_HEIGHT_DP) * rowScale
         val cy = rowCenterY
         // Docked, the fills snap to Gboard's whole-pixel edges; the icons stay on the slot centres.
@@ -297,7 +297,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 (pressed as? Target.Top)?.slot == i -> theme.pressedKey
                 else -> theme.key
             }
-            val rad = theme.dp(FeaturesMenuLayout.TOP_TILE_RADIUS_DP) * rowScale
+            val rad = theme.dp(FeaturesMenuLayout.topTileRadiusDp(rowScale)) * rowScale
             canvas.drawRoundRect(r, rad, rad, paint)
             if (hovered) {
                 paint.style = Paint.Style.STROKE
@@ -321,7 +321,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = inner + outer
             paint.color = ColorUtils.setAlphaComponent(tipFill, 0x80)
-            val ringRad = theme.dp(FeaturesMenuLayout.TOP_TILE_RADIUS_DP) + mid
+            val ringRad = theme.dp(FeaturesMenuLayout.topTileRadiusDp(rowScale)) + mid
             canvas.drawRoundRect(tmp, ringRad, ringRad, paint)
             paint.style = Paint.Style.FILL
         }
@@ -630,6 +630,16 @@ object FeaturesMenuLayout {
     const val TOP_TILE_WIDTH_DP = 139f / 3f
     const val TOP_TILE_HEIGHT_DP = 32f
     const val TOP_TILE_RADIUS_DP = 10f
+
+    /** Floating ([rowScale] != 1) the top row keeps its round-13 tiles: 46.3 dp wide, 8 dp corners, before [rowScale]. */
+    const val FLOATING_TOP_TILE_WIDTH_DP = 46.3f
+    const val FLOATING_TOP_TILE_RADIUS_DP = 8f
+
+    /** The top-row tile's width (dp, before [rowScale]): Gboard's whole 139 px docked, the floating fit otherwise. */
+    fun topTileWidthDp(rowScale: Float): Float = if (rowScale == 1f) TOP_TILE_WIDTH_DP else FLOATING_TOP_TILE_WIDTH_DP
+
+    /** The top-row tile's corner radius (dp, before [rowScale]); the tip's glow ring follows it. */
+    fun topTileRadiusDp(rowScale: Float): Float = if (rowScale == 1f) TOP_TILE_RADIUS_DP else FLOATING_TOP_TILE_RADIUS_DP
 
     /**
      * Docked, a top-row tile's fill snaps to whole pixels as Gboard's does: its left edge rounded

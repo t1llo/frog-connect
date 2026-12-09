@@ -264,6 +264,16 @@ class FeaturesMenuLayoutTest {
         assertEquals(FloatingGeometry.BAR_CONTROL_SCALE, FeaturesMenuLayout.rowScale(floating = true, controlScale = FloatingGeometry.BAR_CONTROL_SCALE), 1e-6f)
     }
 
+    @Test fun floatingTopTilesKeepTheirRound13Shape() {
+        // Round 14's whole-pixel 139 px tiles and 10 dp corners are docked only; floating keeps the
+        // 46.3 dp tiles with 8 dp corners (both times the bar's row scale), and the glow ring 8 dp + mid.
+        val s = FloatingGeometry.BAR_CONTROL_SCALE
+        assertEquals(46.3f, FeaturesMenuLayout.topTileWidthDp(s), 0f)
+        assertEquals(8f, FeaturesMenuLayout.topTileRadiusDp(s), 0f)
+        assertEquals(139f / 3f, FeaturesMenuLayout.topTileWidthDp(1f), 0f)
+        assertEquals(10f, FeaturesMenuLayout.topTileRadiusDp(1f), 0f)
+    }
+
     @Test fun theGridNeverOffersTheMac() {
         assertFalse(ToolbarTool.MAC in FeaturesMenuLayout.gridTools(ToolbarConfig.DEFAULT))
         for (tool in ToolbarTool.entries.filter { it.pinnable }) {
