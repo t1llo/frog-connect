@@ -309,14 +309,15 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
         if (tipShowing() && hoverSlot < 0) {
             val slot = FeaturesMenuLayout.tipSlot(dragging = dragTool != null, hoverSlot = hoverSlot)
             val r = topRects[slot]
-            val inner = theme.dp(FeaturesMenuLayout.GLOW_INNER_DP)
-            val outer = theme.dp(FeaturesMenuLayout.GLOW_OUTER_DP)
-            val mid = (outer - inner) / 2f
+            val density = theme.dp(1f)
+            val half = r.width() / 2f
+            val ringRadius = FeaturesMenuLayout.glowStrokeRadius(half, density)
+            val mid = ringRadius - half
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = inner + outer
+            paint.strokeWidth = FeaturesMenuLayout.glowStrokeWidth(half, density)
             paint.color = ColorUtils.setAlphaComponent(tipFill, 0x80)
             if (slot == ToolbarConfig.ROUND_SLOT) {
-                canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f + mid, paint)
+                canvas.drawCircle(r.centerX(), r.centerY(), ringRadius, paint)
             } else {
                 tmp.set(r.left - mid, r.top - mid, r.right + mid, r.bottom + mid)
                 canvas.drawRoundRect(tmp, theme.dp(8f) + mid, theme.dp(8f) + mid, paint)
@@ -701,6 +702,14 @@ object FeaturesMenuLayout {
     /** The glow ring around a slot whose edge is [radius] px from its centre: inner and outer radius in px. */
     fun glowInnerRadius(radius: Float, density: Float): Float = radius - GLOW_INNER_DP * density
     fun glowOuterRadius(radius: Float, density: Float): Float = radius + GLOW_OUTER_DP * density
+
+    /** The ring as the menu's onDraw strokes it: the centre line between [glowInnerRadius] and [glowOuterRadius]. */
+    fun glowStrokeRadius(radius: Float, density: Float): Float =
+        (glowInnerRadius(radius, density) + glowOuterRadius(radius, density)) / 2f
+
+    /** The ring's stroke width, so the stroke spans exactly [glowInnerRadius] to [glowOuterRadius]. */
+    fun glowStrokeWidth(radius: Float, density: Float): Float =
+        glowOuterRadius(radius, density) - glowInnerRadius(radius, density)
 
     /**
      * Centre of the menu's top row (back circle, pinned tiles, Mac button) from the menu's top: the

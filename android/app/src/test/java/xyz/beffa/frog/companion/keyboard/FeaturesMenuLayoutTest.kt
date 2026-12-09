@@ -174,6 +174,13 @@ class FeaturesMenuLayoutTest {
         assertEquals(1076f, cx + outer - 1f, 2f)
         assertEquals(1646f, cy + outer - 1f, 2f)
         assertEquals(1536f, cy - inner, 2f)
+        // The stroke the menu draws (centre line and width) covers exactly that band.
+        val ring = FeaturesMenuLayout.glowStrokeRadius(r, density)
+        val stroke = FeaturesMenuLayout.glowStrokeWidth(r, density)
+        assertEquals(inner, ring - stroke / 2f, 0.001f)
+        assertEquals(outer, ring + stroke / 2f, 0.001f)
+        assertEquals(945f, cx - ring - stroke / 2f, 2f)
+        assertEquals(966f, cx - ring + stroke / 2f, 2f)
         // The ring stays on screen at the right edge, like Gboard's (its outer band ends at x 1076).
         assertTrue(cx + outer <= width)
     }
