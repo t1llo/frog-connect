@@ -60,9 +60,12 @@ class StripTraceTest {
 
     private val env = FakeEnv()
 
+    private val logsText = StripTrace.logsText
+
     @After fun off() {
         StripTrace.stop()
         StripTrace.env = StripTrace.AndroidEnv
+        StripTrace.logsText = logsText
     }
 
     private fun start(e: FakeEnv = env) {
@@ -203,6 +206,19 @@ class StripTraceTest {
         assertEquals(2, env.frames.size)
     }
 
+    /** Every build but debug (the capture build included) logs a word's length, never its letters. */
+    @Test fun withoutTextOnlyTheWordsLengthIsLogged() {
+        StripTrace.logsText = false
+        start()
+        StripTrace.ask(3, "request", "hel", contextKnown = true)
+        StripTrace.offer(FirstLetterHold.Step.Show("x", stale = true), "hel", "h")
+        StripTrace.show("hel", "he", stale = true)
+        assertEquals("id=3 kind=request typed=#3 ctx=set", line("ask").substringAfter("ev=ask "))
+        assertEquals("step=showStale typed=#3 answer=#1", line("offer").substringAfter("ev=offer "))
+        assertEquals("typed=#3 answer=#2 stale=1", line("show").substringAfter("ev=show "))
+        for (l in lines()) assertFalse(l, l.contains("hel") || l.contains("=he ") || l.contains("=h "))
+    }
+
     @Test fun priorityLinesNameTheThread() {
         start()
         env.nice = 0
@@ -270,5 +286,34 @@ class StripTraceTest {
         e.answerLate(set) {}
         worker.runAll()
         assertEquals(listOf("warm", "prepare", "learn", "glideWords", "late"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+    }
+
+    /**
+     * A worker task queued with the trace off goes to the worker unwrapped and is not traced, even when the
+     * trace is on by the time it runs: off, the engine adds nothing to a task (no allocation).
+     */
+    @Test fun aTaskQueuedWithTheTraceOffIsNotTraced() {
+        val worker = ManualWorker()
+        val e = SuggestionEngine(
+            openLexicon = { Dictionaries.lexicon(it) },
+            store = object : SuggestionEngine.HistoryStore {
+                override fun load() = UserHistory()
+                override fun save(history: UserHistory) = Unit
+            },
+            deliver = Executor { it.run() },
+            worker = worker,
+        )
+        env.loggable = false
+        start()
+        e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> }
+        e.flush()
+        env.loggable = true
+        start()
+        worker.runAll()
+        assertTrue(lines().none { field(it, "ev") == "task" })
+        // Queued with it on: traced.
+        e.flush()
+        worker.runAll()
+        assertEquals(listOf("flush"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
     }
 }

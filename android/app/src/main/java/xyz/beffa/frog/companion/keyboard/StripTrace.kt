@@ -17,8 +17,9 @@ import xyz.beffa.frog.companion.BuildConfig
  * Off unless the tag is enabled when a field opens ([startField], from onStartInputView):
  * `adb shell setprop log.tag.FrogStrip DEBUG`, then focus a field; `adb logcat -s FrogStrip` reads it, and
  * `adb shell setprop log.tag.FrogStrip ""` turns it off again at the next field. It works in every build
- * type, the capture build included ([BuildConfig.DEBUG] is false there). Debug and capture builds log the
- * letters of the word asked about; release builds log only their count (`typed=#3`). Off, every call
+ * type, the capture build included ([BuildConfig.DEBUG] is false there). Only debug builds log the letters
+ * of the word asked about; every other build, the capture build included (release code, installable
+ * anywhere), logs only their count (`typed=#3`), which still tells a burst's prefixes apart. Off, every call
  * returns after reading one volatile boolean and allocates nothing.
  *
  * One line per event: `t=<uptime ns> ev=<name> k=v ...`, t from [System.nanoTime] (CLOCK_MONOTONIC: the
@@ -93,8 +94,12 @@ object StripTrace {
     @Volatile var on = false
         private set
 
-    /** Debug and capture builds log a word's letters, release builds its length. */
-    private val logsText = BuildConfig.BUILD_TYPE != "release"
+    /**
+     * Whether a word's letters are logged, not only its length: debug builds only. The capture build is
+     * release code that can leave the lead's device, and a keyboard writes nothing typed to logcat there.
+     * A var for [StripTraceTest].
+     */
+    @Volatile var logsText = BuildConfig.DEBUG
 
     /** Main thread: when the last [show] was, for its [frame] line, and whether that line is still coming. */
     private var shownAt = 0L

@@ -172,9 +172,12 @@ class SuggestionEngine(
      * sets nothing the strip reads ([last], [requested], [applied]) and delivers nothing.
      */
     private fun warm(p: Predictor) {
-        StripTrace.task("warm", StripTrace.stamp()) {
-            runCatching { suggest(p, WARM_TYPED, TypingContext.START, true, null) }
-        }
+        if (!StripTrace.on) return warmOnce(p)
+        StripTrace.task("warm", StripTrace.stamp()) { warmOnce(p) }
+    }
+
+    private fun warmOnce(p: Predictor) {
+        runCatching { suggest(p, WARM_TYPED, TypingContext.START, true, null) }
     }
 
     /** Logs the worker thread's priority from the worker, when [StripTrace] is on. */
@@ -436,7 +439,9 @@ class SuggestionEngine(
             when {
                 unsaved == 0 -> Unit
                 pending.get() != null -> saveWhenIdle()
-                else -> StripTrace.task("save", queued, ::save)
+                // Traced, the save is wrapped in a lambda; untraced, it allocates nothing more than it did.
+                StripTrace.on -> StripTrace.task("save", queued) { save() }
+                else -> save()
             }
         }
     }
@@ -456,8 +461,12 @@ class SuggestionEngine(
         unsaved = 0
     }
 
-    /** Queues a worker task other than a question; [name] names it for [StripTrace]. */
+    /**
+     * Queues a worker task other than a question; [name] names it for [StripTrace]. With the trace off when
+     * it is queued, [block] goes to the worker as it is (no wrapper) and is not traced.
+     */
     private fun enqueue(name: String, block: () -> Unit): Boolean {
+        if (!StripTrace.on) return execute(block)
         val queued = StripTrace.stamp()
         return execute { StripTrace.task(name, queued, block) }
     }
