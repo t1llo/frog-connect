@@ -578,6 +578,26 @@ object KeyLabels {
     fun glyphShiftDy(label: String, page: String, fittedFace: Boolean): Float =
         if (fittedFace && (page == "symbols" || page == "more")) glyphDy(label) else 0f
 
+    /**
+     * How far right (reference px) the password field's number row ([Strip]) draws digit [index]
+     * ("1".."9", then "0"), which it otherwise centres by advance: whole-pixel moves onto Gboard's ink
+     * (r10 rest_password, both themes; difference from Gboard's ink "1" 29121 -> 9409, "4" 33681 ->
+     * 10425, "5" 30810 -> 15384, "6" 78869 -> 52807, "8" 57608 -> 19726, "0" 31379 -> 11629 light).
+     * The "7" would gain only 15% a pixel left and stays. Docked in the bundled face only
+     * ([numberRowShifts]), where it was measured.
+     */
+    fun numberRowDx(index: Int): Float = when (index) {
+        0, 3, 4, 9 -> -1f
+        5, 7 -> -2f
+        else -> 0f
+    }
+
+    /** ...and how far lower: the "4" a pixel (with [numberRowDx], 33681 -> 10425 light, 30441 -> 11025 dark). */
+    fun numberRowDy(index: Int): Float = if (index == 3) 1f else 0f
+
+    /** Whether the number row takes [numberRowDx] and [numberRowDy]: the bundled face on the docked keyboard. */
+    fun numberRowShifts(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
+
     /** Whether ';' is drawn as [KeyGlyphs.Glyph.SEMICOLON], only in place of the bundled face's curled one. */
     fun vectorSemicolon(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
 

@@ -602,6 +602,26 @@ class LabelMetricsTest {
         assertFalse(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.FLOATING))
     }
 
+    /**
+     * r10 rest_password, both themes: the number row's "1", "4", "5" and "0" a pixel left of where it
+     * draws them, "6" and "8" two, "4" a pixel lower too; "2", "3", "7" and "9" stay. A Robolectric
+     * render moves exactly these digits by exactly these pixels and nothing else in the strip.
+     */
+    @Test
+    fun passwordNumberRowDigitsMoveOntoGboards() {
+        val digits = "1234567890".map { it.toString() }
+        val dx = mapOf("1" to -1f, "4" to -1f, "5" to -1f, "6" to -2f, "8" to -2f, "0" to -1f)
+        for (i in digits.indices) {
+            assertEquals(digits[i], dx[digits[i]] ?: 0f, KeyLabels.numberRowDx(i), 0f)
+            assertEquals(digits[i], if (digits[i] == "4") 1f else 0f, KeyLabels.numberRowDy(i), 0f)
+        }
+        // Docked, in the bundled face only.
+        assertTrue(KeyLabels.numberRowShifts(fittedFace = true, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.numberRowShifts(fittedFace = false, area = KeyArea.DOCKED))
+        assertFalse(KeyLabels.numberRowShifts(fittedFace = true, area = KeyArea.ONE_HANDED))
+        assertFalse(KeyLabels.numberRowShifts(fittedFace = true, area = KeyArea.FLOATING))
+    }
+
     @Test
     fun onlyTheBundledFacesPadOneIsCut() {
         // At the pads' 65 px caps (90.8 px text) the cut falls 4 px right of the glyph's origin, where
