@@ -404,4 +404,33 @@ class BeforeCursorMirrorTest {
         assertTrue(second.space(e2, doubleSpace = false) is CommitFirst.Space.After)
         assertEquals(1, e2.reads)
     }
+
+    @Test fun theEditCountMovesOnEveryEditButNotOnReadsOrOwnReports() {
+        val m = BeforeCursorMirror { 0L }
+        m.restart(5, 5)
+        var n = m.edits
+        // Reads and the reports of the keyboard's own edits leave it.
+        m.remember("Hello", 64, 5)
+        assertEquals(n, m.edits)
+        m.committed(" ")
+        assertNotEquals(n, m.edits)
+        n = m.edits
+        assertEquals(CURRENT, m.onSelection(6, 6, -1, -1))
+        assertEquals(n, m.edits)
+        // Each own edit moves it, followed or not, and so does a report of someone else's.
+        m.composing(1)
+        assertNotEquals(n, m.edits)
+        n = m.edits
+        m.notComposing()
+        assertNotEquals(n, m.edits)
+        n = m.edits
+        m.clear()
+        assertNotEquals(n, m.edits)
+        n = m.edits
+        m.committed("x")
+        assertNotEquals(n, m.edits)
+        n = m.edits
+        assertEquals(FOREIGN, m.onSelection(2, 2, -1, -1))
+        assertNotEquals(n, m.edits)
+    }
 }

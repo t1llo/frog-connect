@@ -945,14 +945,17 @@ class FrogKeyboardService :
         correction = null
         doubleSpaceUndo = false
         val now = SystemClock.elapsedRealtime()
-        ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
+            ic.beginBatchEdit()
             finishWord(autocorrect = true, separator = " ")
+            ic.endBatchEdit()
+            KeyLatencyTrace.committed()
         } else {
-            // The space goes in before anything is read ([CommitFirst]): what it followed, when the mirror
-            // does not know, is read once after the commit (readAfterCommit, or the strip's rebuild).
+            // The space goes in before anything is read ([CommitFirst.spaceKey]: its batch, then the latency
+            // mark): what it followed, when the mirror does not know, is read once after the commit
+            // (readAfterCommit, or the strip's rebuild).
             val doubleSpace = prefs.doubleSpacePeriod && !suggestionsOff && !exactField && TouchRules.isDoubleSpace(now, lastSpaceAt)
-            when (val press = commitFirst.space(commitFirstEditor, doubleSpace)) {
+            when (val press = commitFirst.spaceKey(commitFirstEditor, doubleSpace, spaceCommitted)) {
                 CommitFirst.Space.Period -> {
                     doubleSpaceUndo = true
                     doubleSpaceAt = beforeCursor.expectedStart
@@ -970,8 +973,6 @@ class FrogKeyboardService :
                 }
             }
         }
-        ic.endBatchEdit()
-        KeyLatencyTrace.committed()
         autoSpace = false
         lastSpaceAt = now
         // Gboard rule: Space on a symbols page returns to letters once a symbol was typed there.
@@ -3502,8 +3503,19 @@ class FrogKeyboardService :
     /** Space and marks commit first ([CommitFirst]); what they followed is read here, after the commit. */
     private val commitFirst = CommitFirst(beforeCursor, CONTEXT_CHARS)
 
+    /** Space's latency mark, right after its commit ([CommitFirst.spaceKey]). */
+    private val spaceCommitted: () -> Unit = KeyLatencyTrace::committed
+
     /** [CommitFirst]'s editor calls, on the current field's InputConnection; no allocation per key. */
     private val commitFirstEditor = object : CommitFirst.Editor {
+        override fun beginBatchEdit() {
+            currentInputConnection?.beginBatchEdit()
+        }
+
+        override fun endBatchEdit() {
+            currentInputConnection?.endBatchEdit()
+        }
+
         override fun commitText(text: CharSequence) {
             currentInputConnection?.commitText(text, 1)
         }

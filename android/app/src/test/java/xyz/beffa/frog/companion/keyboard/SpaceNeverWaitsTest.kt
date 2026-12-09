@@ -647,17 +647,18 @@ class SpaceNeverWaitsTest {
 
     /**
      * An InputConnection that records its calls in order, over a [FakeEditor]: what Space sends the editor
-     * and when it reads. "latency" marks where onSpace calls KeyLatencyTrace.committed().
+     * and when it reads. "latency" marks where [CommitFirst.spaceKey] calls its latency mark
+     * (KeyLatencyTrace.committed() in the service).
      */
     private class RecordingConnection(val editor: FakeEditor) : CommitFirst.Editor {
         val calls = ArrayList<String>()
 
-        fun beginBatchEdit() {
+        override fun beginBatchEdit() {
             calls += "begin"
             editor.beginBatchEdit()
         }
 
-        fun endBatchEdit() {
+        override fun endBatchEdit() {
             calls += "end"
             editor.endBatchEdit()
         }
@@ -679,12 +680,13 @@ class SpaceNeverWaitsTest {
     }
 
     /**
-     * onSpace with nothing composing, call for call, in a field whose text the keyboard may not have read
-     * ([warm]): the batch around [CommitFirst.space], the latency mark right after it, and the posted read
-     * ([afterCommit]) with what the service does with it: the next word's context, and the clip on offer
-     * ended in a field that composes no words ([password]).
+     * onSpace with nothing composing, in a field whose text the keyboard may not have read ([warm]): the
+     * service's own [CommitFirst.spaceKey] (the batch, the commit, the latency mark), what onSpace does
+     * with its answer, and the posted read ([afterCommit]) with what the service does with it: the next
+     * word's context, and the clip on offer ended in a field that composes no words ([password]).
+     * [followed]: the keyboard follows the cursor (an editor that reports its selection).
      */
-    private class SpaceField(initial: String, warm: Boolean, val password: Boolean = false) {
+    private class SpaceField(initial: String, warm: Boolean, val password: Boolean = false, followed: Boolean = true) {
         val editor = FakeEditor(initial)
         val ic = RecordingConnection(editor)
         val mirror = BeforeCursorMirror { 0L }
@@ -694,15 +696,15 @@ class SpaceNeverWaitsTest {
         var doubleSpaceUndo = false
 
         init {
-            mirror.restart(initial.length, initial.length)
+            // An editor without selection reports gives the field no cursor (initialSelStart -1).
+            if (followed) mirror.restart(initial.length, initial.length) else mirror.restart(-1, -1)
             if (warm) mirror.remember(initial, 64, initial.length)
             clip.onLocalCopy("Call Anna back", historyOn = true, now = 0L)
             clip.onNewField(1_000L)
         }
 
         fun space(doubleSpace: Boolean = false): CommitFirst.Space {
-            ic.beginBatchEdit()
-            val press = commitFirst.space(ic, doubleSpace)
+            val press = commitFirst.spaceKey(ic, doubleSpace) { ic.calls += "latency" }
             when (press) {
                 CommitFirst.Space.Period -> {
                     doubleSpaceUndo = true
@@ -714,8 +716,6 @@ class SpaceNeverWaitsTest {
                 }
                 CommitFirst.Space.Unread -> lastCommittedWord = null
             }
-            ic.endBatchEdit()
-            ic.calls += "latency"
             return press
         }
 
@@ -838,5 +838,66 @@ class SpaceNeverWaitsTest {
         f.afterCommit()
         assertFalse(f.offered())
         assertFalse(f.commitFirst.pending)
+    }
+
+    @Test fun theDoubleSpacePeriodWorksWhereTheCursorIsNotFollowed() {
+        // An editor that never reports its selection: the mirror can keep no read, yet the read after the
+        // first Space notes it followed a word, and the second tap makes the period with nothing read first.
+        val f = SpaceField("See you", warm = false, followed = false)
+        assertFalse(f.mirror.tracking)
+        assertEquals(CommitFirst.Space.Unread, f.space())
+        f.afterCommit()
+        assertNull(f.mirror.known())
+        f.ic.calls.clear()
+        assertEquals(CommitFirst.Space.Period, f.space(doubleSpace = true))
+        assertEquals("See you. ", f.editor.text.toString())
+        assertEquals(listOf("begin", "delete:1", "commit:. ", "end", "latency"), f.ic.calls)
+        assertTrue(f.doubleSpaceUndo)
+        // A third tap is a plain space.
+        assertEquals(CommitFirst.Space.Unread, f.space(doubleSpace = true))
+        assertEquals("See you.  ", f.editor.text.toString())
+        // Not after a space that followed a space, nor once something went in after the first Space.
+        val spaced = SpaceField("See you ", warm = false, followed = false)
+        spaced.space()
+        spaced.afterCommit()
+        assertEquals(CommitFirst.Space.Unread, spaced.space(doubleSpace = true))
+        assertEquals("See you   ", spaced.editor.text.toString())
+        val typed = SpaceField("See you", warm = false, followed = false)
+        typed.space()
+        typed.afterCommit()
+        typed.key("x")
+        assertEquals(CommitFirst.Space.Unread, typed.space(doubleSpace = true))
+        assertEquals("See you x ", typed.editor.text.toString())
+        // A key between the Space and its read: the read finds no space of its own at the end.
+        val late = SpaceField("See you", warm = false, followed = false)
+        late.space()
+        late.key("x")
+        late.afterCommit()
+        assertEquals(CommitFirst.Space.Unread, late.space(doubleSpace = true))
+        // Only on the second tap in time ([doubleSpace]): a slow second Space is a space.
+        val slow = SpaceField("See you", warm = false, followed = false)
+        slow.space()
+        slow.afterCommit()
+        assertEquals(CommitFirst.Space.Unread, slow.space(doubleSpace = false))
+        assertEquals(CommitFirst.Space.Unread, slow.space(doubleSpace = true))
+        assertEquals("See you   ", slow.editor.text.toString())
+    }
+
+    @Test fun aClearedMirrorStillMakesTheDoubleSpacePeriod() {
+        // An own edit the mirror does not follow (Enter, a swipe across Delete) drops the cursor until the
+        // next report: the second tap still makes the period.
+        val f = SpaceField("Hi", warm = true)
+        f.mirror.clear()
+        assertEquals(CommitFirst.Space.Unread, f.space())
+        f.afterCommit()
+        assertEquals(CommitFirst.Space.Period, f.space(doubleSpace = true))
+        assertEquals("Hi. ", f.editor.text.toString())
+        // A field change between the read and the second tap (a report of someone else's edit) ends it.
+        val moved = SpaceField("Hi", warm = true)
+        moved.mirror.clear()
+        moved.space()
+        moved.afterCommit()
+        moved.mirror.onSelection(1, 1, -1, -1)
+        assertEquals(CommitFirst.Space.Unread, moved.space(doubleSpace = true))
     }
 }
