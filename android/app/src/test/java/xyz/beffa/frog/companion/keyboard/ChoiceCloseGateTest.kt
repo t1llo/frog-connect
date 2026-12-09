@@ -17,6 +17,8 @@ class ChoiceCloseGateTest {
         val gate = ChoiceCloseGate()
         var rebuilds = 0
         var capAt = NO_CAP
+        /** Whether the strip is on screen (the cap and the close rebuild only then). */
+        var attached = true
 
         fun rebuildStrip(now: Long) {
             if (gate.holds(now)) return
@@ -30,14 +32,32 @@ class ChoiceCloseGateTest {
 
         fun onChoicesClosed(now: Long) {
             capAt = NO_CAP
-            if (gate.release()) rebuildStrip(now)
+            if (gate.release() && attached) rebuildStrip(now)
+        }
+
+        /** endChoiceClose: onStartInputView, onFinishInputView (before the panel is dropped) and onDestroy. */
+        fun endChoiceClose() {
+            capAt = NO_CAP
+            gate.release()
+        }
+
+        /** onStartInputView: the hold ends first, the field's own refresh comes at its end. */
+        fun onStartInputView(now: Long) {
+            endChoiceClose()
+            rebuildStrip(now)
+        }
+
+        /** onFinishInputView: the hold ends, then keys.cancelAll() drops the panel (its close callback). */
+        fun onFinishInputView(now: Long) {
+            endChoiceClose()
+            onChoicesClosed(now)
         }
 
         /** Runs the cap if it is due at [now]. */
         fun tick(now: Long) {
             if (capAt == NO_CAP || now < capAt) return
             capAt = NO_CAP
-            if (gate.release()) rebuildStrip(now)
+            if (gate.release() && attached) rebuildStrip(now)
         }
 
         companion object {
@@ -122,5 +142,42 @@ class ChoiceCloseGateTest {
         assertFalse(g.release())
         assertFalse(g.holds(1_300))
         assertEquals(0, g.held)
+    }
+
+    @Test fun aNewFieldEndsTheHoldAndItsOwnRefreshIsNotHeld() {
+        // onStartInputView during a linger (an app restarting its input after the typed choice): the
+        // strip is rebuilt for the new field at once, and the panel's later close rebuilds nothing more.
+        val s = Service()
+        s.onChoicesClosing(1_000)
+        s.rebuildStrip(1_016)
+        s.onStartInputView(1_020)
+        assertEquals(1, s.rebuilds)
+        assertEquals(Service.NO_CAP, s.capAt)
+        s.onChoicesClosed(1_033)
+        s.tick(1_000 + ChoiceCloseGate.CAP_MS)
+        assertEquals(1, s.rebuilds)
+    }
+
+    @Test fun aFinishingFieldDropsThePanelWithoutRebuildingTheStrip() {
+        // onFinishInputView: the panel cancelAll drops is closed, but the strip is not rebuilt for a field
+        // that is going, and no cap is left to run later.
+        val s = Service()
+        s.onChoicesClosing(1_000)
+        s.rebuildStrip(1_016)
+        s.onFinishInputView(1_020)
+        assertEquals(0, s.rebuilds)
+        assertFalse(s.gate.isClosing)
+        s.tick(1_000 + ChoiceCloseGate.CAP_MS)
+        assertEquals(0, s.rebuilds)
+    }
+
+    @Test fun aPanelClosedWhileTheStripIsOffScreenRebuildsNothing() {
+        // The window going away detaches the views: the panel's close (or the cap) opens the gate only.
+        val s = Service()
+        s.onChoicesClosing(1_000)
+        s.attached = false
+        s.onChoicesClosed(1_020)
+        assertEquals(0, s.rebuilds)
+        assertFalse(s.gate.isClosing)
     }
 }

@@ -333,6 +333,7 @@ class FrogKeyboardService :
         changeKeyboard?.dismiss()
         changeKeyboard = null
         mainHandler.removeCallbacks(stripRefresh)
+        endChoiceClose()
         // No strip rebuild after the engines below are closed.
         stripRefresher.cancel()
         strip?.removeCallbacks(chipTimer)
@@ -663,6 +664,8 @@ class FrogKeyboardService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // The strip is rebuilt for this field below, not held for a panel still lingering from before.
+        endChoiceClose()
         ComposingTaps.forget()
         if (appearanceKey() != appliedAppearanceKey) {
             setInputView(onCreateInputView())
@@ -782,6 +785,8 @@ class FrogKeyboardService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         KeyLatencyTrace.flush()
+        // The panel dropped just below must not rebuild the strip for a field that is going.
+        endChoiceClose()
         keys?.cancelAll()
         changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
@@ -2116,7 +2121,10 @@ class FrogKeyboardService :
         readAfterCommitNow()
         // While the space bar is a trackpad the strip keeps what it showed: nothing is rebuilt.
         if (s.hold == StripHold.FROZEN) return
-        if (choiceClose.holds(SystemClock.uptimeMillis())) return
+        if (choiceClose.holds(SystemClock.uptimeMillis())) {
+            prefetchHeldWords()
+            return
+        }
         // Words after a word a held Delete stopped at: a pick puts the space after that word first.
         s.spaceBeforePick = heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING
@@ -3735,7 +3743,27 @@ class FrogKeyboardService :
      */
     override fun onChoicesClosed() {
         mainHandler.removeCallbacks(choiceCloseCap)
-        if (choiceClose.release()) refreshStripNow()
+        if (choiceClose.release() && strip?.isAttachedToWindow == true) refreshStripNow()
+    }
+
+    /**
+     * Opens [choiceClose] without a rebuild: the field is going or a new one starts (which rebuilds the
+     * strip itself), or the service is going away; a panel dropped after this changes nothing.
+     */
+    private fun endChoiceClose() {
+        mainHandler.removeCallbacks(choiceCloseCap)
+        choiceClose.release()
+    }
+
+    /**
+     * A rebuild held by [choiceClose]: the typed text's words are asked for now, also where [prefetchWord]
+     * asks for none (no autocorrection), so they are usually in hand when the panel goes and the strip
+     * changes in that frame. Nothing is shown. Not before the word's context is read: that question
+     * would be replaced by the one asked with it.
+     */
+    private fun prefetchHeldWords() {
+        if (composing.isEmpty() || emojiSearchActive || composingContext == null) return
+        suggestionQuery(composing.toString())?.let(suggestionEngine::prefetch)
     }
 
     // endregion
