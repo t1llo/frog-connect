@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.ShiftState
 import xyz.beffa.frog.companion.keyboard.TextRules
-import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Locale
 
 class GlideSessionTest {
@@ -79,36 +78,38 @@ class GlideSessionTest {
     }
 
     /**
-     * r08 removed a rule that left a glided word alone on the strip once the person had written it after
-     * the word before it twice (CONFIDENT_PAIRS): the capture and the eval repeat "hello world", so it
-     * tripped on every run, where Gboard kept "works | 🌍 | worlds" (or "would", "wood", "workforce") in
-     * seven of eight glides. Five "hello world" glides, each glided word committed through the session and
-     * learned as the service learns it: the strip after "world" always has its alternatives either side
-     * of its globe.
+     * Gboard after the third "hello world" glided (glide_hello_world dark): only 🌍, centred. A word the
+     * person writes there often stands alone: its emoji, or else itself, no alternatives.
      */
-    @Test fun aWordGlidedOftenAfterTheSameWordKeepsItsAlternatives() {
-        val kb = GlideTestKit.captureKeyboard()
-        val decoder = GestureDecoder(GlideIndex.build(kb.chars.concatToString(), listOf(GlideTestKit.shippedEnglish())))
-        val history = UserHistory()
-        val editor = FakeEditor("")
-        val session = GlideSession()
-        for (glide in 1..5) {
-            val learned = history.followers("hello").keys.toList()
-            // The next-word bonus after "hello" grows as the pair is learned, as the service's predictions do.
-            val context = GlideRules.contextOf(learned + listOf("there", "and"))
-            for ((word, before) in listOf("hello" to null, "world" to "hello")) {
-                val path = GlideTestKit.recGlidePath(word)
-                val words = decoder.decodeWithAlternatives(kb, path.xs, path.ys, path.size, if (before == null) null else context).map { it.word }
-                assertEquals(word, words.first())
-                session.commit(editor, words.first(), words)
-                history.learn(word, before, sentenceStart = before == null)
-            }
-            val strip = GlideRules.afterGlideSlots(session.word!!, session.alternatives, "🌍")
-            assertEquals("glide $glide: ${strip.words}", "", strip.words[1])
-            assertEquals("🌍", strip.emoji)
-            assertTrue("glide $glide: ${strip.words}", strip.words[0].isNotEmpty() && strip.words[2].isNotEmpty())
-        }
-        assertTrue(history.followers("hello").getValue("world") >= 5)
+    @Test fun aConfidentWordStandsAloneOnTheStrip() {
+        val world = GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = true)
+        assertEquals(TextRules.StripSlots(listOf("", "", ""), -1, "🌍"), world)
+        assertEquals(listOf("", "would", ""), GlideRules.afterGlideSlots("would", listOf("would", "wold", "world"), null, confident = true).words)
+        // Not confident: as ever.
+        assertEquals(listOf("works", "", "worlds"), GlideRules.afterGlideSlots("world", listOf("world", "works", "worlds"), "🌍", confident = false).words)
+    }
+
+    @Test fun aWordIsConfidentOnceWrittenTwiceAfterTheWordBeforeIt() {
+        assertFalse(GlideRules.confident("world", null))
+        assertFalse(GlideRules.confident("world", emptyMap()))
+        assertFalse(GlideRules.confident("world", mapOf("world" to 1, "works" to 5)))
+        assertTrue(GlideRules.confident("world", mapOf("world" to 2)))
+        // History keys are in small letters: "World" glided with Shift is the same word.
+        assertTrue(GlideRules.confident("World", mapOf("world" to 3)))
+        assertEquals(2, GlideRules.CONFIDENT_PAIRS)
+    }
+
+    @Test fun theSessionForgetsConfidenceOnAPickOrClear() {
+        val s = GlideSession()
+        s.glided("world", listOf("world", "works", "worlds"), confident = true)
+        assertTrue(s.confident)
+        s.replaced("works")
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"), confident = true)
+        s.clear()
+        assertFalse(s.confident)
+        s.glided("world", listOf("world"))
+        assertFalse(s.confident)
     }
 
     @Test fun neverMoreThanThreeSlotsNorTheWordBesideItsEmoji() {
