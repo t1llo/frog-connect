@@ -719,7 +719,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /**
      * Gboard's ⊞ features button: in every bar state an accent disc (the Enter key's colour) with the
-     * outlined grid in the on-accent colour; pressed, the disc darkens toward the ink.
+     * ring-filled grid in the on-accent colour; pressed, the disc darkens toward the ink.
      */
     private fun drawLeftMenuButton(canvas: Canvas, cy: Float) {
         paint.color = if (pressedArea == Area.MENU) {

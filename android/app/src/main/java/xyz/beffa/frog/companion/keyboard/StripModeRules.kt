@@ -691,9 +691,10 @@ class StripGeometry(
     // 960-1062 (the switch's 810-912), y 1530-1632, with no partial edge pixel in r11 or r12, both
     // themes. That is 23 dp in from each edge and half a pixel under the row centre at 3x. The anchors
     // above, 22.83 and 23.17 dp in on a row centre that falls on a half pixel, put Frog's discs at
-    // x 17.5-119.5 with every edge pixel half covered; they stay the glyphs' centres. One-handed and
-    // floating Gboard's own disc edges fall on fractions (one-handed x 143.2-238.1, floating
-    // 364.9-443.9), so the discs keep the anchors there.
+    // x 17.5-119.5 with every edge pixel half covered. The docked ⊞ glyph follows its disc
+    // ([menuGlyphX]); the Mac and header glyphs keep the anchors. One-handed and floating Gboard's own
+    // disc edges fall on fractions (one-handed x 143.2-238.1, floating 364.9-443.9), so the discs keep
+    // the anchors there.
 
     private val wholePixelDiscs: Boolean get() = layout == StripLayout.DOCKED
 
