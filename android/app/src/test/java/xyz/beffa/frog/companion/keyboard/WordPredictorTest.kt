@@ -816,6 +816,21 @@ class WordPredictorTest {
         assertEquals(TextRules.StripSlots(listOf("pizza", "", "Pizza"), -1, "\uD83C\uDF55"), strip)
     }
 
+    /**
+     * typing_partial, "th" at a sentence start: Gboard shows th / the / that's. The bundled sentence starts
+     * rank "that" (4.44) before "that's" (4.56), as the corpora count them (chat sentences 18,068 to 15,818,
+     * Tatoeba 12,567 to 10,045; "thats" starts 433), so Frog keeps th / the / that: "that's" is completed from
+     * "th" with its own count, three letters on, and never folded into "that". Mid-sentence "th" is
+     * th / that / this. A dictionary rebuilt to rank "that's" first fails the first check: revisit the strip then.
+     */
+    @Test fun thAtASentenceStartFollowsTheSentenceStartCounts() {
+        val lex = Dictionaries.lexicon("en")
+        val starts = lex.followers(Lexicon.SENTENCE_START)!!
+        assertTrue(starts.costOf(lex.find("that")) < starts.costOf(lex.find("that's")))
+        assertEquals(StripSlotsOf("th", "the", "that"), stripOf(en, "th", TypingContext.START))
+        assertEquals(StripSlotsOf("th", "that", "this"), stripOf(en, "th", TextRules.typingContext("i think ")))
+    }
+
     /** "world": world / 🌍 / worlds, the Europe-Africa globe first, as in Google's picker. */
     @Test fun worldShowsTheEuropeAfricaGlobe() {
         // rec_typing: "hello how are you teh world" (Gboard leaves "teh"); also after "the" and "hello".

@@ -617,6 +617,7 @@ class FrogKeyboardService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        ComposingTaps.forget()
         if (appearanceKey() != appliedAppearanceKey) {
             setInputView(onCreateInputView())
         }
@@ -752,7 +753,7 @@ class FrogKeyboardService :
             val kept = composing.toString()
             val context = composingContext ?: TypingContext.NONE
             if (prefs.autocorrect && !autocorrectOff && !composingGlued) {
-                suggestionEngine.keep(kept, context)
+                suggestionEngine.keep(kept, context, taps = ComposingTaps.of(kept))
             } else {
                 learn(kept, context)
             }
@@ -765,6 +766,7 @@ class FrogKeyboardService :
     }
 
     override fun onFinishInput() {
+        ComposingTaps.forget()
         // Whatever field opens next is a new one, also with the very same attributes ([ClipChipState.onFieldStart]).
         clipChip.onFieldClosed()
         super.onFinishInput()
@@ -879,7 +881,7 @@ class FrogKeyboardService :
             resumeWordAfterHeldDelete()
             if (composing.isEmpty()) startWord()
             lastCommittedWord = null
-            composing.append(text)
+            ComposingTaps.append(composing, text)
             ic.setComposingText(composingText(composing), 1)
             beforeCursor.composing(composing.length)
         } else {
@@ -1331,6 +1333,7 @@ class FrogKeyboardService :
         ic.beginBatchEdit()
         if (ic.setComposingRegion(cursor - prefix.length, cursor)) {
             beforeCursor.recomposed(prefix.length)
+            ComposingTaps.forget()
             composing.append(prefix)
             composingContext = fragment.context
             composingAfterSpace = false
@@ -1372,6 +1375,7 @@ class FrogKeyboardService :
         if (word.isEmpty() || word.length > 40) return
         if (ic.setComposingRegion(selStart - word.length, selStart)) {
             beforeCursor.recomposed(word.length)
+            ComposingTaps.forget()
             composing.append(word)
             composingContext = null
             composingAfterSpace = false
@@ -1844,12 +1848,12 @@ class FrogKeyboardService :
                 if (!contextReadPosted) contextReadPosted = mainHandler.post(contextRead)
                 // Until then the strip completes the letters without context rather than blank for a frame,
                 // and corrects nothing (the word may be glued to the text before it).
-                return SuggestionEngine.Query(typed, TypingContext.NONE, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
+                return SuggestionEngine.Query(typed, TypingContext.NONE, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false, ComposingTaps.of(typed))
             }
         }
         val autoCorrect = typed.isNotEmpty() && prefs.autocorrect && !autocorrectOff && !composingGlued && !composingResumed &&
             UserHistory.keyOf(typed) !in rejectedCorrections
-        return SuggestionEngine.Query(typed, context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect)
+        return SuggestionEngine.Query(typed, context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect, ComposingTaps.of(typed))
     }
 
     /**

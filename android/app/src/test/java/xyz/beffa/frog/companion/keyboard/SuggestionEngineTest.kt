@@ -447,4 +447,38 @@ class SuggestionEngineTest {
         assertFalse(stripAnswered)
         finish(e)
     }
+
+    /**
+     * Where the letters were tapped is part of the question: the worker prices the taps the question carries
+     * (read when it was asked, not when the worker gets to it), an answer for other taps never answers it, and
+     * a field closing on a word keeps it by the correction those taps would have made.
+     */
+    @Test fun tapsArePartOfTheQuestion() {
+        val seen = ArrayList<TapOffsets?>()
+        val stand = object : SuggestionEngine.Predictor {
+            override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean) =
+                suggest(typed, context, allowAutoCorrect, null)
+            override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean, taps: TapOffsets?): WordPredictor.Result {
+                synchronized(seen) { seen.add(taps) }
+                return WordPredictor.Result(typed, listOf("on"), null, true, emptyList(), null)
+            }
+            override fun predict(context: TypingContext, limit: Int) = emptyList<String>()
+            override fun noteCommitted(word: String) = Unit
+        }
+        val e = SuggestionEngine({ Dictionaries.lexicon(it) }, MemoryStore(), direct, worker, newPredictor = { _, _, _ -> stand })
+        ready(e)
+        val leanLeft = TapOffsets(floatArrayOf(0f, -0.3f), floatArrayOf(0f, 0f))
+        val leanRight = TapOffsets(floatArrayOf(0f, 0.3f), floatArrayOf(0f, 0f))
+        val asked = query("on").copy(taps = leanLeft)
+        val answer = e.await(asked, timeoutMs = 5_000)!!
+        assertTrue(seen.last() === leanLeft)
+        assertTrue(e.latest(asked.copy(taps = TapOffsets(floatArrayOf(0f, -0.3f), floatArrayOf(0f, 0f)))) === answer)
+        // "n" deleted and typed again with another lean: the old answer is not this word's.
+        assertNull(e.latest(asked.copy(taps = leanRight)))
+        assertNull(e.latest(asked.copy(taps = null)))
+        e.keep("on", TypingContext.NONE, taps = leanRight)
+        worker.submit {}.get(5, TimeUnit.SECONDS)
+        assertTrue(seen.last() === leanRight)
+        finish(e)
+    }
 }
