@@ -304,8 +304,23 @@ class LabelMetricsTest {
             val dx = KeyLabels.hintDx(h)
             assert(dx > KeyLabels.hintDx("1") && dx <= 1f) { "$h: $dx" }
         }
-        for (h in listOf("3", "4", "6")) assertEquals(h, 1f, KeyLabels.hintDx(h), 0f)
+        for (h in listOf("3", "6")) assertEquals(h, 1f, KeyLabels.hintDx(h), 0f)
         assertEquals(0f, KeyLabels.hintDx("0"), 0f)
+        // r08 rest_text: the narrowed "4" drawn a pixel past the others sat a pixel right of Gboard's
+        // (its box 404..419 against 403..418, IoU 0.76 / 0.77); a quarter pixel past puts it on
+        // Gboard's box in both themes (IoU 0.86 / 0.86), its ink unchanged (1.005 / 1.001).
+        assertEquals(0.25f, KeyLabels.hintDx("4"), 0f)
+        assertEquals(0.17f, KeyLabels.hintStroke("4", fittedFace = true), 0f)
+    }
+
+    @Test
+    fun vectorHintDigitsAreHeavierInTheDarkTheme() {
+        // Gboard's light-on-dark hints carry about 1.05x the ink of its light-theme ones (r08 rest_text).
+        for (g in listOf(KeyGlyphs.Glyph.HINT_DIGIT_2, KeyGlyphs.Glyph.HINT_DIGIT_6, KeyGlyphs.Glyph.HINT_DIGIT_7, KeyGlyphs.Glyph.HINT_DIGIT_9)) {
+            assert(KeyLabels.hintDigitWeight(g, dark = true) in 0.15f..0.3f) { g.name }
+            assertEquals(g.name, 0f, KeyLabels.hintDigitWeight(g, dark = false), 0f)
+        }
+        assertEquals(0f, KeyLabels.hintDigitWeight(KeyGlyphs.Glyph.DIGIT_6, dark = true), 0f)
     }
 
     @Test

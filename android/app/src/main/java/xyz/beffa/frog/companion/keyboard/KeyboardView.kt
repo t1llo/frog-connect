@@ -837,6 +837,15 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         key.hint?.let { hint ->
             hintPaint.color = theme.hintInk
             hintPaint.alpha = alpha
+            // 2, 6, 7 and 9 as Frog's fitted vectors: the bundled face's run their stems straight.
+            val digit = VectorDigits.hintGlyphFor(hint, theme.keyLabelsFitted)
+            if (digit != null) {
+                KeyGlyphs.draw(
+                    canvas, digit, VectorDigits.hintAnchorX(slot.face.right, unit), VectorDigits.hintAnchorY(slot.face.top, unit),
+                    unit, hintPaint.color, iconPaint, KeyLabels.hintDigitWeight(digit, theme.dark),
+                )
+                return@let
+            }
             hintPaint.typeface = theme.keyLabelMediumFace
             hintPaint.textSize = text.hintSize
             hintPaint.textScaleX = KeyLabels.hintScaleX(hint, theme.keyLabelsFitted)

@@ -308,13 +308,16 @@ object KeyLabels {
 
     /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
-     * its "1", "5" and "7" end short of where the other digits' ink does, its "3", "4" and "6" a pixel
-     * past it (r06 rest_text, with [hintScaleX]).
+     * its "1", "5" and "7" end short of where the other digits' ink does, its "3" and "6" a pixel
+     * past it and its "4" a quarter (r06 rest_text, with [hintScaleX]; the "4" refitted on r08, where a
+     * pixel past put it a pixel right of Gboard's). The bundled face's 2, 6, 7 and 9 are vectors
+     * placed on their own ([VectorDigits.hintGlyphFor]).
      */
     fun hintDx(hint: String): Float = when (hint) {
         "1" -> -2.75f
         "2" -> 0f
-        "3", "4", "6" -> 1f
+        "3", "6" -> 1f
+        "4" -> 0.25f
         "5" -> -1.5f
         "7" -> -1f
         else -> 0f
@@ -344,6 +347,18 @@ object KeyLabels {
         "4" -> 0.17f
         "7" -> 0.2f
         "8" -> 0.3f
+        else -> 0f
+    }
+
+    /**
+     * How much heavier (reference px) a vector hint digit ([VectorDigits.hintGlyphFor]) is outlined in
+     * the dark theme: Gboard's light-on-dark hints carry 1.05x the ink of its dark-on-light ones (r08
+     * rest_text), as its dark key labels do ([textGlyphWeight]).
+     */
+    fun hintDigitWeight(glyph: KeyGlyphs.Glyph, dark: Boolean): Float = if (!dark) 0f else when (glyph) {
+        KeyGlyphs.Glyph.HINT_DIGIT_2, KeyGlyphs.Glyph.HINT_DIGIT_7 -> 0.2f
+        KeyGlyphs.Glyph.HINT_DIGIT_6 -> 0.25f
+        KeyGlyphs.Glyph.HINT_DIGIT_9 -> 0.23f
         else -> 0f
     }
 

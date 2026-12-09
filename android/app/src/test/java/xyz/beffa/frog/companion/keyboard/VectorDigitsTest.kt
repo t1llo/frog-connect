@@ -30,8 +30,15 @@ class VectorDigitsTest {
     fun everyVectorDigitHasAShapeAndAStroke() {
         for (g in KeyGlyphs.Glyph.entries) {
             val shape = VectorDigits.shapeOf(g)
+            val isHint = g.name.startsWith("HINT_DIGIT_")
             val isDigit = g.name.startsWith("DIGIT_") || g.name.startsWith("PAD_DIGIT_")
-            assertEquals(g.name, isDigit, shape != null)
+            assertEquals(g.name, isDigit || isHint, shape != null)
+            if (isHint) {
+                // The corner hints' strokes, at their 22.5 px caps, and a heavier dark outline of their own.
+                assertTrue(g.name, VectorDigits.stroke(g) > 3f && VectorDigits.stroke(g) < 3.5f)
+                assertTrue(g.name, KeyLabels.hintDigitWeight(g, dark = true) in 0.15f..0.3f)
+                assertEquals(g.name, 0f, KeyLabels.hintDigitWeight(g, dark = false), 0f)
+            }
             if (isDigit) {
                 assertTrue(g.name, VectorDigits.stroke(g) > 5f && VectorDigits.stroke(g) < 7.5f)
                 assertTrue(g.name, KeyLabels.textGlyphWeight(g, dark = true) > 0f)
@@ -75,6 +82,76 @@ class VectorDigitsTest {
             assertEquals(six.ry, nine.ry, 0.2f)
             assertEquals(-six.endX, nine.endX, 0.5f)
         }
+    }
+
+    /** 2, 6, 7 and 9 hints as vectors for the bundled face only; every other hint stays text. */
+    @Test
+    fun hintDigitsAreVectorsForTheBundledFace() {
+        assertEquals(KeyGlyphs.Glyph.HINT_DIGIT_2, VectorDigits.hintGlyphFor("2", fittedFace = true))
+        assertEquals(KeyGlyphs.Glyph.HINT_DIGIT_6, VectorDigits.hintGlyphFor("6", fittedFace = true))
+        assertEquals(KeyGlyphs.Glyph.HINT_DIGIT_7, VectorDigits.hintGlyphFor("7", fittedFace = true))
+        assertEquals(KeyGlyphs.Glyph.HINT_DIGIT_9, VectorDigits.hintGlyphFor("9", fittedFace = true))
+        for (d in listOf("0", "1", "3", "4", "5", "8", "é")) assertNull(d, VectorDigits.hintGlyphFor(d, fittedFace = true))
+        for (d in listOf("2", "6", "7", "9")) assertNull(VectorDigits.hintGlyphFor(d, fittedFace = false))
+        assertEquals(VectorDigits.HINT_6, VectorDigits.shapeOf(KeyGlyphs.Glyph.HINT_DIGIT_6))
+        assertEquals(1f, VectorDigits.scaleOf(KeyGlyphs.Glyph.HINT_DIGIT_9), 0f)
+        // The anchor is where the text hint's right edge and baseline sit: 6.5 px in, 33.5 px down.
+        assertEquals(1060.5f, VectorDigits.hintAnchorX(1067f, 1f), 0f)
+        assertEquals(1704.5f, VectorDigits.hintAnchorY(1671f, 1f), 0f)
+        assertEquals(1060.5f * 2f, VectorDigits.hintAnchorX(1067f * 2f, 2f), 0f)
+    }
+
+    /** One point list per subpath of [d] as KeyGlyphs strokes it (rings and arcs at 64 steps). */
+    private fun sampleDigit(d: VectorDigits.Digit): List<List<FloatArray>> {
+        val s = Sampler()
+        when (d) {
+            is VectorDigits.Ring -> {
+                s.arcTo(d.cx - d.rx, d.cy - d.ry, d.cx + d.rx, d.cy + d.ry, 0f, 360f, true)
+                s.moveTo(d.stemStartX(), d.stemStartY())
+            }
+            is VectorDigits.Bar -> {
+                s.moveTo(d.left, d.barY)
+                s.lineTo(d.right, d.barY)
+                s.moveTo(d.stemX, d.barY)
+            }
+            is VectorDigits.Hook -> s.arcTo(d.cx - d.rx, d.cy - d.ry, d.cx + d.rx, d.cy + d.ry, d.startAngle, d.endAngle - d.startAngle, true)
+        }
+        s.quadTo(d.controlX, d.controlY, d.endX, d.endY)
+        if (d is VectorDigits.Hook) {
+            s.moveTo(d.barLeft, d.endY)
+            s.lineTo(d.barRight, d.endY)
+        }
+        return s.subpaths
+    }
+
+    /**
+     * The hints' ink boxes are Gboard's (r08 rest_text, from the hint anchor: its "2" spans 190..203 x
+     * 1682..1704 px on a face whose right edge is 211, its "6" 617..632 x 1682..1705 on 639), within
+     * the anti-aliased fringe; drawn on the device harness each is within a pixel of Gboard's box and
+     * 3% of its ink in both themes, with an IoU of 0.91 / 0.91 (2), 0.94 / 0.94 (6), 0.93 / 0.94 (7)
+     * and 0.93 / 0.94 (9) against the key font's 0.82 / 0.83, 0.68 / 0.69, 0.69 / 0.70 and 0.70 / 0.71.
+     */
+    @Test
+    fun hintDigitsKeepGboardsBoxes() {
+        val gboard = mapOf(
+            VectorDigits.HINT_2 to floatArrayOf(-14.5f, -22.5f, -0.5f, 0.5f),
+            VectorDigits.HINT_6 to floatArrayOf(-15.5f, -22.5f, 0.5f, 1.5f),
+            VectorDigits.HINT_7 to floatArrayOf(-14.5f, -22.5f, -0.5f, 0.5f),
+            VectorDigits.HINT_9 to floatArrayOf(-15.5f, -22.5f, 0.5f, 0.5f),
+        )
+        for ((shape, box) in gboard) assertBox("hint", box, buttBox(sampleDigit(shape), shape.stroke), 1f)
+        // Gboard's stems curve where the key font's run straight: each control point is off the chord.
+        for (d in listOf<VectorDigits.Digit>(VectorDigits.HINT_2, VectorDigits.HINT_6, VectorDigits.HINT_7, VectorDigits.HINT_9)) {
+            val stem = sampleDigit(d).let { if (d is VectorDigits.Hook) it.first() else it.last() }
+            val (sx, sy) = if (d is VectorDigits.Hook) stem[64].let { it[0] to it[1] } else stem.first().let { it[0] to it[1] }
+            val ex = d.endX - sx
+            val ey = d.endY - sy
+            val off = abs((d.controlX - sx) * ey - (d.controlY - sy) * ex) / kotlin.math.hypot(ex, ey)
+            assertTrue("$d: $off", off > 0.75f)
+        }
+        // 6 and 9 share their ring, as Gboard's do.
+        assertEquals(VectorDigits.HINT_6.rx, VectorDigits.HINT_9.rx, 0.05f)
+        assertEquals(VectorDigits.HINT_6.ry, VectorDigits.HINT_9.ry, 0.05f)
     }
 
     /** Samples a [FittedGlyphs] shape into one point list per subpath (quadratics and arcs at 64 steps). */

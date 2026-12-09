@@ -59,6 +59,9 @@ object KeyGlyphs {
         /** The same digits on the number and phone pads, fitted there (Gboard's pad digits are 1.3x). */
         PAD_DIGIT_2, PAD_DIGIT_6, PAD_DIGIT_7, PAD_DIGIT_9,
 
+        /** The letter keys' corner hints 2, 6, 7 and 9, relative to the hint's anchor ([VectorDigits.hintAnchorX]). */
+        HINT_DIGIT_2, HINT_DIGIT_6, HINT_DIGIT_7, HINT_DIGIT_9,
+
         /** The symbols pages' number-pad key: "1 2" over "3 4", drawn as an icon like Gboard's (relative to the key centre). */
         NUMBER_KEY,
 
@@ -460,7 +463,8 @@ object KeyGlyphs {
             }
             Glyph.EURO -> drawParts(canvas, euro, paint, heavier)
             Glyph.DIGIT_2, Glyph.DIGIT_6, Glyph.DIGIT_7, Glyph.DIGIT_9,
-            Glyph.PAD_DIGIT_2, Glyph.PAD_DIGIT_6, Glyph.PAD_DIGIT_7, Glyph.PAD_DIGIT_9 -> {
+            Glyph.PAD_DIGIT_2, Glyph.PAD_DIGIT_6, Glyph.PAD_DIGIT_7, Glyph.PAD_DIGIT_9,
+            Glyph.HINT_DIGIT_2, Glyph.HINT_DIGIT_6, Glyph.HINT_DIGIT_7, Glyph.HINT_DIGIT_9 -> {
                 // One stroked path (ring, arc or bar plus stem), so a faded key blends its ink once.
                 paint.strokeCap = Paint.Cap.BUTT
                 paint.strokeWidth = VectorDigits.stroke(glyph) + heavier
