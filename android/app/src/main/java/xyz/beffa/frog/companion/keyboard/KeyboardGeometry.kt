@@ -497,10 +497,11 @@ object KeyLabels {
     /**
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and
      * symbols2 captures). Not for the letters page's number row, which was never measured. 2, 6, 7
-     * and 9 are [VectorDigits], placed by their fit.
+     * and 9 are [VectorDigits], placed by their fit. "*" takes none: a pixel left, it sat 1-2 px left
+     * of Gboard's (r09 symbols, x 205-229 against 206-231).
      */
     fun symbolsGlyphDx(label: String): Float = when (label) {
-        "5", "8", "*", "/", "÷", "\\" -> -1f
+        "5", "8", "/", "÷", "\\" -> -1f
         "#", "'", "!", "•", "§", "]", "®" -> 1f
         else -> 0f
     }
@@ -517,9 +518,11 @@ object KeyLabels {
     /**
      * How far lower (reference px) a symbols-page glyph is drawn than the cap-centred baseline puts
      * it: whole-pixel moves onto Gboard's ink, measured like [symbolsGlyphDx] (the key font's ¢ sits low).
+     * "§" takes none: a pixel lower it ended 2 px below Gboard's (r09 symbols2, y 1705-1773 against
+     * 1705-1771); it is a pixel taller than Gboard's, and smaller it would lose 4% of its ink.
      */
     fun glyphDy(label: String): Float = when (label) {
-        "@", "(", ")", "~", "°", "§", "™" -> 1f
+        "@", "(", ")", "~", "°", "™" -> 1f
         "®" -> 2f
         "\"" -> -1f
         "¢" -> CENT_DY
