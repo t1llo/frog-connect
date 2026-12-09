@@ -641,9 +641,9 @@ object EmojiSearchLayout {
     fun resultAt(x: Float, y: Float, count: Int, density: Float, rows: Int = RESULT_ROWS, columns: Columns = Columns.plain(density)): Int {
         if (x < 0f || y < 0f || y >= resultsDp(rows) * density) return -1
         val col = columns.columnAt(x)
-        val yDp = y / density
+        // Compared in px against the same products [resultTop] gives, so a band edge belongs to one row.
         var row = 0
-        while (row < rows - 1 && yDp >= rowEdgeDp(row + 1, rows)) row++
+        while (row < rows - 1 && y >= rowEdgeDp(row + 1, rows) * density) row++
         val i = col * rows + row
         return if (i < count) i else -1
     }
