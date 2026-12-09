@@ -53,6 +53,12 @@ class SuggestionEngine(
         val languages: List<String>,
         val keyLayout: KeyLayout,
         val autoCorrect: Boolean,
+        /**
+         * Where [typed]'s letters were tapped, read when the question is asked ([ComposingTaps.of]): part of
+         * the question, so an answer computed for other taps never answers it, and a late answer prices the
+         * taps of the word Space committed, not those of the word typed since.
+         */
+        val taps: TapOffsets? = null,
     )
 
     /**
@@ -215,10 +221,11 @@ class SuggestionEngine(
      * correction was another spelling: [undone], an autocorrection they undid with Delete ("hello" back to
      * "helo"), or else the one Space would have made (a word left in a field as it closed). A correction that
      * only adds an apostrophe or a capital ("its" -> "it's", "i" -> "I", "dont" -> "don't") is not marked:
-     * its own rules, per word and per context, decide when the learned word stops it.
+     * its own rules, per word and per context, decide when the learned word stops it. [taps], where the word's
+     * letters were tapped, make the correction Space would have made the one it would have made for them.
      */
-    fun keep(word: String, context: TypingContext, undone: String? = null) = change {
-        val corrected = undone ?: predictor?.suggest(word, context, allowAutoCorrect = true)?.autoCorrection
+    fun keep(word: String, context: TypingContext, undone: String? = null, taps: TapOffsets? = null) = change {
+        val corrected = undone ?: predictor?.let { suggest(it, word, context, true, taps) }?.autoCorrection
         history().learn(word, context.previous, 1, context.sentenceStart, context.secondWord)
         if (corrected != null && !sameSpelling(corrected, word)) history().keep(word)
         predictor?.noteCommitted(word)
@@ -295,18 +302,16 @@ class SuggestionEngine(
         val answer = when {
             p == null -> Answer(query, WordPredictor.Result.EMPTY, emptyList(), gen)
             query.typed.isEmpty() -> Answer(query, WordPredictor.Result.EMPTY, p.predict(query.context, PREDICTIONS), gen)
-            else -> Answer(query, suggest(p, query), emptyList(), gen)
+            else -> Answer(query, suggest(p, query.typed, query.context, query.autoCorrect, query.taps), emptyList(), gen)
         }
         last = answer
         synchronized(answered) { answered.notifyAll() }
         return answer
     }
 
-    /** [query]'s word, priced by where its letters were tapped when the keyboard typed them ([ComposingTaps]). */
-    private fun suggest(p: Predictor, query: Query): WordPredictor.Result {
-        val taps = ComposingTaps.of(query.typed) ?: return p.suggest(query.typed, query.context, query.autoCorrect)
-        return p.suggest(query.typed, query.context, query.autoCorrect, taps)
-    }
+    /** [Predictor.suggest], with [taps] when the keyboard knows them: a stand-in that ignores taps is asked as before. */
+    private fun suggest(p: Predictor, typed: String, context: TypingContext, autoCorrect: Boolean, taps: TapOffsets?): WordPredictor.Result =
+        if (taps == null) p.suggest(typed, context, autoCorrect) else p.suggest(typed, context, autoCorrect, taps)
 
     private fun predictorFor(languages: List<String>, keyLayout: KeyLayout): Predictor? {
         if (predictor != null && languages == predictorLanguages && keyLayout == predictorLayout) return predictor

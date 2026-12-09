@@ -3,7 +3,9 @@ package xyz.beffa.frog.companion.keyboard
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -12,9 +14,9 @@ import org.junit.Test
 class ComposingTapsTest {
     private val word = StringBuilder()
 
-    @Before fun start() = ComposingTaps.clear()
+    @Before fun start() = ComposingTaps.forget()
 
-    @After fun end() = ComposingTaps.clear()
+    @After fun end() = ComposingTaps.forget()
 
     private fun tap(letter: String, x: Float, y: Float) {
         ComposingTaps.tapped(x, y)
@@ -69,5 +71,47 @@ class ComposingTapsTest {
         assertNull(ComposingTaps.of("hello"))
         tap("x", 0f, 0f)
         assertNull(ComposingTaps.of("hello"))
+    }
+
+    /**
+     * A word taken up again from the text ("hel" after "hello" was typed and committed) or met in a new field
+     * was not tapped here: it has none of the last word's taps, and a letter typed onto it has only its own.
+     */
+    @Test fun aResumedWordHasNoneOfTheLastWordsTaps() {
+        for (letter in "hello") tap(letter.toString(), 0.3f, 0f)
+        word.clear()
+        ComposingTaps.forget()
+        word.append("hel") // the keyboard resumes composing the word before the cursor
+        assertNull(ComposingTaps.of("hel"))
+        tap("p", -0.2f, 0f)
+        val taps = ComposingTaps.of("help")!!
+        assertFalse((0..2).any { taps.known(it) })
+        assertEquals(-0.2f, taps.dx(3), 0f)
+    }
+
+    /** The keyboard asks several times per key: the same answer, until a letter changes it. */
+    @Test fun theAnswerIsKeptUntilTheWordChanges() {
+        tap("o", 0.1f, 0f)
+        val first = ComposingTaps.of("o")
+        assertSame(first, ComposingTaps.of("o"))
+        tap("n", 0.2f, 0f)
+        val again = ComposingTaps.of("o")
+        assertNotSame(first, again)
+        // Equal by content, as a question's part ([SuggestionEngine.Query.taps]).
+        assertEquals(first, again)
+        assertEquals(first.hashCode(), again.hashCode())
+        assertFalse(again == ComposingTaps.of("on"))
+    }
+
+    /**
+     * Across in key widths, down in rows of [ErrorModel.ROW_ASPECT] key widths: half a row up leans as far on a
+     * portrait key (107 px keys, 151 px rows) as on a landscape one (90 px keys, 50 px rows).
+     */
+    @Test fun offsetsAreInKeyWidthsAcrossAndRowsDown() {
+        assertEquals(0.25f, ComposingTaps.across(126.75f, 100f, 107f), 1e-6f)
+        assertEquals(-0.5f * ErrorModel.ROW_ASPECT, ComposingTaps.down(100f - 75.5f, 100f, 151f), 1e-6f)
+        assertEquals(-0.5f * ErrorModel.ROW_ASPECT, ComposingTaps.down(100f - 25f, 100f, 50f), 1e-6f)
+        assertTrue(ComposingTaps.across(10f, 0f, 0f).isNaN())
+        assertTrue(ComposingTaps.down(10f, 0f, 0f).isNaN())
     }
 }
