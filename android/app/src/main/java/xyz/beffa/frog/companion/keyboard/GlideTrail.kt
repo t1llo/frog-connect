@@ -136,9 +136,12 @@ class GlideTrail(private val theme: KeyboardTheme) {
          */
         const val CAPACITY = 768
         /**
-         * Width at the fingertip in key-area dp: 36 px on a 1080 px wide phone, as Gboard's head measures
-         * across the ribbon on r08's rec_glide (36-38 px; Frog's 13 dp measured 42 where Gboard's 40 on the
-         * same cut through l-o). Every cross-section GlideTrailInkTest follows, light and dark, within 3 px.
+         * Width at the fingertip in key-area dp: 36 px on a 1080 px wide phone. Gboard's head on r08's
+         * rec_glide, against r08 Frog's 13 dp in the same frames: the rested 'l' (a vertical cut at
+         * x = 968) 36-38 px to 38; horizontal cuts through l-o at y = 1760 and 1800 with the finger at o
+         * 38-40 px (36-38 dark) to 42. 13 dp is 0-2 px wide on the dot and 2-4 on l-o, 12 dp 1-2 narrow
+         * on the dot and even on l-o. Every cross-section GlideTrailInkTest follows, light and dark,
+         * within 3 px (13 dp misses l-o by 4).
          */
         const val HEAD_WIDTH_DP = 12f
         /** Opacity of the colour at the fingertip: its core records (178,196,251) over the light keys, Gboard's (179,196,250). */
