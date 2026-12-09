@@ -679,6 +679,21 @@ class StripGeometry(
     /** The digit typed for a tap at [x]: "1".."9", then "0". */
     fun digitAt(x: Float): Char = DIGITS[digitSlotAt(x)]
 
+    // Panel header ----------------------------------------------------------------------------------------
+    // The back circle sits on [leftAnchorX] and the switch circle on [clipToggleX]; their glyphs and the
+    // title are drawn a reference pixel off: on r10's clipboard, panel_textedit and menu captures
+    // Gboard's back arrow inks 1 px right of Frog's (44 % better moved), its clipboard switch 1 px
+    // lower (34 %) and its "Clipboard" title 1 px right (30 %; "Text editing" 2 px), in both themes.
+
+    /** Centre of the back arrow's glyph, [HEADER_NUDGE_DP] right of its circle's. */
+    val headerBackGlyphX: Float get() = leftAnchorX + dp(HEADER_NUDGE_DP)
+
+    /** Where a panel title starts: [HEADER_TITLE_DP] past the back circle's centre. */
+    val headerTitleX: Float get() = leftAnchorX + dp(HEADER_TITLE_DP)
+
+    /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's), under its circle's [cy]. */
+    fun headerToggleGlyphY(cy: Float): Float = cy + dp(HEADER_NUDGE_DP)
+
     // Clipboard header -----------------------------------------------------------------------------------
 
     /** Centre of the clipboard's on/off switch circle (Gboard: 861 px of 1080, 50 dp left of the pencil). */
@@ -708,6 +723,11 @@ class StripGeometry(
     }
 
     companion object {
+        /** One reference pixel (1080 px at 360 dp) that the header's glyphs and title sit off their circles. */
+        const val HEADER_NUDGE_DP = 1f / 3f
+        /** The title's start from the back circle's centre: 29 dp, and Gboard's one reference pixel more. */
+        const val HEADER_TITLE_DP = 29f + HEADER_NUDGE_DP
+
         const val MENU_DISC_DP = 17f
         /** How far a pressed ⊞ disc is blended toward the ink. */
         const val MENU_DISC_PRESSED_TINT = 0.12f

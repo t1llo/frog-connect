@@ -600,7 +600,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         // Gboard's header circles are key-coloured (white in the light theme).
         paint.color = if (pressedArea == Area.BACK) theme.pressedKey else theme.key
         canvas.drawCircle(bx, cy, buttonR, paint)
-        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.BACK, bx, cy, iconBox, theme.ink, iconPaint)
+        ToolbarIcons.draw(canvas, ToolbarIcons.Kind.BACK, geometry.headerBackGlyphX, cy, iconBox, theme.ink, iconPaint)
 
         val clipEdit = activePanel == ActivePanel.CLIPBOARD && clipEditing
         val title = when (activePanel) {
@@ -618,7 +618,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             ActivePanel.NONE -> ""
         }
         titlePaint.color = theme.ink
-        val titleX = bx + theme.dp(29f)
+        val titleX = geometry.headerTitleX
         val actionsLeft = when (activePanel) {
             ActivePanel.CLIPBOARD -> if (clipEdit) secondActionX() - theme.dp(22f) else geometry.clipToggleX - buttonR
             ActivePanel.MAC -> if (macPaired) geometry.clipToggleX - buttonR else width - sideHit
@@ -641,7 +641,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                 paint.color = if (pressedArea == Area.CLIP_TOGGLE) theme.pressedKey else theme.key
                 canvas.drawCircle(tx, cy, buttonR, paint)
                 val toggle = if (clipboardEnabled) ChipGlyphs.Kind.TOGGLE_ON else ChipGlyphs.Kind.TOGGLE_OFF
-                ChipGlyphs.draw(canvas, toggle, tx, cy, theme.dp(24f), theme.ink, iconPaint)
+                ChipGlyphs.draw(canvas, toggle, tx, geometry.headerToggleGlyphY(cy), theme.dp(24f), theme.ink, iconPaint)
                 if (clipboardEnabled) {
                     paint.color = if (pressedArea == Area.CLIP_EDIT) theme.pressedKey else theme.key
                     canvas.drawCircle(rightAnchorX, cy, buttonR, paint)
@@ -658,7 +658,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
                     paint.color = if (pressedArea == Area.MAC_TOGGLE) theme.pressedKey else theme.key
                     canvas.drawCircle(tx, cy, buttonR, paint)
                     val toggle = if (macSendCopies) ChipGlyphs.Kind.TOGGLE_ON else ChipGlyphs.Kind.TOGGLE_OFF
-                    ChipGlyphs.draw(canvas, toggle, tx, cy, theme.dp(24f), theme.ink, iconPaint)
+                    ChipGlyphs.draw(canvas, toggle, tx, geometry.headerToggleGlyphY(cy), theme.dp(24f), theme.ink, iconPaint)
                 }
                 // Settings on a key-coloured circle, like the clipboard header's pencil.
                 paint.color = if (pressedArea == Area.GEAR) theme.pressedKey else theme.key

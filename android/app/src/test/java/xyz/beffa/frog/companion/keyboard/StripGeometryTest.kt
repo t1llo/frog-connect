@@ -309,6 +309,16 @@ class StripGeometryTest {
     }
 
 
+    @Test fun panelHeaderGlyphsAndTitleSitOneReferencePixelOff() {
+        // r10 clipboard / panel_textedit / menu: Gboard's back arrow 1 px right of Frog's, its switch
+        // glyph 1 px lower, its title 1 px right; the circles were right and stay.
+        assertEquals(68.49f, g.leftAnchorX, 0.01f)
+        assertEquals(1f, g.headerBackGlyphX - g.leftAnchorX, 1e-4f)
+        assertEquals(87f + 1f, g.headerTitleX - g.leftAnchorX, 1e-4f)
+        assertEquals(1f, g.headerToggleGlyphY(65.5f) - 65.5f, 1e-4f)
+        assertEquals(g.rightAnchorX - 150f, g.clipToggleX, 1e-4f)
+    }
+
     @Test fun clipboardSwitchAndPointer() {
         // Gboard's switch circle is centred at x 861; the pointer's tip is at y 1647..1649.
         near(861f, g.clipToggleX, 1f)
