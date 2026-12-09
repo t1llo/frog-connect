@@ -918,6 +918,12 @@ class StripGeometry(
     /** Where a panel title starts: [HEADER_TITLE_DP] past the back circle's centre. */
     val headerTitleX: Float get() = leftAnchorX + dp(HEADER_TITLE_DP)
 
+    /**
+     * How far run [run] of a title drawn in runs ([splitsTitle]) moves from its place in the one run:
+     * [TEXT_EDIT_TITLE_RUN_DX_DP].
+     */
+    fun titleRunDx(run: Int): Float = dp(TEXT_EDIT_TITLE_RUN_DX_DP[run])
+
     /** Centre line of a header switch's glyph (clipboard on/off, the Mac page's): its circle's [cy]. */
     fun headerToggleGlyphY(cy: Float): Float = cy
 
@@ -953,6 +959,23 @@ class StripGeometry(
     }
 
     companion object {
+        /**
+         * "Text editing" in the bundled medium face (r10-r12 panel_textedit, both themes, ink columns):
+         * Gboard's e starts at x 190, its t ends at 272 and "editing" starts at 292; the face's one run
+         * (its "Te" kerning and advances) puts "Text" 3 px short (e from 187, t to 269) and "editing" at
+         * 293. Drawn as the runs "T", "ext " and "editing" ([TEXT_EDIT_TITLE_RUN_STARTS]) at their
+         * one-run places, "ext " 3 px right: e from 190, t to 272, "editing" kept at 293 (1 px left put
+         * its later letters further off). Over the title box (x 150-490, y 1545-1625) that takes the
+         * difference to Gboard from 403k to 267k light and 372k to 246k dark; +2 px gave 297k and 274k,
+         * +4 px 290k and 268k. The device's Google Sans Text medium keeps the one run ([splitsTitle]).
+         */
+        const val TEXT_EDIT_TITLE = "Text editing"
+        val TEXT_EDIT_TITLE_RUN_STARTS = intArrayOf(0, 1, 5)
+        val TEXT_EDIT_TITLE_RUN_DX_DP = floatArrayOf(0f, 1f, 0f)
+
+        /** Whether [title] is drawn in runs ([TEXT_EDIT_TITLE_RUN_STARTS]): "Text editing" in the bundled face. */
+        fun splitsTitle(title: String, bundledFace: Boolean): Boolean = bundledFace && title == TEXT_EDIT_TITLE
+
         /** One reference pixel (1080 px at 360 dp) that the header's glyphs and title sit off their circles. */
         const val HEADER_NUDGE_DP = 1f / 3f
         /** The title's start from the back circle's centre: 29 dp, and Gboard's one reference pixel more. */

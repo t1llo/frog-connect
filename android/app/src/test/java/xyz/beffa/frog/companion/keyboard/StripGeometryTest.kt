@@ -471,4 +471,21 @@ class StripGeometryTest {
         assertEquals(oneHanded.leftAnchorX, oneHanded.menuDiscCenterX, 0f)
         assertEquals(floating.leftAnchorX + 0.75f, floating.menuDiscCenterX, 1e-4f)
     }
+
+    // Panel titles ------------------------------------------------------------------------------------------
+
+    @Test fun textEditingTitleIsDrawnInRunsOnlyInTheBundledFace() {
+        assertTrue(StripGeometry.splitsTitle("Text editing", bundledFace = true))
+        assertFalse(StripGeometry.splitsTitle("Text editing", bundledFace = false))
+        assertFalse(StripGeometry.splitsTitle("Clipboard", bundledFace = true))
+        assertFalse(StripGeometry.splitsTitle("Search emoji", bundledFace = true))
+        // "T", "ext " and "editing": "ext " 3 px right at 3x, the rest where the one run puts them.
+        val starts = StripGeometry.TEXT_EDIT_TITLE_RUN_STARTS
+        assertEquals(listOf("T", "ext ", "editing"), starts.indices.map {
+            StripGeometry.TEXT_EDIT_TITLE.substring(starts[it], if (it + 1 < starts.size) starts[it + 1] else StripGeometry.TEXT_EDIT_TITLE.length)
+        })
+        assertEquals(0f, g.titleRunDx(0), 1e-4f)
+        assertEquals(3f, g.titleRunDx(1), 1e-4f)
+        assertEquals(0f, g.titleRunDx(2), 1e-4f)
+    }
 }
