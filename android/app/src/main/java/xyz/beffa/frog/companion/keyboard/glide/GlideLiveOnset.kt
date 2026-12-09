@@ -19,6 +19,13 @@ package xyz.beffa.frog.companion.keyboard.glide
  * the view went away) and the waiting word shows then ([cap]). [end] (the lift or a cancel) drops a waiting
  * word and the host's pending frame and cap: nothing of the stroke shows after it.
  *
+ * The frame after the ribbon's first always has a word, as Gboard's does (16 of 16 strokes r09-r12 hold
+ * the old strip for the ribbon's first frame only). The worker's first decode usually waits by then, but
+ * its post to the main thread can sit behind the frame (the main thread busy, a traversal's sync barrier),
+ * and the first word then came a frame later (r12 light stroke 2: ribbon at 2.428 and 2.448 s with the
+ * last glide's strip, 'we' at 2.488). So [frame] with no word waiting asks the host for one decoded now,
+ * on the main thread, from the stroke so far ([Host.wordNow]), and shows that in the frame.
+ *
  * Only the timing: which word is live ([GlideLiveGuess]) and how often the decodes run are not changed.
  */
 class GlideLiveOnset(private val host: Host) {
@@ -40,6 +47,13 @@ class GlideLiveOnset(private val host: Host) {
          * started draws it (from [frame]); otherwise as usual (on the next frame).
          */
         fun showLive(word: String, thisFrame: Boolean)
+
+        /**
+         * The stroke's live word decoded now, on this thread, from the newest stroke the host has had no
+         * decode back for, or null (none such, or no word for it). Called from [frame] only, when no word
+         * is waiting; a worker decode still in flight must not replace what this returns.
+         */
+        fun wordNow(): String?
     }
 
     enum class Phase {
@@ -86,9 +100,13 @@ class GlideLiveOnset(private val host: Host) {
         host.postFrame()
     }
 
-    /** The frame after the ribbon's first: the waiting word shows in it, and words show as they come from now on. */
+    /**
+     * The frame after the ribbon's first: the waiting word shows in it (none waiting: the one [Host.wordNow]
+     * decodes now), and words show as they come from now on.
+     */
     fun frame() {
         if (phase != Phase.ARMED) return
+        if (waiting == null) waiting = host.wordNow()
         release(thisFrame = true)
     }
 

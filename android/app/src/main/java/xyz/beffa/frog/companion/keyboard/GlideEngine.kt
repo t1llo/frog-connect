@@ -41,6 +41,8 @@ class GlideEngine {
 
     @Volatile private var indexes: Indexes? = null
     private var mainDecoder: GestureDecoder? = null
+    /** Word beginnings ([Indexes.beginnings]) on the main thread, for [decodeLiveNow]. */
+    private var mainOpenDecoder: GestureDecoder? = null
     private var mainDecoderFor: Indexes? = null
 
     // Worker-thread only.
@@ -95,11 +97,7 @@ class GlideEngine {
     /** Words for a finished glide, best first. Main thread. */
     fun decode(stroke: GlideStroke, context: GestureDecoder.Context?): List<GestureDecoder.Candidate> {
         val current = indexes ?: return emptyList()
-        val decoder = mainDecoder?.takeIf { mainDecoderFor === current }
-            ?: GestureDecoder(current.all).also {
-                mainDecoder = it
-                mainDecoderFor = current
-            }
+        val decoder = mainDecoders(current)
         // The word and, for the strip, at least two alternatives (a second, wider look when the first
         // finds fewer; about a millisecond at most, once per glide).
         val result = decoder.decodeWithAlternatives(stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
@@ -155,6 +153,30 @@ class GlideEngine {
                 onResult(result)
             }
         }, LIVE, SystemClock.uptimeMillis())
+    }
+
+    /**
+     * [decodeLive] now, on the main thread (about 0.06 ms median, 0.35 ms p95 on the JVM eval), for a
+     * glide whose first live word is due in the frame being started and has not come back from the
+     * worker ([GlideLiveOnset.Host.wordNow]). Results of requests made before it are dropped: [stroke]
+     * is the newest, so they are no newer. Null before words are indexed.
+     */
+    fun decodeLiveNow(stroke: GlideStroke, context: GestureDecoder.Context?): GlideLiveGuess.Decode? {
+        val current = indexes ?: return null
+        val decoder = mainDecoders(current)
+        liveDone = ++liveSeq
+        worker.removeCallbacksAndMessages(LIVE)
+        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+    }
+
+    /** The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index. */
+    private fun mainDecoders(current: Indexes): GestureDecoder {
+        mainDecoder?.takeIf { mainDecoderFor === current }?.let { return it }
+        return GestureDecoder(current.all).also {
+            mainDecoder = it
+            mainOpenDecoder = GestureDecoder(current.beginnings)
+            mainDecoderFor = current
+        }
     }
 
     /** Drops pending live results (the glide ended or was cancelled). */
