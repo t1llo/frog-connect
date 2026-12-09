@@ -88,6 +88,8 @@ class KeyTouchMachineTest {
     private val symbolHeldWhenTyped = ArrayList<Boolean>()
     /** Keys drawn pressed right now. */
     private val pressed = HashSet<String>()
+    /** Where each key typed was aimed ([TouchOutput.commitKey] with a point): "key@x,y". */
+    private val aims = ArrayList<String>()
     /** Each preview hidden: "now" or "linger". */
     private val previewHides = ArrayList<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
@@ -120,6 +122,10 @@ class KeyTouchMachineTest {
         override fun keyDownFeedback(kind: KeyFeedback) { events += "feedback:$kind" }
         override fun haptic(kind: TouchHaptic) { events += "haptic:$kind" }
         override fun commitKey(slot: Slot) = type(slot.key.text)
+        override fun commitKey(slot: Slot, x: Float, y: Float) {
+            aims += "$slot@$x,$y"
+            commitKey(slot)
+        }
         override fun commitChoice(text: String) = type(text)
         override fun delete(repeat: Int) {
             events += "delete:$repeat"
@@ -314,6 +320,41 @@ class KeyTouchMachineTest {
         up(0, "h", 60)
         tap("i", 200)
         assertEquals("hi", typed.toString())
+    }
+
+    /**
+     * The error model hears where the finger went down on the key it typed, not where it drifted to before
+     * lifting; a key it slid onto (a slide, a glide that typed nothing) was never aimed at.
+     */
+    @Test fun aTypedKeyHandsOnWhereTheFingerWentDown() {
+        val (hx, hy) = center("h")
+        clock = 0
+        machine.down(0, hx + 7f, hy - 5f, 0)
+        move(0, hx + 12f, hy - 2f, 30)
+        machine.up(0, hx + 12f, hy - 2f, 60)
+        val (ix, iy) = center("i")
+        down(0, "o", 200)
+        move(0, ix, iy, 230)
+        up(0, "i", 260)
+        down(0, "q", 400)
+        machine.glideStarted(0)
+        machine.glideReverted(0, board.find("w"))
+        up(0, "w", 460)
+        assertEquals("hiw", typed.toString())
+        assertEquals(listOf("h@${hx + 7f},${hy - 5f}", "i@NaN,NaN", "w@NaN,NaN"), aims)
+    }
+
+    /** In a rollover each finger's key is aimed where that finger went down, also the one typed early. */
+    @Test fun rolloverHandsOnEachFingersOwnDownPoint() {
+        val (cx, cy) = center("c")
+        val (dx, dy) = center("d")
+        clock = 0
+        machine.down(0, cx - 4f, cy + 3f, 0)
+        machine.down(1, dx + 6f, dy, 30)
+        machine.up(1, dx + 9f, dy, 80)
+        machine.up(0, cx, cy, 120)
+        assertEquals("cd", typed.toString())
+        assertEquals(listOf("c@${cx - 4f},${cy + 3f}", "d@${dx + 6f},$dy"), aims)
     }
 
     @Test fun twoThumbInterleavingKeepsExactOrder() {

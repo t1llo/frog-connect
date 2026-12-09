@@ -35,7 +35,10 @@ interface TouchOutput<S : Any> {
     fun haptic(kind: TouchHaptic)
     /** Types the character of [slot] (cased by the current Shift state). */
     fun commitKey(slot: S)
-    /** [commitKey], the finger having lifted at ([x], [y]): where on the key it was tapped. */
+    /**
+     * [commitKey], the finger having gone down at ([x], [y]) on [slot]: where on the key it aimed. NaN when it
+     * went down on another key and slid onto this one, where it never aimed.
+     */
     fun commitKey(slot: S, x: Float, y: Float) = commitKey(slot)
     /** Types a long-press choice (cased by the current Shift state). */
     fun commitChoice(text: String)
@@ -137,6 +140,8 @@ class KeyTouchMachine<S : Any>(
         var chordTyped = false
         /** Slid from Shift or ?123 onto a character key. */
         var slid = false
+        /** [slot] is the key the finger went down on, at ([downX], [downY]): no slide re-targeted it. */
+        var aimed = true
         var shiftPress = SHIFT_FROM_OFF
         var shiftBefore = ShiftState.OFF
         var choices: List<String> = emptyList()
@@ -164,6 +169,7 @@ class KeyTouchMachine<S : Any>(
             chord = CHORD_NONE
             chordTyped = false
             slid = false
+            aimed = true
             shiftPress = SHIFT_FROM_OFF
             shiftBefore = ShiftState.OFF
             choices = emptyList()
@@ -305,6 +311,7 @@ class KeyTouchMachine<S : Any>(
         if (next == p.slot || board.keyOf(next).type != KeyType.CHAR) return
         out.press(p.slot, false)
         p.slot = next
+        p.aimed = false
         out.press(next, true)
         out.showPreview(p.id, next)
     }
@@ -331,6 +338,7 @@ class KeyTouchMachine<S : Any>(
         if (retarget == null || retarget == p.slot || board.keyOf(retarget).type != KeyType.CHAR) return
         if (!shown) out.press(p.slot, false)
         p.slot = retarget
+        p.aimed = false
         if (!shown) {
             out.press(retarget, true)
             out.showPreview(p.id, retarget)
@@ -469,6 +477,7 @@ class KeyTouchMachine<S : Any>(
     private fun moveTo(p: Pointer<S>, next: S, time: Long) {
         out.press(p.slot, false)
         p.slot = next
+        p.aimed = false
         out.press(next, true)
         out.showPreview(p.id, next)
         scheduleLongPress(p, time)
@@ -727,7 +736,7 @@ class KeyTouchMachine<S : Any>(
                         out.hideMoreKeys()
                     }
                 } else {
-                    out.commitKey(slot, p.lastX, p.lastY)
+                    if (p.aimed) out.commitKey(slot, p.downX, p.downY) else out.commitKey(slot, Float.NaN, Float.NaN)
                     out.hidePreview(p.id, linger = true)
                 }
                 if (p.slid) endModifierSlide(p, time)
