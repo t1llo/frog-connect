@@ -13,6 +13,33 @@ class EmojiCatalogTest {
 
     private fun group(g: EmojiCatalog.Group) = catalog.categories.first { it.group == g }
 
+    /**
+     * The wrestlers and bunny ears as gen_emoji.py writes them with --max-version 17.0 (the shipped
+     * picker stops at 16.0): each form, then its 5 x 5 tone grid, all behind one cell.
+     */
+    private val toneGrids by lazy {
+        EmojiCatalog.parse(
+            "@people\n" +
+                twoPersonLine(listOf("🤼" to "🧑", "🤼‍♀️" to "👩", "🤼‍♂️" to "👨"), "🫯") + "\n" +
+                twoPersonLine(listOf("👯" to "🧑", "👯‍♂️" to "👨", "👯‍♀️" to "👩"), "🐰") + "\n" +
+                "👍 👍 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿\n",
+        )
+    }
+
+    private fun twoPersonLine(forms: List<Pair<String, String>>, link: String): String {
+        fun tone(n: Int) = String(Character.toChars(0x1F3FA + n))
+        val out = mutableListOf(forms.first().first)
+        for ((form, person) in forms) {
+            val split = form.offsetByCodePoints(0, 1)
+            out += form
+            for (a in 1..5) for (b in 1..5) {
+                out += if (a == b) form.substring(0, split) + tone(a) + form.substring(split)
+                else "$person${tone(a)}\u200D$link\u200D$person${tone(b)}"
+            }
+        }
+        return out.joinToString(" ")
+    }
+
     @Test fun parsesAllGroupsInGboardOrder() {
         assertEquals(EmojiCatalog.Group.entries.toList(), catalog.categories.map { it.group })
         assertTrue(catalog.size > 1700)
@@ -70,22 +97,22 @@ class EmojiCatalogTest {
         }
     }
 
-    @Test fun newTwoPersonEmojiKeepTheirMixedToneGrid() {
-        // emoji2 lists the Emoji 17 wrestlers and bunny ears without tones; each form still gets the
-        // plain emoji over a 5 x 5 grid (row = first person's tone, column = second), and the gender
-        // forms stay behind the one cell, in the picker's order.
+    @Test fun twoPersonEmojiKeepTheirMixedToneGrid() {
+        // Above a cap of Emoji 16.0 (gen_emoji.py --max-version 17.0) the wrestlers and bunny ears get
+        // their Emoji 17 tones: each form, then its 5 x 5 grid (row = first person's tone, column =
+        // second, the same-tone forms such as 🤼🏻 on the diagonal), the forms behind the one cell.
         for ((cell, forms) in listOf(
             "🤼" to listOf("🤼" to "🧑🏻‍🫯‍🧑🏼", "🤼‍♀️" to "👩🏻‍🫯‍👩🏼", "🤼‍♂️" to "👨🏻‍🫯‍👨🏼"),
             "👯" to listOf("👯" to "🧑🏻‍🐰‍🧑🏼", "👯‍♂️" to "👨🏻‍🐰‍👨🏼", "👯‍♀️" to "👩🏻‍🐰‍👩🏼"),
         )) {
-            val c = catalog.cellOf(cell)!!
+            val c = toneGrids.cellOf(cell)!!
             assertEquals(cell, c.emoji)
             assertEquals(cell, 78, c.variants.size)
             forms.forEachIndexed { i, (form, mixed) ->
                 assertEquals(form, c.variants[26 * i])
                 assertEquals(form, mixed, c.variants[26 * i + 2])
-                assertEquals(c, catalog.cellOf(form))
-                assertEquals(c, catalog.cellOf(mixed))
+                assertEquals(c, toneGrids.cellOf(form))
+                assertEquals(c, toneGrids.cellOf(mixed))
             }
             // The popup: the three forms on top, over the 5 x 5 grid of the form picked there.
             assertEquals(3, VariantLayout.formCount(c.variants))
@@ -100,28 +127,69 @@ class EmojiCatalogTest {
             assertEquals(6, shape.rows)
             assertEquals(5, shape.cols)
         }
-        val wrestling = catalog.cellOf("🤼")!!.variants
+        val wrestling = toneGrids.cellOf("🤼")!!.variants
         assertEquals("🤼🏻", wrestling[1])
         assertEquals("🤼🏿", wrestling[25])
         assertEquals("🧑🏿‍🫯‍🧑🏾", wrestling[24])
         // A tone pick in the grid's default tone gives both people that tone, in the form asked for.
-        assertEquals("🤼🏽", SkinTone.variantFor(catalog.cellOf("🤼")!!, 3))
-        assertEquals("🤼🏽‍♀️", SkinTone.variantFor(catalog.cellOf("🤼")!!, 3, "🤼‍♀️"))
+        assertEquals("🤼🏽", SkinTone.variantFor(toneGrids.cellOf("🤼")!!, 3))
+        assertEquals("🤼🏽‍♀️", SkinTone.variantFor(toneGrids.cellOf("🤼")!!, 3, "🤼‍♀️"))
     }
 
-    @Test fun peopleRowsAroundTheWrestlersMatchGboard() {
-        // Gboard's People rows 3 to 6 (9 columns) on a phone without the Emoji 17 newcomers
-        // (ballet dancer, hairy creature): the wrestlers and the bunny-ear dancers are one cell each.
-        val newer = setOf("🧑‍🩰", "🫈")
-        val people = catalog.filter { it !in newer }.categories.first { it.group == EmojiCatalog.Group.PEOPLE }
-        val all = people.cells.map { it.emoji }
-        val rows = all.chunked(9).map { it.joinToString("") }
-        assertEquals("🧎🧑‍🦼🧑‍🦽🧑‍🦯🚶🏃⛹️🤾🚴", rows[2])
-        assertEquals("🚵🧗🏋️🤼🤹🏌️🏇🤺⛷️", rows[3])
-        assertEquals("🏂🪂🏄🚣🏊🤽🧜🧚🧞", rows[4])
-        assertEquals("🧝🧙🧛🧟🧌🦸🦹🥷🧑‍🎄", rows[5])
-        for (e in listOf("🤼‍♂️", "🤼‍♀️", "👯‍♂️", "👯‍♀️")) assertFalse(e, e in all)
-        assertEquals(all.indexOf("🕺") + 1, all.indexOf("👯"))
+    @Test fun twoPersonCellsBelowEmoji17OfferOnlyTheirForms() {
+        // The shipped picker stops at Emoji 16.0, like Gboard 15.1's, and the wrestlers' and bunny ears'
+        // tones are Emoji 17.0: their popup is one row of the three gender forms, in emoji2's order.
+        for ((cell, forms) in listOf("🤼" to listOf("🤼", "🤼‍♀️", "🤼‍♂️"), "👯" to listOf("👯", "👯‍♂️", "👯‍♀️"))) {
+            val c = catalog.cellOf(cell)!!
+            assertEquals(cell, c.emoji)
+            assertEquals(cell, forms, c.variants)
+            assertEquals(0, VariantLayout.formCount(c.variants))
+            assertEquals(listOf(forms), VariantLayout.rows(c.variants))
+            for (f in forms) assertEquals(f, c, catalog.cellOf(f))
+            // No tone to give them: a default tone keeps the plain emoji.
+            assertNull(SkinTone.variantFor(c, 3))
+            assertEquals(cell, EmojiVariantChoices().display(c, 3))
+        }
+    }
+
+    @Test fun peopleFirstSixRowsMatchGboard() {
+        // Gboard 15.1's People rows 1 to 6 (9 columns), cell for cell, from the r15c skin-tone captures.
+        val all = group(EmojiCatalog.Group.PEOPLE).cells
+        val rows = all.take(54).chunked(9).map { r -> r.joinToString("") { it.emoji } }
+        assertEquals(
+            listOf(
+            "🙇🙋💁🙆🙅🤷🤦🙍🙎",
+            "🧏💆💇🧖🛀🛌🧘🧍🤸",
+            "🧎🧑‍🦼🧑‍🦽🧑‍🦯🚶🏃⛹️🤾🚴",
+            "🚵🧗🏋️🤼🤹🏌️🏇🤺⛷️",
+            "🏂🪂🏄🚣🏊🤽🧜🧚🧞",
+            "🧝🧙🧛🧟🧌🦸🦹🥷🧑‍🎄",
+            ),
+            rows,
+        )
+        // The tone mark in the corner: every one of these cells has variants but these four.
+        val plain = setOf("🤺", "⛷️", "🪂", "🧌")
+        for (cell in all.take(54)) assertEquals(cell.emoji, cell.emoji !in plain, cell.hasVariants)
+        for (e in listOf("🤼‍♂️", "🤼‍♀️", "👯‍♂️", "👯‍♀️")) assertFalse(e, all.any { it.emoji == e })
+        val emoji = all.map { it.emoji }
+        assertEquals(emoji.indexOf("🕺") + 1, emoji.indexOf("👯"))
+    }
+
+    @Test fun smileysFirstSixRowsMatchGboard() {
+        val all = group(EmojiCatalog.Group.SMILEYS).cells
+        val rows = all.take(54).chunked(9).map { r -> r.joinToString("") { it.emoji } }
+        assertEquals(
+            listOf(
+            "😀😃😄😁😆😅😂🤣😭",
+            "😉😗😙😚😘🥰😍🤩🥳",
+            "🫠🙃🙂🥲🥹😊☺️😌🙂‍↕️",
+            "🙂‍↔️😏🤤😋😛😝😜🤪🥴",
+            "😔🥺😬😑😐😶😶‍🌫️🫥🤐",
+            "🫡🤔🤫🫢🤭🥱🤗🫣😱",
+            ),
+            rows,
+        )
+        assertTrue(all.take(54).none { it.hasVariants })
     }
 
     @Test fun onlyMultiFormTwoPersonCellsSwitchForms() {
@@ -192,21 +260,38 @@ class EmojiCatalogTest {
     }
 
     @Test fun choicesForFormerGenderCellsMoveToTheMergedCell() {
-        val wrestlers = catalog.cellOf("🤼")!!
-        val dancers = catalog.cellOf("👯")!!
-        val thumbs = catalog.cellOf("👍")!!
+        val wrestlers = toneGrids.cellOf("🤼")!!
+        val dancers = toneGrids.cellOf("👯")!!
+        val thumbs = toneGrids.cellOf("👍")!!
         // Saved when 🤼‍♂️, 👯‍♀️ and 👯‍♂️ were cells of their own; 👯 had its own choice too.
         val choices = EmojiVariantChoices.decode(
             "🤼‍♂️\t🤼🏽‍♂️\n👯‍♀️\t👯🏻‍♀️\n👯\t👯🏿\n👍\t👍🏻\n🫠🫠\t🫠🫠",
         )
-        assertTrue(choices.migrate(catalog))
+        assertTrue(choices.migrate(toneGrids))
         assertEquals("🤼🏽‍♂️", choices.display(wrestlers, SkinTone.NONE))
         assertEquals("👯🏿", choices.display(dancers, SkinTone.NONE))
         assertEquals("👍🏻", choices.display(thumbs, SkinTone.NONE))
         val saved = choices.encode().lines().map { it.substringBefore('\t') }.toSet()
         assertEquals(setOf("🤼", "👯", "👍", "🫠🫠"), saved)
         // Nothing left to move.
+        assertFalse(choices.migrate(toneGrids))
+    }
+
+    @Test fun stickyChoicesOfFormsAboveTheCapFallBackToTheCell() {
+        // Picked while the picker still had Emoji 17: the toned wrestlers and bunny ears, the ballet dancer.
+        val choices = EmojiVariantChoices.decode("🤼\t🤼🏽\n👯\t🧑🏻‍🐰‍🧑🏼\n🧑‍🩰\t🧑🏾‍🩰\n👍\t👍🏻")
         assertFalse(choices.migrate(catalog))
+        val wrestlers = catalog.cellOf("🤼")!!
+        val dancers = catalog.cellOf("👯")!!
+        assertEquals("🤼", choices.display(wrestlers, SkinTone.NONE))
+        assertEquals("🤼", choices.display(wrestlers, 4))
+        assertEquals("👯", choices.display(dancers, 2))
+        assertEquals("🤼‍♀️", choices.displayForm(wrestlers, "🤼‍♀️", 4))
+        assertEquals("👍🏻", choices.display(catalog.cellOf("👍")!!, 4))
+        assertNull(catalog.cellOf("🧑‍🩰"))
+        // A new pick from the forms replaces the stale one.
+        choices.choose(wrestlers, "🤼‍♂️")
+        assertEquals("🤼‍♂️", choices.display(wrestlers, 4))
     }
 
     @Test fun plainTapsDoNotPinAndTheDefaultToneStillApplies() {
