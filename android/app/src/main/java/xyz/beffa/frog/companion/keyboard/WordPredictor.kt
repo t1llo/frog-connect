@@ -968,19 +968,39 @@ class WordPredictor(
         val pairsMayAdd = n2 == 0 || !dictionariesKnowLongContext()
         val pairRanked = if (pairsMayAdd) null else topKeys(scores, PAIR_RERANK_TOP, except = UserHistory.keyOf(prev))
         for (e in scores.entries) e.setValue(e.value * keep)
-        fun mine(key: String, p: Float) {
+        fun mine(key: String, p: Float, uses: Int) {
             if (history.isBlocked(key) || isOffensive(key)) return
             // A word no dictionary knows, used once ("helo" left in a field), is no prediction yet.
             val word = history.word(key)
             if (word != null && oneUse(word) && lexicons.none { it.find(key) >= 0 }) return
+            // Nor, like Gboard, is one typed use of a continuation the dictionaries do not list after words
+            // they know ("hello world" glided once): a second use or a pick from the strip ([UserHistory.PICK]) is.
+            if (uses < UserHistory.PICK && unlistedContinuation(key)) return
             if (key !in scores) scores[key] = keep * dictionaryProbability(key)
             scores[key] = scores.getValue(key) + p
             shown.putIfAbsent(key, history.word(key)?.display ?: key)
         }
-        triples.forEach { (key, count) -> mine(key, l3 * count / n3) }
+        triples.forEach { (key, count) -> mine(key, l3 * count / n3, count) }
         pairs.forEach { (key, count) ->
-            if (pairRanked == null || key in pairRanked || key in triples) mine(key, l2 * count / n2)
+            if (pairRanked == null || key in pairRanked || key in triples) mine(key, l2 * count / n2, count)
         }
+    }
+
+    /**
+     * A dictionary knows the context's last word, yet none lists word [key] after its last one, two or three
+     * words ([followsContext]). After a word no dictionary knows ("teh"), nothing is listed and the person's
+     * own continuation is all there is to go on, so it does not count as unlisted.
+     */
+    private fun unlistedContinuation(key: String): Boolean {
+        if (contextPrev.none { it >= 0 } || followsContext(key)) return false
+        for (lx in lexicons.indices) {
+            val quads = contextQuads[lx] ?: continue
+            val lex = lexicons[lx]
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) if (costOf(quads, w) != null) return false
+        }
+        return true
     }
 
     /** Whether a version 2 dictionary lists continuations of the context's last two or three words. */

@@ -622,6 +622,40 @@ class WordPredictorTest {
         assertTrue(english(typedOnly).predict(TextRules.typingContext("see ")).first() != "ya")
     }
 
+    /**
+     * rec_typing r15c at "hello ", after one glided "hello world": Gboard (light run) offers no learned word,
+     * and shows "world" only once it was written two or more times (dark run). "world" is in neither the
+     * dictionary's "hello" nor its "<start> hello" list, so one typed use is no prediction yet; a second use,
+     * or one pick from the strip, is. A continuation the dictionary does list keeps its boost from one use.
+     */
+    @Test fun oneUseOfAnUnlistedContinuationIsNoPredictionYet() {
+        fun helloWorld(history: UserHistory, picked: Boolean = false) {
+            history.learn("hello", null, 1, true, null)
+            history.learn("world", "hello", 1, false, UserHistory.SENTENCE_START, picked = picked)
+        }
+        fun top3(p: WordPredictor) = p.predict(TextRules.typingContext("hello ")).take(3)
+        val history = UserHistory()
+        val p = english(history)
+        assertFalse("fresh: ${top3(p)}", "world" in top3(p))
+        helloWorld(history)
+        assertFalse("one use: ${top3(p)}", "world" in top3(p))
+        helloWorld(history)
+        assertTrue("two uses: ${top3(p)}", "world" in top3(p))
+        val picked = UserHistory()
+        val pickedP = english(picked)
+        helloWorld(picked, picked = true)
+        assertTrue("one pick: ${top3(pickedP)}", "world" in top3(pickedP))
+        // "hello sir" is the dictionary's own (eighth after "hello"): one typed use lifts it.
+        val listed = UserHistory()
+        val listedP = english(listed)
+        fun rankOfSir() = listedP.predict(TextRules.typingContext("hello "), 20).indexOf("sir")
+        val before = rankOfSir()
+        assertTrue("sir listed after hello: $before", before >= 3)
+        listed.learn("hello", null, 1, true, null)
+        listed.learn("sir", "hello", 1, false, UserHistory.SENTENCE_START)
+        assertTrue("sir after one use: ${rankOfSir()} (was $before)", rankOfSir() in 0 until before)
+    }
+
     @Test fun neverPredictsTheWordJustWritten() {
         for (word in listOf("the", "very", "so", "no", "bye", "ha", "really", "that", "had", "is", "you")) {
             for (before in listOf("$word ", "I $word ", "and $word ", "${word.replaceFirstChar(Char::titlecase)} ")) {
