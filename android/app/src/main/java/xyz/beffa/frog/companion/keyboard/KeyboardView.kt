@@ -768,8 +768,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             return
         }
         if (label == "_" && !layout.padStyle) {
-            // The key font's underscore is heavier and 4 px higher than Gboard's.
-            KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.UNDERSCORE, cx, cy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, theme.dark))
+            // The key font's underscore is heavier and 4 px higher than Gboard's; on dark a little taller ([KeyLabels.underscoreScaleY]).
+            canvas.save()
+            canvas.scale(1f, KeyLabels.underscoreScaleY(theme.dark), cx, cy + KeyLabels.UNDERSCORE_CENTRE_DY * unit)
+            KeyGlyphs.draw(
+                canvas, KeyGlyphs.Glyph.UNDERSCORE, cx + KeyLabels.UNDERSCORE_DX * unit, cy, unit, labelPaint.color, iconPaint,
+                KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, theme.dark),
+            )
+            canvas.restore()
             return
         }
         if (layout.padStyle && label == "–") {

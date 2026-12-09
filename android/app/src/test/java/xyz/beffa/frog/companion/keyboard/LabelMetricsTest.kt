@@ -279,7 +279,7 @@ class LabelMetricsTest {
         // Gboard draws , ✓ π ∆ _ and the pads' comma and dash as text, which renders heavier light on dark than a path does.
         val standIns = listOf(
             KeyGlyphs.Glyph.COMMA, KeyGlyphs.Glyph.CHECK, KeyGlyphs.Glyph.PI, KeyGlyphs.Glyph.DELTA,
-            KeyGlyphs.Glyph.PAD_COMMA, KeyGlyphs.Glyph.UNDERSCORE, KeyGlyphs.Glyph.PAD_DASH, KeyGlyphs.Glyph.PERIOD,
+            KeyGlyphs.Glyph.PAD_COMMA, KeyGlyphs.Glyph.PAD_DASH, KeyGlyphs.Glyph.PERIOD,
         )
         for (g in standIns) {
             val light = KeyLabels.textGlyphWeight(g, dark = false)
@@ -646,5 +646,36 @@ class LabelMetricsTest {
             assertEquals(h, 0f, KeyLabels.hintStroke(h, false, oh), 0f)
             assertEquals(h, 1f, KeyLabels.hintScaleX(h, false, oh), 0f)
         }
+    }
+
+    @Test
+    fun underscoreIsDrawnTallerNotOutlinedOnDark() {
+        // r09 symbols, dark: outlined 0.2 px the device drew the bar a pixel taller each side with 1.05x
+        // Gboard's ink; a fill a little taller draws Gboard's box with its ink, and a pixel right of the
+        // fitted bar it lands on Gboard's 362-394 in both themes.
+        assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, dark = true), 0f)
+        assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.UNDERSCORE, dark = false), 0f)
+        assertEquals(1f, KeyLabels.underscoreScaleY(dark = false), 0f)
+        assert(KeyLabels.underscoreScaleY(dark = true) in 1.01f..1.08f)
+        assertEquals(1f, KeyLabels.UNDERSCORE_DX, 0f)
+    }
+
+    @Test
+    fun singleSymbolsSitOnGboardsInk() {
+        // r09 symbols and symbols2: "*" a pixel left sat 1-2 px left of Gboard's, "§" a pixel low ended 2
+        // px below it; neither moves now, the other glyphs of their tables keep theirs.
+        assertEquals(0f, KeyLabels.symbolsGlyphDx("*"), 0f)
+        assertEquals(0f, KeyLabels.glyphDy("§"), 0f)
+        assertEquals(1f, KeyLabels.symbolsGlyphDx("§"), 0f)
+        assertEquals(-1f, KeyLabels.symbolsGlyphDx("/"), 0f)
+        assertEquals(1f, KeyLabels.glyphDy("°"), 0f)
+        // The pads' "3" a pixel shorter about its baseline (Gboard's is 68 px tall, the face's 69).
+        assertEquals(67f / 68f, KeyLabels.padScaleY("3", pad = true, fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.padScaleY("3", pad = false, fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.padScaleY("3", pad = true, fittedFace = false), 0f)
+        for (d in listOf("1", "4", "5", "8", "0")) assertEquals(d, 1f, KeyLabels.padScaleY(d, pad = true, fittedFace = true), 0f)
+        // The shrunk pad 2 is outlined back to its ink in both themes, more on dark as the other digits.
+        assert(KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false) > 0f)
+        assert(KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = true) > KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false))
     }
 }

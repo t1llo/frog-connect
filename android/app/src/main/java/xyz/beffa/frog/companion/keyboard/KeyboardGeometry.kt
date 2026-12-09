@@ -595,7 +595,7 @@ object KeyLabels {
         // dark one had 0.958x its ink, the light one 1.03x).
         KeyGlyphs.Glyph.PERIOD -> if (dark) 0.15f else 0f
         KeyGlyphs.Glyph.PAD_COMMA -> if (dark) 0.35f else 0f
-        KeyGlyphs.Glyph.UNDERSCORE -> if (dark) 0.2f else 0f
+        // The underscore on dark is drawn taller instead ([underscoreScaleY]).
         KeyGlyphs.Glyph.PAD_DASH -> if (dark) 0.3f else 0f
         KeyGlyphs.Glyph.CHECK -> if (dark) 0.45f else 0.2f
         KeyGlyphs.Glyph.SEMICOLON -> if (dark) 0.3f else 0f
@@ -613,6 +613,24 @@ object KeyLabels {
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
         else -> 0f
     }
+
+    /**
+     * The symbols page's underscore ([KeyGlyphs.Glyph.UNDERSCORE]) is drawn this much right of its
+     * fitted bar: it sat a pixel left of Gboard's in both themes (r09 symbols: x 361-393 against
+     * 362-394).
+     */
+    const val UNDERSCORE_DX = 1f
+
+    /**
+     * ...and on dark this much taller about its centre ([UNDERSCORE_CENTRE_DY] below the key centre),
+     * for Gboard's heavier light-on-dark text: outlined 0.2 px instead, the device drew the sub-pixel
+     * outline a pixel past the bar on each side with 1.05x Gboard's ink (r09 symbols, dark), where a
+     * taller fill draws the same everywhere.
+     */
+    fun underscoreScaleY(dark: Boolean): Float = if (dark) UNDERSCORE_DARK_SCALE_Y else 1f
+
+    const val UNDERSCORE_DARK_SCALE_Y = 1.04f
+    const val UNDERSCORE_CENTRE_DY = 37f
 
     /** The key font's ¢ sits lower than Gboard's: raised this much more than [CAP_DY]. */
     const val CENT_DY = -0.5f
