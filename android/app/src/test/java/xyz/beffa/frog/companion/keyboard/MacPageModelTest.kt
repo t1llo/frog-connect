@@ -69,7 +69,27 @@ class MacPageModelTest {
         // The first label is the page's only one above the send tile, at the clipboard's "RECENT" baseline.
         val blocks = MacPageModel.layout(page(connected = false))
         assertEquals(MacPageModel.Block.Label("SEND TO MAC", ClipPanelModel.LABEL_FIRST_BASELINE_DP), blocks[0])
-        assertTrue(blocks[1] is MacPageModel.Block.Grid)
+        assertTrue(blocks[1] is MacPageModel.Block.Wide)
+    }
+
+    @Test fun theSendCardSpansBothColumns() {
+        // One card across both columns, not a lone grid tile beside an empty column.
+        val blocks = MacPageModel.layout(page())
+        assertEquals(MacPageModel.Block.Wide(MacPageModel.Tile.Send("Call Anna back", MacPageModel.Tap.Send)), blocks[1])
+        assertTrue(blocks.filterIsInstance<MacPageModel.Block.Grid>().none { g -> g.tiles.any { it is MacPageModel.Tile.Send } })
+        // At 1080 px and 3 px per dp (20 px margins, a 28 px gutter): x 20-1060, where the two tip
+        // columns below span 20-526 and 554-1060.
+        val w = 1080
+        val margin = 20f
+        val gutter = 28f
+        assertEquals(20, ClipPanelModel.cardLeft(w, margin, gutter, column = 0, wide = true))
+        assertEquals(1040, ClipPanelModel.cardWidth(w, margin, gutter, wide = true))
+        assertEquals(20, ClipPanelModel.cardLeft(w, margin, gutter, column = 0, wide = false))
+        assertEquals(506, ClipPanelModel.cardWidth(w, margin, gutter, wide = false))
+        assertEquals(554, ClipPanelModel.cardLeft(w, margin, gutter, column = 1, wide = false))
+        // Its icon is a 24 dp (72 px) box, and the text keeps clear of it.
+        assertEquals(72f, MacPageModel.SEND_ICON_DP * 3f, 0f)
+        assertTrue(MacPageModel.SEND_TEXT_END_DP >= MacPageModel.SEND_ICON_INSET_DP + MacPageModel.SEND_ICON_DP)
     }
 
     @Test fun unpairedPageIsThePillAndOneTip() {
@@ -100,7 +120,7 @@ class MacPageModelTest {
         assertEquals(
             listOf(
                 MacPageModel.Block.Label("SEND TO MAC", first),
-                MacPageModel.Block.Grid(listOf(MacPageModel.Tile.Send("Call Anna back", MacPageModel.Tap.Send))),
+                MacPageModel.Block.Wide(MacPageModel.Tile.Send("Call Anna back", MacPageModel.Tap.Send)),
                 MacPageModel.Block.Label("FROM YOUR MAC", next),
                 MacPageModel.Block.Grid(clips.map { MacPageModel.Tile.Clip(it) }),
                 MacPageModel.Block.Label("TIPS", next),
@@ -108,7 +128,7 @@ class MacPageModelTest {
             ),
             blocks,
         )
-        // No pill on a paired page; every tile sits in a grid, the clipboard's two columns.
+        // No pill on a paired page; the send card spans both columns, every other tile sits in the clipboard's two.
         assertTrue(blocks.none { it == MacPageModel.Block.PairPill })
         val fromMac = blocks[3] as MacPageModel.Block.Grid
         val h = ClipPanelModel.cardHeightDp(1, ClipPanelModel.CLIP_FIRST_BASELINE_DP).toInt()
@@ -119,7 +139,7 @@ class MacPageModelTest {
         assertEquals(listOf(0, 1, 0), columns.toList())
         // Nothing to send: the send tile says so and has no tap.
         val empty = MacPageModel.layout(page(clip = null))
-        assertEquals(MacPageModel.Block.Grid(listOf(MacPageModel.Tile.Send(MacPageModel.NO_CLIP_TEXT, null))), empty[1])
+        assertEquals(MacPageModel.Block.Wide(MacPageModel.Tile.Send(MacPageModel.NO_CLIP_TEXT, null)), empty[1])
         // Without Mac clips there is no FROM YOUR MAC label or grid.
         assertTrue(empty.none { it is MacPageModel.Block.Label && it.text == "FROM YOUR MAC" })
     }
@@ -127,7 +147,8 @@ class MacPageModelTest {
     @Test fun theLaidOutMacTileTapPastesAndTheSendTileSends() {
         val clip = mac("a", 1, text = "from the Mac")
         val blocks = MacPageModel.layout(page(clips = listOf(clip)))
-        val tiles = blocks.filterIsInstance<MacPageModel.Block.Grid>().flatMap { it.tiles }
+        val tiles = blocks.filterIsInstance<MacPageModel.Block.Grid>().flatMap { it.tiles } +
+            blocks.filterIsInstance<MacPageModel.Block.Wide>().map { it.tile }
         val listener = RecordingListener()
         MacPageModel.dispatch(tiles.filterIsInstance<MacPageModel.Tile.Clip>().single().tap, listener)
         assertSame(clip, listener.pasted)

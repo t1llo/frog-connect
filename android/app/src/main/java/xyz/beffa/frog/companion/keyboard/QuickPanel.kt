@@ -20,8 +20,8 @@ import android.widget.TextView
  * Frog's Mac page, behind the bar's Mac button, kept free of Android so it is unit-tested. It speaks
  * the clipboard panel's language ([ClipPanel] draws it): the header has the back circle, the Mac's
  * name, the "send copies" switch and settings; below, one label per section as on the clipboard:
- * "SEND TO MAC" in the place of its "RECENT" with one tile holding what is on the clipboard now (a tap
- * sends it), "FROM YOUR MAC" (its "PINNED") with the clips the Mac sent as clipboard tiles (a tap
+ * "SEND TO MAC" in the place of its "RECENT" with one card across both columns holding what is on the
+ * clipboard now (a tap sends it), "FROM YOUR MAC" (its "PINNED") with the clips the Mac sent as clipboard tiles (a tap
  * pastes, as on the clipboard) and the tips last. The connection shows only when it asks for
  * something: a connected Mac is already said by the bar's green Mac button, a paired Mac that is not
  * connected gets the first tip card, and without a paired Mac the page is a tonal "Pair a Mac" pill
@@ -63,6 +63,15 @@ object MacPageModel {
     const val MASKED = "••••••••"
     /** The send tile's text: two lines, then an ellipsis. */
     const val SEND_MAX_LINES = 2
+    /**
+     * The send card's icon: Frog's own send-to-Mac glyph in a 24 dp box, as the bar's icons are drawn
+     * (its 1.8 unit stroke is 5.4 px at 3 px per dp, the header icons' 2 units in 22.4 dp are 5.6 px),
+     * centred down the card's right end [SEND_ICON_INSET_DP] in from its edge.
+     */
+    const val SEND_ICON_DP = 24f
+    const val SEND_ICON_INSET_DP = 16f
+    /** Room the send card's text leaves at its right end: the icon, its inset and 12 dp before it. */
+    const val SEND_TEXT_END_DP = SEND_ICON_INSET_DP + SEND_ICON_DP + 12f
     /** Characters of the clipboard read for the send tile's two lines. */
     const val PREVIEW_CHARS = 200
 
@@ -183,9 +192,14 @@ object MacPageModel {
         data object PairPill : Block
         /** Tiles in the clipboard's two-column staggered grid ([ClipPanelModel.place]). */
         data class Grid(val tiles: List<Tile>) : Block
+        /**
+         * One card across both of the grid's columns ([ClipPanelModel.cardLeft] with `wide`): the send
+         * card, so the page's one action does not leave an empty column beside it.
+         */
+        data class Wide(val tile: Tile) : Block
     }
 
-    /** A grid tile: the send tile, a clip from the Mac, or a tip card. */
+    /** A card: the send card, a clip from the Mac, or a tip card. */
     sealed interface Tile {
         /** "SEND TO MAC": [text] in at most [SEND_MAX_LINES] lines; drawn disabled when [tap] is null. */
         data class Send(val text: String, val tap: Tap?) : Tile
@@ -198,7 +212,8 @@ object MacPageModel {
 
     /**
      * The page, top to bottom: each section's one label (the first baseline 29 px under the top, where
-     * the clipboard's "RECENT" sits, a later one 65 px under what is above), then the pill or its grid.
+     * the clipboard's "RECENT" sits, a later one 65 px under what is above), then the pill, the send
+     * card across both columns, or the section's grid.
      */
     fun layout(page: Page): List<Block> = buildList {
         for ((i, section) in sections(page).withIndex()) {
@@ -206,7 +221,7 @@ object MacPageModel {
             label(section, page)?.let { add(Block.Label(it, gap)) }
             when (section) {
                 Section.PAIR -> add(Block.PairPill)
-                Section.SEND -> add(Block.Grid(listOf(Tile.Send(page.clip ?: NO_CLIP_TEXT, sendTap(page)))))
+                Section.SEND -> add(Block.Wide(Tile.Send(page.clip ?: NO_CLIP_TEXT, sendTap(page))))
                 Section.FROM_MAC -> add(Block.Grid(page.macClips.take(ClipPanelModel.MAX_CLIPS).map { Tile.Clip(it) }))
                 Section.TIPS -> add(Block.Grid(tips(page).map { Tile.TipCard(it) }))
             }
