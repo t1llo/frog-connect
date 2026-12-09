@@ -19,6 +19,7 @@ import android.view.View
 import androidx.core.graphics.ColorUtils
 import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -981,11 +982,18 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             listener.onKeyReleaseFeedback()
         }
         override fun commitKey(slot: Slot, x: Float, y: Float) {
-            // Where on its key the letter was tapped, in key widths, for the error model.
-            val mid = slots.getOrNull(slot.row)?.let { it.getOrNull(it.size / 2) }
-            val unit = if (mid != null && mid.key.width > 0f) mid.hit.width() / mid.key.width else 0f
-            if (unit > 0f) {
-                ComposingTaps.tapped((x - slot.face.centerX()) / unit, (y - slot.face.centerY()) / unit)
+            // Where on its key the letter was aimed, for the error model: across in key widths (the row's
+            // middle key's cell), down in rows (the pitch to the next row, or the one before for the last).
+            val row = slots.getOrNull(slot.row)
+            val mid = row?.getOrNull(row.size / 2)
+            val keyWidth = if (mid != null && mid.key.width > 0f) mid.hit.width() / mid.key.width else 0f
+            val other = slots.getOrNull(if (slot.row + 1 < slots.size) slot.row + 1 else slot.row - 1)?.firstOrNull()
+            val rowPitch = if (other != null && row != null) abs(other.face.centerY() - row[0].face.centerY()) else 0f
+            if (!x.isNaN() && !y.isNaN()) {
+                ComposingTaps.tapped(
+                    ComposingTaps.across(x, slot.face.centerX(), keyWidth),
+                    ComposingTaps.down(y, slot.face.centerY(), rowPitch),
+                )
             }
             commitKey(slot)
             ComposingTaps.tapped(Float.NaN, Float.NaN)

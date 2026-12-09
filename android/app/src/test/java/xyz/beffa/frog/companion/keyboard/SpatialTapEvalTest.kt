@@ -125,6 +125,65 @@ class SpatialTapEvalTest {
         }
     }
 
+    /**
+     * The on-device eval's taps as the keyboard hears them: tools/keyboard_capture.py taps fixed points (its
+     * KEYS, measured on Gboard), which miss Frog's key faces' centres by a few pixels (up to 6 px high on the
+     * top rows). Converted as KeyboardView converts a tap ([ComposingTaps.across], [ComposingTaps.down]) on the
+     * eval's 1080 x 2412 px, 480 dpi screen, the 40 words still commit as the key alone commits them, with the
+     * same centre word (two near ties further along may swap), and the capture's typing scenes keep their strips.
+     */
+    @Test fun theDeviceEvalsTapsKeepItsAnswers() {
+        val metrics = KeyboardMetrics(density = 3f, widthDp = 360f, heightDp = 804f)
+        val layout = Layouts.letters(FieldKind.TEXT, numberRow = false, keyLayout = KeyLayout.QWERTY)
+        val grid = KeyboardGeometry.layout(layout, 1080, metrics)
+        val top = 2412f - 144f - grid.height
+        val evalTap = HashMap<Char, Pair<Float, Float>>()
+        "qwertyuiop".forEachIndexed { i, c -> evalTap[c] = 58f + i * 107f to 1726f }
+        "asdfghjkl".forEachIndexed { i, c -> evalTap[c] = 112f + i * 107f to 1877f }
+        "zxcvbnm".forEachIndexed { i, c -> evalTap[c] = 218f + i * 107f to 2033f }
+        val offset = HashMap<Char, Pair<Float, Float>>()
+        for ((r, keys) in layout.rows.withIndex()) {
+            val boxes = grid.rows[r]
+            val keyWidth = boxes[keys.size / 2].hit.let { it.right - it.left } / keys[keys.size / 2].width
+            val other = grid.rows[if (r + 1 < grid.rows.size) r + 1 else r - 1][0].face
+            val rowPitch = kotlin.math.abs((other.top + other.bottom) / 2f - (boxes[0].face.top + boxes[0].face.bottom) / 2f)
+            for ((i, key) in keys.withIndex()) {
+                val c = key.text.singleOrNull() ?: continue
+                val (x, y) = evalTap[c] ?: continue
+                val face = boxes[i].face
+                offset[c] = ComposingTaps.across(x, (face.left + face.right) / 2f, keyWidth) to
+                    ComposingTaps.down(y - top, (face.top + face.bottom) / 2f, rowPitch)
+            }
+        }
+        assertEquals(26, offset.size)
+        println("device eval taps off centre (key widths): " + offset.toSortedMap().entries.joinToString { (c, o) -> "$c %+.3f %+.3f".format(o.first, o.second) })
+        fun taps(typed: String) = TapOffsets(
+            FloatArray(typed.length) { offset.getValue(typed[it]).first },
+            FloatArray(typed.length) { offset.getValue(typed[it]).second },
+        )
+        val moved = ArrayList<String>()
+        for ((typed, want) in DeviceEvalReplayTest.AUTOCORRECT) {
+            val plain = en.suggest(typed, TypingContext.START)
+            val tapped = en.suggest(typed, TypingContext.START, true, taps(typed))
+            assertEquals(typed, want, tapped.autoCorrection ?: typed)
+            assertEquals(typed, plain.autoCorrection, tapped.autoCorrection)
+            assertEquals(typed, plain.suggestions.first(), tapped.suggestions.first())
+            if (plain.suggestions != tapped.suggestions) moved.add("$typed ${plain.suggestions} -> ${tapped.suggestions}")
+        }
+        // Only near ties right of the centre, which the eval does not score: wierd (were, we're), waht (want, wait).
+        println("device eval taps move the side slots of: $moved")
+        assertTrue("$moved", moved.size <= 2)
+        // The captures' typing scenes, tapped the same way, show the very strips they show today.
+        for ((before, typed) in CAPTURE_TYPING) {
+            val context = TextRules.typingContext(before)
+            val plain = en.suggest(typed, context)
+            val tapped = en.suggest(typed, context, true, taps(typed))
+            assertEquals("$before$typed", plain.suggestions, tapped.suggestions)
+            assertEquals("$before$typed", plain.autoCorrection, tapped.autoCorrection)
+            assertEquals("$before$typed", plain.besideEmoji, tapped.besideEmoji)
+        }
+    }
+
     /** A tap that leans onto the next key makes the slip cheap; one that leans away, dear. */
     @Test fun aTapNearTheNextKeyMakesItsLetterLikelier() {
         val m = ErrorModel(KeyLayout.QWERTY)
@@ -147,5 +206,12 @@ class SpatialTapEvalTest {
         const val SEED = 20261209L
         const val TRIALS = 5
         const val COMMON = 200
+
+        /** The words tools/keyboard_capture.py types in its typing scenes, with the text before them. */
+        val CAPTURE_TYPING = listOf(
+            "" to "th", "" to "h", "" to "he", "" to "hel", "" to "helo", "" to "hello", "i love " to "pizza",
+            "hello how are you " to "teh", "hello how are you teh " to "world", "hello " to "w", "hello " to "wor",
+            "how " to "ar", "see you " to "tomorr",
+        )
     }
 }

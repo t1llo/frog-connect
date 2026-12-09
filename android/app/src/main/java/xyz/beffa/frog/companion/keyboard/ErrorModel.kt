@@ -112,7 +112,8 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
 
     /**
      * Typing [typed] where [intended] was meant, the tap having landed ([dx], [dy]) from the centre of
-     * [typed]'s key, in key widths: [substitution], made cheaper as the tap leans toward
+     * [typed]'s key, [dx] in key widths and [dy] in rows of [ROW_ASPECT] key widths ([ComposingTaps.down]),
+     * whatever the keys' real shape: [substitution], made cheaper as the tap leans toward
      * [intended]'s key and dearer as it leans away. Under a Gaussian touch model (deviation [TAP_SIGMA] key
      * widths, rows [ROW_ASPECT] key widths apart), the log-likelihood ratio of the tap for the two keys is
      * the cost at the centre minus a term linear in the tap's offset along the line between the keys, so a
@@ -185,7 +186,11 @@ class ErrorModel(keyLayout: KeyLayout, extraChars: Iterable<Char> = emptyList())
 
         /** Standard deviation of a tap around the key meant, in key widths ([substitution] with a tap). */
         const val TAP_SIGMA = 0.5f
-        /** A key's height over its width: a row is this many key widths below the one above. */
+        /**
+         * A row's pitch over a key's in the model's key geometry: a row is this many key widths below the one
+         * above. The keyboard scales a tap's offset down to it from the rows' real pitch ([ComposingTaps.down]),
+         * so landscape's short rows and one-handed narrow keys lean as portrait's do.
+         */
         const val ROW_ASPECT = 1.4f
         /** The least a slip onto another key costs, however close to it the tap fell. */
         const val TAP_FLOOR = 0.3f
