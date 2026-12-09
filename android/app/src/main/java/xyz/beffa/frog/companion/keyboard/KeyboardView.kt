@@ -524,6 +524,15 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      */
     private fun drawPadGlyph(canvas: Canvas, label: String, x: Float, y: Float, face: RectF) {
         val clip = KeyLabels.padLeftClip(label, layout.padStyle, theme.keyLabelsFitted)
+        val sy = KeyLabels.padScaleY(label, layout.padStyle, theme.keyLabelsFitted)
+        if (sy != 1f) {
+            // A pixel shorter about its baseline ([KeyLabels.padScaleY]).
+            canvas.save()
+            canvas.scale(1f, sy, x, y)
+            canvas.drawText(label, x, y, labelPaint)
+            canvas.restore()
+            return
+        }
         if (clip == null) {
             canvas.drawText(label, x, y, labelPaint)
             return
@@ -722,7 +731,17 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /** A [VectorDigits] digit centred at ([x], [cy]), scaled with the label's cap height like the text it replaces. */
     private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) {
         val unit = text.letterCap * text.charScale / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
-        KeyGlyphs.draw(canvas, digit, x, cy + text.charDy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
+        val y = cy + text.charDy
+        // A digit fitted a pixel large is drawn smaller about its ink's bottom-right corner ([VectorDigits.shrinkX]).
+        val sx = VectorDigits.shrinkX(digit)
+        val sy = VectorDigits.shrinkY(digit)
+        val shrunk = sx != 1f || sy != 1f
+        if (shrunk) {
+            canvas.save()
+            canvas.scale(sx, sy, x + VectorDigits.shrinkAnchorX(digit) * unit, y + VectorDigits.shrinkAnchorY(digit) * unit)
+        }
+        KeyGlyphs.draw(canvas, digit, x, y, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
+        if (shrunk) canvas.restore()
     }
 
     private fun drawCharKey(canvas: Canvas, slot: Slot, special: Boolean, cx: Float, keyCy: Float, alpha: Int) {

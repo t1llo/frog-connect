@@ -589,7 +589,8 @@ object KeyLabels {
         KeyGlyphs.Glyph.DIGIT_2 -> if (dark) 0.4f else 0f
         KeyGlyphs.Glyph.DIGIT_6, KeyGlyphs.Glyph.DIGIT_7, KeyGlyphs.Glyph.DIGIT_9 -> if (dark) 0.35f else 0f
         // The pads' at their 1.3x: 0.3, 0.2, 0.35 and 0.3 px fitted at 50 px caps.
-        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.39f else 0f
+        // Shrunk to Gboard's box ([VectorDigits.PAD_2_SHRINK_X]) the 2 lost 4% of its ink: outlined back.
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> if (dark) 0.69f else 0.3f
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> if (dark) 0.26f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> if (dark) 0.455f else 0f
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> if (dark) 0.39f else 0f
@@ -669,6 +670,16 @@ object KeyLabels {
 
     /** Where a phone-pad letter group is centred, for a face centred at [faceCenterX]. */
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
+
+    /**
+     * How much shorter than the face draws it a pad digit is drawn, about its baseline: the bundled
+     * face's pad "3" is a pixel taller than Gboard's at the top, its foot on Gboard's (r09
+     * rest_number, both themes: y 1702-1770 against 1703-1770).
+     */
+    fun padScaleY(label: String, pad: Boolean, fittedFace: Boolean): Float =
+        if (pad && fittedFace && label == "3") PAD_THREE_SCALE_Y else 1f
+
+    const val PAD_THREE_SCALE_Y = 67f / 68f
 
     /**
      * Gboard's ink box for a page-switch label, or null when this label is not one Gboard draws (a
