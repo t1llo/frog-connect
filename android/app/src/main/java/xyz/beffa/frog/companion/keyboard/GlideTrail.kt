@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -52,6 +53,12 @@ import kotlin.math.min
  * shows the ribbon through the samples there were at the last of them: Gboard has exactly one such
  * empty recorded frame before the first ribbon in each of its four recordings, which a single empty
  * 60 Hz frame would be caught in only about half the time.
+ *
+ * The ribbon's GPU programs (round-capped pieces into a layer, the dot, the layer drawn back) are
+ * compiled on the trail's first draw, which comes with the keyboard's first frame, by drawing a few
+ * slanted pieces and a dot invisibly ([warmUp]); else the first glide after an install compiled them in
+ * its first ribbon frame (r14 trace: 13 ms of the RenderThread's 25 ms there), which then showed a frame
+ * late. They cost the keyboard's first frame a few ms (its own programs take about 120 ms there).
  */
 class GlideTrail(private val theme: KeyboardTheme) {
     private val points = TrailPoints(CAPACITY)
@@ -67,6 +74,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
     private val subStep = theme.dp(3f)
     /** A stroke is being drawn: the finger is down. */
     private var drawing = false
+    /** The ribbon's GPU programs were compiled ([warmUp]). */
+    private var warm = false
 
     /**
      * Runs (inside [draw]) in the frame the stroke [start]ed last first draws its ribbon in, once per
@@ -116,6 +125,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
      * frame to frame (always while the ribbon lags the fingertip).
      */
     fun draw(canvas: Canvas, now: Long): Boolean {
+        if (!warm && canvas.isHardwareAccelerated) warmUp(canvas)
         if (!points.dropExpired(now - TrailPoints.LIFETIME_MS)) {
             if (!drawing) points.clear()
             return false
@@ -171,6 +181,37 @@ class GlideTrail(private val theme: KeyboardTheme) {
         return true
     }
 
+    /**
+     * Draws a short ribbon and a fingertip dot as [draw] does (into a layer, SRC, round caps), its pieces
+     * narrowing and fading as ageing ones do, at opacities that round to nothing in the layer (under
+     * [WARM_ALPHA]), so the GPU programs a ribbon needs are compiled now rather than in the first glide's
+     * first ribbon frame. Pixel-identical: the layer stays empty.
+     */
+    private fun warmUp(canvas: Canvas) {
+        warm = true
+        val x = headWidth * 2f
+        val y = headWidth * 2f
+        val pad = headWidth
+        // Slanted pieces, as a glide's are: a level one is a rounded rectangle to the renderer, not a path.
+        val dy = subStep * WARM_SLOPE
+        val saved = canvas.saveLayer(x - pad, y - pad, x + WARM_PIECES * subStep + pad, y + WARM_PIECES * dy + pad, null)
+        val c = theme.enterKey
+        val r = Color.red(c) / 255f
+        val g = Color.green(c) / 255f
+        val b = Color.blue(c) / 255f
+        for (i in 0 until WARM_PIECES) {
+            // Oldest first, as [draw] goes: narrower and fainter towards the start.
+            val fresh = (i + 1).toFloat() / WARM_PIECES
+            paint.setColor(Color.pack(r, g, b, WARM_ALPHA * fresh))
+            paint.strokeWidth = headWidth * fresh
+            canvas.drawLine(x + i * subStep, y + i * dy, x + (i + 1) * subStep, y + (i + 1) * dy, paint)
+        }
+        paint.setColor(Color.pack(r, g, b, WARM_ALPHA))
+        paint.strokeWidth = headWidth
+        canvas.drawPoint(x + WARM_PIECES * subStep, y + WARM_PIECES * dy, paint)
+        canvas.restoreToCount(saved)
+    }
+
     companion object {
         /**
          * Points held, one per 3 dp of path: about 2300 dp, six widths of the keyboard, more than the
@@ -196,5 +237,17 @@ class GlideTrail(private val theme: KeyboardTheme) {
          * opaque) recorded the colour alone, hiding the labels under it.
          */
         const val HEAD_ALPHA_DARK = 0.94f
+
+        /**
+         * The warm-up's opacity ([warmUp]): above 0, so no renderer skips the draws and they analyse as the
+         * ribbon's translucent ones do, and under half a level of an 8-bit layer, so they leave it empty.
+         */
+        const val WARM_ALPHA = 1f / 512f
+
+        /** Pieces of ribbon the warm-up draws ([warmUp]): several, of different widths and opacities, as a ribbon's are. */
+        const val WARM_PIECES = 4
+
+        /** Their slope ([warmUp]): about 30 degrees, a glide's h-e. */
+        const val WARM_SLOPE = 0.58f
     }
 }
