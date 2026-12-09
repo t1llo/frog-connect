@@ -103,6 +103,19 @@ object ClipPanelModel {
     const val LABEL_X_DP = 30f / 3f
 
     /**
+     * Where a label's ink is drawn against its layout baseline: one reference pixel up. On r11's
+     * clipboard capture RECENT and TIPS inked a pixel row under Gboard's (row y1699 22688 vs 997, both
+     * themes); moving only the drawing keeps the label's measured height, so no card below moves.
+     */
+    const val LABEL_INK_DY_DP = -1f / 3f
+
+    /** "TIPS" starts a reference pixel left of the other labels (r11: its ink 1 px right of Gboard's). */
+    const val TIPS_X_DP = 29f / 3f
+
+    /** Where [text] starts as a section label, in dp. The ellipsis width still uses [LABEL_X_DP]. */
+    fun labelX(text: String): Float = if (text == "TIPS") TIPS_X_DP else LABEL_X_DP
+
+    /**
      * The labels' type: Gboard's caps are medium weight, 28 px tall and tightly tracked ("RECENT" inks
      * x 33-173, "TIPS" 31-108 on clipboard r08). The bundled medium face at 12.2 sp and 0.025 em puts
      * RECENT within a pixel and 0.4 % ink of it; the regular face at 0.1 em had the width but 25 % less
@@ -792,6 +805,8 @@ class ClipPanel(
         /** [text], cut with an ellipsis when it is wider than the panel (a long Mac name). */
         private var shown = text
         private val spacing = ClipPanelModel.labelLetterSpacing(text)
+        private val labelX = theme.dp(ClipPanelModel.labelX(text))
+        private val inkDy = theme.dp(ClipPanelModel.LABEL_INK_DY_DP)
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             labelPaint.letterSpacing = spacing
@@ -807,7 +822,7 @@ class ClipPanel(
 
         override fun onDraw(canvas: Canvas) {
             labelPaint.letterSpacing = spacing
-            canvas.drawText(shown, theme.dp(ClipPanelModel.LABEL_X_DP), baselineFromTop, labelPaint)
+            canvas.drawText(shown, labelX, baselineFromTop + inkDy, labelPaint)
         }
     }
 
