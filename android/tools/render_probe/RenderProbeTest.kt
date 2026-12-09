@@ -66,7 +66,15 @@ class RenderProbeTest {
         for (dark in listOf(false, true)) {
             render("rest_text", dark) { layout = Layouts.letters(FieldKind.TEXT, false) }
             render("shift", dark) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.ON }
+            render("capslock", dark) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.LOCKED }
             render("rest_url", dark) { layout = Layouts.letters(FieldKind.URL, false) }
+            render("rest_email", dark) { layout = Layouts.letters(FieldKind.EMAIL, false) }
+            render("lang_globe", dark) {
+                layout = Layouts.letters(
+                    FieldKind.TEXT, false, KeyLayout.QWERTY_ES, listOf(SuggestionLanguage.ES, SuggestionLanguage.EN), showLanguageKey = true,
+                )
+                spaceLabel = "ES • EN"
+            }
             render("url_symbols", dark) { layout = Layouts.symbols(FieldKind.URL) }
             render("symbols", dark) { layout = Layouts.symbols(FieldKind.TEXT) }
             render("symbols2", dark) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
@@ -77,6 +85,8 @@ class RenderProbeTest {
             render("panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false) }
             render("fl_shift", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); shift = ShiftState.ON }
             render("fl_symbols", dark, Area.FLOATING) { layout = Layouts.symbols(FieldKind.TEXT) }
+            render("oh_symbols2", dark, Area.ONE_HANDED) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
+            render("fl_symbols2", dark, Area.FLOATING) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
         }
     }
 }

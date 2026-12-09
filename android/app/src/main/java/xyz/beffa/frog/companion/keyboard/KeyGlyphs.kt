@@ -1,9 +1,13 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.sqrt
 
 /**
  * Function-key glyphs drawn as Frog's own vector paths, sized and shaped after Gboard's keys.
@@ -75,6 +79,17 @@ object KeyGlyphs {
     /** Gboard's outline icon weight: 2 dp. */
     private const val STROKE = 6f
 
+    /**
+     * The stroke every glyph starts from: [draw] sets these on its paint before each glyph's branch,
+     * so whatever one branch leaves behind (the ✓'s fill, the action icons' flat ends) never reaches
+     * the next glyph. Its own object, so a JVM test reads it without building the glyph paths.
+     */
+    object Start {
+        val CAP = Paint.Cap.ROUND
+        val JOIN = Paint.Join.ROUND
+        val STYLE = Paint.Style.STROKE
+    }
+
     /** [Glyph.EMOJI_HINT]: the emoji key's smiley at this size (Gboard's 14.6 px ring radius to its 26.96). */
     private const val EMOJI_HINT_SCALE = 14.6f / 26.96f
 
@@ -126,13 +141,92 @@ object KeyGlyphs {
     private val equalsBottom = RectF(-14.7f, 10.85f, 15.9f, 15.55f)
 
     /**
-     * Fitted to Gboard's ✓ coverage (64 x 51 px ink, 1.5 dp stroke) on the r04 captures, light and
-     * dark: aligned 0.98 IoU, 1.00 ink.
+     * The second symbols page's ✓ as pure numbers ([Glyph.CHECK]). Gboard draws it as a font glyph:
+     * one stroke, both ends cut flat, a sharp corner, edges smoothly antialiased. Light and dark it
+     * is one outline, the dark one grown all round, ends included, as Gboard's light-on-dark text is
+     * heavier ([KeyLabels.textGlyphWeight], [points]). Fitted with Skia's own rasteriser to r14c
+     * symbols2, both themes (render probe: greyscale SAD against Gboard's key 4565 -> 1757 light,
+     * 3923 -> 1198 dark, no pixel off by more than 40; ink box exact, ink +0.2% and +0.5%).
      */
-    private val check = Path().apply {
-        moveTo(-27.85f, 3f)
-        lineTo(-10.9f, 20.9f)
-        lineTo(29.4f, -22.5f)
+    object CheckMark {
+        /** Start, corner and end (x, y pairs), reference px from the key centre, at no extra weight. */
+        val POINTS = floatArrayOf(-29.08f, 1.66f, -10.93f, 21.02f, 30.54f, -23.77f)
+
+        /** Stroke width at no extra weight, reference px. */
+        const val STROKE = 4.5f
+
+        /** Gboard's ends are cut flat and its corner is sharp. */
+        val CAP = Paint.Cap.BUTT
+        val JOIN = Paint.Join.MITER
+
+        /** Every point of the ink lies within this many reference px of the origin (the miter tip reaches 25 down). */
+        const val EXTENT = 34f
+
+        /**
+         * Writes into [out] the polyline of a ✓ drawn [heavier] reference px wider ([STROKE] + [heavier]):
+         * its ends move out by half that along their strokes, as the sides do, so the whole outline grows
+         * evenly; the corner stays.
+         */
+        fun points(heavier: Float, out: FloatArray) {
+            val p = POINTS
+            val grow = heavier / 2f
+            val ax = p[2] - p[0]
+            val ay = p[3] - p[1]
+            val a = grow / sqrt(ax * ax + ay * ay)
+            val bx = p[4] - p[2]
+            val by = p[5] - p[3]
+            val b = grow / sqrt(bx * bx + by * by)
+            out[0] = p[0] - ax * a
+            out[1] = p[1] - ay * a
+            out[2] = p[2]
+            out[3] = p[3]
+            out[4] = p[4] + bx * b
+            out[5] = p[5] + by * b
+        }
+    }
+
+    /**
+     * The ✓'s coverage, rasterised in software like a font glyph's (a stroked path on the GPU can be
+     * multisampled: 4 coverage levels on its edges, where Gboard's glyph is smooth), for one size,
+     * weight and sub-pixel origin ([checkMaskFor]); drawn tinted on whole pixels. Rebuilt only when
+     * one of those changes (the page, theme or keyboard size), never per frame.
+     */
+    private var checkMask: Bitmap? = null
+    private var checkMaskUnit = 0f
+    private var checkMaskHeavier = 0f
+    private var checkMaskFx = 0f
+    private var checkMaskFy = 0f
+    private val check = Path()
+    private val checkPoints = FloatArray(6)
+    private val checkMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = CheckMark.CAP
+        strokeJoin = CheckMark.JOIN
+    }
+
+    /** [checkMask] for a ✓ [heavier] reference px heavier at [unit], its origin [fx], [fy] into its pixel. */
+    private fun checkMaskFor(unit: Float, heavier: Float, fx: Float, fy: Float): Bitmap {
+        val cached = checkMask
+        if (cached != null && unit == checkMaskUnit && heavier == checkMaskHeavier && fx == checkMaskFx && fy == checkMaskFy) return cached
+        // The ink's reach from its origin pixel, plus a pixel of antialiasing.
+        val reach = ceil(CheckMark.EXTENT * unit).toInt() + 1
+        val mask = Bitmap.createBitmap(2 * reach + 1, 2 * reach + 1, Bitmap.Config.ALPHA_8)
+        CheckMark.points(heavier, checkPoints)
+        check.rewind()
+        check.moveTo(checkPoints[0], checkPoints[1])
+        check.lineTo(checkPoints[2], checkPoints[3])
+        check.lineTo(checkPoints[4], checkPoints[5])
+        checkMaskPaint.strokeWidth = CheckMark.STROKE + heavier
+        val c = Canvas(mask)
+        c.translate(reach + fx, reach + fy)
+        c.scale(unit, unit)
+        c.drawPath(check, checkMaskPaint)
+        checkMask = mask
+        checkMaskUnit = unit
+        checkMaskHeavier = heavier
+        checkMaskFx = fx
+        checkMaskFy = fy
+        return mask
     }
 
     /**
@@ -359,9 +453,9 @@ object KeyGlyphs {
         canvas.translate(cx, cy)
         canvas.scale(unit, unit)
         paint.color = color
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Start.CAP
+        paint.strokeJoin = Start.JOIN
+        paint.style = Start.STYLE
         paint.strokeWidth = STROKE
         when (glyph) {
             Glyph.SHIFT -> {
@@ -468,9 +562,16 @@ object KeyGlyphs {
                 canvas.drawCircle(-0.15f, 19.2f, 3.6f + heavier / 2f, paint)
             }
             Glyph.CHECK -> {
-                paint.strokeWidth = 4.5f + heavier
-                paint.strokeJoin = Paint.Join.MITER
-                canvas.drawPath(check, paint)
+                // Butt ends from its own mask, on whole pixels of the unscaled canvas; [paint] only tints
+                // it, so its caps stay as the next glyph expects.
+                canvas.restore()
+                canvas.save()
+                val ox = floor(cx)
+                val oy = floor(cy)
+                val mask = checkMaskFor(unit, heavier, cx - ox, cy - oy)
+                val reach = (mask.width - 1) / 2
+                paint.style = Paint.Style.FILL
+                canvas.drawBitmap(mask, ox - reach, oy - reach, paint)
             }
             Glyph.SEMICOLON -> {
                 drawFilled(canvas, semicolon, paint, heavier)
