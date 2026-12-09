@@ -938,7 +938,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 labelPaint.textSize = text.letterSize * s
                 val dy = (if (label == "<" || label == ">") KeyLabels.ANGLE_BRACKET_DY else 0f) * unit +
                     KeyLabels.bottomSymbolShiftDy(label, text.area, theme.keyLabelsFitted) * unit
-                canvas.drawText(label, cx + KeyLabels.BOTTOM_SYMBOL_DX * unit, cy + text.letterCap / 2f * s + dy, labelPaint)
+                val dx = (KeyLabels.BOTTOM_SYMBOL_DX + KeyLabels.bottomSymbolShiftDx(label, text.area, theme.keyLabelsFitted)) * unit
+                canvas.drawText(label, cx + dx, cy + text.letterCap / 2f * s + dy, labelPaint)
             }
         }
     }

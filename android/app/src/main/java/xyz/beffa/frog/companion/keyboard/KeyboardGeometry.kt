@@ -491,12 +491,14 @@ object KeyLabels {
      * (Gboard's "k" has its arms further right, its "G" its bar). Measured on the r04 rest_text and
      * shift captures, both themes, against Frog's own rendering; labels are drawn at whole pixels, so
      * each is the shift that lands the ink centre within half a pixel. "y" splits the difference
-     * between its arms (a pixel left of Gboard's) and its longer tail.
+     * between its arms (a pixel left of Gboard's) and its longer tail. Whole-pixel moves re-measured
+     * on r10 (rest_text, rest_url, rest_password, shift and capslock, both themes): "c" a pixel left
+     * (its ink 47-49% closer to Gboard's), "L" and "V" too (39-52%).
      */
     fun letterGlyphDx(label: String): Float = when (label) {
         "r" -> 1.5f
         "k" -> 1.5f
-        "c", "e" -> 1f
+        "e" -> 1f
         "q", "u", "d", "h" -> 0.75f
         // ñ and Ñ have n's and N's outline under the tilde: Gboard's sit as theirs do (lang_globe).
         "b", "n", "ñ", "p" -> 0.5f
@@ -509,11 +511,12 @@ object KeyLabels {
         "G" -> 0f
         "C" -> 0.25f
         "J" -> 0.75f
-        "V" -> 1.5f
+        "V" -> 0.5f
         "R" -> 1f
         "H", "N", "Ñ" -> 0.75f
         "P", "U" -> -0.75f
         "T" -> -0.5f
+        "L" -> -1f
         else -> 0f
     }
 
@@ -530,11 +533,12 @@ object KeyLabels {
      * [letterGlyphDx] for the symbols pages: whole-pixel moves onto Gboard's ink (r04 symbols and
      * symbols2 captures). Not for the letters page's number row, which was never measured. 2, 6, 7
      * and 9 are [VectorDigits], placed by their fit. "*" takes none: a pixel left, it sat 1-2 px left
-     * of Gboard's (r09 symbols, x 205-229 against 206-231).
+     * of Gboard's (r09 symbols, x 205-229 against 206-231). r10 symbols2, both themes: "√" and "[" a
+     * pixel right (51-65% closer to Gboard's ink).
      */
     fun symbolsGlyphDx(label: String): Float = when (label) {
         "5", "8", "/", "÷", "\\" -> -1f
-        "#", "'", "!", "•", "§", "]", "®" -> 1f
+        "#", "'", "!", "•", "§", "]", "®", "√", "[" -> 1f
         else -> 0f
     }
 
@@ -565,9 +569,11 @@ object KeyLabels {
     /**
      * How far lower (reference px) a symbols-page glyph is drawn than the cap-centred baseline puts
      * it: whole-pixel moves onto Gboard's ink, measured like [symbolsGlyphDx] (the key font's ¢ sits low).
+     * r10 symbols, both themes: "4" and the row-2 "/" a pixel lower (34-55% closer to Gboard's ink;
+     * the URL field's bottom-row "/" is a bottom symbol, [bottomSymbolShiftDy]).
      */
     fun glyphDy(label: String): Float = when (label) {
-        "@", "(", ")", "~", "°", "§", "™" -> 1f
+        "@", "(", ")", "~", "°", "§", "™", "4", "/" -> 1f
         "®" -> 2f
         "\"" -> -1f
         "¢" -> CENT_DY
@@ -644,6 +650,13 @@ object KeyLabels {
      */
     fun bottomSymbolShiftDy(label: String, area: KeyArea, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.DOCKED && label == "/") -1f else 0f
+
+    /**
+     * ...and how far right: symbols page 2's "<" a pixel (r10 symbols2, both themes: 61-63% closer to
+     * Gboard's ink); its ">" stays.
+     */
+    fun bottomSymbolShiftDx(label: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.DOCKED && label == "<") 1f else 0f
 
     /** © is drawn at the size and height of the font's raised ® (Gboard: 33 px tall, top at cap height). */
     const val COPYRIGHT_MIN_SCALE = 0.5f

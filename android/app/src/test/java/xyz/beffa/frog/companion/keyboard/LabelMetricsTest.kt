@@ -394,6 +394,34 @@ class LabelMetricsTest {
         for (c in ('a'..'z') + ('A'..'Z')) assert(kotlin.math.abs(KeyLabels.letterGlyphDx(c.toString())) <= 2.5f)
     }
 
+    /**
+     * r10 docked, both themes, moves of at least 30% in each: "c" a pixel left (rest_text, rest_url,
+     * rest_password), "L" and "V" a pixel left (shift, capslock), symbols "4" and the row-2 "/" a pixel
+     * lower, symbols page 2's "√", "[" and bottom-row "<" a pixel right. Robolectric renders move exactly
+     * these glyphs by exactly a pixel on the docked pages; the letter, digit and symbol tables also move
+     * the same glyphs one-handed and floating (a pixel there too, as rendered).
+     */
+    @Test
+    fun r10DockedGlyphMoves() {
+        assertEquals(0f, KeyLabels.letterGlyphDx("c"), 0f)
+        assertEquals(1f, KeyLabels.letterGlyphDx("e"), 0f)
+        assertEquals(-1f, KeyLabels.letterGlyphDx("L"), 0f)
+        assertEquals(0.5f, KeyLabels.letterGlyphDx("V"), 0f)
+        // G a pixel right would gain only 27-28%: it stays.
+        assertEquals(0f, KeyLabels.letterGlyphDx("G"), 0f)
+        assertEquals(1f, KeyLabels.glyphShiftDy("4", "symbols", fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.glyphShiftDy("/", "symbols", fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.glyphShiftDy("4", "letters", fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.glyphShiftDx("√", "more", pad = false, fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.glyphShiftDx("[", "more", pad = false, fittedFace = true), 0f)
+        assertEquals(1f, KeyLabels.bottomSymbolShiftDx("<", KeyArea.DOCKED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDx(">", KeyArea.DOCKED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDx("<", KeyArea.ONE_HANDED, fittedFace = true), 0f)
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDx("<", KeyArea.DOCKED, fittedFace = false), 0f)
+        // The URL field's bottom-row "/" is a bottom symbol, which takes none of the symbols page's dy.
+        assertEquals(0f, KeyLabels.bottomSymbolShiftDx("/", KeyArea.DOCKED, fittedFace = true), 0f)
+    }
+
     @Test
     fun onlyTheBundledFacesQTailIsCut() {
         // r06 shift: the bundled face's Q tail reached 2 px below Gboard's, whose ink ends 2.7 px
