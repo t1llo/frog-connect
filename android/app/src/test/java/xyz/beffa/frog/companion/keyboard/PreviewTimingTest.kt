@@ -153,6 +153,13 @@ class PreviewTimingTest {
         }
         assertFalse(pool.isVisible(i, 30L + PreviewTiming.LINGER_MS))
         // Fitted on screen: 30 ms under the 100 ms that kept Frog's bubbles up 30 ms longer than Gboard's.
+        // Checked again on r07c and r08 rec_typing, both themes, each top-row bubble measured from the
+        // first frame showing it to the first frame without it (midpoint of the two bounds), 16 taps
+        // per recording: medians Gboard 84.8 / 95.0 ms light (r07c / r08) and 85.8 / 87.5 dark, Frog
+        // 90.0 / 82.0 light and 81.0 / 91.0 dark; pooled Gboard 87.2 ms (64 bubbles), Frog 89.5 (63).
+        // The 2.3 ms gap is under a 60 Hz frame (and per recording the sign flips), so it stays 70.
+        // Bubbles overlapping (three at once where Gboard shows two) follow each keyboard's tap timing
+        // in the harness, not the linger.
         assertEquals(70L, PreviewTiming.LINGER_MS)
         assertEquals(0L, PreviewTiming.DISMISS_MS)
     }

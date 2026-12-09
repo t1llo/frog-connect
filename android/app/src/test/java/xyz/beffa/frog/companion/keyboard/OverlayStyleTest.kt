@@ -193,12 +193,13 @@ class OverlayStyleTest {
 
     @Test fun thePopInStartsOnTheFirstDrawnFrame() {
         // However late the first frame is drawn after the long-press, it shows the pop-in's start.
-        val first = MoreKeysStyle.popInStart(MoreKeysStyle.POP_IN_NOT_DRAWN, now = 5_016L)
-        assertEquals(5_016L, first)
-        near(MoreKeysStyle.POP_IN_FROM_SCALE, MoreKeysStyle.popInScale(5_016L - first), 0.001f, "first frame scale")
-        // Later frames keep that start.
-        assertEquals(first, MoreKeysStyle.popInStart(first, now = 5_033L))
-        near(0.62f, MoreKeysStyle.popInScale(5_040L - first), 0.02f, "scale 24 ms after the first frame")
+        val first = MoreKeysStyle.popInElapsed(0L, MoreKeysStyle.POP_IN_NOT_DRAWN, now = 5_016L, frameMs = 17L)
+        assertEquals(0L, first)
+        near(MoreKeysStyle.POP_IN_FROM_SCALE, MoreKeysStyle.popInScale(first), 0.001f, "first frame scale")
+        // Later frames on time run on the frame clock.
+        val next = MoreKeysStyle.popInElapsed(first, lastFrame = 5_016L, now = 5_033L, frameMs = 17L)
+        assertEquals(17L, next)
+        near(0.62f, MoreKeysStyle.popInScale(next + 7L), 0.02f, "scale 24 ms after the first frame")
     }
 
     @Test fun widePanelGlyphsAreSmaller() {

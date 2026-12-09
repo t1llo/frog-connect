@@ -4,7 +4,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Frog's own 2, 6, 7 and 9 for the symbols page and the pads, built from primitives: Gboard's digits
+ * Frog's own 2, 6, 7 and 9 for the symbols page, the pads and the letter keys' corner hints, built from primitives: Gboard's digits
  * curve their stems where the key font's (Google Sans Flex, at every weight, width, optical size,
  * roundness and alternate) run straight, and its 2 has a rounder hook over a straighter diagonal.
  * 6 and 9 are an elliptical ring and a quadratic stem leaving it; 7 is a bar and a quadratic stem; 2
@@ -81,6 +81,50 @@ object VectorDigits {
     /** Number pad: 0.95 / 0.95; phone pad 0.90 / 0.90 (was 0.66 / 0.68; 0.66 / 0.68). */
     val PAD_9 = Ring(-0.24f, -10f, 13.3f, 12.93f, 5.35f, 0.25f, 15.41f, 9.94f, -4.73f, 23.38f)
 
+    /*
+     * The letter keys' corner hints, fitted the same way to Gboard 15.1's hint ink on the r08
+     * rest_text captures (light, then [KeyLabels.hintDigitWeight] more for dark), at the hints' 22.5 px
+     * caps. Coordinates are reference px from the hint's anchor: 6.5 px in from the key face's right
+     * edge, on the hint's baseline ([hintAnchorX], [hintAnchorY]). Figures are the IoU of the ink,
+     * light / dark, against the key font's medium hint drawn on the device.
+     */
+    /** Hint 2: 0.94 / 0.94 (the key font's 0.82 / 0.83). */
+    val HINT_2 = Hook(-7.4f, -14.88f, 5.24f, 5.93f, 194.58f, 396.59f, -5.11f, -7.91f, -12.69f, -1.17f, -0.3f, 3.35f)
+
+    /** Hint 6: 0.96 / 0.97 (was 0.68 / 0.69). */
+    val HINT_6 = Ring(-7.52f, -6.26f, 5.76f, 5.6f, 3.29f, 167.92f, -15.04f, -14.27f, -5.25f, -20.9f)
+
+    /** Hint 7: 0.95 / 0.95 (was 0.69 / 0.70). */
+    val HINT_7 = Bar(-14.15f, -0.55f, -20.27f, -1.69f, 3.31f, -10.13f, -9.74f, -8.52f, 0.22f)
+
+    /** Hint 9: 0.96 / 0.96 (was 0.70 / 0.71). */
+    val HINT_9 = Ring(-7.65f, -15.09f, 5.77f, 5.59f, 3.26f, -3.15f, -0.58f, -6.48f, -10.25f, -0.29f)
+
+    /** The hint anchor's distance in from the face's right edge and down from its top, reference px (on the 22.5 px cap baseline). */
+    const val HINT_ANCHOR_RIGHT = 6.5f
+    const val HINT_ANCHOR_DOWN = 11f + KeyLabels.HINT_CAP
+
+    /** x of a hint's anchor on a face whose right edge is at [faceRight], [unit] view px per reference px. */
+    fun hintAnchorX(faceRight: Float, unit: Float): Float = faceRight - HINT_ANCHOR_RIGHT * unit
+
+    /** y of a hint's anchor (its baseline) on a face whose top is at [faceTop]. */
+    fun hintAnchorY(faceTop: Float, unit: Float): Float = faceTop + HINT_ANCHOR_DOWN * unit
+
+    /**
+     * The vector drawn for the corner hint [hint], or null to draw it as text: 2, 6, 7 and 9 in place
+     * of the bundled key font's ([fittedFace]), whose stems run straight where Gboard's curve.
+     */
+    fun hintGlyphFor(hint: String, fittedFace: Boolean): KeyGlyphs.Glyph? {
+        if (!fittedFace) return null
+        return when (hint) {
+            "2" -> KeyGlyphs.Glyph.HINT_DIGIT_2
+            "6" -> KeyGlyphs.Glyph.HINT_DIGIT_6
+            "7" -> KeyGlyphs.Glyph.HINT_DIGIT_7
+            "9" -> KeyGlyphs.Glyph.HINT_DIGIT_9
+            else -> null
+        }
+    }
+
     /** Cap height (reference px) each set was fitted at: the label's actual cap over this scales it. */
     const val SYMBOLS_CAP = 50f
     const val PAD_CAP = 65f
@@ -111,6 +155,10 @@ object VectorDigits {
         KeyGlyphs.Glyph.PAD_DIGIT_6 -> PAD_6
         KeyGlyphs.Glyph.PAD_DIGIT_7 -> PAD_7
         KeyGlyphs.Glyph.PAD_DIGIT_9 -> PAD_9
+        KeyGlyphs.Glyph.HINT_DIGIT_2 -> HINT_2
+        KeyGlyphs.Glyph.HINT_DIGIT_6 -> HINT_6
+        KeyGlyphs.Glyph.HINT_DIGIT_7 -> HINT_7
+        KeyGlyphs.Glyph.HINT_DIGIT_9 -> HINT_9
         else -> null
     }
 

@@ -84,6 +84,7 @@ class KeyTouchMachineTest {
     private val typed = StringBuilder()
     private var heldShift = false
     private var moreKeysItems: List<String> = emptyList()
+    private var moreKeysPanel: MoreKeysPanel? = null
     /** What [KeyTouchMachine.isSymbolKeyHeld] said each time something was typed (the service asks then). */
     private val symbolHeldWhenTyped = ArrayList<Boolean>()
     /** Keys drawn pressed right now. */
@@ -161,6 +162,7 @@ class KeyTouchMachineTest {
         override fun showMoreKeys(pointer: Int, slot: Slot, items: List<String>, panel: MoreKeysPanel) {
             events += "moreKeys:${items.joinToString("")}"
             moreKeysItems = items
+            moreKeysPanel = panel
         }
         override fun selectMoreKey(index: Int) { events += "select:$index" }
         override fun hideMoreKeys() { events += "hideMoreKeys" }
@@ -827,6 +829,150 @@ class KeyTouchMachineTest {
         assertFalse(machine.isMoreKeysOpen)
         machine.onTimer(500)
         assertTrue(machine.isMoreKeysOpen)
+    }
+
+    /**
+     * LatinIME (and Gboard) arm the long-press as they handle the touch-down, as Delete's first repeat
+     * is ([TouchConfig.handledAt]): a down handled 12 ms after its event opens its panel 300 ms after
+     * that, in step with the key bubble drawn as it is handled.
+     */
+    @Test fun letterLongPressIsArmedWhenTheDownIsHandled() {
+        var now = 1_012L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "e", 1_000)
+        assertEquals(1_312L, machine.nextDeadline())
+        now = 1_311L
+        machine.onTimer(now)
+        assertFalse(machine.isMoreKeysOpen)
+        now = 1_312L
+        machine.onTimer(now)
+        assertTrue(machine.isMoreKeysOpen)
+    }
+
+    @Test fun slidingOntoAnotherLetterArmsItsLongPressWhenHandled() {
+        var now = 0L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "w", 0)
+        val (x, y) = center("e")
+        now = 108L
+        move(0, x, y, 100)
+        assertEquals(408L, machine.nextDeadline())
+    }
+
+    @Test fun globeAndSpaceLongPressesAreArmedWhenHandled() {
+        board.rows = place(lettersWithGlobe)
+        var now = 2_005L
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { now }))
+        down(0, "LANGUAGE", 2_000)
+        assertEquals(2_005L + TouchConfig.LONG_PRESS_MS, machine.nextDeadline())
+        lift(0, 2_050)
+        machine.config.spaceLongPressEnabled = true
+        now = 3_009L
+        down(1, "SPACE", 3_000)
+        assertEquals(3_009L + machine.config.spaceLongPressMs, machine.nextDeadline())
+    }
+
+    @Test fun aHandlingClockBehindTheEventArmsFromTheEvent() {
+        machine = KeyTouchMachine(board, output, TouchConfig(density = 1f, clock = TouchConfig.Clock { 990L }))
+        down(0, "e", 1_000)
+        assertEquals(1_300L, machine.nextDeadline())
+    }
+
+    /** The view prepares the panel's drawing ahead of its long-press: laid out exactly as it opens. */
+    @Test fun theUpcomingPanelIsLaidOutAsItWillOpen() {
+        down(0, "e", 0)
+        assertEquals(300L, machine.upcomingMoreKeysAt())
+        val ahead = MoreKeysPanel()
+        assertEquals("e", machine.layoutUpcomingMoreKeys(ahead).toString())
+        machine.onTimer(300)
+        val shown = moreKeysPanel!!
+        assertEquals(shown.count, ahead.count)
+        for ((a, b) in listOf(ahead.left to shown.left, ahead.top to shown.top, ahead.right to shown.right, ahead.bottom to shown.bottom, ahead.pivotX to shown.pivotX, ahead.pivotY to shown.pivotY)) {
+            assertEquals(b, a, 0f)
+        }
+        for (i in 0 until shown.count) {
+            assertEquals(shown.cellLeft(i), ahead.cellLeft(i), 0f)
+            assertEquals(shown.cellTop(i), ahead.cellTop(i), 0f)
+        }
+        assertEquals(shown.selected, ahead.selected)
+        // Open now: nothing is still to come.
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        assertEquals(null, machine.layoutUpcomingMoreKeys(ahead))
+    }
+
+    /**
+     * The view's preparation ([PanelPrepSchedule], [PreparedPanel]) driven by the machine as
+     * KeyboardView drives it: prepared 50 ms before the long-press, dropped on a lift, reused by the
+     * panel that opens, and dropped and posted again when the finger slides onto another letter.
+     */
+    @Test fun thePanelPreparedAheadFollowsTheHeldKey() {
+        val schedule = PanelPrepSchedule(leadMs = 50L)
+        val prepared = PreparedPanel()
+        val ahead = MoreKeysPanel()
+        var recorded = false
+        var records = 0
+        fun prep() {
+            val slot = machine.layoutUpcomingMoreKeys(ahead) ?: return
+            recorded = true
+            records++
+            prepared.hold(ahead, 0f, 0f, board.keyOf(slot).popup)
+        }
+        fun reschedule(): Int {
+            val action = schedule.update(machine.upcomingMoreKeysAt())
+            if (action and PanelPrepSchedule.DROP != 0 && prepared.release()) recorded = false
+            return action
+        }
+
+        // Held until 50 ms before the deadline: prepared. Lifted: dropped, its layers released.
+        down(0, "e", 0)
+        assertEquals(PanelPrepSchedule.POST, reschedule())
+        assertEquals(250L, schedule.prepAt)
+        prep()
+        assertTrue(prepared.isHeld)
+        lift(0, 280)
+        assertEquals(PanelPrepSchedule.DROP, reschedule())
+        assertFalse(prepared.isHeld)
+        assertFalse(recorded)
+
+        // Held again until it fires: the opening panel reuses the layers, nothing is recorded again.
+        down(1, "e", 1_000)
+        assertEquals(PanelPrepSchedule.POST, reschedule())
+        prep()
+        machine.onTimer(1_300)
+        assertTrue(machine.isMoreKeysOpen)
+        assertTrue(prepared.open(moreKeysPanel!!, 0f, 0f, moreKeysItems, recorded))
+        assertEquals(2, records)
+        // Opened: no letter long-press is still to come, and the drop that follows finds nothing held.
+        assertEquals(PanelPrepSchedule.DROP, reschedule())
+        assertTrue(recorded)
+        lift(1, 1_400)
+        reschedule()
+
+        // Slid onto another letter before the deadline: dropped, and posted again for the new key.
+        down(2, "w", 2_000)
+        reschedule()
+        prep()
+        val (x, y) = center("e")
+        move(2, x, y, 2_100)
+        assertEquals(PanelPrepSchedule.DROP or PanelPrepSchedule.POST, reschedule())
+        assertFalse(prepared.isHeld)
+        assertEquals(2_350L, schedule.prepAt)
+    }
+
+    @Test fun onlyAHeldLetterWithChoicesHasAnUpcomingPanel() {
+        val ahead = MoreKeysPanel()
+        down(0, "a", 0)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        lift(0, 50)
+        down(1, "e", 100)
+        lift(1, 160)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        assertEquals(null, machine.layoutUpcomingMoreKeys(ahead))
+        // Delete's repeat is a deadline too, but opens no panel.
+        down(2, "DELETE", 200)
+        assertTrue(machine.nextDeadline() != KeyTouchMachine.NO_DEADLINE)
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.upcomingMoreKeysAt())
+        lift(2, 250)
     }
 
     @Test fun releasingWithoutMovingTypesTheDefault() {

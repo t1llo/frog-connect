@@ -308,13 +308,16 @@ object KeyLabels {
 
     /**
      * How far Gboard's corner hint sits from flush right (reference pixels, negative is further in):
-     * its "1", "5" and "7" end short of where the other digits' ink does, its "3", "4" and "6" a pixel
-     * past it (r06 rest_text, with [hintScaleX]).
+     * its "1", "5" and "7" end short of where the other digits' ink does, its "3" and "6" a pixel
+     * past it and its "4" a quarter (r06 rest_text, with [hintScaleX]; the "4" refitted on r08, where a
+     * pixel past put it a pixel right of Gboard's). The bundled face's 2, 6, 7 and 9 are vectors
+     * placed on their own ([VectorDigits.hintGlyphFor]).
      */
     fun hintDx(hint: String): Float = when (hint) {
         "1" -> -2.75f
         "2" -> 0f
-        "3", "4", "6" -> 1f
+        "3", "6" -> 1f
+        "4" -> 0.25f
         "5" -> -1.5f
         "7" -> -1f
         else -> 0f
@@ -344,6 +347,18 @@ object KeyLabels {
         "4" -> 0.17f
         "7" -> 0.2f
         "8" -> 0.3f
+        else -> 0f
+    }
+
+    /**
+     * How much heavier (reference px) a vector hint digit ([VectorDigits.hintGlyphFor]) is outlined in
+     * the dark theme: Gboard's light-on-dark hints carry 1.05x the ink of its dark-on-light ones (r08
+     * rest_text), as its dark key labels do ([textGlyphWeight]).
+     */
+    fun hintDigitWeight(glyph: KeyGlyphs.Glyph, dark: Boolean): Float = if (!dark) 0f else when (glyph) {
+        KeyGlyphs.Glyph.HINT_DIGIT_2, KeyGlyphs.Glyph.HINT_DIGIT_7 -> 0.2f
+        KeyGlyphs.Glyph.HINT_DIGIT_6 -> 0.25f
+        KeyGlyphs.Glyph.HINT_DIGIT_9 -> 0.23f
         else -> 0f
     }
 
@@ -838,6 +853,64 @@ object MoreKeysStyle {
     /** Glyph scale for a cell of a panel whose cells are [wide] (more than five columns). */
     fun glyphScale(wide: Boolean): Float = if (wide) WIDE_GLYPH_SCALE else 1f
 
+    /*
+     * The wide (period) panel's glyphs where the bundled key font sets them off Gboard's: measured on
+     * the r08 accent_period captures (both themes agree within 0.1 px), reference px at the wide
+     * panel's size from the cell centre, larger with the glyph when it is enlarged. The font draws
+     * nearly every mark a pixel high, ";" with a curled tail where Gboard's is a straight wedge, and
+     * "-", "'" and '"' a pixel short (its quote ticks closer together, its dash 4% light).
+     */
+
+    /** How far right of where the font centres it [glyph] is drawn in a wide panel (reference px). */
+    fun wideGlyphDx(glyph: String): Float = when (glyph) {
+        "&", "(" -> -0.75f
+        ";" -> -0.6f
+        "@" -> -0.5f
+        ":" -> 0.25f
+        "%", "+", "#", "!" -> 0.5f
+        "?" -> 0.75f
+        ")" -> 1.25f
+        else -> 0f
+    }
+
+    /** How far below where the font sets it [glyph] is drawn in a wide panel (reference px). */
+    fun wideGlyphDy(glyph: String): Float = when (glyph) {
+        "&", "%", "/", "#", "!" -> 1f
+        "+" -> 1.25f
+        "(", ")" -> 1.5f
+        "@" -> 1.75f
+        ":", ";" -> 0.5f
+        "?" -> 0.25f
+        else -> 0f
+    }
+
+    /**
+     * The marks Gboard's wide panel draws as plain bars ("-", "'" and '"'), as rectangles (left, top,
+     * right, bottom; reference px from the cell centre, four per bar) in the light theme; null for a
+     * glyph the font draws. Gboard's dash is 18 x 3.8 px, its ticks 4.2 x 12.4 px, the quote's 10.4 px
+     * apart (the font's 9.6).
+     */
+    fun wideBars(glyph: String): FloatArray? = when (glyph) {
+        "-" -> DASH_BARS
+        "'" -> APOSTROPHE_BARS
+        "\"" -> QUOTE_BARS
+        else -> null
+    }
+
+    private val DASH_BARS = floatArrayOf(-8.9f, 0.45f, 9.1f, 4.25f)
+    private val APOSTROPHE_BARS = floatArrayOf(-1.4f, -20.7f, 2.8f, -8.3f)
+    private val QUOTE_BARS = floatArrayOf(-7.4f, -20.7f, -3.2f, -8.3f, 3f, -20.7f, 7.2f, -8.3f)
+
+    /** Gboard's dark-theme bars are this much wider and taller (reference px): 18.2 x 4.2 and 4.5 x 12.7. */
+    const val WIDE_BAR_DARK_GROW = 0.3f
+
+    /**
+     * A wide panel's ";" is the symbols page's fitted wedge ([KeyGlyphs.Glyph.SEMICOLON], at the key's
+     * 50 px caps) at the panel's 47 px caps and [WIDE_GLYPH_SCALE], centred on the cell: Gboard's is
+     * 11 x 38 px of ink at 242..252 x 2015..2052, the wedge 10.6 x 37.1 px from 242.3 x 2015.5.
+     */
+    const val WIDE_SEMICOLON_SCALE = 47f / 50f * WIDE_GLYPH_SCALE
+
     /**
      * Whether cell [i] is drawn enlarged while [selected] is the selection. Gboard keeps the default
      * cell (0) in its selected look once the finger moves on: enlarged, in the selection ink, only
@@ -878,14 +951,58 @@ object MoreKeysStyle {
     const val EASE_Y1 = 0.45f
     const val EASE_X2 = 0.4f
 
-    /** The panel's pop-in clock before its first frame is drawn. */
+    /** The panel's last drawn frame before its first is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
 
     /**
-     * When the pop-in started, drawing at [now] with the clock at [shownAt]: the first drawn frame
-     * starts it, so that frame shows [POP_IN_FROM_SCALE] however late it comes after the long-press.
+     * The pop-in's clock for a frame at [now], the last one drawn at [lastFrame] with the clock at
+     * [elapsed]: 0 in the first drawn frame (so it shows [POP_IN_FROM_SCALE] however late it comes
+     * after the long-press), then on by the time between frames but never by more than one frame
+     * interval, [frameMs]. A frame that comes late or a vsync that is skipped (the first frame used to
+     * record the panel's layers and rasterise its shadows) then does not jump the curve: every step
+     * of it is shown, as in Gboard's frames (r08 rec_accent_cursor, light: 0.43, 0.65, 0.96 and full at
+     * 0, 27, 54 and 73 ms after its first; dark the same sizes at 0, 27, 56 and 77 ms), where Frog's
+     * light panel went 0.43, 0.98 and full at 0, 26 and 44 ms. With frames on time the clock is the
+     * frame clock.
+     *
+     * [cadenceMs] is the pop-in's own frame spacing so far ([popInCadence]), 0 before its second frame:
+     * a window drawn slower than the display reports (a 120 Hz mode while the app is held to 60 by a
+     * frame-rate override or power saving) runs on its real 16-17 ms steps from its second step on,
+     * not 9 ms ones, so its pop-in ends at most one reported frame late instead of taking twice as long.
      */
-    fun popInStart(shownAt: Long, now: Long): Long = if (shownAt == POP_IN_NOT_DRAWN) now else shownAt
+    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long, cadenceMs: Long = 0L): Long =
+        if (lastFrame == POP_IN_NOT_DRAWN) 0L else elapsed + (now - lastFrame).coerceIn(0L, popInStepCap(frameMs, cadenceMs))
+
+    /**
+     * The largest step [popInElapsed] takes: one display frame, [frameMs], or the shortest step the
+     * pop-in's frames have come at so far plus the 1 ms a vsync's whole-ms time jitters by, whichever is
+     * longer. That shortest step is the window's cadence: a frame later than it never jumps the curve.
+     */
+    fun popInStepCap(frameMs: Long, cadenceMs: Long): Long = kotlin.math.max(frameMs, if (cadenceMs > 0L) cadenceMs + 1L else 0L)
+
+    /**
+     * The pop-in's cadence once a frame is drawn at [now] after one at [lastFrame]: the shortest step
+     * between its frames so far ([cadenceMs] before this one, 0 while there is none). A frame drawn
+     * twice in one vsync (no step) leaves it as it was.
+     */
+    fun popInCadence(cadenceMs: Long, lastFrame: Long, now: Long): Long {
+        if (lastFrame == POP_IN_NOT_DRAWN) return 0L
+        val step = now - lastFrame
+        if (step <= 0L) return cadenceMs
+        return if (cadenceMs == 0L) step else min(cadenceMs, step)
+    }
+
+    /**
+     * One frame interval in whole ms on a display refreshing at [refreshRate] Hz, rounded up so a frame
+     * on time is never held back (17 at 60 Hz, whose vsyncs come 16 and 17 ms apart; 9 at 120 Hz).
+     */
+    fun frameIntervalMs(refreshRate: Float): Long {
+        val hz = if (refreshRate.isFinite() && refreshRate >= MIN_REFRESH_HZ) refreshRate else DEFAULT_REFRESH_HZ
+        return kotlin.math.ceil(1000f / hz).toLong()
+    }
+
+    private const val MIN_REFRESH_HZ = 20f
+    private const val DEFAULT_REFRESH_HZ = 60f
 
     /** Eased progress 0..1 of the pop-in, [elapsed] ms after its first frame ([cubicBezier]). */
     fun popInProgress(elapsed: Long): Float {
