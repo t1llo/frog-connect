@@ -100,6 +100,10 @@ object TextEditLabels {
  * The text-editing panel's greyed icons: [DISABLED] of the grey ink mixed over the cell. Light, on the
  * Material themes' white key, Gboard's are a blue grey, #D9DCDD on panel_textedit r09 (every icon),
  * where the tonal ink's mix gave #DBDCDF and the icons inked 3-6 % light; other themes keep the mix.
+ * Fixed, not taken from the wallpaper palette, on Dynamic Color too: the capture's palette is a blue of
+ * hue about 227° (secondary container #DCE2F9), yet Gboard's greys on its white keys resolve to a hue
+ * of about 195° whatever the share (icons #37474C at 19 %, labels #374850 at 24 %), Material's fixed
+ * blue grey 800 (#37474F), so no tone of that palette gives them. Unverified with another wallpaper.
  */
 object TextEditIconTint {
     const val DISABLED = 0.19f
@@ -108,6 +112,40 @@ object TextEditIconTint {
 
     fun keyDisabled(key: Int, greyBase: Int, materialLight: Boolean): Int =
         KeyboardPalettes.mix(key, if (materialLight) LIGHT_KEY_GREY else greyBase, DISABLED)
+}
+
+/**
+ * The text-editing arrows, kept free of Android so their fit is unit-tested: right-angled chevrons, a
+ * [STROKE] px stroke with butt ends and a mitred apex, in reference px (1080 px wide) around their
+ * cell's centre. Fitted to Gboard's coverage on panel_textedit r09 (both themes): arms 19.85 px, the
+ * apexes 8.6 px above and below the centre of Up and Down and 1.6 px left of it, Left's 10.2 px left
+ * of its centre and Right's 9.25 px right of its own, as Gboard's sit.
+ */
+object TextEditArrows {
+    const val STROKE = 7.5f
+    private const val ARM = 19.85f
+    private const val LEFT_APEX = -10.2f
+    private const val RIGHT_APEX = 9.25f
+    private const val UP_DOWN_APEX_X = -1.6f
+    private const val UP_DOWN_APEX_Y = 8.6f
+
+    /** [action]'s centreline: one arm's end, the apex, the other arm's end (x, y pairs). */
+    fun points(action: TextEditAction): FloatArray = when (action) {
+        TextEditAction.LEFT -> chevron(LEFT_APEX, 0f, -1f, 0f)
+        TextEditAction.RIGHT -> chevron(RIGHT_APEX, 0f, 1f, 0f)
+        TextEditAction.UP -> chevron(UP_DOWN_APEX_X, -UP_DOWN_APEX_Y, 0f, -1f)
+        TextEditAction.DOWN -> chevron(UP_DOWN_APEX_X, UP_DOWN_APEX_Y, 0f, 1f)
+        else -> throw IllegalArgumentException("not an arrow: $action")
+    }
+
+    /** Pointing along ([dx], [dy]): the arms go back from the apex and out to both sides. */
+    private fun chevron(ax: Float, ay: Float, dx: Float, dy: Float): FloatArray {
+        val bx = -dx * ARM
+        val by = -dy * ARM
+        val sx = dy * ARM
+        val sy = dx * ARM
+        return floatArrayOf(ax + bx + sx, ay + by + sy, ax, ay, ax + bx - sx, ay + by - sy)
+    }
 }
 
 /**
@@ -403,26 +441,18 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     /**
      * Frog's own glyphs, sized to Gboard's ink boxes at 1080 px: arrows 28 x 45 with a 7.5 px stroke,
      * Home and End 40 x 39, Delete 75 x 60 (sitting 3 px low, as Gboard's does). Built once in
-     * reference px around the cell centre; drawing only scales the canvas. The arrows' apexes and arms
-     * are fitted to Gboard's coverage on panel_textedit r09 (both themes): arms 19.85 px, apexes 8.6 px
-     * above and below the centre of Up and Down and 1.6 px left of it, Left's 10.2 px left of its
-     * centre and Right's 9.25 px right of its own, as Gboard's sit.
+     * reference px around the cell centre; drawing only scales the canvas. The arrows' geometry is
+     * [TextEditArrows].
      */
     private object Glyphs {
-        private const val ARROW_STROKE = 7.5f
-        private const val ARROW_ARM = 19.85f
-        private const val LEFT_APEX = -10.2f
-        private const val RIGHT_APEX = 9.25f
-        private const val UP_DOWN_APEX_X = -1.6f
-        private const val UP_DOWN_APEX_Y = 8.6f
         private const val EDGE_STROKE = 6.5f
         private const val EDGE_ARM = 16.8f
         private const val DELETE_STROKE = 6.3f
 
-        private val left = Path().apply { chevron(this, LEFT_APEX, 0f, -1f, 0f, ARROW_ARM) }
-        private val right = Path().apply { chevron(this, RIGHT_APEX, 0f, 1f, 0f, ARROW_ARM) }
-        private val up = Path().apply { chevron(this, UP_DOWN_APEX_X, -UP_DOWN_APEX_Y, 0f, -1f, ARROW_ARM) }
-        private val down = Path().apply { chevron(this, UP_DOWN_APEX_X, UP_DOWN_APEX_Y, 0f, 1f, ARROW_ARM) }
+        private val left = arrow(TextEditAction.LEFT)
+        private val right = arrow(TextEditAction.RIGHT)
+        private val up = arrow(TextEditAction.UP)
+        private val down = arrow(TextEditAction.DOWN)
         private val homeArrow = Path().apply { chevron(this, 1.8f, 0f, -1f, 0f, EDGE_ARM) }
         private val endArrow = Path().apply { chevron(this, -1.8f, 0f, 1f, 0f, EDGE_ARM) }
         private val homeBar = RectF(-19.5f, -19.5f, -13f, 19.5f)
@@ -449,6 +479,13 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
             moveTo(cx + a, cy - a); lineTo(cx - a, cy + a)
         }
 
+        private fun arrow(action: TextEditAction) = Path().apply {
+            val p = TextEditArrows.points(action)
+            moveTo(p[0], p[1])
+            lineTo(p[2], p[3])
+            lineTo(p[4], p[5])
+        }
+
         /**
          * A right-angled chevron pointing along ([dx], [dy]) with its centreline apex at ([ax], [ay])
          * and arms [arm] long on each axis.
@@ -473,10 +510,10 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
             stroke.strokeCap = Paint.Cap.BUTT
             stroke.strokeJoin = Paint.Join.MITER
             when (action) {
-                TextEditAction.LEFT -> drawStroke(canvas, left, ARROW_STROKE, stroke)
-                TextEditAction.RIGHT -> drawStroke(canvas, right, ARROW_STROKE, stroke)
-                TextEditAction.UP -> drawStroke(canvas, up, ARROW_STROKE, stroke)
-                TextEditAction.DOWN -> drawStroke(canvas, down, ARROW_STROKE, stroke)
+                TextEditAction.LEFT -> drawStroke(canvas, left, TextEditArrows.STROKE, stroke)
+                TextEditAction.RIGHT -> drawStroke(canvas, right, TextEditArrows.STROKE, stroke)
+                TextEditAction.UP -> drawStroke(canvas, up, TextEditArrows.STROKE, stroke)
+                TextEditAction.DOWN -> drawStroke(canvas, down, TextEditArrows.STROKE, stroke)
                 TextEditAction.HOME -> {
                     canvas.drawRect(homeBar, fill)
                     drawStroke(canvas, homeArrow, EDGE_STROKE, stroke)
