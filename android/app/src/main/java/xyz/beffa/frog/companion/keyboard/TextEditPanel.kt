@@ -97,6 +97,20 @@ object TextEditLabels {
 }
 
 /**
+ * The text-editing panel's greyed icons: [DISABLED] of the grey ink mixed over the cell. Light, on the
+ * Material themes' white key, Gboard's are a blue grey, #D9DCDD on panel_textedit r09 (every icon),
+ * where the tonal ink's mix gave #DBDCDF and the icons inked 3-6 % light; other themes keep the mix.
+ */
+object TextEditIconTint {
+    const val DISABLED = 0.19f
+    /** 19 % of it over white is Gboard's #D9DCDD. */
+    const val LIGHT_KEY_GREY = 0xFF37474C.toInt()
+
+    fun keyDisabled(key: Int, greyBase: Int, materialLight: Boolean): Int =
+        KeyboardPalettes.mix(key, if (materialLight) LIGHT_KEY_GREY else greyBase, DISABLED)
+}
+
+/**
  * Gboard's Text editing panel, in the keys' place ([TextEditLayout]): tall Left and Right cells around
  * Up, Select and Down, Select all / Copy / Paste down the right, Home, End and Delete along the
  * bottom. Arrows and Delete repeat while held. Controls the field can't use are greyed out and
@@ -375,8 +389,10 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
         val onSelected = theme.onPanelTonal
         val selectedPressed = theme.pressedPanelTonal
         private val greyBase = if (theme.dark) theme.ink else theme.onSpecialKey
-        val keyDisabledIcon = KeyboardPalettes.mix(theme.key, greyBase, DISABLED_ICON)
-        val tonalDisabledIcon = KeyboardPalettes.mix(tonal, greyBase, DISABLED_ICON)
+        private val materialLight = !theme.dark &&
+            (theme.style == KeyboardThemeStyle.DYNAMIC || theme.style == KeyboardThemeStyle.CLEAN)
+        val keyDisabledIcon = TextEditIconTint.keyDisabled(theme.key, greyBase, materialLight)
+        val tonalDisabledIcon = KeyboardPalettes.mix(tonal, greyBase, TextEditIconTint.DISABLED)
         /** Greyed labels: the same grey as an alpha over the cell ([TextEditLabels.disabledAlpha]). */
         val keyDisabledLabel = ColorUtils.setAlphaComponent(greyBase, alpha(TextEditLabels.disabledAlpha(theme.dark, tonal = false)))
         val tonalDisabledLabel = ColorUtils.setAlphaComponent(greyBase, alpha(TextEditLabels.disabledAlpha(theme.dark, tonal = true)))
@@ -385,22 +401,28 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     }
 
     /**
-     * Frog's own glyphs, sized to Gboard's ink boxes at 1080 px: arrows 27 x 44 with a 7.5 px stroke,
+     * Frog's own glyphs, sized to Gboard's ink boxes at 1080 px: arrows 28 x 45 with a 7.5 px stroke,
      * Home and End 40 x 39, Delete 75 x 60 (sitting 3 px low, as Gboard's does). Built once in
-     * reference px around the cell centre; drawing only scales the canvas.
+     * reference px around the cell centre; drawing only scales the canvas. The arrows' apexes and arms
+     * are fitted to Gboard's coverage on panel_textedit r09 (both themes): arms 19.85 px, apexes 8.6 px
+     * above and below the centre of Up and Down and 1.6 px left of it, Left's 10.2 px left of its
+     * centre and Right's 9.25 px right of its own, as Gboard's sit.
      */
     private object Glyphs {
         private const val ARROW_STROKE = 7.5f
-        private const val ARROW_ARM = 19.35f
-        private const val ARROW_APEX = 9.75f
+        private const val ARROW_ARM = 19.85f
+        private const val LEFT_APEX = -10.2f
+        private const val RIGHT_APEX = 9.25f
+        private const val UP_DOWN_APEX_X = -1.6f
+        private const val UP_DOWN_APEX_Y = 8.6f
         private const val EDGE_STROKE = 6.5f
         private const val EDGE_ARM = 16.8f
         private const val DELETE_STROKE = 6.3f
 
-        private val left = Path().apply { chevron(this, -ARROW_APEX, 0f, -1f, 0f, ARROW_ARM) }
-        private val right = Path().apply { chevron(this, ARROW_APEX, 0f, 1f, 0f, ARROW_ARM) }
-        private val up = Path().apply { chevron(this, 0f, -8f, 0f, -1f, ARROW_ARM) }
-        private val down = Path().apply { chevron(this, 0f, 8f, 0f, 1f, ARROW_ARM) }
+        private val left = Path().apply { chevron(this, LEFT_APEX, 0f, -1f, 0f, ARROW_ARM) }
+        private val right = Path().apply { chevron(this, RIGHT_APEX, 0f, 1f, 0f, ARROW_ARM) }
+        private val up = Path().apply { chevron(this, UP_DOWN_APEX_X, -UP_DOWN_APEX_Y, 0f, -1f, ARROW_ARM) }
+        private val down = Path().apply { chevron(this, UP_DOWN_APEX_X, UP_DOWN_APEX_Y, 0f, 1f, ARROW_ARM) }
         private val homeArrow = Path().apply { chevron(this, 1.8f, 0f, -1f, 0f, EDGE_ARM) }
         private val endArrow = Path().apply { chevron(this, -1.8f, 0f, 1f, 0f, EDGE_ARM) }
         private val homeBar = RectF(-19.5f, -19.5f, -13f, 19.5f)
@@ -483,6 +505,5 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
     private companion object {
         const val REPEAT_START_MS = 400L
         const val REPEAT_MS = 50L
-        const val DISABLED_ICON = 0.19f
     }
 }
