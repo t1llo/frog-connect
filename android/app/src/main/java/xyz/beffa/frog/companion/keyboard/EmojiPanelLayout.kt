@@ -490,6 +490,19 @@ object EmojiSearchLayout {
         out[3] = searchTop.coerceAtLeast(0).toFloat()
     }
 
+    /**
+     * Docked, the room the search gets: from the status bar's bottom ([statusBottom], in the window;
+     * 0 when the window stops below the bar) down to the keyboard's top at [panelTop]. The scrim
+     * still covers the bar ([dockedScrim]); the search itself never goes under it, where the status
+     * bar's window would take the back arrow's taps and hide the title.
+     */
+    fun dockedRoom(panelTop: Int, statusBottom: Int): Int =
+        (panelTop - statusBottom.coerceAtLeast(0)).coerceAtLeast(0)
+
+    /** Docked, the search's top: on the keyboard's top edge, but never above the status bar's bottom. */
+    fun dockedTop(panelTop: Int, searchHeight: Int, statusBottom: Int): Int =
+        (panelTop - searchHeight).coerceAtLeast(statusBottom.coerceIn(0, panelTop.coerceAtLeast(0)))
+
     /** Without the header, the card's top below the search area's top. */
     const val COMPACT_TOP_DP = 4f
 

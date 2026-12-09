@@ -294,4 +294,43 @@ class EmojiSearchLayoutTest {
         EmojiSearchLayout.dockedScrim(1080, -4, r)
         assertEquals(0f, r[3], 0f)
     }
+
+    @Test fun theDockedSearchStaysBelowTheStatusBarItsScrimCovers() {
+        // Portrait at 1080 x 2412: the window lies under the 132 px status bar while searching, the
+        // keyboard's top at 1515. The search keeps its full fit and its place on the keyboard's top.
+        assertEquals(1515 - 132, EmojiSearchLayout.dockedRoom(1515, 132))
+        assertEquals(EmojiSearchLayout.Fit.FULL, EmojiSearchLayout.fit(EmojiSearchLayout.dockedRoom(1515, 132), d))
+        assertEquals(912, EmojiSearchLayout.dockedTop(1515, 603, 132))
+        // A window that stops below the bar (before API 30, floating's sibling path): nothing changes.
+        assertEquals(1515, EmojiSearchLayout.dockedRoom(1515, 0))
+        assertEquals(912, EmojiSearchLayout.dockedTop(1515, 603, 0))
+    }
+
+    @Test fun aLandscapeSearchNeverRisesUnderTheStatusBar() {
+        // Landscape phone, 360 dp tall (1080 px) with a 24 dp (72 px) status bar the window now lies
+        // under, the keyboard's top at 650 px: 650 px of window above the keys but only 578 below the
+        // bar. Counting the bar would pick the full search (603 px), its header rising 25 px under
+        // the bar; the room below the bar picks the card, which stays on the bar's bottom or lower.
+        val bar = 72
+        val panelTop = 650
+        assertEquals(EmojiSearchLayout.Fit.FULL, EmojiSearchLayout.fit(panelTop, d))
+        val room = EmojiSearchLayout.dockedRoom(panelTop, bar)
+        assertEquals(578, room)
+        assertEquals(EmojiSearchLayout.Fit.CARD, EmojiSearchLayout.fit(room, d))
+        // With a taller keyboard preset (top at 500), only one row fits below the bar.
+        val tight = EmojiSearchLayout.dockedRoom(500, bar)
+        assertEquals(EmojiSearchLayout.Fit.ROW, EmojiSearchLayout.fit(tight, d))
+        for (f in EmojiSearchLayout.Fit.entries) {
+            val h = Math.round(EmojiSearchLayout.heightDp(f) * d)
+            for (top in listOf(EmojiSearchLayout.dockedTop(panelTop, h, bar), EmojiSearchLayout.dockedTop(500, h, bar))) {
+                assertTrue("$f at $top", top >= bar)
+            }
+        }
+        // Even a search that cannot fit is held at the bar's bottom, never above it.
+        assertEquals(bar, EmojiSearchLayout.dockedTop(300, 603, bar))
+        // A keyboard reaching past the bar's bottom: no room, the search on the keyboard's top.
+        assertEquals(0, EmojiSearchLayout.dockedRoom(60, bar))
+        assertEquals(60, EmojiSearchLayout.dockedTop(60, 294, bar))
+    }
+
 }
