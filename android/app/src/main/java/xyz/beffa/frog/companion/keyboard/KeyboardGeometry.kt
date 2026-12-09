@@ -1329,80 +1329,104 @@ object MoreKeysStyle {
     fun usesAccentInk(i: Int, selected: Int): Boolean = i == 0 && selected >= 0
 
     /**
-     * The panel pops in from [POP_IN_FROM_SCALE] and [POP_IN_FROM_ALPHA] to full over this long, about
-     * the pressed key's top centre ([MoreKeysPanel.pivotX], [MoreKeysPanel.pivotY]), on the eased
-     * curve [popInProgress]. Gboard 15.1, r07c rec_accent_cursor ("e" held), measured on the selection
-     * circle's diameter (119 px full): 52, 74, 115 and 119 px in light frames 0, 24, 46 and 64 ms
-     * after its first (0.44, 0.62, 0.97, full), 52, 78, 116 and 120 px in dark frames 0, 27, 52 and
-     * 84 ms (dark's last frame came late: it was full by then). The circle's centre (1624.5, 1603.5,
-     * 1567, 1563 px) stays on the line to the "e" key's top centre (271, 1671), not its centre. Alpha
-     * grows on the same curve (r06: 0.40, 0.6, 0.94, 1). At 60 Hz Frog's frames show 0.43, 0.54,
-     * 0.76, 0.98 and full: full in the fourth frame after the first, 67 ms, as Gboard's light panel.
+     * The panel pops in about the pressed key's top centre ([MoreKeysPanel.pivotX], [MoreKeysPanel.pivotY])
+     * in steps counted in drawn frames, not on a time curve ([PopInClock]): [POP_IN_FROM_SCALE] at
+     * [POP_IN_FROM_ALPHA] in its first drawn frame, 0.64 at 0.60 in the next, 0.96 at 0.94 in the one
+     * after, and full, drawn at rest, from the fourth ([POP_IN_STEPS]). Gboard 15.1 draws these same
+     * sizes per drawn frame in every recording whatever the frames' spacing: rec_accent_cursor ("e"
+     * held), light panel tops 1511, 1464, 1364, 1350 px at 0, 28, 48 and 89 ms after its first frame
+     * (r12), 1511, 1472, 1363, 1351 at 0, 43, 84, 110 ms (r11), 1511, 1471, 1364, 1350 at 0, 37, 73,
+     * 96 ms (r10), 1511, 1463, 1363, 1351 at 0, 30, 59, 84 ms (r09); dark widths 259..270, 402..406
+     * and 420 px (its tiny first frame too faint to measure). Its second frame is about 0.64 of full
+     * whether it comes 28 or 43 ms after the first, so its steps follow drawn frames, not wall time.
+     * Alpha per step as measured on the fill (r06): 0.40, 0.6, 0.94, 1. The old 64 ms Bézier on the
+     * frame clock, fitted to Gboard's sizes at its irregular frame times, showed 0.43, 0.54, 0.76, 0.98
+     * and full at 60 Hz: five stages, two of which Gboard never shows. The scaled panel's selection
+     * circle stays on the line to the "e" key's top centre (271, 1671).
      */
-    const val POP_IN_MS = 64L
     const val POP_IN_FROM_SCALE = 0.43f
     const val POP_IN_FROM_ALPHA = 0.4f
 
-    /**
-     * The pop-in's easing, a CSS-style cubic Bézier through (0, 0), ([EASE_X1], [EASE_Y1]),
-     * ([EASE_X2], 1) and (1, 1): slow for the first frame, fast through the middle and settling at the
-     * end, least-squares fitted to the r07c sizes above (0.62 at 24 ms, 0.65 at 27, 0.96 at 46, 0.98
-     * at 52; the old 75 ms curve was at 0.91 by 46 ms).
-     */
-    const val EASE_X1 = 0.75f
-    const val EASE_Y1 = 0.45f
-    const val EASE_X2 = 0.4f
+    /** Drawn frames the pop-in takes before the panel is full and drawn at rest (step [POP_IN_STEPS]). */
+    const val POP_IN_STEPS = 3
 
-    /** The panel's last drawn frame before its first is drawn. */
+    private val POP_IN_SCALES = floatArrayOf(POP_IN_FROM_SCALE, 0.64f, 0.96f)
+    private val POP_IN_ALPHAS = floatArrayOf(POP_IN_FROM_ALPHA, 0.6f, 0.94f)
+
+    /**
+     * A step is held at least this long on the frame clock: every frame moves on at 60 Hz (vsyncs 16
+     * and 17 ms apart), each step stays two frames at 120 Hz, so it is on screen about as long as
+     * Gboard's are at least (its steps came 20 to 43 ms apart).
+     */
+    const val POP_IN_STEP_MIN_MS = 12L
+
+    /** Full size once this much frame clock has passed since the first drawn frame, whatever was drawn. */
+    const val POP_IN_MAX_MS = 150L
+
+    /** The pop-in's first frame time before its first frame is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
 
     /**
-     * The pop-in's clock for a frame at [now], the last one drawn at [lastFrame] with the clock at
-     * [elapsed]: 0 in the first drawn frame (so it shows [POP_IN_FROM_SCALE] however late it comes
-     * after the long-press), then on by the time between frames. Only its first step, from the first
-     * drawn frame (the costly one: it records the panel's layers and its shadows are rasterised, so it
-     * is presented late), is held to one frame interval, [frameMs], so the second frame shows the next
-     * step of the curve rather than one already near full (r08: Frog's light panel went 0.43, 0.98 and
-     * full). Every later step is the real time between frames: after a stalled frame the panel shows
-     * the size real time has reached, as Gboard's does (r09 pop, dark: 1.074 small, 1.096 mid, 1.138 the
-     * same mid, 1.158 full), not the step it stalled on (r09 Frog light, each step held to a frame:
-     * full 154 ms after its first frame against Gboard's 84). With frames on time the clock is the
-     * frame clock. A frame drawn twice in one vsync, or a clock read behind the last frame, does not move it.
+     * Which pop-in step each drawn frame of a panel shows ([popInScale], [popInAlpha]), driven by the
+     * frame clock (the frame's vsync time). Step 0 in the first drawn frame, however late it comes
+     * after the long-press; then at most one step on per drawn frame, and only in a frame at least
+     * [POP_IN_STEP_MIN_MS] after the frame that first showed the step before. A late frame moves one
+     * step, never jumps over one, so every step Gboard shows is drawn once (Frog r12 light, on the
+     * time curve: 1511, 1498, 1498, 1428, 1350, the small size repeated over a 35 ms stall and the
+     * 0.64 step skipped); a frame drawn twice in one vsync, or a clock read behind the step's frame,
+     * does not move it. [POP_IN_MAX_MS] after the first frame the panel is full whatever was drawn.
+     * Pure and allocation-free: one per overlay, [reset] for each panel shown.
      */
-    fun popInElapsed(elapsed: Long, lastFrame: Long, now: Long, frameMs: Long): Long {
-        if (lastFrame == POP_IN_NOT_DRAWN) return 0L
-        val step = (now - lastFrame).coerceAtLeast(0L)
-        return elapsed + if (elapsed == 0L) min(step, frameMs) else step
+    class PopInClock {
+        /** The step the last frame showed: 0 until the first frame, [POP_IN_STEPS] at rest. */
+        var step = 0
+            private set
+        private var firstAt = POP_IN_NOT_DRAWN
+        private var stepAt = POP_IN_NOT_DRAWN
+
+        /** Starts over for a panel just shown: its next drawn frame is the pop-in's first. */
+        fun reset() {
+            step = 0
+            firstAt = POP_IN_NOT_DRAWN
+            stepAt = POP_IN_NOT_DRAWN
+        }
+
+        /** The step a frame drawn at frame time [now] (ms) shows. */
+        fun frame(now: Long): Int {
+            if (firstAt == POP_IN_NOT_DRAWN) {
+                firstAt = now
+                stepAt = now
+                step = 0
+            } else if (step < POP_IN_STEPS) {
+                if (now - firstAt >= POP_IN_MAX_MS) {
+                    step = POP_IN_STEPS
+                    stepAt = now
+                } else if (now - stepAt >= POP_IN_STEP_MIN_MS) {
+                    step++
+                    stepAt = now
+                }
+            }
+            return step
+        }
+    }
+
+    /** Scale of the panel about its pivot in pop-in [step] ([PopInClock]): 1 at rest. */
+    fun popInScale(step: Int): Float = when {
+        step >= POP_IN_STEPS -> 1f
+        step <= 0 -> POP_IN_SCALES[0]
+        else -> POP_IN_SCALES[step]
     }
 
     /**
-     * One frame interval in whole ms on a display refreshing at [refreshRate] Hz, rounded up so a frame
-     * on time is never held back (17 at 60 Hz, whose vsyncs come 16 and 17 ms apart; 9 at 120 Hz).
+     * Opacity of the panel's fill and cells in pop-in [step]. Its shadow fades with it but is not
+     * hidden under the translucent fill: Gboard's light panel looks darker than the strip in its first
+     * frames (its shadow shows through), as a fading view with an elevation shadow does.
      */
-    fun frameIntervalMs(refreshRate: Float): Long {
-        val hz = if (refreshRate.isFinite() && refreshRate >= MIN_REFRESH_HZ) refreshRate else DEFAULT_REFRESH_HZ
-        return kotlin.math.ceil(1000f / hz).toLong()
+    fun popInAlpha(step: Int): Float = when {
+        step >= POP_IN_STEPS -> 1f
+        step <= 0 -> POP_IN_ALPHAS[0]
+        else -> POP_IN_ALPHAS[step]
     }
-
-    private const val MIN_REFRESH_HZ = 20f
-    private const val DEFAULT_REFRESH_HZ = 60f
-
-    /** Eased progress 0..1 of the pop-in, [elapsed] ms after its first frame ([cubicBezier]). */
-    fun popInProgress(elapsed: Long): Float {
-        if (elapsed <= 0L) return 0f
-        if (elapsed >= POP_IN_MS) return 1f
-        return cubicBezier(elapsed.toFloat() / POP_IN_MS, EASE_X1, EASE_Y1, EASE_X2, 1f)
-    }
-
-    /** Scale of the panel about its pivot, [elapsed] ms after its first frame was drawn. */
-    fun popInScale(elapsed: Long): Float = POP_IN_FROM_SCALE + (1f - POP_IN_FROM_SCALE) * popInProgress(elapsed)
-
-    /**
-     * Opacity of the panel's fill and cells, [elapsed] ms after its first frame. Its shadow fades with
-     * it but is not hidden under the translucent fill: Gboard's light panel looks darker than the
-     * strip in its first frames (its shadow shows through), as a fading view with an elevation shadow does.
-     */
-    fun popInAlpha(elapsed: Long): Float = POP_IN_FROM_ALPHA + (1f - POP_IN_FROM_ALPHA) * popInProgress(elapsed)
 
     /**
      * y of the cubic Bézier from (0, 0) to (1, 1) with control points ([x1], [y1]) and ([x2], [y2]) at

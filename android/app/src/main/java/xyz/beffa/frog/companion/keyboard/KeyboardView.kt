@@ -1598,14 +1598,10 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         gboardScheme = theme.style == KeyboardThemeStyle.DYNAMIC || theme.style == KeyboardThemeStyle.CLEAN,
     )
     /**
-     * The panel's last drawn frame time, [MoreKeysStyle.POP_IN_NOT_DRAWN] until its first, and its
-     * pop-in clock then ([MoreKeysStyle.popInElapsed]): the first drawn frame is the pop-in's 0 ms, the
-     * second moves it on by at most [popFrameMs], one frame of this display, and every later one by
-     * the real time between frames.
+     * The panel's pop-in step per drawn frame ([MoreKeysStyle.PopInClock]): the first drawn frame shows
+     * the first step, each later frame at most the next, at rest from the fourth.
      */
-    private var choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
-    private var popElapsed = 0L
-    private var popFrameMs = MoreKeysStyle.frameIntervalMs(60f)
+    private val popIn = MoreKeysStyle.PopInClock()
     /**
      * A typed choice closed the panel: it is drawn in the next two frames, the strip under it unchanged,
      * then removed by [closeFrame] before the third is drawn, when [choicesClosed] lets the strip change.
@@ -1673,22 +1669,22 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     /**
      * Debuggable builds log each pop-in's frames once it ends: each frame's time after the first (a
-     * dropped vsync shows as a gap of two frames), the pop-in clock it drew at ([popElapsed]) and its
+     * dropped vsync shows as a gap of two frames), the pop-in step it drew ([popIn]) and its
      * UI-thread cost (recording the frame, not the RenderThread's rasterising and compositing: for
      * that, `adb shell dumpsys gfxinfo <pkg> framestats`).
      */
     private val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val popTraceElapsed = LongArray(POP_TRACE_FRAMES)
-    private val popTraceClock = LongArray(POP_TRACE_FRAMES)
+    private val popTraceStep = IntArray(POP_TRACE_FRAMES)
     private var popTraceFirst = 0L
     private val popTraceCostNs = LongArray(POP_TRACE_FRAMES)
     private var popTraceCount = 0
     private var popTraceLogged = 0
     private val popTraceLog = Runnable {
         val n = popTraceLogged.coerceAtMost(POP_TRACE_FRAMES)
-        val line = StringBuilder("Panel pop-in frames (ms after the first / pop-in clock ms / UI-thread record ms):")
+        val line = StringBuilder("Panel pop-in frames (ms after the first / pop-in step / UI-thread record ms):")
         for (i in 0 until n) {
-            line.append(' ').append(popTraceElapsed[i]).append('/').append(popTraceClock[i]).append('/')
+            line.append(' ').append(popTraceElapsed[i]).append('/').append(popTraceStep[i]).append('/')
                 .append(String.format(Locale.ROOT, "%.2f", popTraceCostNs[i] / 1e6))
         }
         Log.d("FrogKeyboard", line.toString())
@@ -1759,9 +1755,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         if (!ready && popRecorded) releasePopIn()
         choicesPanel = panel
         setChoices(panel, dx, dy, items)
-        choicesShownAt = MoreKeysStyle.POP_IN_NOT_DRAWN
-        popElapsed = 0L
-        popFrameMs = MoreKeysStyle.frameIntervalMs(display?.refreshRate ?: 60f)
+        popIn.reset()
         popTraceCount = 0
         panelClose.reset()
         // A panel still lingering is replaced: its close is done.
@@ -1915,8 +1909,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             // callback, never dropped here, where the strip could not change with it and its listener
             // would rebuild the strip inside this draw.
             if (panelClose.framesLeft != 0) panelClose.frame()
-            // The pop-in runs on the frame clock (this frame's vsync time, as view animations do), so
-            // each frame advances it by a whole frame however late its draw starts.
+            // The pop-in steps on the frame clock (this frame's vsync time, as view animations do): one
+            // step per drawn frame, however late its draw starts ([MoreKeysStyle.PopInClock]).
             val frameTime = drawingTime.takeIf { it > 0L } ?: now
             if (drawChoices(canvas, panel, frameTime)) needsNextFrame = true
             // A closing panel asks for the next frame; after its last one, that frame's callbacks remove
@@ -1978,15 +1972,14 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         val dx = choicesDx
         val dy = choicesDy
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
-        // Gboard's pop-in: from 43% of its size and translucent to full, about the pressed key's top
-        // centre. Only the drawing grows; the cells are hit-tested at full size at once.
-        popElapsed = MoreKeysStyle.popInElapsed(popElapsed, choicesShownAt, now, popFrameMs)
-        choicesShownAt = now
-        val elapsed = popElapsed
-        if (elapsed < MoreKeysStyle.POP_IN_MS) {
+        // Gboard's pop-in: 43%, 64% and 96% of its size, translucent, in its first three drawn frames,
+        // about the pressed key's top centre, then full. Only the drawing grows; the cells are
+        // hit-tested at full size at once.
+        val step = popIn.frame(now)
+        if (step < MoreKeysStyle.POP_IN_STEPS) {
             val started = if (debuggable) System.nanoTime() else 0L
-            if (canvas.isHardwareAccelerated) drawPopInLayers(canvas, panel, elapsed) else drawPopInDirect(canvas, panel, elapsed)
-            if (debuggable) tracePopIn(now, elapsed, System.nanoTime() - started)
+            if (canvas.isHardwareAccelerated) drawPopInLayers(canvas, panel, step) else drawPopInDirect(canvas, panel, step)
+            if (debuggable) tracePopIn(now, step, System.nanoTime() - started)
             return true
         }
         if (popRecorded) releasePopIn()
@@ -2008,9 +2001,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      * and their alpha change from frame to frame. The shadows fade with the panel but show through its
      * translucent fill, as under Gboard's fading panel, so they are a layer of their own under the body.
      */
-    private fun drawPopInLayers(canvas: Canvas, panel: MoreKeysPanel, elapsed: Long) {
+    private fun drawPopInLayers(canvas: Canvas, panel: MoreKeysPanel, step: Int) {
         if (!popRecorded) recordPopIn(panel)
-        drawPopNodes(canvas, panel.pivotX + choicesDx, panel.pivotY + choicesDy, MoreKeysStyle.popInScale(elapsed), MoreKeysStyle.popInAlpha(elapsed))
+        drawPopNodes(canvas, panel.pivotX + choicesDx, panel.pivotY + choicesDy, MoreKeysStyle.popInScale(step), MoreKeysStyle.popInAlpha(step))
     }
 
     /** The recorded layers scaled by [s] about ([pivotX], [pivotY]) (view coordinates) at [alpha]. */
@@ -2060,12 +2053,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /** Notes one pop-in frame for the debug log (allocation-free). */
-    private fun tracePopIn(now: Long, elapsed: Long, costNs: Long) {
+    private fun tracePopIn(now: Long, step: Int, costNs: Long) {
         val i = popTraceCount
         if (i >= POP_TRACE_FRAMES) return
         if (i == 0) popTraceFirst = now
         popTraceElapsed[i] = now - popTraceFirst
-        popTraceClock[i] = elapsed
+        popTraceStep[i] = step
         popTraceCostNs[i] = costNs
         popTraceCount = i + 1
     }
@@ -2078,9 +2071,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /** The pop-in on a software canvas: everything scaled, the fill and cells in one translucent layer. */
-    private fun drawPopInDirect(canvas: Canvas, panel: MoreKeysPanel, elapsed: Long) {
-        val s = MoreKeysStyle.popInScale(elapsed)
-        val alpha = MoreKeysStyle.popInAlpha(elapsed)
+    private fun drawPopInDirect(canvas: Canvas, panel: MoreKeysPanel, step: Int) {
+        val s = MoreKeysStyle.popInScale(step)
+        val alpha = MoreKeysStyle.popInAlpha(step)
         val radius = panel.cornerRadius
         val saved = canvas.save()
         canvas.scale(s, s, panel.pivotX + choicesDx, panel.pivotY + choicesDy)
