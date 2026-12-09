@@ -50,6 +50,22 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Side-by-side captures against other keyboards: the release build (R8, not debuggable, the
+        // baseline profile) with the debug playground and demo autofill service, signed with the debug
+        // key. Captures then time the code people install, not a debuggable build about twice as slow.
+        create("capture") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    sourceSets {
+        getByName("capture") {
+            kotlin.srcDir("src/debug/java")
+            res.srcDir("src/debug/res")
+            manifest.srcFile("src/debug/AndroidManifest.xml")
+        }
     }
 
     compileOptions {
