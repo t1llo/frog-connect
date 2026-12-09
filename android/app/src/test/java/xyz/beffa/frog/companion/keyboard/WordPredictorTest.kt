@@ -656,6 +656,25 @@ class WordPredictorTest {
         assertTrue("sir after one use: ${rankOfSir()} (was $before)", rankOfSir() in 0 until before)
     }
 
+    /**
+     * Most dictionary words (a place name, a rarer noun) have no list of words after them, so, as after a word
+     * no dictionary knows ("teh world"), the person's one use is all there is to go on and is predicted.
+     */
+    @Test fun oneUseCountsAfterADictionaryWordWithNoList() {
+        val lex = Dictionaries.lexicon("en")
+        val ottawa = lex.find("ottawa")
+        assertTrue("ottawa is a dictionary word", ottawa >= 0)
+        assertNull("no list after ottawa", lex.followers(ottawa))
+        assertNull("no list after <start> ottawa", lex.followers(Lexicon.SENTENCE_START, ottawa))
+        val history = UserHistory()
+        val p = english(history)
+        fun top3() = p.predict(TextRules.typingContext("ottawa ")).take(3)
+        assertFalse("fresh: ${top3()}", "senators" in top3())
+        history.learn("ottawa", null, 1, true, null)
+        history.learn("senators", "ottawa", 1, false, UserHistory.SENTENCE_START)
+        assertEquals("one use: ${top3()}", "senators", top3().first())
+    }
+
     @Test fun neverPredictsTheWordJustWritten() {
         for (word in listOf("the", "very", "so", "no", "bye", "ha", "really", "that", "had", "is", "you")) {
             for (before in listOf("$word ", "I $word ", "and $word ", "${word.replaceFirstChar(Char::titlecase)} ")) {

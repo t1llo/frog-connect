@@ -987,12 +987,13 @@ class WordPredictor(
     }
 
     /**
-     * A dictionary knows the context's last word, yet none lists word [key] after its last one, two or three
-     * words ([followsContext]). After a word no dictionary knows ("teh"), nothing is listed and the person's
-     * own continuation is all there is to go on, so it does not count as unlisted.
+     * A dictionary lists words after the context's last word, yet none lists word [key] after its last one,
+     * two or three words ([followsContext]). After a word no dictionary has a list for, one it does not know
+     * ("teh") or most rarer ones it does ("ottawa"), nothing is listed and the person's own continuation is
+     * all there is to go on, so it does not count as unlisted.
      */
     private fun unlistedContinuation(key: String): Boolean {
-        if (contextPrev.none { it >= 0 } || followsContext(key)) return false
+        if (!dictionariesListAfterContext() || followsContext(key)) return false
         for (lx in lexicons.indices) {
             val quads = contextQuads[lx] ?: continue
             val lex = lexicons[lx]
@@ -1001,6 +1002,11 @@ class WordPredictor(
             for (w in first until lex.sameKeyEnd(first)) if (costOf(quads, w) != null) return false
         }
         return true
+    }
+
+    /** Whether a dictionary that knows the context's last word lists any words after it. */
+    private fun dictionariesListAfterContext(): Boolean = lexicons.indices.any {
+        contextPrev[it] >= 0 && (contextBigrams[it] != null || contextTrigrams[it] != null || contextQuads[it] != null)
     }
 
     /** Whether a version 2 dictionary lists continuations of the context's last two or three words. */
