@@ -399,6 +399,20 @@ class KeyboardGeometryTest {
         assertEquals(PadFaceEdges.DELETE_TOP * 2.625f / 3f, delete.top - kotlin.math.round(delete.top), 1e-4f)
     }
 
+    /** R12-04: the pads' Delete half a pixel up and Enter half a pixel down; nothing anywhere else. */
+    @Test
+    fun padDeleteAndEnterGlyphsTakeTheirHalfPixels() {
+        assertEquals(-0.5f, KeyLabels.padGlyphNudgeDy(KeyType.DELETE, KeyLabels.PAD_PAGE), 0f)
+        assertEquals(0.5f, KeyLabels.padGlyphNudgeDy(KeyType.ENTER, KeyLabels.PAD_PAGE), 0f)
+        assertEquals("numbers", Layouts.numbers(phone = true).name)
+        for (type in KeyType.entries.filter { it != KeyType.DELETE && it != KeyType.ENTER }) {
+            assertEquals(0f, KeyLabels.padGlyphNudgeDy(type, KeyLabels.PAD_PAGE), 0f)
+        }
+        for (page in listOf("letters", "symbols", "more", "phone_symbols")) {
+            for (type in KeyType.entries) assertEquals("$page $type", 0f, KeyLabels.padGlyphNudgeDy(type, page), 0f)
+        }
+    }
+
     @Test
     fun symbolsKeepTheLettersHeightWithTheNumberRowOn() {
         val letters = Layouts.letters(FieldKind.TEXT, numberRow = true)

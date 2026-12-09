@@ -740,6 +740,19 @@ object KeyLabels {
     const val PAD_PAGE = "numbers"
 
     /**
+     * How far lower (reference px) the number and phone pads ([PAD_PAGE]) draw Delete's and Enter's vector
+     * glyphs than their face centre: Delete half a pixel higher, Enter half a pixel lower (r11
+     * rest_number and rest_phone, both themes: a fractional fit takes Delete's SAD 29320 -> 19267 and
+     * Enter's check 10149 -> 4970, both with no horizontal move). The letters page's Delete and Enter
+     * already sit on Gboard's; other pages take 0. Vectors, so whatever the face.
+     */
+    fun padGlyphNudgeDy(type: KeyType, page: String): Float = if (page != PAD_PAGE) 0f else when (type) {
+        KeyType.DELETE -> -0.5f
+        KeyType.ENTER -> 0.5f
+        else -> 0f
+    }
+
+    /**
      * The phone pad's letter group drawn this far right of [padCaptionX] (reference px): "TUV" a pixel left
      * (r10 rest_phone, both themes: the box at x 430-510 the measurement named PQRS is the 8's TUV; 61-63%
      * closer to Gboard's ink).

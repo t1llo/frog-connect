@@ -652,6 +652,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         val cy = face.centerY()
         val unit = text.functionUnit
         val onSpecial = theme.onSpecialKey
+        // The number and phone pads' Delete and Enter glyphs sit half a pixel off their face centre ([KeyLabels.padGlyphNudgeDy]).
+        val glyphCy = if (layout.padStyle) cy + KeyLabels.padGlyphNudgeDy(key.type, layout.name) * unit else cy
 
         when (key.type) {
             KeyType.CHAR -> drawCharKey(canvas, slot, special, cx, cy, labelAlpha)
@@ -664,7 +666,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 KeyGlyphs.draw(canvas, glyph, cx, cy, unit, onSpecial, iconPaint)
             }
             // The path is already Gboard's: its point reaches further left than its body to the right.
-            KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, cy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
+            KeyType.DELETE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DELETE, cx, glyphCy, unit, if (padDelete) theme.onPadDeleteKey else onSpecial, iconPaint)
             KeyType.EMOJI -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.EMOJI, cx, cy - 0.5f * unit, unit, theme.ink, iconPaint)
             KeyType.LANGUAGE -> KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.GLOBE, cx, cy, text.glyphUnit, theme.ink, iconPaint)
             KeyType.TO_NUMBERS -> if (theme.keyLabelsFitted) {
@@ -691,7 +693,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     canvas.save()
                     canvas.scale(-1f, 1f, cx, cy)
                 }
-                KeyGlyphs.draw(canvas, glyph, cx, cy, unit, action?.ink ?: theme.onEnterKey, iconPaint)
+                KeyGlyphs.draw(canvas, glyph, cx, glyphCy, unit, action?.ink ?: theme.onEnterKey, iconPaint)
                 if (mirror) canvas.restore()
             }
             KeyType.SPACE -> when {
