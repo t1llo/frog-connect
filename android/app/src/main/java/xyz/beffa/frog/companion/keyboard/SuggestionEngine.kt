@@ -1,9 +1,11 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.os.Process
 import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -18,17 +20,32 @@ import java.util.concurrent.atomic.AtomicReference
  * ([saveWhenIdle]).
  *
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
- * person's [UserHistory]; learning calls are queued to it as well.
+ * person's [UserHistory]; learning calls are queued to it as well. [StripTrace] logs each question's way
+ * through the queue, the worker and back to [deliver], and every other worker task, when it is on.
+ *
+ * [worker] is the engine's own thread unless one is given (tests). That thread runs at
+ * [Process.THREAD_PRIORITY_FOREGROUND] ([raisePriority], called once on it as it starts), so a first
+ * letter's question is not starved by the app, its RenderThread and the key previews' frames (r16: the
+ * first words came 95-139 ms after the first key, with the predictor itself at a few ms). Never higher:
+ * DISPLAY and above would take time from the frames themselves.
  */
 class SuggestionEngine(
     private val openLexicon: (language: String) -> Lexicon?,
     private val store: HistoryStore,
     private val deliver: Executor,
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "frog-suggestions").apply { isDaemon = true }
-    },
+    worker: ExecutorService? = null,
     private val newPredictor: (lexicons: List<Lexicon>, history: UserHistory, keyLayout: KeyLayout) -> Predictor = ::WordPredictor,
+    /** Raises the calling thread's priority; the engine's own worker thread calls it once as it starts. A no-op on the JVM. */
+    raisePriority: () -> Unit = { Process.setThreadPriority(Process.THREAD_PRIORITY_FOREGROUND) },
 ) {
+    private val worker: ExecutorService = worker ?: Executors.newSingleThreadExecutor { r ->
+        Thread({
+            // A priority the system refuses leaves the thread as it was; the questions still run.
+            runCatching(raisePriority)
+            r.run()
+        }, "frog-suggestions").apply { isDaemon = true }
+    }
+
     /** Where the person's history lives between sessions. Called on the worker thread. */
     interface HistoryStore {
         fun load(): UserHistory
@@ -99,12 +116,22 @@ class SuggestionEngine(
     /** The question the worker is computing, with the history generation it computes it at. */
     @Volatile private var computing: Pending? = null
     @Volatile private var computingGeneration = 0
+    /** When the last drain task was queued ([StripTrace.stamp]), for its `drain` line's wait. */
+    @Volatile private var drainQueuedAt = 0L
+    /** What [glideWords] last queued, with the history changes asked for by then ([requested]). Main thread. */
+    private var glideAsked: GlideAsk? = null
+
+    private data class GlideAsk(val languages: List<String>, val keyLayout: KeyLayout, val minLearned: Int, val generation: Int)
 
     /**
      * A question waiting for the worker; [direct] answers on the worker instead of on [deliver]. A strip
      * question for the same words asked while it is computed is [attach]ed to it instead of asked again.
      */
     private class Pending(val query: Query, val direct: Boolean, val onAnswer: (Answer) -> Unit) {
+        /** Numbers the questions in [StripTrace]'s lines. */
+        val id = ids.incrementAndGet()
+        /** When it was asked, with the trace on ([StripTrace.stamp]). */
+        val askedAt = StripTrace.stamp()
         private var also: ((Answer) -> Unit)? = null
         private var done = false
 
@@ -121,10 +148,42 @@ class SuggestionEngine(
             done = true
             return also
         }
+
+        private companion object {
+            val ids = AtomicInteger()
+        }
     }
 
-    /** Loads [languages] ahead of the first keystroke. */
-    fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue { predictorFor(languages, keyLayout) }
+    /**
+     * Loads [languages] ahead of the first keystroke. A predictor built or rebuilt here answers one
+     * throwaway question at once ([warm]), so the field's first real one does not pay for its first use.
+     */
+    fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue("prepare") {
+        val before = predictor
+        val built = predictorFor(languages, keyLayout)
+        if (built != null && built !== before) warm(built)
+    }
+
+    /**
+     * One question to a predictor [prepare] just built, its answer thrown away: "t" at a sentence start,
+     * which walks the dictionaries, the error model, the sentence-start context and the person's words, so
+     * a field's first letter pays no class loading, first-use allocation or page faults (r16: the first
+     * words came 95-139 ms after the first key on the device, the predictor itself a few ms on the JVM). It
+     * sets nothing the strip reads ([last], [requested], [applied]) and delivers nothing.
+     */
+    private fun warm(p: Predictor) {
+        if (!StripTrace.on) return warmOnce(p)
+        StripTrace.task("warm", StripTrace.stamp()) { warmOnce(p) }
+    }
+
+    private fun warmOnce(p: Predictor) {
+        runCatching { suggest(p, WARM_TYPED, TypingContext.START, true, null) }
+    }
+
+    /** Logs the worker thread's priority from the worker, when [StripTrace] is on. */
+    fun tracePriority() {
+        if (StripTrace.on) execute { StripTrace.priority("worker") }
+    }
 
     /** The newest answer, when it answers [query]. */
     fun latest(query: Query): Answer? = last?.takeIf { it.query == query && it.generation == requested }
@@ -142,8 +201,11 @@ class SuggestionEngine(
      */
     fun request(query: Query, onAnswer: (Answer) -> Unit): Boolean {
         val c = computing
-        if (c != null && c.query == query && computingGeneration == requested && c.attach(onAnswer)) return true
-        return submit(Pending(query, direct = false, onAnswer))
+        if (c != null && c.query == query && computingGeneration == requested && c.attach(onAnswer)) {
+            StripTrace.attach(c.id)
+            return true
+        }
+        return submit(Pending(query, direct = false, onAnswer), "request")
     }
 
     /**
@@ -156,7 +218,7 @@ class SuggestionEngine(
         if (latest(query) != null) return
         if (computing?.query == query && computingGeneration == requested) return
         if (pending.get()?.query == query) return
-        submit(if (onAnswer == null) Pending(query, direct = true) {} else Pending(query, direct = false, onAnswer))
+        submit(if (onAnswer == null) Pending(query, direct = true) {} else Pending(query, direct = false, onAnswer), "prefetch")
     }
 
     /**
@@ -165,7 +227,7 @@ class SuggestionEngine(
      * history change asked for after it, and unlike a strip question no newer question replaces it. Its
      * correction can then still be applied ([LateCorrection]).
      */
-    fun answerLate(query: Query, onAnswer: (Answer) -> Unit) = execute {
+    fun answerLate(query: Query, onAnswer: (Answer) -> Unit) = enqueue("late") {
         val answer = last?.takeIf { it.query == query && it.generation == applied } ?: compute(query)
         deliver.execute { onAnswer(answer) }
     }
@@ -181,7 +243,7 @@ class SuggestionEngine(
     fun await(query: Query, timeoutMs: Long = AWAIT_MS): Answer? {
         latest(query)?.let { return it }
         val inFlight = computing?.query == query && computingGeneration == requested
-        if (!inFlight && !submit(Pending(query, direct = true) {})) return null
+        if (!inFlight && !submit(Pending(query, direct = true) {}, "await")) return null
         val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MS
         synchronized(answered) {
             while (true) {
@@ -211,14 +273,23 @@ class SuggestionEngine(
         return answer
     }
 
-    private fun submit(request: Pending): Boolean =
-        if (pending.getAndSet(request) == null) execute(::drain) else true
+    /** Queues [request] for the worker, in place of a question still waiting; [kind] names it for [StripTrace]. */
+    private fun submit(request: Pending, kind: String): Boolean {
+        StripTrace.ask(request.id, kind, request.query.typed, request.query.context != TypingContext.NONE)
+        val replaced = pending.getAndSet(request)
+        if (replaced != null) {
+            StripTrace.coalesced(replaced.id, request.id)
+            return true
+        }
+        drainQueuedAt = StripTrace.stamp()
+        return execute(::drain)
+    }
 
     /**
      * Counts a committed [word] (weight > 1 for explicit choices; [picked] for a next-word prediction
      * chosen from the strip) and the continuation it forms with the context.
      */
-    fun learn(word: String, context: TypingContext, weight: Int = 1, picked: Boolean = false) = change {
+    fun learn(word: String, context: TypingContext, weight: Int = 1, picked: Boolean = false) = change("learn") {
         history().learn(word, context.previous, weight, context.sentenceStart, context.secondWord, picked)
         predictor?.noteCommitted(word)
         changed()
@@ -233,7 +304,7 @@ class SuggestionEngine(
      * its own rules, per word and per context, decide when the learned word stops it. [taps], where the word's
      * letters were tapped, make the correction Space would have made the one it would have made for them.
      */
-    fun keep(word: String, context: TypingContext, undone: String? = null, taps: TapOffsets? = null) = change {
+    fun keep(word: String, context: TypingContext, undone: String? = null, taps: TapOffsets? = null) = change("keep") {
         val corrected = undone ?: predictor?.let { suggest(it, word, context, true, taps) }?.autoCorrection
         history().learn(word, context.previous, 1, context.sentenceStart, context.secondWord)
         if (corrected != null && !sameSpelling(corrected, word)) history().keep(word)
@@ -242,13 +313,13 @@ class SuggestionEngine(
     }
 
     /** Takes back a [learn], for an autocorrection the person undid. */
-    fun unlearn(word: String, context: TypingContext) = change {
+    fun unlearn(word: String, context: TypingContext) = change("unlearn") {
         history().unlearn(word, context.previous, context.secondWord)
         changed()
     }
 
     /** Forgets [word] for good (long-press "Remove suggestion"). */
-    fun block(word: String) = change {
+    fun block(word: String) = change("block") {
         history().block(word)
         changed(saveNow = true)
     }
@@ -257,23 +328,36 @@ class SuggestionEngine(
      * Glide typing's words: loads [languages] like [prepare], then hands [onReady] (on [deliver]) each
      * loaded language's dictionary as a [GlideLexicon] (immutable, safe to read on any thread) and the
      * person's words typed at least [minLearned] times, as written, with their counts.
+     *
+     * [unlessUnchanged]: the caller still has the words the last call handed it (glide is prepared), so
+     * nothing is queued when [languages], [keyLayout], [minLearned] and the person's words are what that
+     * call was for, no learn, keep, unlearn or block asked for since. Every field start asks (r16: the
+     * task, a walk over the whole history, sat in the worker's queue ahead of the first letter's question).
+     * Returns whether a task was queued.
      */
     fun glideWords(
         languages: List<String>,
         keyLayout: KeyLayout,
         minLearned: Int,
+        unlessUnchanged: Boolean = false,
         onReady: (lexicons: Map<String, GlideLexicon>, learned: List<Pair<String, Int>>) -> Unit,
-    ) = enqueue {
-        predictorFor(languages, keyLayout)
-        val glide = HashMap<String, GlideLexicon>()
-        for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
-        val learned = ArrayList<Pair<String, Int>>()
-        history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
-        deliver.execute { onReady(glide, learned) }
+    ): Boolean {
+        val ask = GlideAsk(languages, keyLayout, minLearned, requested)
+        if (unlessUnchanged && ask == glideAsked) return false
+        val queued = enqueue("glideWords") {
+            predictorFor(languages, keyLayout)
+            val glide = HashMap<String, GlideLexicon>()
+            for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
+            val learned = ArrayList<Pair<String, Int>>()
+            history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
+            deliver.execute { onReady(glide, learned) }
+        }
+        glideAsked = ask.takeIf { queued }
+        return queued
     }
 
     /** Writes the history if anything changed. */
-    fun flush() = enqueue { if (unsaved > 0) save() }
+    fun flush() = enqueue("flush") { if (unsaved > 0) save() }
 
     fun close() {
         flush()
@@ -281,17 +365,31 @@ class SuggestionEngine(
     }
 
     private fun drain() {
+        // Read before the question is taken: a newer drain can be queued only once it is.
+        val queuedAt = drainQueuedAt
         val request = pending.getAndSet(null) ?: return
         computingGeneration = applied
         computing = request
+        val started = StripTrace.drain(request.id, queuedAt, request.askedAt)
+        val cpu = StripTrace.cpuStamp()
         val answer = try {
             compute(request.query)
         } finally {
             computing = null
         }
+        StripTrace.done(request.id, started, cpu)
         val attached = request.finish()
-        if (request.direct) request.onAnswer(answer) else deliver.execute { request.onAnswer(answer) }
-        if (attached != null) deliver.execute { attached(answer) }
+        if (request.direct) request.onAnswer(answer) else post(request.id, request.onAnswer, answer)
+        if (attached != null) post(request.id, attached, answer)
+    }
+
+    /** Hands question [id]'s [answer] to [onAnswer] on [deliver]. */
+    private fun post(id: Int, onAnswer: (Answer) -> Unit, answer: Answer) {
+        val posted = StripTrace.stamp()
+        deliver.execute {
+            StripTrace.deliver(id, posted)
+            onAnswer(answer)
+        }
     }
 
     private fun compute(query: Query): Answer {
@@ -336,20 +434,24 @@ class SuggestionEngine(
      * back in the queue behind it.
      */
     private fun saveWhenIdle() {
+        val queued = StripTrace.stamp()
         execute {
             when {
                 unsaved == 0 -> Unit
                 pending.get() != null -> saveWhenIdle()
+                // Traced, the save is wrapped in a lambda; untraced, it allocates nothing more than it did.
+                StripTrace.on -> StripTrace.task("save", queued) { save() }
                 else -> save()
             }
         }
     }
 
-    /** Queues a history change; answers computed before it stop counting as current right away. */
-    private fun change(block: () -> Unit) {
+    /** Queues a history change ([name] for [StripTrace]); answers computed before it stop counting as current right away. */
+    private fun change(name: String, block: () -> Unit) {
         val g = ++requested
+        val queued = StripTrace.stamp()
         execute {
-            block()
+            StripTrace.task(name, queued, block)
             applied = g
         }
     }
@@ -359,8 +461,14 @@ class SuggestionEngine(
         unsaved = 0
     }
 
-    private fun enqueue(block: () -> Unit) {
-        execute(block)
+    /**
+     * Queues a worker task other than a question; [name] names it for [StripTrace]. With the trace off when
+     * it is queued, [block] goes to the worker as it is (no wrapper) and is not traced.
+     */
+    private fun enqueue(name: String, block: () -> Unit): Boolean {
+        if (!StripTrace.on) return execute(block)
+        val queued = StripTrace.stamp()
+        return execute { StripTrace.task(name, queued, block) }
     }
 
     private fun execute(block: () -> Unit): Boolean = execute(Runnable(block))
@@ -368,6 +476,16 @@ class SuggestionEngine(
     private fun execute(task: Runnable): Boolean = runCatching { worker.execute(task) }.isSuccess
 
     companion object {
+        /**
+         * Whether the key that made [query]'s word asks for it as it is handled ([prefetch]) rather than at
+         * the strip's next frame: a word Space may correct (the answer carries its correction, [spaceAnswer]),
+         * and a word's first letter whatever its context, also before that was read ([TypingContext.NONE],
+         * no correction). The first letter's words are the strip's first over a chip, Undo or the toolbar
+         * ([FirstLetterSwitch]); asked at the key the worker starts on them a frame sooner, and the strip's
+         * own question joins it or, still waiting, takes its place.
+         */
+        fun asksAtKey(query: Query): Boolean = query.autoCorrect || query.typed.length == 1
+
         /**
          * [answer] asks about the same word as [current], as typed then: its letters a start of [current]'s
          * with only word characters after them ([FirstLetterSwitch.sameWordPrefix]; "h" of "hel", "hel"
@@ -409,6 +527,8 @@ class SuggestionEngine(
         private const val NANOS_PER_MS = 1_000_000L
         private const val SAVE_EVERY = 20
         private const val PREDICTIONS = 3
+        /** [warm]'s question: a common first letter. */
+        private const val WARM_TYPED = "t"
     }
 }
 

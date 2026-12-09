@@ -1,0 +1,267 @@
+package xyz.beffa.frog.companion.keyboard
+
+import android.os.Debug
+import android.os.Process
+import android.util.Log
+import android.view.Choreographer
+import xyz.beffa.frog.companion.BuildConfig
+
+/**
+ * The strip's timeline from a key to the words it shows, one logcat line per event under [TAG]: where a
+ * first letter's words lose their time on a device (r16: Frog's first words came 95-139 ms after the first
+ * key, median about 117, Gboard's 41-176, median about 92, with the predictor itself at 0.2-2.5 ms per
+ * word on the JVM). It answers which of these it is: the worker queue ([SuggestionEngine]'s other tasks
+ * ahead of the question), the worker thread starved of CPU (wall time well above CPU time), or the answer
+ * waiting for the main thread.
+ *
+ * Off unless the tag is enabled when a field opens ([startField], from onStartInputView):
+ * `adb shell setprop log.tag.FrogStrip DEBUG`, then focus a field; `adb logcat -s FrogStrip` reads it, and
+ * `adb shell setprop log.tag.FrogStrip ""` turns it off again at the next field. It works in every build
+ * type, the capture build included ([BuildConfig.DEBUG] is false there). Only debug builds log the letters
+ * of the word asked about; every other build, the capture build included (release code, installable
+ * anywhere), logs only their count (`typed=#3`), which still tells a burst's prefixes apart. Off, every call
+ * returns after reading one volatile boolean and allocates nothing.
+ *
+ * One line per event: `t=<uptime ns> ev=<name> k=v ...`, t from [System.nanoTime] (CLOCK_MONOTONIC: the
+ * clock of SystemClock.uptimeMillis and of Choreographer's frame times), durations in ms with two
+ * decimals, `-` for a duration whose start was not stamped (the trace turned on in between). Events:
+ * - `field`: a field opened with the trace on; then `prio thread=main nice=<n>` and, from the worker,
+ *   `prio thread=worker nice=<n>` (Linux nice values: 0 default, -2 foreground, -4 display, lower is more).
+ * - `key kind=<STANDARD|DELETE|SPACE|ENTER>`: a key went down (its press feedback).
+ * - `commit len=<n>`: a key's text is committed; n is the length of the word being composed after it.
+ * - `first since=<uptime ms>`: a word's first letter; since is the first letter's clock
+ *   ([FirstLetterHold.since]), -1 when the strip does not wait for its words.
+ * - `ask id=<n> kind=<prefetch|request|await> typed=<w> ctx=<none|set>`: a question goes to the worker's
+ *   queue; ctx none is a word asked before the words before it were read.
+ * - `coalesced id=<n> by=<m>`: question n, still waiting, was replaced by the newer m (newest wins); n's
+ *   answer never comes.
+ * - `attach id=<n>`: the strip's question joined the same question n, already being computed.
+ * - `drain id=<n> wait=<ms> age=<ms>`: the worker takes question n; wait is the time since its drain task was
+ *   queued (what the worker did before it), age the time since n itself was asked.
+ * - `done id=<n> ms=<wall> cpu=<ms>`: n computed; wall minus cpu is time the worker was ready but not running
+ *   (starved) or blocked (page faults, loading).
+ * - `deliver id=<n> delay=<ms>`: n's answer reaches the main thread, delay after the worker posted it.
+ * - `task name=<prepare|warm|glideWords|learn|keep|unlearn|block|save|flush|late> ms=<wall> cpu=<ms> wait=<ms>`:
+ *   any other worker task, with its time in the queue.
+ * - `offer step=<wait|show|showStale|pass> typed=<w> answer=<w> [until=<uptime ms>]`: what the first
+ *   letter's wait ([FirstLetterHold.offer]) does with the best words in hand.
+ * - `floor`: the first letter's switch at [FirstLetterSwitch.MIN_MS] fired.
+ * - `hold what=<start|cap>`: the strip starts keeping what it shows for words, or the 150 ms cap gave up.
+ * - `show typed=<w> answer=<w> stale=<0|1>`: the wait ends with words, applied now; then
+ *   `frame vsync=<frame time ns> after=<ms>` for the first frame callback after it. A show inside the strip's
+ *   own frame callback (no `deliver` or `floor` line just before it) drew in the frame before that one.
+ *
+ * Thread-safe: the worker logs its events itself.
+ */
+object StripTrace {
+    const val TAG = "FrogStrip"
+
+    /** What the trace reads and writes through: the device's, or a test's ([StripTraceTest]). */
+    interface Env {
+        /** Uptime in ns ([System.nanoTime]). */
+        fun nanos(): Long
+
+        /** CPU time of the calling thread in ns. */
+        fun threadCpuNanos(): Long
+
+        /** The calling thread's nice value. */
+        fun threadPriority(): Int
+
+        /** Whether the tag is enabled for debug lines. */
+        fun loggable(): Boolean
+
+        fun write(line: String)
+
+        /** Runs [callback] at the next frame. Main thread. */
+        fun postFrame(callback: Choreographer.FrameCallback)
+    }
+
+    /** The device's: logcat, Choreographer, the kernel's clocks. */
+    object AndroidEnv : Env {
+        override fun nanos(): Long = System.nanoTime()
+        override fun threadCpuNanos(): Long = Debug.threadCpuTimeNanos()
+        override fun threadPriority(): Int = Process.getThreadPriority(Process.myTid())
+        override fun loggable(): Boolean = Log.isLoggable(TAG, Log.DEBUG)
+        override fun write(line: String) {
+            Log.d(TAG, line)
+        }
+        override fun postFrame(callback: Choreographer.FrameCallback) = Choreographer.getInstance().postFrameCallback(callback)
+    }
+
+    @Volatile var env: Env = AndroidEnv
+
+    /** Read by every call: false, nothing is logged or allocated. */
+    @Volatile var on = false
+        private set
+
+    /**
+     * Whether a word's letters are logged, not only its length: debug builds only. The capture build is
+     * release code that can leave the lead's device, and a keyboard writes nothing typed to logcat there.
+     * A var for [StripTraceTest].
+     */
+    @Volatile var logsText = BuildConfig.DEBUG
+
+    /** Main thread: when the last [show] was, for its [frame] line, and whether that line is still coming. */
+    private var shownAt = 0L
+    private var framePosted = false
+    private val frame = Choreographer.FrameCallback { frameTimeNanos ->
+        framePosted = false
+        if (on) write(line("frame").append(" vsync=").append(frameTimeNanos).ms(" after", shownAt, frameTimeNanos))
+    }
+
+    /** A field opens: turns the trace on or off as the tag says, and logs the main thread's priority. Main thread. */
+    fun startField() {
+        on = runCatching { env.loggable() }.getOrDefault(false)
+        // A frame line lost with an earlier field's window never holds back this field's.
+        framePosted = false
+        if (!on) return
+        write(line("field"))
+        priority("main")
+    }
+
+    /** Turns the trace off (tests). */
+    fun stop() {
+        on = false
+    }
+
+    /** Now, when the trace is on; 0 otherwise (a start [ms] prints as `-`). */
+    fun stamp(): Long = if (on) env.nanos() else 0L
+
+    /** The calling thread's CPU time, when the trace is on; 0 otherwise. */
+    fun cpuStamp(): Long = if (on) env.threadCpuNanos() else 0L
+
+    /** Logs the calling thread's nice value as [thread]'s. */
+    fun priority(thread: String) {
+        if (!on) return
+        write(line("prio").append(" thread=").append(thread).append(" nice=").append(env.threadPriority()))
+    }
+
+    fun key(kind: KeyFeedback) {
+        if (!on) return
+        write(line("key").append(" kind=").append(kind.name))
+    }
+
+    fun commit(composingLength: Int) {
+        if (!on) return
+        write(line("commit").append(" len=").append(composingLength))
+    }
+
+    fun firstLetter(sinceMs: Long) {
+        if (!on) return
+        write(line("first").append(" since=").append(sinceMs))
+    }
+
+    fun ask(id: Int, kind: String, typed: String, contextKnown: Boolean) {
+        if (!on) return
+        write(line("ask").id(id).append(" kind=").append(kind).typed(" typed", typed).append(" ctx=").append(if (contextKnown) "set" else "none"))
+    }
+
+    fun coalesced(id: Int, by: Int) {
+        if (!on) return
+        write(line("coalesced").id(id).append(" by=").append(by))
+    }
+
+    fun attach(id: Int) {
+        if (!on) return
+        write(line("attach").id(id))
+    }
+
+    /** The worker takes question [id]; returns when (0 with the trace off), for [done]. */
+    fun drain(id: Int, drainQueuedAt: Long, askedAt: Long): Long {
+        if (!on) return 0L
+        val now = env.nanos()
+        write(line("drain", now).id(id).ms(" wait", drainQueuedAt, now).ms(" age", askedAt, now))
+        return now
+    }
+
+    fun done(id: Int, startedAt: Long, cpuAt: Long) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("done", now).id(id).ms(" ms", startedAt, now).ms(" cpu", cpuAt, env.threadCpuNanos()))
+    }
+
+    fun deliver(id: Int, postedAt: Long) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("deliver", now).id(id).ms(" delay", postedAt, now))
+    }
+
+    /** Runs [block], a worker task other than a question, logging it as [name] when the trace is on. */
+    fun task(name: String, queuedAt: Long, block: () -> Unit) {
+        if (!on) {
+            block()
+            return
+        }
+        val started = env.nanos()
+        val cpu = env.threadCpuNanos()
+        block()
+        val now = env.nanos()
+        write(line("task", now).append(" name=").append(name).ms(" ms", started, now).ms(" cpu", cpu, env.threadCpuNanos()).ms(" wait", queuedAt, started))
+    }
+
+    fun offer(step: FirstLetterHold.Step<*>, typed: String, answerTyped: String) {
+        if (!on) return
+        val b = line("offer").append(" step=")
+        when (step) {
+            is FirstLetterHold.Step.Show -> b.append(if (step.stale) "showStale" else "show")
+            is FirstLetterHold.Step.Wait -> b.append("wait")
+            FirstLetterHold.Step.Pass -> b.append("pass")
+        }
+        b.typed(" typed", typed).typed(" answer", answerTyped)
+        if (step is FirstLetterHold.Step.Wait) b.append(" until=").append(step.untilMs)
+        write(b)
+    }
+
+    fun floor() {
+        if (!on) return
+        write(line("floor"))
+    }
+
+    fun holdStart() {
+        if (!on) return
+        write(line("hold").append(" what=start"))
+    }
+
+    fun holdCap() {
+        if (!on) return
+        write(line("hold").append(" what=cap"))
+    }
+
+    /** The first letter's wait ends with words; the next frame callback logs its frame time. Main thread. */
+    fun show(typed: String, answerTyped: String, stale: Boolean) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("show", now).typed(" typed", typed).typed(" answer", answerTyped).append(" stale=").append(if (stale) 1 else 0))
+        shownAt = now
+        if (!framePosted) {
+            framePosted = true
+            env.postFrame(frame)
+        }
+    }
+
+    private fun line(event: String, now: Long = env.nanos()): StringBuilder = StringBuilder(96).append("t=").append(now).append(" ev=").append(event)
+
+    private fun StringBuilder.id(id: Int): StringBuilder = append(" id=").append(id)
+
+    private fun StringBuilder.typed(key: String, typed: String): StringBuilder {
+        append(key).append('=')
+        return if (logsText) append(typed) else append('#').append(typed.length)
+    }
+
+    /**
+     * " key=<ms from [from] to [to]>" with two decimals, negative when [to] is earlier (a frame's vsync
+     * before the show it follows); `-` when [from] was not stamped.
+     */
+    private fun StringBuilder.ms(key: String, from: Long, to: Long): StringBuilder {
+        append(key).append('=')
+        if (from == 0L) return append('-')
+        val nanos = to - from
+        if (nanos < 0) append('-')
+        val hundredths = (kotlin.math.abs(nanos) + 5_000L) / 10_000L
+        append(hundredths / 100).append('.')
+        if (hundredths % 100 < 10) append('0')
+        return append(hundredths % 100)
+    }
+
+    private fun write(line: StringBuilder) = env.write(line.toString())
+}
