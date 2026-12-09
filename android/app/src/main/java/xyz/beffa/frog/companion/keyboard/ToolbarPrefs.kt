@@ -9,14 +9,9 @@ import android.content.Context
 class ToolbarPrefs(context: Context) : ResizeState.Store {
     private val prefs = context.applicationContext.getSharedPreferences("keyboard", Context.MODE_PRIVATE)
 
-    /**
-     * The bar's square slots and its round slot. The round slot is its own key: keyboards from before
-     * it was replaceable have none, so every existing bar reads the Mac there ([ToolbarConfig.decode]),
-     * and the square slots keep the format older keyboards read.
-     */
     var toolbar: ToolbarConfig
-        get() = ToolbarConfig.decode(prefs.getString("toolbar_tools", null), prefs.getString("toolbar_round", null))
-        set(v) = prefs.edit().putString("toolbar_tools", v.encode()).putString("toolbar_round", v.encodeRound()).apply()
+        get() = ToolbarConfig.decode(prefs.getString("toolbar_tools", null))
+        set(v) = prefs.edit().putString("toolbar_tools", v.encode()).apply()
 
     /**
      * The bar was customised from the features menu at least once, so the menu stops showing its

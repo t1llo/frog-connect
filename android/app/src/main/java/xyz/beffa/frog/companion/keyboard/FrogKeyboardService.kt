@@ -2248,7 +2248,6 @@ class FrogKeyboardService :
      */
     private fun refreshToolbar(s: Strip, chip: Strip.Chip?) {
         s.tools = toolbarConfig.visibleIn(field)
-        showRoundTool(s)
         s.linkTone = linkTone()
         s.passwordField = stripField.password
         s.chip = chip
@@ -2412,17 +2411,10 @@ class FrogKeyboardService :
         if (strip?.activePanel == Strip.ActivePanel.MAC) onBackFromPanel() else openQuickPanel(QuickPanel.Mode.MAC)
     }
 
-    /** The bar's round slot (Gboard's mic position): its tool, the Mac by default, and whether it works here. */
-    private fun showRoundTool(s: Strip) {
-        s.roundTool = toolbarConfig.round
-        s.roundAvailable = toolbarConfig.round.availableIn(field)
-    }
-
     override fun onToolbarChanged(config: ToolbarConfig) {
         toolbarConfig = config
         toolbarPrefs.toolbar = config
         strip?.tools = config.visibleIn(field)
-        strip?.let(::showRoundTool)
         // Customised: the "Drag here to replace" tip has done its job.
         if (!toolbarPrefs.toolbarCustomized) toolbarPrefs.toolbarCustomized = true
         if (!toolbarPrefs.menuTipShown) toolbarPrefs.menuTipShown = true
@@ -2444,7 +2436,7 @@ class FrogKeyboardService :
                 sendUndo()
             }
             ToolbarTool.LANGUAGES -> openQuickPanel(QuickPanel.Mode.LANGUAGE)
-            ToolbarTool.MAC -> onMacButton()
+            ToolbarTool.MAC -> openQuickPanel(QuickPanel.Mode.MAC)
             ToolbarTool.CLIPBOARD -> openClipPanel()
             ToolbarTool.SETTINGS -> openApp(settings = true)
             ToolbarTool.THEME -> openThemePage()
