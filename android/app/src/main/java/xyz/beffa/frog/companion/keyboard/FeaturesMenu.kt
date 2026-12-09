@@ -150,7 +150,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
             dragX = downX
             dragY = downY
             hoverSlot = slotAt(dragX, dragY)
-            if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            keyHaptic(HapticFeedbackConstants.LONG_PRESS, theme.vibrateEnabled)
             parent?.requestDisallowInterceptTouchEvent(true)
             invalidate()
             invalidateTip()
@@ -471,7 +471,7 @@ class FeaturesMenu(context: Context, private val theme: KeyboardTheme, private v
                 lastY = event.y
                 scrolling = false
                 pressed = targetAt(event.x, event.y)
-                if (pressed != null && theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (pressed != null) keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
                 if (pressed is Target.Top || pressed is Target.Tile) {
                     handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }

@@ -630,7 +630,7 @@ class ClipPanel(
             if (!macPage) {
                 isLongClickable = true
                 setOnLongClickListener {
-                    if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    keyHaptic(HapticFeedbackConstants.LONG_PRESS, theme.vibrateEnabled)
                     if (!editing) showMenu(entry, this)
                     true
                 }
@@ -730,7 +730,7 @@ class ClipPanel(
     // region views
 
     private fun tick(v: View) {
-        if (theme.vibrateEnabled) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        v.keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
     }
 
     /** Cap height of [face] per px of text size, measured once per face. */

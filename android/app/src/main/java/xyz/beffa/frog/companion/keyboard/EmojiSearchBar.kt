@@ -188,7 +188,7 @@ class EmojiSearchBar(
     }
 
     private fun haptic() {
-        if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
     }
 
     /** The matching emoji in two rows, filled column by column, in a strip that scrolls sideways. */

@@ -182,7 +182,7 @@ class OneHandedFrame(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pressed = OneHandedGeometry.buttonAt(event.y, keysTop, keysBottom)
-                    if (pressed >= 0 && theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (pressed >= 0) keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
                     invalidate()
                 }
                 MotionEvent.ACTION_MOVE -> if (pressed >= 0 && OneHandedGeometry.buttonAt(event.y, keysTop, keysBottom) != pressed) {

@@ -432,7 +432,7 @@ class QuickPanel(
         background = RippleDrawable(ColorStateList.valueOf(theme.pressedKey), shape, null)
         isClickable = true
         setOnClickListener {
-            if (theme.vibrateEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            keyHaptic(HapticFeedbackConstants.KEYBOARD_TAP, theme.vibrateEnabled)
             onClick()
         }
     }
