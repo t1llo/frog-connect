@@ -277,7 +277,11 @@ class ThemeCatalogTest {
         assertPx("third card right", 1008, px(ThemeCardSpec.cardLeftDp(screenDp, 2) + w))
         assertPx("gutter", 24, px(ThemeCardSpec.GUTTER_DP))
         assertPx("ring", 9, px(ThemeCardSpec.RING_DP))
-        assertPx("corner", 55, px(ThemeCardSpec.CORNER_DP))
+        // Corners fitted to Gboard's anti-aliased edges (r14c-r16c): 54.5 px outside, 45 px inside the
+        // ring, half a pixel tighter than concentric.
+        assertEquals(54.5f, ThemeCardSpec.CORNER_DP * density, 0.001f)
+        assertEquals(45f, ThemeCardSpec.INNER_CORNER_DP * density, 0.001f)
+        assertEquals(0.5f, (ThemeCardSpec.CORNER_DP - ThemeCardSpec.RING_DP - ThemeCardSpec.INNER_CORNER_DP) * density, 0.001f)
     }
 
     @Test

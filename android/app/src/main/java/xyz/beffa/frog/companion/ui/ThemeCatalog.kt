@@ -191,7 +191,8 @@ object MyThemeOptions {
 
 /**
  * The Theme page's measurements, from Gboard's page in the 1080 x 2412 px, 480 dpi capture (3 px per
- * dp): cards 296 x 222 px from x = 72 with 24 px gutters, a 9 px ring, 55 px corners. The thumbnail's
+ * dp): cards 296 x 222 px from x = 72 with 24 px gutters, a 9 px ring, 54.5 px corners outside and 45
+ * inside the ring. The thumbnail's
  * marks are fractions of the card so they hold on any width.
  */
 object ThemeCardSpec {
@@ -203,7 +204,19 @@ object ThemeCardSpec {
     /** Card height over width (4:3). */
     const val ASPECT = 0.75f
     const val RING_DP = 3f
-    const val CORNER_DP = 55f / 3f
+    /**
+     * The card's (and its ring's) outer corner, 54.5 px. Fitted to Gboard's anti-aliased edges, the
+     * "+" card's accent ring against the page in r14c-r16c, both themes: 54.5 px outside and 45 px
+     * inside the ring (each the best of a 0.1 px sweep, the same in every corner and round), where
+     * Frog's 55 / 46 put both arcs about 0.4 px further in along the diagonal. The same fit recovers
+     * Frog's own 55 / 46 from its captures exactly.
+     */
+    const val CORNER_DP = 54.5f / 3f
+    /**
+     * The corner inside the ring, where the thumbnail's background starts: 45 px, half a pixel tighter
+     * than concentric with [CORNER_DP] (54.5 - 9 = 45.5), as Gboard's measures.
+     */
+    const val INNER_CORNER_DP = 15f
     /** The selected ring is the accent at this opacity over the page. */
     const val SELECTED_RING_ALPHA = 0.8f
 

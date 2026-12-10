@@ -555,11 +555,11 @@ private fun Modifier.themeThumbnail(
     keyInk: Int? = null,
 ): Modifier = drawWithCache {
     val ring = Spec.RING_DP.dp.toPx()
-    val corner = Spec.CORNER_DP.dp.toPx()
+    val innerCorner = Spec.INNER_CORNER_DP.dp.toPx()
     val w = size.width
     val h = size.height
     val inner = Path().apply {
-        addRoundRect(RoundRect(ring, ring, w - ring, h - ring, CornerRadius((corner - ring).coerceAtLeast(0f))))
+        addRoundRect(RoundRect(ring, ring, w - ring, h - ring, CornerRadius(innerCorner)))
     }
     val pillTopLeft = Offset(w * Spec.PILL_LEFT, h * Spec.PILL_TOP)
     val pillSize = Size(w * (Spec.PILL_RIGHT - Spec.PILL_LEFT), h * (Spec.PILL_BOTTOM - Spec.PILL_TOP))
@@ -682,10 +682,9 @@ private fun AddThemeCard(page: ThemePageColors, onClick: () -> Unit) {
             .semantics { contentDescription = "New theme" }
             .drawWithCache {
                 val ring = Spec.RING_DP.dp.toPx()
-                val corner = Spec.CORNER_DP.dp.toPx()
                 val inner = Path().apply {
                     addRoundRect(
-                        RoundRect(ring, ring, size.width - ring, size.height - ring, CornerRadius((corner - ring).coerceAtLeast(0f))),
+                        RoundRect(ring, ring, size.width - ring, size.height - ring, CornerRadius(Spec.INNER_CORNER_DP.dp.toPx())),
                     )
                 }
                 val arm = Spec.PLUS_DP.dp.toPx() / 2f
