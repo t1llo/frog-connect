@@ -78,15 +78,30 @@ object ThemeCatalog {
     fun swatchOf(style: KeyboardThemeStyle, dark: Boolean): Swatch = swatchOf(style, KeyboardPalettes.fixedPalette(style, dark), dark)
 
     /**
+     * The Red and Green cards' space bars as Gboard's Theme page draws them, white at about 44.5 % over
+     * the card (r16c theme_panel, both pages: #DF8888 on #C62828, #97CA99 on #43A047), paler than the
+     * keyboards' own key colours. Only the cards: no capture of Gboard's Red or Green keyboard exists,
+     * so [KeyboardPalettes] keeps its keys.
+     */
+    const val RED_CARD_BAR = 0xFFDF8888.toInt()
+    const val GREEN_CARD_BAR = 0xFF97CA99.toInt()
+
+    /**
      * [style]'s thumbnail in the colours of [p], its [dark] or light palette. Gboard's Dynamic Color
      * card draws its space bar in the ?123 key's tone on the light card (accent2 200) and in the key
-     * colour on the dark one; its enter dot is the Enter key's accent1 200 in both.
+     * colour on the dark one; its enter dot is the Enter key's accent1 200 in both. Red and Green take
+     * Gboard's card bars ([RED_CARD_BAR], [GREEN_CARD_BAR]).
      */
     internal fun swatchOf(style: KeyboardThemeStyle, p: KeyboardPalettes.Palette, dark: Boolean): Swatch = Swatch(
         background = p.background,
         key = p.key,
         enter = p.enterKey,
-        bar = if (style == KeyboardThemeStyle.DYNAMIC && !dark) p.modeKey else p.key,
+        bar = when {
+            style == KeyboardThemeStyle.DYNAMIC && !dark -> p.modeKey
+            style == KeyboardThemeStyle.RED -> RED_CARD_BAR
+            style == KeyboardThemeStyle.GREEN -> GREEN_CARD_BAR
+            else -> p.key
+        },
     )
 
     /** A "My themes" thumbnail: exactly the colours the keyboard draws. */
@@ -176,7 +191,8 @@ object MyThemeOptions {
 
 /**
  * The Theme page's measurements, from Gboard's page in the 1080 x 2412 px, 480 dpi capture (3 px per
- * dp): cards 296 x 222 px from x = 72 with 24 px gutters, a 9 px ring, 55 px corners. The thumbnail's
+ * dp): cards 296 x 222 px from x = 72 with 24 px gutters, a 9 px ring, 54.5 px corners outside and 45
+ * inside the ring. The thumbnail's
  * marks are fractions of the card so they hold on any width.
  */
 object ThemeCardSpec {
@@ -188,7 +204,19 @@ object ThemeCardSpec {
     /** Card height over width (4:3). */
     const val ASPECT = 0.75f
     const val RING_DP = 3f
-    const val CORNER_DP = 55f / 3f
+    /**
+     * The card's (and its ring's) outer corner, 54.5 px. Fitted to Gboard's anti-aliased edges, the
+     * "+" card's accent ring against the page in r14c-r16c, both themes: 54.5 px outside and 45 px
+     * inside the ring (each the best of a 0.1 px sweep, the same in every corner and round), where
+     * Frog's 55 / 46 put both arcs about 0.4 px further in along the diagonal. The same fit recovers
+     * Frog's own 55 / 46 from its captures exactly.
+     */
+    const val CORNER_DP = 54.5f / 3f
+    /**
+     * The corner inside the ring, where the thumbnail's background starts: 45 px, half a pixel tighter
+     * than concentric with [CORNER_DP] (54.5 - 9 = 45.5), as Gboard's measures.
+     */
+    const val INNER_CORNER_DP = 15f
     /** The selected ring is the accent at this opacity over the page. */
     const val SELECTED_RING_ALPHA = 0.8f
 
@@ -301,7 +329,7 @@ object ThemeCardSpec {
  * with the right edge and no track, in the page's label tone over its background (#96969F light,
  * #70717A dark, the least faded Gboard capture). It runs from 88 dp under the scrolling area's top (y = 588 px, under the
  * large title) to its bottom. Android's timing, from the first frame the person sees: shown on open for
- * [INITIAL_MS], shown while the page moves, and faded out over 250 ms once it has been still for
+ * [INITIAL_MS] ([INITIAL_MS_DARK] on a dark page), shown while the page moves, and faded out over 250 ms once it has been still for
  * 300 ms. Sizes are in px.
  */
 object ThemeScrollbar {
@@ -320,6 +348,17 @@ object ThemeScrollbar {
      * to be still whole at that moment.
      */
     const val INITIAL_MS = 2200L
+    /**
+     * The hold on open on a dark page, tuned to Gboard's dark captures rather than to Android: its dark
+     * thumb is mid-fade at the capture in nearly every round (its red channel at x 1072 over (30,31,37),
+     * r07c, r08-r12, r13c-r16c: 89, 94, 111, 83, none, 94, 87, 116, 104, 48; about 0.64 of the whole
+     * thumb's 116-118 on average), because in the dark run its page comes up sooner than in the light one, which starts
+     * cold and is still whole. With the shot about 1.75 s after Frog's page gains focus, 1650 ms puts it
+     * 100 ms into the 250 ms fade, the thumb at 0.6. The lead gates it on device (dark thumb 48-116 in
+     * at least 2 of 3 captures) and may tune this one constant; the whole dark thumb's colour
+     * ([DARK_MIX]) is untouched, so scrolling still shows (112,113,121).
+     */
+    const val INITIAL_MS_DARK = 1650L
     /**
      * The longest the open waits for the page's window to show (gain focus) before starting the hold
      * anyway, so a window that never gets focus (another app focused in split screen) still fades.
@@ -353,13 +392,21 @@ object ThemeScrollbar {
         return trackTop + (viewport - trackTop - length) * (scroll / max).coerceIn(0f, 1f)
     }
 
-    /** How long the thumb stays before it fades: longer when the page has just opened. */
-    fun holdMs(opening: Boolean): Long = if (opening) INITIAL_MS else DELAY_MS
+    /**
+     * How long the thumb stays before it fades: longer when the page has just opened, and on open
+     * shorter on a [dark] page ([INITIAL_MS_DARK]) than on a light one ([INITIAL_MS]).
+     */
+    fun holdMs(opening: Boolean, dark: Boolean = false): Long = when {
+        !opening -> DELAY_MS
+        dark -> INITIAL_MS_DARK
+        else -> INITIAL_MS
+    }
 
     /**
      * When the thumb shows, Android's scrollbar timing as a clock-driven state machine (times in ms on
      * one monotonic clock): until [open] it shows (the page is drawn but not yet in sight); [open], at
-     * the first frame the person sees, shows it for [INITIAL_MS]; [update] with the page's scroll offset
+     * the first frame the person sees, shows it for its hold ([holdMs] on opening: [INITIAL_MS], or
+     * [INITIAL_MS_DARK] on a dark page); [update] with the page's scroll offset
      * keeps it while the page moves and, once it stops, holds it [DELAY_MS] more; then it fades out
      * over [FADE_MS]. A report with the offset unchanged and the page still (the first one after open)
      * leaves the timing as it was.
@@ -370,11 +417,11 @@ object ThemeScrollbar {
         private var moving = false
         private var lastScroll = 0
 
-        fun open(now: Long, scroll: Int) {
+        fun open(now: Long, scroll: Int, holdMs: Long = INITIAL_MS) {
             opened = true
             moving = false
             lastScroll = scroll
-            fadeStart = now + INITIAL_MS
+            fadeStart = now + holdMs
         }
 
         fun update(now: Long, scroll: Int, moving: Boolean) {

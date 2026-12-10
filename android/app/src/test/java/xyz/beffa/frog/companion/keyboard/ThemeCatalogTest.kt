@@ -157,10 +157,44 @@ class ThemeCatalogTest {
         val dark = ThemeCatalog.swatchOf(KeyboardThemeStyle.DYNAMIC, KeyboardPalettes.dynamicPalette(true, 34, ::sys), dark = true)
         assertEquals(sys(android.R.color.system_surface_container_highest_dark), dark.bar)
         assertEquals(sys(android.R.color.system_accent1_200), dark.enter)
-        // Every other card's bar is its key colour.
-        for (card in ThemeCatalog.cards(dynamicAvailable = true).filter { it.style != KeyboardThemeStyle.DYNAMIC }) {
+        // Every other card's bar but Red's and Green's is its key colour.
+        val ownBars = setOf(KeyboardThemeStyle.DYNAMIC, KeyboardThemeStyle.RED, KeyboardThemeStyle.GREEN)
+        for (card in ThemeCatalog.cards(dynamicAvailable = true).filter { it.style !in ownBars }) {
             assertEquals(card.id, card.light.key, card.light.bar)
             assertEquals(card.id, card.dark.key, card.dark.bar)
+        }
+    }
+
+    @Test
+    fun redAndGreenCardsTakeGboardsPaleBars() {
+        // r16c theme_panel, the same on the light and the dark page: Gboard's Red card bar (223,136,136)
+        // on (198,40,40), Green's (151,202,153) on (67,160,71), where Frog drew its key colours.
+        val cards = ThemeCatalog.cards(dynamicAvailable = true).associateBy { it.style }
+        for (darkPage in listOf(false, true)) {
+            val red = cards.getValue(KeyboardThemeStyle.RED).swatch(darkPage)
+            assertEquals(0xFFDF8888.toInt(), red.bar)
+            assertEquals(0xFFC62828.toInt(), red.background)
+            val green = cards.getValue(KeyboardThemeStyle.GREEN).swatch(darkPage)
+            assertEquals(0xFF97CA99.toInt(), green.bar)
+            assertEquals(0xFF43A047.toInt(), green.background)
+        }
+        // White at about 44.5 % over the card, per channel within a level.
+        fun over(card: Int, t: Float, shift: Int): Int = ((card shr shift and 0xFF) + (255 - (card shr shift and 0xFF)) * t).roundToInt()
+        for ((card, bar) in listOf(0xFFC62828.toInt() to ThemeCatalog.RED_CARD_BAR, 0xFF43A047.toInt() to ThemeCatalog.GREEN_CARD_BAR)) {
+            for (shift in intArrayOf(16, 8, 0)) assertTrue(abs(over(card, 0.445f, shift) - (bar shr shift and 0xFF)) <= 1)
+        }
+        // Only the cards: the keyboards keep their own keys.
+        assertNotEquals(ThemeCatalog.RED_CARD_BAR, KeyboardPalettes.fixedPalette(KeyboardThemeStyle.RED, false).key)
+        assertNotEquals(ThemeCatalog.GREEN_CARD_BAR, KeyboardPalettes.fixedPalette(KeyboardThemeStyle.GREEN, false).key)
+        assertEquals(KeyboardPalettes.fixedPalette(KeyboardThemeStyle.RED, false).key, cards.getValue(KeyboardThemeStyle.RED).light.key)
+        // The other Gboard cards' bars, sampled on the same captures, already match.
+        val sampled = mapOf(
+            KeyboardThemeStyle.SLATE to 0xFFC9CED1, KeyboardThemeStyle.SLATE_DARK to 0xFF3B464C,
+            KeyboardThemeStyle.CLOUD to 0xFFE1E2E2, KeyboardThemeStyle.STEEL to 0xFF565A5E,
+            KeyboardThemeStyle.LIGHT to 0xFFFFFFFF, KeyboardThemeStyle.DARK to 0xFF444746,
+        )
+        for ((style, bar) in sampled) {
+            for (darkPage in listOf(false, true)) assertEquals(style.id, bar.toInt(), cards.getValue(style).swatch(darkPage).bar)
         }
     }
 
@@ -183,8 +217,9 @@ class ThemeCatalogTest {
             "slate_dark" to (swatch(0xFF263238, 0xFF3B464C, 0xFF80CBC4) to null),
             "cloud" to (swatch(0xFFF8F9FA, 0xFFE1E2E2, 0xFF1A73E8) to null),
             "steel" to (swatch(0xFF363B40, 0xFF565A5E, 0xFF5E97F6) to null),
-            "red" to (swatch(0xFFC62828, 0xFFD23E3E, 0xFFF44336) to null),
-            "green" to (swatch(0xFF43A047, 0xFF56A95A, 0xFF2D7D32) to null),
+            // Red and Green: the keyboards' keys, and Gboard's pale card bars (redAndGreenCardsTakeGboardsPaleBars).
+            "red" to (swatch(0xFFC62828, 0xFFD23E3E, 0xFFF44336).copy(bar = 0xFFDF8888.toInt()) to null),
+            "green" to (swatch(0xFF43A047, 0xFF56A95A, 0xFF2D7D32).copy(bar = 0xFF97CA99.toInt()) to null),
         )
         for (card in ThemeCatalog.cards(ThemeCatalog.Section.COLORS, dynamicAvailable = true)) {
             val (light, dark) = expected.getValue(card.id)
@@ -199,7 +234,12 @@ class ThemeCatalogTest {
         for (style in KeyboardThemeStyle.entries) {
             for (dark in listOf(false, true)) {
                 val p = KeyboardPalettes.fixedPalette(style, dark)
-                val bar = if (style == KeyboardThemeStyle.DYNAMIC && !dark) p.modeKey else p.key
+                val bar = when {
+                    style == KeyboardThemeStyle.DYNAMIC && !dark -> p.modeKey
+                    style == KeyboardThemeStyle.RED -> ThemeCatalog.RED_CARD_BAR
+                    style == KeyboardThemeStyle.GREEN -> ThemeCatalog.GREEN_CARD_BAR
+                    else -> p.key
+                }
                 assertEquals(ThemeCatalog.Swatch(p.background, p.key, p.enterKey, bar), ThemeCatalog.swatchOf(style, dark))
             }
         }
@@ -237,7 +277,11 @@ class ThemeCatalogTest {
         assertPx("third card right", 1008, px(ThemeCardSpec.cardLeftDp(screenDp, 2) + w))
         assertPx("gutter", 24, px(ThemeCardSpec.GUTTER_DP))
         assertPx("ring", 9, px(ThemeCardSpec.RING_DP))
-        assertPx("corner", 55, px(ThemeCardSpec.CORNER_DP))
+        // Corners fitted to Gboard's anti-aliased edges (r14c-r16c): 54.5 px outside, 45 px inside the
+        // ring, half a pixel tighter than concentric.
+        assertEquals(54.5f, ThemeCardSpec.CORNER_DP * density, 0.001f)
+        assertEquals(45f, ThemeCardSpec.INNER_CORNER_DP * density, 0.001f)
+        assertEquals(0.5f, (ThemeCardSpec.CORNER_DP - ThemeCardSpec.RING_DP - ThemeCardSpec.INNER_CORNER_DP) * density, 0.001f)
     }
 
     @Test
@@ -387,6 +431,9 @@ class ThemeCatalogTest {
         // Shown about 2 s on open (see the open timing below), 300 ms after the page stops, then a 250 ms fade.
         assertTrue(ThemeScrollbar.holdMs(opening = true) in 1200L..2500L)
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false))
+        assertEquals(300L, ThemeScrollbar.holdMs(opening = false, dark = true))
+        assertEquals(2200L, ThemeScrollbar.holdMs(opening = true, dark = false))
+        assertEquals(1650L, ThemeScrollbar.holdMs(opening = true, dark = true))
         assertEquals(250, ThemeScrollbar.FADE_MS)
     }
 
@@ -457,6 +504,41 @@ class ThemeCatalogTest {
         val early = ThemeScrollbar.Fade()
         early.update(100L, 40, moving = false)
         assertEquals(ThemeScrollbar.INITIAL_MS, early.next(100L))
+    }
+
+    @Test
+    fun darkPageThumbIsMidFadeAtTheCaptureLikeGboards() {
+        // Gboard's dark thumb is caught mid-fade, about 0.64 of whole on average; the shot lands about
+        // 1.75 s after Frog's page gains focus. Dark: whole until 1.65 s, 0.6 at 1.75 s, gone by 1.95 s.
+        val dark = ThemeScrollbar.Fade()
+        dark.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = true))
+        dark.update(1016L, 0, moving = false)
+        assertEquals(1f, dark.alpha(1000L + 1600L), 0f)
+        assertEquals(1650L, dark.next(1000L))
+        assertEquals(0.6f, dark.alpha(1000L + 1750L), 0.05f)
+        assertEquals(0f, dark.alpha(1000L + 1950L), 0f)
+        assertEquals(ThemeScrollbar.Fade.SETTLED, dark.next(1000L + 1950L))
+        // Light keeps the 2.2 s hold: whole at the capture.
+        val light = ThemeScrollbar.Fade()
+        light.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = false))
+        light.update(1016L, 0, moving = false)
+        assertEquals(1f, light.alpha(1000L + 2200L), 0f)
+        assertEquals(1f, light.alpha(1000L + 1750L), 0f)
+        // The dark page scrolls as before: whole while moving, 300 ms after it stops, then 250 ms.
+        dark.update(5000L, 0, moving = true)
+        dark.update(5100L, 200, moving = true)
+        assertEquals(1f, dark.alpha(8000L), 0f)
+        dark.update(8000L, 300, moving = false)
+        assertEquals(300L, dark.next(8000L))
+        assertEquals(1f, dark.alpha(8300L), 0f)
+        assertEquals(0.5f, dark.alpha(8425L), 0.001f)
+        assertEquals(0f, dark.alpha(8550L), 0f)
+        // Scrolling during the dark open's hold shortens it to the usual 300 ms too.
+        val early = ThemeScrollbar.Fade()
+        early.open(0L, 0, ThemeScrollbar.INITIAL_MS_DARK)
+        early.update(100L, 30, moving = true)
+        early.update(200L, 60, moving = false)
+        assertEquals(300L, early.next(200L))
     }
 
     @Test
