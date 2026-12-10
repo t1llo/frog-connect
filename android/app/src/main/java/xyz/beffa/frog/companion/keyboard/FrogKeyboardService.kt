@@ -305,6 +305,7 @@ class FrogKeyboardService :
     override fun onCreate() {
         super.onCreate()
         prefs = KeyboardPrefs(this)
+        ThemePageSeen.preload(this)
         toolbarPrefs = ToolbarPrefs(this)
         toolbarConfig = toolbarPrefs.toolbar
         theme = buildTheme()

@@ -27,6 +27,15 @@ object ThemePageSeen {
     /** True once the theme page has been opened since the app's data was cleared. */
     fun seen(context: Context): Boolean = seen(prefs(context))
 
+    /**
+     * Starts reading the file in the background (the framework loads a preferences file on a thread
+     * of its own when it is first asked for), so [seen] as the first field starts reads from memory
+     * rather than waiting on the disk. The service calls this from onCreate.
+     */
+    fun preload(context: Context) {
+        prefs(context)
+    }
+
     /** The theme page is open: from the next field on, the keyboard draws ?123 at its 15.1 size. */
     fun markSeen(context: Context) = markSeen(prefs(context))
 
