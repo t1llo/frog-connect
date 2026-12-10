@@ -40,25 +40,67 @@ class RenderProbeTest {
         override fun onDeleteRelease() {}
     }
 
+    private object S : Strip.Listener {
+        override fun onPick(index: Int, word: String) {}
+        override fun onPickEmojiSuggestion(emoji: String) {}
+        override fun onRemoveSuggestion(word: String) {}
+        override fun onMenuButton() {}
+        override fun onClipboardButton() {}
+        override fun onEmojiButton() {}
+        override fun onLanguageButton() {}
+        override fun onAppearanceButton() {}
+        override fun onChip() {}
+        override fun onSettings() {}
+        override fun onBackFromPanel() {}
+        override fun onTool(tool: ToolbarTool) {}
+        override fun onMacButton() {}
+        override fun onClipboardHeader(action: Strip.ClipHeaderAction) {}
+        override fun onStripText(text: String) {}
+        override fun onSpaceBeforePick(pick: () -> Unit) {}
+    }
+
     private enum class Area(val width: Int) { DOCKED(1080), ONE_HANDED(948), FLOATING(717) }
 
-    private fun render(name: String, dark: Boolean, area: Area = Area.DOCKED, setup: KeyboardView.() -> Unit) {
+    private fun theme(dark: Boolean, area: Area): KeyboardTheme {
         RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
-        val ctx = RuntimeEnvironment.getApplication()
-        val theme = KeyboardTheme(
-            ctx, KeyboardThemeStyle.valueOf(System.getenv("PROBE_STYLE") ?: "CLEAN"),
+        return KeyboardTheme(
+            RuntimeEnvironment.getApplication(), KeyboardThemeStyle.valueOf(System.getenv("PROBE_STYLE") ?: "CLEAN"),
             widthDpOverride = if (area == Area.ONE_HANDED) OneHandedGeometry.layoutWidthDp(360) else null,
             floating = area == Area.FLOATING,
         )
-        val v = KeyboardView(ctx, theme, L)
+    }
+
+    private fun save(v: View, name: String, dark: Boolean, width: Int) {
+        val bmp = Bitmap.createBitmap(width, v.measuredHeight, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(out).mkdirs()
+        FileOutputStream(File(out, "${name}__${if (dark) "dark" else "light"}.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /**
+     * The suggestion strip alone ([Strip]), as wide as the keyboard of [area]; [pressX] (view px, or null)
+     * holds a finger down there, as on the password number row's pressed digit.
+     */
+    private fun renderStrip(name: String, dark: Boolean, area: Area = Area.DOCKED, pressX: Float? = null, setup: Strip.() -> Unit) {
+        val v = Strip(RuntimeEnvironment.getApplication(), theme(dark, area), S)
+        v.setup()
+        v.measure(View.MeasureSpec.makeMeasureSpec(area.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        v.layout(0, 0, area.width, v.measuredHeight)
+        if (pressX != null) {
+            val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, pressX, v.measuredHeight / 2f, 0)
+            v.onTouchEvent(down)
+            down.recycle()
+        }
+        save(v, name, dark, area.width)
+    }
+
+    private fun render(name: String, dark: Boolean, area: Area = Area.DOCKED, setup: KeyboardView.() -> Unit) {
+        val v = KeyboardView(RuntimeEnvironment.getApplication(), theme(dark, area), L)
         v.setup()
         v.measure(View.MeasureSpec.makeMeasureSpec(area.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         v.layout(0, 0, area.width, v.measuredHeight)
         v.setup()
-        val bmp = Bitmap.createBitmap(area.width, v.measuredHeight, Bitmap.Config.ARGB_8888)
-        v.draw(Canvas(bmp))
-        File(out).mkdirs()
-        FileOutputStream(File(out, "${name}__${if (dark) "dark" else "light"}.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        save(v, name, dark, area.width)
     }
 
     @Test
@@ -96,6 +138,12 @@ class RenderProbeTest {
             render("fresh_panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(true) }
             // The flag changing on a keyboard already laid out (setup runs before layout, width 0, and
             // again after it): must draw exactly as fresh_rest_text and rest_text.
+            // The password field's number row in the strip, and one of its digits held down; the idle toolbar.
+            renderStrip("strip_password", dark) { passwordField = true }
+            renderStrip("strip_password_pressed", dark, pressX = 165f) { passwordField = true }
+            renderStrip("oh_strip_password", dark, Area.ONE_HANDED) { passwordField = true }
+            renderStrip("fl_strip_password", dark, Area.FLOATING) { passwordField = true }
+            renderStrip("strip_toolbar", dark) {}
             render("refit_to_fresh", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width != 0) }
             render("refit_to_normal", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width == 0) }
             val theme = if (dark) "dark" else "light"
