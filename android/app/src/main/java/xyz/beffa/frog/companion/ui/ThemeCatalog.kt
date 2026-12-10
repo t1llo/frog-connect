@@ -78,15 +78,30 @@ object ThemeCatalog {
     fun swatchOf(style: KeyboardThemeStyle, dark: Boolean): Swatch = swatchOf(style, KeyboardPalettes.fixedPalette(style, dark), dark)
 
     /**
+     * The Red and Green cards' space bars as Gboard's Theme page draws them, white at about 44.5 % over
+     * the card (r16c theme_panel, both pages: #DF8888 on #C62828, #97CA99 on #43A047), paler than the
+     * keyboards' own key colours. Only the cards: no capture of Gboard's Red or Green keyboard exists,
+     * so [KeyboardPalettes] keeps its keys.
+     */
+    const val RED_CARD_BAR = 0xFFDF8888.toInt()
+    const val GREEN_CARD_BAR = 0xFF97CA99.toInt()
+
+    /**
      * [style]'s thumbnail in the colours of [p], its [dark] or light palette. Gboard's Dynamic Color
      * card draws its space bar in the ?123 key's tone on the light card (accent2 200) and in the key
-     * colour on the dark one; its enter dot is the Enter key's accent1 200 in both.
+     * colour on the dark one; its enter dot is the Enter key's accent1 200 in both. Red and Green take
+     * Gboard's card bars ([RED_CARD_BAR], [GREEN_CARD_BAR]).
      */
     internal fun swatchOf(style: KeyboardThemeStyle, p: KeyboardPalettes.Palette, dark: Boolean): Swatch = Swatch(
         background = p.background,
         key = p.key,
         enter = p.enterKey,
-        bar = if (style == KeyboardThemeStyle.DYNAMIC && !dark) p.modeKey else p.key,
+        bar = when {
+            style == KeyboardThemeStyle.DYNAMIC && !dark -> p.modeKey
+            style == KeyboardThemeStyle.RED -> RED_CARD_BAR
+            style == KeyboardThemeStyle.GREEN -> GREEN_CARD_BAR
+            else -> p.key
+        },
     )
 
     /** A "My themes" thumbnail: exactly the colours the keyboard draws. */
