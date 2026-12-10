@@ -206,7 +206,7 @@ fun ThemeScreen(onBack: () -> Unit) {
         // starting window before its own window shows (and gets focus), and a clock started then had
         // the thumb gone before the page was long in sight. Until then the thumb is drawn whole.
         withTimeoutOrNull(ThemeScrollbar.SHOW_WAIT_MS) { snapshotFlow { windowInfo.isWindowFocused }.first { it } }
-        thumbFade.open(withFrameMillis { it }, scroll.value)
+        thumbFade.open(withFrameMillis { it }, scroll.value, ThemeScrollbar.holdMs(opening = true, dark = darkPage))
         snapshotFlow { scroll.value to scroll.isScrollInProgress }.collectLatest { (value, moving) ->
             thumbFade.update(withFrameMillis { it }, value, moving)
             // Frame time throughout, so the waits and the fade share the model's clock.

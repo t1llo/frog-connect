@@ -301,7 +301,7 @@ object ThemeCardSpec {
  * with the right edge and no track, in the page's label tone over its background (#96969F light,
  * #70717A dark, the least faded Gboard capture). It runs from 88 dp under the scrolling area's top (y = 588 px, under the
  * large title) to its bottom. Android's timing, from the first frame the person sees: shown on open for
- * [INITIAL_MS], shown while the page moves, and faded out over 250 ms once it has been still for
+ * [INITIAL_MS] ([INITIAL_MS_DARK] on a dark page), shown while the page moves, and faded out over 250 ms once it has been still for
  * 300 ms. Sizes are in px.
  */
 object ThemeScrollbar {
@@ -320,6 +320,17 @@ object ThemeScrollbar {
      * to be still whole at that moment.
      */
     const val INITIAL_MS = 2200L
+    /**
+     * The hold on open on a dark page, tuned to Gboard's dark captures rather than to Android: its dark
+     * thumb is mid-fade at the capture in nearly every round (its red channel at x 1072 over (30,31,37),
+     * r07c, r08-r12, r13c-r16c: 89, 94, 111, 83, none, 94, 87, 116, 104, 48; about 0.64 of the whole
+     * thumb's 116-118 on average), because in the dark run its page comes up sooner than in the light one, which starts
+     * cold and is still whole. With the shot about 1.75 s after Frog's page gains focus, 1650 ms puts it
+     * 100 ms into the 250 ms fade, the thumb at 0.6. The lead gates it on device (dark thumb 48-116 in
+     * at least 2 of 3 captures) and may tune this one constant; the whole dark thumb's colour
+     * ([DARK_MIX]) is untouched, so scrolling still shows (112,113,121).
+     */
+    const val INITIAL_MS_DARK = 1650L
     /**
      * The longest the open waits for the page's window to show (gain focus) before starting the hold
      * anyway, so a window that never gets focus (another app focused in split screen) still fades.
@@ -353,13 +364,21 @@ object ThemeScrollbar {
         return trackTop + (viewport - trackTop - length) * (scroll / max).coerceIn(0f, 1f)
     }
 
-    /** How long the thumb stays before it fades: longer when the page has just opened. */
-    fun holdMs(opening: Boolean): Long = if (opening) INITIAL_MS else DELAY_MS
+    /**
+     * How long the thumb stays before it fades: longer when the page has just opened, and on open
+     * shorter on a [dark] page ([INITIAL_MS_DARK]) than on a light one ([INITIAL_MS]).
+     */
+    fun holdMs(opening: Boolean, dark: Boolean = false): Long = when {
+        !opening -> DELAY_MS
+        dark -> INITIAL_MS_DARK
+        else -> INITIAL_MS
+    }
 
     /**
      * When the thumb shows, Android's scrollbar timing as a clock-driven state machine (times in ms on
      * one monotonic clock): until [open] it shows (the page is drawn but not yet in sight); [open], at
-     * the first frame the person sees, shows it for [INITIAL_MS]; [update] with the page's scroll offset
+     * the first frame the person sees, shows it for its hold ([holdMs] on opening: [INITIAL_MS], or
+     * [INITIAL_MS_DARK] on a dark page); [update] with the page's scroll offset
      * keeps it while the page moves and, once it stops, holds it [DELAY_MS] more; then it fades out
      * over [FADE_MS]. A report with the offset unchanged and the page still (the first one after open)
      * leaves the timing as it was.
@@ -370,11 +389,11 @@ object ThemeScrollbar {
         private var moving = false
         private var lastScroll = 0
 
-        fun open(now: Long, scroll: Int) {
+        fun open(now: Long, scroll: Int, holdMs: Long = INITIAL_MS) {
             opened = true
             moving = false
             lastScroll = scroll
-            fadeStart = now + INITIAL_MS
+            fadeStart = now + holdMs
         }
 
         fun update(now: Long, scroll: Int, moving: Boolean) {

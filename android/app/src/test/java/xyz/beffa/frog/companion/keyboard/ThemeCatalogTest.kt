@@ -387,6 +387,9 @@ class ThemeCatalogTest {
         // Shown about 2 s on open (see the open timing below), 300 ms after the page stops, then a 250 ms fade.
         assertTrue(ThemeScrollbar.holdMs(opening = true) in 1200L..2500L)
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false))
+        assertEquals(300L, ThemeScrollbar.holdMs(opening = false, dark = true))
+        assertEquals(2200L, ThemeScrollbar.holdMs(opening = true, dark = false))
+        assertEquals(1650L, ThemeScrollbar.holdMs(opening = true, dark = true))
         assertEquals(250, ThemeScrollbar.FADE_MS)
     }
 
@@ -457,6 +460,41 @@ class ThemeCatalogTest {
         val early = ThemeScrollbar.Fade()
         early.update(100L, 40, moving = false)
         assertEquals(ThemeScrollbar.INITIAL_MS, early.next(100L))
+    }
+
+    @Test
+    fun darkPageThumbIsMidFadeAtTheCaptureLikeGboards() {
+        // Gboard's dark thumb is caught mid-fade, about 0.64 of whole on average; the shot lands about
+        // 1.75 s after Frog's page gains focus. Dark: whole until 1.65 s, 0.6 at 1.75 s, gone by 1.95 s.
+        val dark = ThemeScrollbar.Fade()
+        dark.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = true))
+        dark.update(1016L, 0, moving = false)
+        assertEquals(1f, dark.alpha(1000L + 1600L), 0f)
+        assertEquals(1650L, dark.next(1000L))
+        assertEquals(0.6f, dark.alpha(1000L + 1750L), 0.05f)
+        assertEquals(0f, dark.alpha(1000L + 1950L), 0f)
+        assertEquals(ThemeScrollbar.Fade.SETTLED, dark.next(1000L + 1950L))
+        // Light keeps the 2.2 s hold: whole at the capture.
+        val light = ThemeScrollbar.Fade()
+        light.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = false))
+        light.update(1016L, 0, moving = false)
+        assertEquals(1f, light.alpha(1000L + 2200L), 0f)
+        assertEquals(1f, light.alpha(1000L + 1750L), 0f)
+        // The dark page scrolls as before: whole while moving, 300 ms after it stops, then 250 ms.
+        dark.update(5000L, 0, moving = true)
+        dark.update(5100L, 200, moving = true)
+        assertEquals(1f, dark.alpha(8000L), 0f)
+        dark.update(8000L, 300, moving = false)
+        assertEquals(300L, dark.next(8000L))
+        assertEquals(1f, dark.alpha(8300L), 0f)
+        assertEquals(0.5f, dark.alpha(8425L), 0.001f)
+        assertEquals(0f, dark.alpha(8550L), 0f)
+        // Scrolling during the dark open's hold shortens it to the usual 300 ms too.
+        val early = ThemeScrollbar.Fade()
+        early.open(0L, 0, ThemeScrollbar.INITIAL_MS_DARK)
+        early.update(100L, 30, moving = true)
+        early.update(200L, 60, moving = false)
+        assertEquals(300L, early.next(200L))
     }
 
     @Test
