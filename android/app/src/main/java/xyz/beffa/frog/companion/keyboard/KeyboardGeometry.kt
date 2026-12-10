@@ -795,6 +795,14 @@ object KeyLabels {
     /** Whether the number row takes [numberRowDx] and [numberRowDy]: the bundled face on the docked keyboard. */
     fun numberRowShifts(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
 
+    /**
+     * How far below the cap-centred line (the digits' baseline less half the [cap]) the number row's
+     * vector digits ([VectorDigits.numberRowGlyphFor]) are centred: as far from the text digits'
+     * baseline as on the symbols keys, whose baseline sits [CAP_DY] above the cap-centred one
+     * (reference px of a [cap] / 50 scale, the vectors' own).
+     */
+    fun numberRowVectorDy(cap: Float): Float = -CAP_DY * cap / VectorDigits.SYMBOLS_CAP
+
     /** Whether ';' is drawn as [KeyGlyphs.Glyph.SEMICOLON], only in place of the bundled face's curled one. */
     fun vectorSemicolon(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
 
@@ -1078,6 +1086,71 @@ object KeyLabels {
     const val SYMBOLS_KEY_PENS_DX = -0.5f
 
     /**
+     * The glyph-by-glyph drawing ([GlyphPens]) of a fitted page-key label, or null to draw it as one run
+     * of text: the docked bottom row's ABC ([LETTERS_KEY_PENS]) and symbols page 2's third-row ?123
+     * ([SYMBOLS_KEY_ROW3_PENS] on a [dark] keyboard, [SYMBOLS_KEY_ROW3_LIGHT_PENS] on a light one, as its
+     * fit differs per theme), in the bundled face ([fittedFace]) where they were measured. The bottom
+     * row's ?123 has its own pens ([symbolsKeyPens]); floating, one-handed and Gboard's own face keep the
+     * whole label.
+     */
+    fun modifierPens(type: KeyType, label: String, bottomRow: Boolean, area: KeyArea, fittedFace: Boolean, dark: Boolean): GlyphPens? = when {
+        !fittedFace || area != KeyArea.DOCKED -> null
+        type == KeyType.TO_LETTERS && label == "ABC" && bottomRow -> LETTERS_KEY_PENS
+        type == KeyType.TO_SYMBOLS && label == SYMBOLS_LABEL && !bottomRow -> if (dark) SYMBOLS_KEY_ROW3_PENS else SYMBOLS_KEY_ROW3_LIGHT_PENS
+        else -> null
+    }
+
+    /**
+     * ABC on the docked bottom row ([LETTERS_KEY]), glyph by glyph. Gboard's is the same in both themes
+     * (#151B2C on the #C0C6DC key; r17c symbols and symbols2: A x 41-69, B 74-97, C 101-128, y
+     * 2169-2202, ink 61.2k, 75.7k, 59.4k), where the whole fitted label drew A 41-70, B 73-96 and C
+     * 99-128 with 1.034x, 1.012x and 0.997x the ink, and the judges' sum over the key (no threshold)
+     * came to 1.05x Gboard's. Each glyph keeps its place in the fit: A 0.967 as wide about its left
+     * edge, B 1.027 as wide about its left edge (its bowls reach Gboard's right edge) and C 28/30 as
+     * wide about its right edge, each with its own outline, B none (Robolectric render: every edge on
+     * Gboard's, y unchanged, ink 0.996x, 0.985x and 0.982x, the key's sum 1.015x).
+     */
+    val LETTERS_KEY_PENS = GlyphPens(
+        extra = floatArrayOf(0f, 0f, 0f),
+        scaleX = floatArrayOf(0.967f, 1.027f, 0.933f),
+        anchorRight = booleanArrayOf(false, false, true),
+        stroke = floatArrayOf(0.25f, 0f, 0.5f),
+    )
+
+    /**
+     * Symbols page 2's third-row ?123 ([SYMBOLS_KEY_ROW3]) on a dark keyboard, glyph by glyph. Gboard's
+     * (r17c symbols2, dark): ? x 38-57, 1 62-76, 2 86-109, 3 112-133, y 2017-2050, ink 37.5k, 35.7k,
+     * 56.0k, 57.1k; the whole fitted label drew ? 38-57 with 1.08x its ink, 1 64-77, 2 85-105 and 3
+     * 112-133 (IoU at threshold 60: 0.82, 0.51, 0.63, 0.81). Here "1" is two pixels further left, "2"
+     * 1.14 as wide about its left edge and a pixel lower (its foot on Gboard's), and each glyph has
+     * its own outline: "?" lighter, "2" lighter for its width (Robolectric render: every box within a
+     * pixel, ink 1.00x, 1.00x, 1.01x and 0.99x, IoU 0.84, 0.90, 0.86, 0.81).
+     */
+    val SYMBOLS_KEY_ROW3_PENS = GlyphPens(
+        extra = floatArrayOf(-2f, 2f, 0f, 0f),
+        scaleX = floatArrayOf(1f, 1f, 1.14f, 1f),
+        anchorRight = booleanArrayOf(false, false, false, false),
+        stroke = floatArrayOf(0.5f, 1.07f, 0.27f, 0.85f),
+        dy = floatArrayOf(0f, 0f, 1f, 0f),
+    )
+
+    /**
+     * ...and on a light one, whose fit (outlined [SYMBOLS_KEY_ROW3]'s lightStroke) is a little smaller:
+     * Gboard's ? x 38-57, 1 62-76, 2 86-109, 3 112-133, y 2017-2050, ink 37.9k, 36.0k, 56.5k, 57.6k;
+     * the whole label drew ? 38-57 with 1.08x its ink, 1 64-77, 2 86-106 and 3 113-133 (IoU 0.80,
+     * 0.59, 0.67, 0.71). "1" a pixel further left, "2" as on dark, "3" 1.03 as wide about its right
+     * edge (Robolectric render: every box within a pixel, ink 1.00x, 1.00x, 1.00x and 1.00x, IoU 0.81,
+     * 0.90, 0.83, 0.82).
+     */
+    val SYMBOLS_KEY_ROW3_LIGHT_PENS = GlyphPens(
+        extra = floatArrayOf(-1f, 1f, 0f, 0f),
+        scaleX = floatArrayOf(1f, 1f, 1.14f, 1.03f),
+        anchorRight = booleanArrayOf(false, false, false, true),
+        stroke = floatArrayOf(0.83f, 1.28f, 0.48f, 1.03f),
+        dy = floatArrayOf(0f, 0f, 1f, 0f),
+    )
+
+    /**
      * ?123 on a theme's function key (themes without a mode-key fill of their own, light or dark): the
      * 86 x 33 px an older Gboard drew, half a pixel lower; no 15.1 capture of these themes moves it.
      */
@@ -1159,6 +1232,36 @@ object KeyLabels {
 
     /** The phone pad's "* #" key: Gboard's is 75 x 41 px (drawn 76 x 40-42), a little heavier than the face. */
     val PAD_SYMBOLS_KEY = LabelBox(77f, 42f, stroke = 0.2f, dy = -0.5f)
+}
+
+/**
+ * How a label fitted to a [LabelBox] is drawn glyph by glyph ([KeyLabels.layoutPens]): [extra] reference
+ * px after each glyph on top of the fit's letter spacing, the run then moved [dx] reference px; each
+ * glyph [scaleX] times as wide as the face draws it, about its ink's left edge or, where [anchorRight],
+ * its right edge, outlined [stroke] reference px in place of the box's outline and drawn [dy] reference
+ * px lower. One entry per character of the label.
+ */
+class GlyphPens(
+    val extra: FloatArray,
+    val dx: Float = 0f,
+    val scaleX: FloatArray,
+    val anchorRight: BooleanArray,
+    val stroke: FloatArray,
+    val dy: FloatArray = FloatArray(extra.size),
+) {
+    /** How many glyphs the label has. */
+    val size: Int get() = extra.size
+
+    /** [extra] after glyph [index] of [label], as [KeyLabels.layoutPens] takes it. */
+    @Suppress("UNUSED_PARAMETER")
+    fun extraAfter(label: CharSequence, index: Int): Float = extra[index]
+
+    /**
+     * How far right (px) glyph [index] is drawn so that, scaled by [scaleX], it keeps the ink edge it
+     * is anchored at: its ink runs [inkLeft]..[inkRight] px from its origin at full width.
+     */
+    fun anchorDx(index: Int, inkLeft: Float, inkRight: Float): Float =
+        (1f - scaleX[index]) * if (anchorRight[index]) inkRight else inkLeft
 }
 
 /** Which keyboard the keys belong to: full width, one-handed ([OneHandedGeometry]) or the floating card ([FloatingGeometry]). */

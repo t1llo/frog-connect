@@ -389,8 +389,83 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 symbolsKeyPens = pens
             }
         }
+        glyphRuns = Array(slots.size) { r ->
+            Array(slots[r].size) { c ->
+                val slot = slots[r][c]
+                val fit = labelFits[r][c]
+                val label = slot.key.label ?: slot.key.text
+                val spec = if (pad || fit == null) null else KeyLabels.modifierPens(
+                    slot.key.type, label, bottomRow = r == slots.lastIndex, area = keyArea, fittedFace = theme.keyLabelsFitted, dark = theme.dark,
+                )
+                if (spec == null || fit == null || spec.size != label.length) null else glyphRun(label, medium, fit, spec, unit)
+            }
+        }
         text.numKeyTop = fitLabel(NUM_KEY_TOP, medium, KeyLabels.NUM_KEY_TOP, unit)
         text.numKeyBottom = fitLabel(NUM_KEY_BOTTOM, medium, KeyLabels.NUM_KEY_BOTTOM, unit)
+    }
+
+    /**
+     * [label] fitted as [fit] laid out glyph by glyph as [spec] says: the origins from the fit's spacing
+     * and [spec]'s extras, each moved so its x scale keeps its anchored ink edge (measured at 1000 px in
+     * [face]), and each glyph's outline in px for this theme.
+     */
+    private fun glyphRun(label: String, face: android.graphics.Typeface, fit: LabelFit, spec: GlyphPens, unit: Float): GlyphRun {
+        labelPaint.typeface = face
+        labelPaint.textSize = fit.textSize
+        labelPaint.letterSpacing = fit.letterSpacing
+        val x = FloatArray(label.length)
+        val spacing = measureWidths(label)
+        KeyLabels.layoutPens(label, penWidths, spacing, unit, spec.dx, x, spec::extraAfter)
+        labelPaint.letterSpacing = 0f
+        ratioPaint.typeface = face
+        ratioPaint.textSize = 1000f
+        ratioPaint.letterSpacing = 0f
+        val k = fit.textSize / 1000f
+        val stroke = FloatArray(label.length)
+        val dy = FloatArray(label.length)
+        for (i in label.indices) {
+            ratioPaint.getTextBounds(label, i, i + 1, textBounds)
+            x[i] += spec.anchorDx(i, textBounds.left * k, textBounds.right * k)
+            stroke[i] = spec.stroke[i] * unit
+            dy[i] = spec.dy[i] * unit
+        }
+        return GlyphRun(x, dy, spec.scaleX, stroke)
+    }
+
+    /**
+     * A fitted label's glyphs: origins from the label's anchor ([x], [dy], px), widths ([scaleX]) and
+     * outlines ([stroke], px).
+     */
+    private class GlyphRun(val x: FloatArray, val dy: FloatArray, val scaleX: FloatArray, val stroke: FloatArray)
+
+    /** Per slot: [labelFits]'s label drawn glyph by glyph ([KeyLabels.modifierPens]), or null. */
+    private var glyphRuns: Array<Array<GlyphRun?>> = emptyArray()
+
+    /** [glyphRuns] for [slot], without boxing (this runs per key in onDraw). */
+    private fun glyphRunOf(slot: Slot): GlyphRun? {
+        val row = glyphRuns.getOrNull(slot.row) ?: return null
+        return if (slot.col < row.size) row[slot.col] else null
+    }
+
+    /** Draws [label] as [fit] sizes it and [run] lays it out, on a key centred at ([cx], [cy]). */
+    private fun drawGlyphRun(canvas: Canvas, label: String, fit: LabelFit, run: GlyphRun, cx: Float, cy: Float) {
+        val align = labelPaint.textAlign
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = fit.textSize
+        labelPaint.letterSpacing = 0f
+        labelPaint.strokeJoin = Paint.Join.ROUND
+        val x = cx + fit.dx
+        val y = cy + fit.baselineDy
+        for (i in label.indices) {
+            val stroke = run.stroke[i]
+            labelPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            labelPaint.strokeWidth = stroke
+            labelPaint.textScaleX = run.scaleX[i]
+            canvas.drawText(label, i, i + 1, x + run.x[i], y + run.dy[i], labelPaint)
+        }
+        labelPaint.textScaleX = 1f
+        labelPaint.style = Paint.Style.FILL
+        labelPaint.textAlign = align
     }
 
     private fun fitLabel(label: String, face: android.graphics.Typeface, box: LabelBox, unit: Float): LabelFit {
@@ -761,10 +836,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 // The phone pad's "* #" key uses regular symbols at near-digit size.
                 labelPaint.typeface = if (layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS) theme.keyLabelFace else theme.keyLabelMediumFace
                 val fit = labelFitOf(slot)
+                val run = glyphRunOf(slot)
                 if (key.type == KeyType.TO_MORE_SYMBOLS && slot.label == "=\\<" && theme.keyLabelsFitted) {
                     // Gboard sets "=" and "<" higher against "\" than the bundled face does: drawn as a fitted icon.
                     val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
                     KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
+                } else if (fit != null && run != null) {
+                    // ABC and symbols page 2's ?123 glyph by glyph ([KeyLabels.modifierPens]).
+                    drawGlyphRun(canvas, slot.label, fit, run, cx, cy)
                 } else if (fit != null) {
                     val pens = when {
                         layout.padStyle && key.type == KeyType.TO_MORE_SYMBOLS -> padSymbolsPens
@@ -794,10 +873,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * [cy] already carries the one-handed lift ([KeyText.charDy]) the text digits beside it get; the vectors add
      * their own ([KeyLabels.vectorDigitDy]) to follow those digits' whole-pixel baselines.
      */
-    private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) {
-        val unit = text.letterCap * text.charScale / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
-        KeyGlyphs.draw(canvas, digit, x, cy + text.vectorDigitDy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
-    }
+    private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) =
+        KeyGlyphs.drawDigit(canvas, digit, x, cy + text.vectorDigitDy, text.letterCap * text.charScale, layout.padStyle, theme.dark, labelPaint.color, iconPaint)
 
     private fun drawCharKey(canvas: Canvas, slot: Slot, special: Boolean, cx: Float, keyCy: Float, alpha: Int) {
         val key = slot.key

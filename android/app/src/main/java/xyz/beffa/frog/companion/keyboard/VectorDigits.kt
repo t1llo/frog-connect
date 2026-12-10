@@ -145,6 +145,24 @@ object VectorDigits {
         }
     }
 
+    /**
+     * The vector the password field's number row ([Strip]) draws for [label], or null to draw it as
+     * text: the symbols page's 2, 6, 7 and 9 ([glyphFor]), in place of the bundled key font
+     * ([fittedFace]), on the docked keyboard. Gboard's number row draws the same glyphs as its symbols
+     * page's first row, at the same x and the same 51 px height, 150 px higher (r17c rest_password and
+     * symbols, both themes), where the key font's 2, 6, 7 and 9 had IoU 0.63-0.79 against them. The
+     * one-handed and floating rows (not captured) keep the font: the vectors at their scale reached a
+     * pixel past the font digits' boxes there.
+     */
+    fun numberRowGlyphFor(label: String, fittedFace: Boolean, area: KeyArea): KeyGlyphs.Glyph? =
+        if (area == KeyArea.DOCKED) glyphFor(label, "symbols", false, fittedFace) else null
+
+    /**
+     * View px per fitted reference px of a vector digit drawn at [cap] px caps: the symbols page's
+     * set was fitted at [SYMBOLS_CAP], the pads' ([pad]) at [PAD_CAP].
+     */
+    fun unitFor(cap: Float, pad: Boolean): Float = cap / if (pad) PAD_CAP else SYMBOLS_CAP
+
     /** [glyph]'s shape, or null for a glyph that is not a vector digit. */
     fun shapeOf(glyph: KeyGlyphs.Glyph): Digit? = when (glyph) {
         KeyGlyphs.Glyph.DIGIT_2 -> SYMBOLS_2

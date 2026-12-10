@@ -267,6 +267,14 @@ object KeyGlyphs {
         }
     }
 
+    /**
+     * A [VectorDigits] digit at [cap] px caps ([pad]: the pads' set) centred on ([cx], [cy]), outlined
+     * like the text it stands in for on [dark] keys ([KeyLabels.textGlyphWeight]): the symbols page,
+     * the pads and the password field's number row ([Strip]) draw them alike.
+     */
+    fun drawDigit(canvas: Canvas, glyph: Glyph, cx: Float, cy: Float, cap: Float, pad: Boolean, dark: Boolean, color: Int, paint: Paint) =
+        draw(canvas, glyph, cx, cy, VectorDigits.unitFor(cap, pad), color, paint, KeyLabels.textGlyphWeight(glyph, dark))
+
     /** [Glyph.DIGIT_2] .. [Glyph.PAD_DIGIT_9]'s paths, by glyph ordinal (built once). */
     private val digitPaths: Array<Path?> = Array(Glyph.entries.size) { i ->
         val g = Glyph.entries[i]

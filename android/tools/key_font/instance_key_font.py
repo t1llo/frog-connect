@@ -149,6 +149,8 @@ REGULAR_GLYPHS = {
     '>': {'loc': {'wght': 320, 'wdth': 78}, 'sy': 1.12},
     ',': {'loc': {'wght': 400, 'wdth': 118}, 'sy': 0.92},
     '.': {'loc': {'wght': 340}},
+    # Gboard's § ends a pixel or two higher: its foot raised 34 units about its top, a little wider for its ink.
+    '§': {'sx': 1.025, 'sy': 0.9825, 'sy_about': 'top'},
 }
 MEDIUM_GLYPHS = {
     # Corner hint digits (22.5 px caps): Gboard's are narrower.

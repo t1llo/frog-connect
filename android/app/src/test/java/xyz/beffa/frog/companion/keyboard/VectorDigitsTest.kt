@@ -26,6 +26,32 @@ class VectorDigitsTest {
         }
     }
 
+    /**
+     * The password field's number row draws the symbols page's 2, 6, 7 and 9 docked, in the bundled face;
+     * its other digits, Gboard's own face and the one-handed and floating rows keep the font.
+     */
+    @Test
+    fun numberRowDrawsTheSymbolsPagesVectors() {
+        val vectors = mapOf(
+            "2" to KeyGlyphs.Glyph.DIGIT_2, "6" to KeyGlyphs.Glyph.DIGIT_6, "7" to KeyGlyphs.Glyph.DIGIT_7, "9" to KeyGlyphs.Glyph.DIGIT_9,
+        )
+        for (d in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")) {
+            assertEquals(d, vectors[d], VectorDigits.numberRowGlyphFor(d, fittedFace = true, area = KeyArea.DOCKED))
+            assertEquals(d, VectorDigits.glyphFor(d, "symbols", pad = false, fittedFace = true), VectorDigits.numberRowGlyphFor(d, true, KeyArea.DOCKED))
+            assertNull(d, VectorDigits.numberRowGlyphFor(d, fittedFace = false, area = KeyArea.DOCKED))
+            assertNull(d, VectorDigits.numberRowGlyphFor(d, fittedFace = true, area = KeyArea.ONE_HANDED))
+            assertNull(d, VectorDigits.numberRowGlyphFor(d, fittedFace = true, area = KeyArea.FLOATING))
+        }
+        // At the symbols page's 50 px caps, the number row's vectors are drawn at the fitted size.
+        assertEquals(1f, VectorDigits.unitFor(50f, pad = false), 1e-6f)
+        assertEquals(1f, VectorDigits.unitFor(65f, pad = true), 1e-6f)
+        assertEquals(0.5f, VectorDigits.unitFor(25f, pad = false), 1e-6f)
+        // Centred a reference pixel below the cap-centred line, as the symbols keys' vectors sit against
+        // their text digits' baseline (which is [KeyLabels.CAP_DY] above it there).
+        assertEquals(1f, KeyLabels.numberRowVectorDy(50f), 1e-6f)
+        assertEquals(-KeyLabels.CAP_DY * 0.7f, KeyLabels.numberRowVectorDy(35f), 1e-6f)
+    }
+
     @Test
     fun everyVectorDigitHasAShapeAndAStroke() {
         for (g in KeyGlyphs.Glyph.entries) {

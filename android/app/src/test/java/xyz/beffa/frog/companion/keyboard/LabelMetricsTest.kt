@@ -710,6 +710,96 @@ class LabelMetricsTest {
         assertFalse(KeyLabels.vectorSemicolon(pad = false, fittedFace = false))
     }
 
+    /**
+     * ABC on the docked bottom row and symbols page 2's third-row ?123 are drawn glyph by glyph in the
+     * bundled face (row 3 with pens per theme, as its fit is); floating, one-handed, Gboard's own face,
+     * the bottom row's ?123 (its own pens) and other labels keep the whole label.
+     */
+    @Test
+    fun abcAndRowThreeQuestionLabelTakeGlyphPens() {
+        fun pens(type: KeyType, label: String, bottomRow: Boolean, area: KeyArea = KeyArea.DOCKED, fitted: Boolean = true, dark: Boolean = false) =
+            KeyLabels.modifierPens(type, label, bottomRow, area, fitted, dark)
+        for (dark in listOf(false, true)) {
+            assertSame(KeyLabels.LETTERS_KEY_PENS, pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, dark = dark))
+            assertSame(
+                if (dark) KeyLabels.SYMBOLS_KEY_ROW3_PENS else KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS,
+                pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, dark = dark),
+            )
+            assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = true, dark = dark))
+            for (area in listOf(KeyArea.ONE_HANDED, KeyArea.FLOATING)) {
+                assertNull(pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = area, dark = dark))
+                assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, area = area, dark = dark))
+            }
+            assertNull(pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, fitted = false, dark = dark))
+            assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, fitted = false, dark = dark))
+            assertNull(pens(KeyType.TO_MORE_SYMBOLS, "=\\<", bottomRow = true, dark = dark))
+        }
+        for ((label, p) in listOf(
+            "ABC" to KeyLabels.LETTERS_KEY_PENS, "?123" to KeyLabels.SYMBOLS_KEY_ROW3_PENS, "?123" to KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS,
+        )) {
+            assertEquals(label, label.length, p.size)
+            for (a in listOf(p.scaleX.size, p.anchorRight.size, p.stroke.size, p.dy.size)) assertEquals(label, label.length, a)
+            // The extras move glyphs within the label and keep its centre where the fit puts it.
+            assertEquals(label, 0f, p.extra.sum() + 2f * p.dx, 1e-6f)
+        }
+    }
+
+    /**
+     * r17c symbols and symbols2, both themes alike: Gboard's ABC is A 41-69, B 74-97, C 101-128 where the
+     * fitted label drew A 41-70, B 73-96, C 99-128. No glyph moves; A is 29/30 as wide about its left
+     * edge, B 1.027 as wide about its left edge (24 px reach 24.6, so its right edge goes a pixel right),
+     * C 28/30 as wide about its right edge (its left edge two pixels right).
+     */
+    @Test
+    fun abcGlyphsTakeGboardsWidths() {
+        val p = KeyLabels.LETTERS_KEY_PENS
+        assertTrue(penShifts("ABC", floatArrayOf(31f, 27f, 30f), p.dx, p::extraAfter).all { it == 0f })
+        val ink = listOf(41f to 70f, 73f to 96f, 99f to 128f)
+        val gboard = listOf(41f to 69f, 74f to 97f, 101f to 128f)
+        for (i in 0..2) {
+            // Ink edges relative to an origin at 0, scaled about the origin and moved by anchorDx.
+            val (l, r) = ink[i]
+            val dx = p.anchorDx(i, l, r + 1f)
+            val left = dx + p.scaleX[i] * l
+            val right = dx + p.scaleX[i] * (r + 1f)
+            assertEquals("ABC"[i].toString(), gboard[i].first, left, 1f)
+            assertEquals("ABC"[i].toString(), gboard[i].second + 1f, right, 1f)
+        }
+        // C keeps its right edge exactly; A its left.
+        assertEquals(129f, p.anchorDx(2, 99f, 129f) + p.scaleX[2] * 129f, 1e-3f)
+        assertEquals(41f, p.anchorDx(0, 41f, 71f) + p.scaleX[0] * 41f, 1e-3f)
+        assertEquals(28f / 30f, p.scaleX[2], 0.001f)
+        // Each glyph outlined on its own, lighter than the whole label's 0.3 px where it drew heavier.
+        assertTrue(p.stroke[0] < KeyLabels.LETTERS_KEY.stroke)
+        assertTrue(p.stroke[1] < KeyLabels.LETTERS_KEY.stroke)
+        assertTrue(p.stroke[2] > KeyLabels.LETTERS_KEY.stroke)
+    }
+
+    /**
+     * r17c symbols2: the whole fitted row-3 ?123 drew its "1" two pixels right of Gboard's on dark and
+     * one on light (the light fit, outlined wider, is a little smaller), its "2" three pixels narrower and
+     * a pixel high, and its "?" with 1.08x Gboard's ink in both themes.
+     */
+    @Test
+    fun rowThreeQuestionLabelGlyphsMoveOntoGboards() {
+        val widths = floatArrayOf(22f, 20f, 25f, 25f)
+        for ((p, one) in listOf(KeyLabels.SYMBOLS_KEY_ROW3_PENS to -2f, KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS to -1f)) {
+            val shifts = penShifts("?123", widths, p.dx, p::extraAfter)
+            assertTrue(shifts.contentToString(), shifts.contentEquals(floatArrayOf(0f, one, 0f, 0f)))
+            // "2" 24 px wide like Gboard's (21 drawn), about its left edge, and a pixel lower.
+            assertEquals(24f, 21f * p.scaleX[2], 0.1f)
+            assertFalse(p.anchorRight[2])
+            assertEquals(1f, p.dy[2], 0f)
+            for (i in listOf(0, 1, 3)) assertEquals(0f, p.dy[i], 0f)
+            // "?" lighter than the label's outline in its theme, "2" lighter still for its width.
+            val box = KeyLabels.SYMBOLS_KEY_ROW3.forTheme(dark = p === KeyLabels.SYMBOLS_KEY_ROW3_PENS)
+            assertTrue(p.stroke[0] < box.stroke)
+            assertTrue(p.stroke[2] < p.stroke[0])
+        }
+        // The light theme's outlines are heavier, as the label's are.
+        for (i in 0..3) assertTrue(KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS.stroke[i] > KeyLabels.SYMBOLS_KEY_ROW3_PENS.stroke[i])
+    }
+
     /** Pens of [label] with [extra], less the pens Paint itself would use (no extra, no shift). */
     private fun penShifts(label: String, widths: FloatArray, dx: Float, extra: (CharSequence, Int) -> Float): FloatArray {
         val plain = FloatArray(label.length)

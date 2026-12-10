@@ -22,12 +22,22 @@ python3 tools/render_probe/glyph_moves.py /tmp/render-base /tmp/render-head
 python3 tools/render_probe/glyph_moves.py /tmp/render-base /tmp/render-head panel_floating
 ```
 
+On the r17c captures the docked keyboard's top is at y 1671 and the strip's at y 1515 (rest_password).
+
 A label change is right when each glyph it means to move shows its intended move as `EXACT`,
 and every other scene and theme prints `identical`. The coordinates are those of the rendered
 view, not the screen: add the keyboard's top (and, one-handed or floating, its left) to compare
 with a device capture.
 
-Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`.
+Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`; `renderStrip(...)` draws the
+suggestion strip (`Strip`) alone instead, as wide as the keyboard it sits on (the `*strip_password`
+scenes: the password field's number row docked, one-handed and floating, and docked with the "2" held
+down; `strip_toolbar` is the idle bar).
+
+With `PROBE_CAPS` set to a capture folder (`PROBE_CAPS=<captures>/r17c tools/render_probe/render.sh OUT`),
+the run also writes `row3_vector2.txt`: symbols page 2's third-row ?123 "2" as drawn, against Frog's own
+vector 2 (VectorDigits) searched over size, x scale, outline and centre in its place, each scored against
+Gboard's `symbols2__gboard__<theme>.png` (IoU at 60 and 100, ink, ink box; C141b).
 
 The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
 bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if
