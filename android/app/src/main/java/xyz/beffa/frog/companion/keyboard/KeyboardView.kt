@@ -205,16 +205,15 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     }
 
     /**
-     * Whether the theme page has been opened since the app's data was cleared ([ThemePageSeen]): until
-     * then the bottom row's ?123 is drawn at [KeyLabels.SYMBOLS_KEY_FRESH] where
-     * [KeyLabels.freshAppliesTo] says so. The service sets it as each field starts; a view built
-     * between fields starts from the state last read ([ThemePageSeen.lastKnown]).
+     * Whether this is the first input view built in its process ([FirstInputView]): then the docked
+     * bottom row's ?123 is drawn at [KeyLabels.SYMBOLS_KEY_FRESH], in both themes. The service sets it
+     * before the view is laid out; a change on a laid-out view refits the labels.
      */
-    private var themePageSeen = ThemePageSeen.lastKnown
+    private var firstInputView = false
 
-    fun setThemePageSeen(seen: Boolean) {
-        if (themePageSeen == seen) return
-        themePageSeen = seen
+    fun setFirstInputView(first: Boolean) {
+        if (firstInputView == first) return
+        firstInputView = first
         if (slots.isEmpty()) return
         computeTextMetrics()
         computeSlotLabels()
@@ -342,7 +341,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private fun computeLabelFits(medium: android.graphics.Typeface, regular: android.graphics.Typeface, unit: Float) {
         val pad = layout.padStyle
         val ownModeKey = KeyLabels.ownModeKey(theme.modeKey, theme.specialKey)
-        val fresh = !themePageSeen && KeyLabels.freshAppliesTo(theme.dark)
+        val fresh = firstInputView
         labelFits = Array(slots.size) { r ->
             Array(slots[r].size) { c ->
                 val slot = slots[r][c]

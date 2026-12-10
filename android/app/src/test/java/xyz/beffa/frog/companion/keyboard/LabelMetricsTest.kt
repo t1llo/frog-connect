@@ -171,29 +171,26 @@ class LabelMetricsTest {
     }
 
     /**
-     * C141c: a Gboard started right after `pm clear` draws the light bottom-row ?123 at 86 x 33 px
-     * (0.913x the ink) until its theme page has been opened once (r13c and r16c, light scenes before
-     * theme_panel); from then on, and in every dark scene, at 15.1's 90 x 34.
+     * C141c: Gboard 15.1 draws the docked bottom-row ?123 at 86 x 33 px (0.913x the ink) on the first
+     * input view its process builds, in light and dark, and at 15.1's 90 x 34 on every later one.
      */
     @Test
-    fun freshLightKeyboardDrawsTheOlderQuestionLabelUntilTheThemePageIsOpened() {
-        fun box(dark: Boolean, seen: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED, bottomRow: Boolean = true) =
-            KeyLabels.modifierBox(
-                KeyType.TO_SYMBOLS, "?123", bottomRow = bottomRow, ownModeKey = ownModeKey, area = area,
-                fresh = !seen && KeyLabels.freshAppliesTo(dark),
-            )
-        assertSame(KeyLabels.SYMBOLS_KEY_FRESH, box(dark = false, seen = false))
-        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = false, seen = true))
-        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = true, seen = false))
-        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = true, seen = true))
-        // Floating, one-handed, function-key themes and symbols page 2's third row keep their boxes in both states.
-        for (dark in listOf(false, true)) for (seen in listOf(false, true)) {
-            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY, box(dark, seen, area = KeyArea.FLOATING))
-            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY, box(dark, seen, area = KeyArea.ONE_HANDED))
-            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false, area = KeyArea.FLOATING))
-            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false, area = KeyArea.ONE_HANDED))
-            assertSame(KeyLabels.SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false))
-            assertSame(KeyLabels.SYMBOLS_KEY_ROW3, box(dark, seen, bottomRow = false))
+    fun firstInputViewDrawsTheOlderQuestionLabelInBothThemes() {
+        fun box(first: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED, bottomRow: Boolean = true) =
+            KeyLabels.modifierBox(KeyType.TO_SYMBOLS, "?123", bottomRow = bottomRow, ownModeKey = ownModeKey, area = area, fresh = first)
+        for (dark in listOf(false, true)) {
+            // The same box in both themes (neither has a light-theme stroke of its own).
+            assertSame(KeyLabels.SYMBOLS_KEY_FRESH, box(first = true)?.forTheme(dark))
+            assertSame(KeyLabels.SYMBOLS_KEY, box(first = false)?.forTheme(dark))
+        }
+        // Floating, one-handed, function-key themes and symbols page 2's third row keep their boxes either way.
+        for (first in listOf(false, true)) {
+            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY, box(first, area = KeyArea.FLOATING))
+            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY, box(first, area = KeyArea.ONE_HANDED))
+            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY_ON_FUNCTION, box(first, ownModeKey = false, area = KeyArea.FLOATING))
+            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION, box(first, ownModeKey = false, area = KeyArea.ONE_HANDED))
+            assertSame(KeyLabels.SYMBOLS_KEY_ON_FUNCTION, box(first, ownModeKey = false))
+            assertSame(KeyLabels.SYMBOLS_KEY_ROW3, box(first, bottomRow = false))
         }
         // ABC and =\< do not change with the state.
         assertSame(KeyLabels.LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, fresh = true))

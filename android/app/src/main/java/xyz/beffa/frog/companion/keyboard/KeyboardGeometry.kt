@@ -992,7 +992,7 @@ object KeyLabels {
      * [ownModeKey]: ?123 sits on a mode key of its own (see [ownModeKey]), where Gboard 15.1 draws the
      * bottom row's ?123 larger, in both its themes; [area]: the one-handed keyboard and the floating
      * card draw the bottom row's page keys at sizes of their own; [fresh]: the docked keyboard's own
-     * mode key draws ?123 at [SYMBOLS_KEY_FRESH] (see [freshAppliesTo]).
+     * mode key draws ?123 at [SYMBOLS_KEY_FRESH] on the first input view of the process ([FirstInputView]).
      */
     fun modifierBox(
         type: KeyType, label: String, bottomRow: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED,
@@ -1031,33 +1031,27 @@ object KeyLabels {
     /**
      * ?123 on the bottom row: Gboard 15.1's is 90 x 34 px of ink (#151B2C on the #C0C6DC key), its
      * centre 0.5 px right of the key centre's pixel (r05: x 41-130, y 2169-2202); drawn 90 x 34 with
-     * the same ink. That is its size in both themes once its theme page has been opened; a freshly
-     * cleared Gboard draws the light one smaller until then ([SYMBOLS_KEY_FRESH]).
+     * the same ink. That is its size in both themes on every input view but the first one a process
+     * builds, which draws it smaller ([SYMBOLS_KEY_FRESH]).
      */
     val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
 
     /**
-     * ?123 on the bottom row of a fresh keyboard ([ThemePageSeen] not yet set, where [freshAppliesTo]):
-     * a Gboard started right after `pm clear` draws it at an older 86 x 33 px with 0.913x the ink until
-     * its theme page has been opened once (r13c and r16c light scenes before theme_panel: x 43-128,
-     * y 2170-2202, glyphs at 43-60, 66-77, 85-104, 109-128; ink 155.0k against 169.8k), and at
-     * [SYMBOLS_KEY] from then on. Its glyphs are about 0.955x the 15.1 label's in both directions, so
-     * it is asked a little under 33 px tall: at 32.8 the bundled face's ink box is Gboard's (the top
-     * row's fringe 44 against Gboard's 70 of 172), with 0.931x the normal label's ink (Gboard 0.913x;
-     * 33 px gave 0.941x, 32.5 px 0.914x but a pixel short at the top), "1" at 66-77 as Gboard's, and
-     * "?", "2" and "3" a pixel off on one edge each (43-61, 85-103, 108-128). Drawn as a whole label,
+     * ?123 on the bottom row of the first input view a process builds ([FirstInputView]), in both
+     * themes: Gboard draws it there at an older 86 x 33 px with 0.913x the ink (r13c and r16c light
+     * scenes: x 43-128, y 2170-2202, glyphs at 43-60, 66-77, 85-104, 109-128; ink 155.0k against
+     * 169.8k), and at [SYMBOLS_KEY] on every input view built after it in the same process. Its
+     * glyphs are about 0.955x the 15.1 label's in both directions, so it is asked a little under 33 px
+     * tall: at 32.8 the bundled face's ink box is Gboard's (the top row's fringe 44 against Gboard's
+     * 70 of 172), with 0.931x the normal label's ink (Gboard 0.913x; 33 px gave 0.941x, 32.5 px 0.914x
+     * but a pixel short at the top), "1" at 66-77 as Gboard's, and "?", "2" and "3" a pixel off on one
+     * edge each (43-61, 85-103, 108-128). Drawn as a whole label,
      * not glyph by glyph ([symbolsKeyPens]): the 15.1 label's pull of "123" a pixel left does not hold
      * here, where Gboard's "1" and "3" start a pixel right of its 15.1 ones. Any dx from -0.75 to
      * -0.125 draws the same pixels on Robolectric's renderer, the ink box centred on the key's face
      * (x 13-158) as Gboard's is; -0.25 keeps the asked centre within half a pixel of [SYMBOLS_KEY]'s.
      */
     val SYMBOLS_KEY_FRESH = LabelBox(86f, 32.8f, dx = -0.25f, dy = -0.5f)
-
-    /**
-     * Whether a theme draws [SYMBOLS_KEY_FRESH] before the theme page is opened: light only, the only
-     * fresh state captured (every dark scene came after a light run that had opened the theme page).
-     */
-    fun freshAppliesTo(dark: Boolean): Boolean = !dark
 
     /** The page key's label Gboard draws as ?123. */
     const val SYMBOLS_LABEL = "?123"

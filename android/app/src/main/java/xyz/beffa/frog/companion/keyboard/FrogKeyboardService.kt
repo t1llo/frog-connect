@@ -305,7 +305,6 @@ class FrogKeyboardService :
     override fun onCreate() {
         super.onCreate()
         prefs = KeyboardPrefs(this)
-        ThemePageSeen.preload(this)
         toolbarPrefs = ToolbarPrefs(this)
         toolbarConfig = toolbarPrefs.toolbar
         theme = buildTheme()
@@ -409,6 +408,9 @@ class FrogKeyboardService :
         appliedAppearanceKey = appearanceKey()
         floating = floatingPrefs.load(landscape())
         val keyboard = KeyboardView(this, theme, this)
+        // Every input view is built here, once per call (the system's first, rebuildInputView and an
+        // appearance change as a field starts): only the process's first draws the smaller ?123.
+        keyboard.setFirstInputView(FirstInputView.onBuilt())
         val stripView = Strip(this, theme, this).apply { floatingOn = floating.enabled }
         val searchBar = EmojiSearchBar(this, theme, this).apply { visibility = View.GONE }
         val clips = ClipPanel(this, theme, this).apply { visibility = View.GONE }
@@ -781,7 +783,6 @@ class FrogKeyboardService :
             enterAction == EditorInfo.IME_ACTION_DONE -> EnterLook.DONE
             else -> EnterLook.NEWLINE
         }
-        keys?.setThemePageSeen(ThemePageSeen.seen(this))
         applyKeyboardConfig(layoutName = "letters", enterLook = enterLook, shift = ShiftState.OFF)
         changeKeyboard?.dismiss()
         textEditState.reset()
