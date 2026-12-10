@@ -870,6 +870,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         textSize = theme.sp(12f)
         // Gboard tracks its labels out: 1.5 px between the capitals at 36 px.
         letterSpacing = EmojiPanelLayout.LABEL_TRACKING_EM
+        // And its word gaps wider than the face's: 0.625 px more per space at 36 px.
+        wordSpacing = textSize * EmojiPanelLayout.LABEL_WORD_SPACING_EM
         color = labelColor
     }
 

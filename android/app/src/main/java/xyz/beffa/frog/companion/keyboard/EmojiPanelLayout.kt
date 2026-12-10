@@ -292,7 +292,23 @@ object EmojiPanelLayout {
      */
     const val LABEL_X_DP = 36.17f / 3f
     const val LABEL_BASELINE_DP = 17.17f
-    const val LABEL_TRACKING_EM = 0.0874f
+    /** Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM]. */
+    const val LABEL_TRACKING_EM = 0.0870f
+    /**
+     * r18 (C42): extra room at each space of a section label, 0.625 px at 36 px (Paint.wordSpacing).
+     * Gboard's word gaps are wider than the bundled face's: on r17c emoji (both themes) "SMILEYS AND
+     * EMOTIONS" has its glyphs' left edges at S37 M65 I99 L113 E136 Y159 S184 | A221 N252 D281 | E324
+     * M348 O382 T411 I438 O450 N483 S510 (ending at 529) on Gboard and S37 M63 I99 L113 E136 Y158
+     * S183 | A219 N249 D279 | E320 M345 O380 T411 I437 O449 N483 S511 on Frog (errors 0 -2 0 0 0 -1
+     * -1 | -2 -3 -2 | -4 -3 -2 0 -1 -1 0 +1: max 4, sum 23). The letters' advances are the face's.
+     * The brief's 0.75 px a space with the tracking unchanged rendered (Robolectric, sdk 35, the
+     * device's pixels exactly at r17c) to a last S at 513, 3 px off: a sweep of word against letter
+     * spacing finds max 2 only on a thin diagonal, whose middle at 0.625 px is 0.0004 em less
+     * tracking. Rendered, both themes: S37 M63 I99 L113 E136 Y158 S183 | A219 N250 D280 | E322 M346
+     * O381 T412 I438 O450 N484 S512, ending at 530 (errors 0 -2 0 0 0 -1 -1 | -2 -2 -1 | -2 -2 -1 +1
+     * 0 0 +1 +2: max 2, sum 18).
+     */
+    const val LABEL_WORD_SPACING_EM = 0.625f / 36f
     /** Emoji sit 1 px lower than their row's centre by font metrics, as Gboard's do (21 px under a 135 px row's top). */
     const val EMOJI_DROP_DP = 1f / 3f
 
