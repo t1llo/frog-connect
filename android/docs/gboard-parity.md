@@ -605,3 +605,46 @@ The lead's checks on the first uinput capture (both keyboards, both themes):
 5. rec_undo_chip: Gboard selects about three words while the finger moves and shows Undo after the lift; if not, change `swipe_px`.
 
 Things that differ from `input` on purpose: the keyboards now see real down times and the kernel's event times, and MOVEs batched per frame and resampled by the app's input consumer, as with a finger; pressure is 0.5, not 1.0. Tapping 100 ms apart instead of 10–12 shows fewer stacked previews than r16c's rec_typing, so r17 typing recordings compare with each other, not bubble for bubble with earlier rounds.
+
+## Measuring recordings
+
+The uinput recordings (above) give both keyboards the same timeline, so their frames can be measured the same way every round instead of with throwaway scripts. `tools/recording_metrics.py` measures `rec_typing`, `rec_glide` and `rec_accent_cursor`; `tools/strip_trace.py` reads Frog's strip trace. Both read files only: no device, adb or emulator.
+
+```
+python3 tools/recording_metrics.py CAPDIR                       # all three scenes, table to stdout
+python3 tools/recording_metrics.py CAPDIR --scenes rec_typing --out /tmp/m --hold-ms 40 --json
+python3 tools/recording_metrics.py CAPDIR --trail-cols 600,760 --ffmpeg /opt/homebrew/bin/ffmpeg --ffprobe /opt/homebrew/bin/ffprobe
+adb shell setprop log.tag.FrogStrip DEBUG; adb logcat -s FrogStrip > strip.log   # focus a field, type, stop
+python3 tools/strip_trace.py strip.log [--json]
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+`CAPDIR` holds `<scene>__<gboard|frog>__<light|dark>.mp4`. Each recording is extracted once into `OUTDIR/frames/<scene>__<kb>__<theme>/NNN.png` (`ffmpeg -fps_mode passthrough -frame_pts 0`) with `times.txt` holding every frame's pts (`ffprobe -show_entries frame=pts_time`); screenrecord writes variable frame rate, a frame only when the screen changes, so every time comes from the pts. `OUTDIR` (default `CAPDIR/metrics`) also gets `metrics.json`, `metrics.txt` (the table: Gboard against Frog per theme, then the verdict lines), `typing_first_word.png` and `glide_live_words.png`. Needs Pillow and numpy (the tests that need them skip without), ffmpeg and ffprobe. Every screen constant (1080 × 2412 px, keyboard at its default height) is in one dict, `GEOM`, so a layout change is one edit.
+
+**rec_typing.**
+- *Bubbles and linger.* A key's preview shows in one of two thin bands: row-1 bubbles reach above the strip (y 1508–1518: columns where |luma − frame 0| > 10 in ≥ 8 rows, runs ≥ 40 px), row-2 bubbles cross the strip's lower edge (y 1648–1654: ≥ 4 rows, runs ≥ 60 px, columns within 10 px of a row-1 bubble left out); a run's centre gives the key. A bubble's lifetime runs from the first frame showing it to the first frame without it; lifetime − `--hold-ms` (the 40 ms tap) estimates the linger after release. Bubbles are matched to touchscript's `rec_typing` taps ('hello how are you teh helo', Delete ×4, 'world') by the clock offset that matches the most of them within 60 ms; a recording not on the scripted clock (an `input` capture, taps in bursts) falls back to an in-order match. Classes: mid-word; word-final (a space or Delete follows: the last letter of each word and the last 'o' of helo); burst-final ('d' of world); repeat (the first of two same-key taps, whose bubbles merge: left out of the verdict). Per class: median and range of lifetime and linger.
+- *First words.* From the first frame with any bubble to the first frame where the clip chip's region (x 360–720, y 1548–1612) differs from frame 0 by a mean |luma| > 8.
+- *Space press.* Frames where the space bar's pixel (520, 2200) differs from frame 0 by > 6 in a channel (light rest 253,253,253, pressed 222,224,230; dark 47,49,53 and 63,68,76), counted per scripted space tap (5): those from 50 ms before to 200 ms after the tap on the aligned clock, or between its neighbours' bubbles in the in-order fallback; any other pressed frame is listed as stray.
+- *Contact sheet.* `typing_first_word.png`: the strip and keyboard (y 1380–2412 at 0.22) of every frame from 50 ms before the first bubble to 800 ms after, one row per recording.
+
+**rec_glide.**
+- *Stroke pacing.* The trail is (B − R) − frame 0's (B − R) > 25 in y 1640–2120. It grows in a frame when more than 30 pixels join it whose signal was below 10 in the frame before (a fading trail's codec noise flickers around 25 and never counts). Growth frames less than 250 ms apart form one stroke. Per stroke: the first trail frame, the last growth frame, the first frame (from the last growth frame on) whose strip shows words in both its left and right slot (the alternatives; '-' when the strip never shows three slots, as when Gboard offers only an emoji), the duration first trail → last growth, and the same from the touch.
+- *Onset previews.* The touch is the earliest frame showing a preview bubble within 400 ms before the stroke's first trail frame; onset previews are the frames from it to the first trail frame that show a bubble (variable frame rate: one frame per change), with their keys and the touch → trail time.
+- *Live words.* A new state whenever the strip's centre (x 300–780, y 1545–1615) differs from the previous frame by a mean |luma| > 2.0. Each state carries the trail's head key: the centroid of the pixels new to ((B − R) > 40 and B > 150) since the previous frame, when more than 30, nearest key centre (or the last head seen). `glide_live_words.png` shows one row per recording and one cell per state, with its time and head key; words are not OCRed, the sheet is for eyes.
+- *Trail width by age* at the columns `--trail-cols` (default x 600 and 760; x ± 1 averaged): runs of the trail signal (> 25) at least 4 px tall; a run's age counts from the first frame it appeared in, followed from frame to frame within ± 12 px of y. Printed as the median width per 50 ms of age, Gboard and Frog side by side.
+
+**rec_accent_cursor.** The panel's last frame is the last frame whose panel region (x 30–320, y 1395–1500) differs from the video's last frame by a mean RGB difference > 12. In it the strip shows the clip chip when pixel (705, 1548) differs from the strip's background at (745, 1548) by > 6 and pixel (600, 1548) matches (705, 1548) within 6, else words: `panel-last-frame: chip|words`.
+
+Gates and verdict lines (one frame at 60 Hz = 17 ms):
+
+| Line | Rule |
+|---|---|
+| `LINGER` | Gboard's mid-word linger X against Frog's Y (median over both themes): set `PreviewTiming.LINGER_MS` to X when \|X − Y\| > 17 ms. When Gboard's word-final or burst-final median differs from its mid-word one by more than 17 ms, a `position rule` line flags that Gboard lingers by key position |
+| `FIRST WORDS` | Per theme: Frog ≤ Gboard + 17 ms |
+| `SPACE PRESS` | Per theme: the median pressed frames per space tap within 1 frame of Gboard's (a verdict when Gboard's is lower by a frame or more); stray pressed frames listed |
+| `STROKE` | Per theme: every stroke's first trail → last growth 700 ± 17 ms on both keyboards (rec_glide draws each word over 700 ms). The line also gives touch → last growth: a keyboard that starts its trail only after the finger has moved shows a shorter first-trail duration, its onset previews tell by how much |
+| `ACCENT CLOSE` | Per theme: Frog's panel-last-frame strip (chip or words) is Gboard's |
+
+r17c (an `input` capture, not on the scripted clock, so typing fell back to the in-order match and the strokes ran at each keyboard's own pace) for reference: first words Gboard 111 ms light, 52 dark, Frog 138 and 130; one pressed space frame on Frog's first space tap in each theme, none on Gboard; panel-last-frame Gboard chip (light) and words (dark), Frog words in both. `RECORDING_METRICS_R17C=OUTDIR/frames python3 -m unittest discover -s tools -p 'test_recording_metrics.py'` re-checks those numbers on extracted r17c frames (never committed).
+
+**strip_trace.py** reads `adb logcat -s FrogStrip` (StripTrace.kt: `t=<uptime ns> ev=<name> k=v ...`). For every word's first letter (a `first` event; its key is the `key` before it) it prints, in ms from the key: commit; the first question asked (kind, typed; release builds log only the length, `#1`); the worker's drain of it or of the question that replaced it (`coalesced`), with the queue wait; done, wall and CPU, starved = wall − CPU; deliver and its main-thread delay; each offer step, floor and hold; show; the next frame's vsync. Then the worker tasks (name, ms, wait) that ran while the question was out, and the medians over all first letters: this is how the extra ~40 ms of Frog's first words (median 130 ms against Gboard's 92, r14c–r17c) is split between the queue, starvation, the main thread, the first letter's hold and the frame.
