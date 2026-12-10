@@ -86,6 +86,11 @@ GEOM = {
     # Trail width by age: columns (x +- half), runs of the trail signal at least min_run px tall (gaps up
     # to run_gap joined); a run keeps its age while it stays within track_px of the run it continues.
     'trail_cols': (600, 760), 'trail_col_half': 1, 'trail_min_run': 4, 'trail_track_px': 12,
+    # A fading trail only narrows and dims, so a run that grows taller by more than fresh_grow_px or whose
+    # peak signal rises by more than fresh_rise over the run it would continue is new trail laid over the
+    # old (the stroke crossing the column again: 'world' does at x 600), born now. Runs younger than
+    # fresh_min_age_ms are exempt: a head reaching the column builds its run over a frame or two.
+    'trail_fresh_grow_px': 4, 'trail_fresh_rise': 8, 'trail_fresh_min_age_ms': 100,
     'age_bucket_ms': 50,
     # The long-press (accent) panel, and the strip pixels that tell the clip chip from words under it.
     'panel_box': (30, 1395, 320, 1500), 'panel_diff': 12,
@@ -122,23 +127,43 @@ def _pil():
 
 # frames ---------------------------------------------------------------------------------------------
 
+def video_stamp(video):
+    """The video's size and mtime, which extract keeps beside the frames (None when it cannot be read)."""
+    try:
+        st = os.stat(video)
+    except OSError:
+        return None
+    return '%d %d\n' % (st.st_size, st.st_mtime_ns)
+
+
 def extract(video, out_dir, ffmpeg='ffmpeg', ffprobe='ffprobe'):
     """video's native frames into out_dir/NNN.png and their pts into out_dir/times.txt, once: a folder
-    whose PNG count already matches its times.txt is kept as it is. Returns out_dir."""
+    whose PNG count matches its times.txt and whose source.txt matches the video's size and mtime is kept
+    as it is (a video recorded again into the same CAPDIR is extracted again). Returns out_dir."""
     times_path = os.path.join(out_dir, 'times.txt')
+    stamp_path = os.path.join(out_dir, 'source.txt')
+    stamp = video_stamp(video)
     if os.path.exists(times_path):
         n = len(_read_times(times_path))
-        if n and n == len(_frame_paths(out_dir)):
+        old = None
+        if os.path.exists(stamp_path):
+            with open(stamp_path) as f:
+                old = f.read()
+        if n and n == len(_frame_paths(out_dir)) and (stamp is None or old == stamp):
             return out_dir
     os.makedirs(out_dir, exist_ok=True)
-    for p in _frame_paths(out_dir):
-        os.remove(p)
+    for p in _frame_paths(out_dir) + [times_path, stamp_path]:
+        if os.path.exists(p):
+            os.remove(p)
     subprocess.run([ffmpeg, '-v', 'error', '-i', video, '-fps_mode', 'passthrough', '-frame_pts', '0',
                     os.path.join(out_dir, '%03d.png')], check=True)
     probe = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time',
                             '-of', 'csv=p=0', video], check=True, capture_output=True, text=True)
     with open(times_path, 'w') as f:
         f.write(probe.stdout)
+    if stamp is not None:
+        with open(stamp_path, 'w') as f:
+            f.write(stamp)
     return out_dir
 
 
@@ -243,6 +268,12 @@ def nearest_key(x, y, g=GEOM):
 def bubble_keys(luma, luma0, g=GEOM):
     """The keys whose preview bubble shows: row-1 bubbles in the band above the strip, row-2 bubbles in
     the band at the strip's lower edge (minus columns beside a row-1 bubble). Sorted list."""
+    return bubble_scan(luma, luma0, g)[0]
+
+
+def bubble_scan(luma, luma0, g=GEOM):
+    """(bubble_keys, occluded): occluded is the set of row-2 keys whose columns (centre +- half a key)
+    a row-1 bubble masks in this frame, so their bubble may show without being seen ('o' over 'l')."""
     np = _np()
     d = g['bubble_diff']
     y0, y1 = g['row1_band']
@@ -252,22 +283,32 @@ def bubble_keys(luma, luma0, g=GEOM):
     y0, y1 = g['row2_band']
     m2 = (np.abs(luma[y0:y1] - luma0[y0:y1]) > d).sum(0) >= g['row2_min_rows']
     skip = g['row2_skip_px']
+    occluded = set()
+    letters, x0, _ = g['rows'][2]
+    half = g['key_pitch'] / 2
     for a, b in r1:
-        m2[max(0, a - skip):b + skip] = False
+        lo, hi = max(0, a - skip), b + skip
+        m2[lo:hi] = False
+        occluded |= {c for i, c in enumerate(letters) if x0 + g['key_pitch'] * i - half < hi and lo < x0 + g['key_pitch'] * i + half}
     keys |= {key_in_row((a + b) / 2, 2, g) for a, b in runs(m2, g['row2_min_w'], g['run_gap'])}
-    return sorted(keys)
+    return sorted(keys), occluded
 
 
-def bubble_lifetimes(times, keysets):
+def bubble_lifetimes(times, keysets, occluded=None):
     """Each bubble from the first frame showing it to the first frame without it: dicts key, start_ms,
-    life_ms, frames, sorted by start. A bubble still showing in the last frame has no end and is left out."""
+    life_ms, frames, occluded, sorted by start. A bubble still showing in the last frame has no end and is
+    left out. occluded (a set of keys per frame, bubble_scan's) marks a bubble whose end frame, or the frame
+    before its start, could not see its key: its lifetime is only a bound and stays out of the class stats."""
+    occluded = occluded or [()] * len(times)
     open_, out = {}, []
     for i, (t, keys) in enumerate(zip(times, keysets)):
         for k in keys:
             open_.setdefault(k, i)
         for k in [k for k in open_ if k not in keys]:
             i0 = open_.pop(k)
-            out.append({'key': k, 'start_ms': times[i0] * 1000, 'life_ms': (t - times[i0]) * 1000, 'frames': i - i0})
+            hidden = k in occluded[i] or (i0 > 0 and k in occluded[i0 - 1])
+            out.append({'key': k, 'start_ms': times[i0] * 1000, 'life_ms': (t - times[i0]) * 1000, 'frames': i - i0,
+                        'occluded': hidden})
     out.sort(key=lambda b: (b['start_ms'], b['key']))
     return out
 
@@ -403,30 +444,35 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     sx, sy = g['space_px']
     ref = rgb0[sy, sx].copy()
     cx0, cy0, cx1, cy1 = g['chip_box']
-    keysets, chip, space = [], [], []
+    keysets, hidden, chip, space = [], [], [], []
     for i in range(len(fr)):
         luma, rgb = fr.luma(i), fr.rgb(i)
-        keysets.append(bubble_keys(luma, luma0, g))
+        keys, occ = bubble_scan(luma, luma0, g)
+        keysets.append(keys)
+        hidden.append(occ)
         chip.append(float(np.abs(luma[cy0:cy1, cx0:cx1] - luma0[cy0:cy1, cx0:cx1]).mean()))
         space.append((int(np.abs(rgb[sy, sx] - ref).max()), tuple(int(v) for v in rgb[sy, sx])))
     times = fr.times
 
-    bubbles = bubble_lifetimes(times, keysets)
+    bubbles = bubble_lifetimes(times, keysets, hidden)
     letters = classify_letters(taps)
     offset, pairs = align_bubbles(bubbles, letters)
     mode = 'time'
-    if len(pairs) < 0.6 * min(len(bubbles), len(letters)):
+    if offset is None or not pairs or len(pairs) < 0.6 * min(len(bubbles), len(letters)):
         # Not on the scripted clock: match in order, and place each space between its neighbours' bubbles.
         mode, offset, pairs = 'order', None, align_in_order(bubbles, letters)
+        if not pairs:
+            mode = 'none'  # no bubbles seen (previews off, another keyboard height, a broken capture)
     matched = {id(b) for b, _ in pairs}
     for b, L in pairs:
         b.update(cls=L['cls'], tap_ms=L['down_ms'], linger_ms=b['life_ms'] - hold_ms)
     classes = {}
     for cls in CLASSES:
-        bs = [b for b, L in pairs if L['cls'] == cls]
-        if bs:
+        bs = [b for b, L in pairs if L['cls'] == cls and not b['occluded']]
+        hid = sum(1 for b, L in pairs if L['cls'] == cls and b['occluded'])
+        if bs or hid:
             classes[cls] = {'life': stats([b['life_ms'] for b in bs]), 'linger': stats([b['linger_ms'] for b in bs]),
-                            'keys': ''.join(b['key'] for b in bs)}
+                            'keys': ''.join(b['key'] for b in bs), 'occluded': hid}
 
     first_bubble = next((i for i, k in enumerate(keysets) if k), None)
     first_words = None
@@ -439,7 +485,7 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     before, after = g['space_window_ms']
     starts = {L['index']: b['start_ms'] for b, L in pairs}
     per_tap, owned = [], set()
-    for t in space_taps:
+    for t in space_taps if mode != 'none' else ():  # without bubbles no tap can own a frame: all stray
         if mode == 'time':
             lo, hi = t['down_ms'] + offset - before, t['down_ms'] + offset + after
         else:
@@ -462,6 +508,7 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
         'scripted_letters': len(letters),
         'bubbles': [dict(b) for b in bubbles],
         'matched': len(pairs),
+        'occluded': sum(1 for b, _ in pairs if b['occluded']),
         'unmatched': [b['key'] + '@%.3f' % (b['start_ms'] / 1000) for b in bubbles if id(b) not in matched],
         'classes': classes,
         'first_bubble_s': None if first_bubble is None else times[first_bubble],
@@ -542,13 +589,17 @@ def analyse_glide(fr, g=GEOM, cols=None):
             kept = []
             for y, h in trail_runs(col, g):
                 yc = y + h / 2
+                peak = float(col[y - ty0:y - ty0 + h].max())
                 near = [tr for tr in tracks[x] if abs(tr['y'] - yc) <= g['trail_track_px'] and not tr.get('used')]
                 birth = t_ms
                 if near:
                     tr = min(near, key=lambda tr: abs(tr['y'] - yc))
                     tr['used'] = True
-                    birth = tr['birth']
-                kept.append({'y': yc, 'birth': birth})
+                    fresh = (t_ms - tr['birth'] >= g['trail_fresh_min_age_ms']
+                             and (h - tr['h'] > g['trail_fresh_grow_px'] or peak - tr['peak'] > g['trail_fresh_rise']))
+                    if not fresh:
+                        birth = tr['birth']
+                kept.append({'y': yc, 'birth': birth, 'h': h, 'peak': peak})
                 samples[x].append((t_ms - birth, h))
             tracks[x] = kept
 
@@ -713,7 +764,7 @@ def verdicts(results):
     ty = results.get('rec_typing', {})
     if ty:
         def lingers(cls):
-            return lambda r: [b['linger_ms'] for b in r['bubbles'] if b.get('cls') == cls]
+            return lambda r: [b['linger_ms'] for b in r['bubbles'] if b.get('cls') == cls and not b.get('occluded')]
         X, Y = _pooled(ty, 'gboard', lingers('mid-word')), _pooled(ty, 'frog', lingers('mid-word'))
         if X is not None and Y is not None:
             act = ('set PreviewTiming.LINGER_MS to %.0f' % X) if abs(X - Y) > FRAME_MS else 'keep PreviewTiming.LINGER_MS'
@@ -766,7 +817,8 @@ def report(results):
     ty = results.get('rec_typing')
     if ty:
         rows = [('frames', lambda r: str(r['frames'])),
-                ('bubbles matched/scripted', lambda r: '%d/%d (+%d)' % (r['matched'], r['scripted_letters'], len(r['unmatched']))),
+                ('bubbles matched/scripted', lambda r: '%d/%d (+%d, %d occl)' % (r['matched'], r['scripted_letters'],
+                                                                                len(r['unmatched']), r.get('occluded', 0))),
                 ('aligned by / clock offset ms', lambda r: '%s %s' % (r['align'], _f(r['offset_ms'])))]
         for cls in CLASSES:
             rows.append(('life %s' % cls, lambda r, c=cls: _st(r['classes'].get(c, {}).get('life'))))
