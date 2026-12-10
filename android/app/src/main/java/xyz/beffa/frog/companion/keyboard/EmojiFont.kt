@@ -288,13 +288,17 @@ internal object EmojiFont {
     /**
      * Draws [emoji] in a grid, search or popup cell as Gboard does: centred on [cx], and moved from
      * [baseline] (where [REFERENCE] sits) so its bounds are centred as [REFERENCE]'s. A text size no
-     * view registered (a popup shrunk to fit) scales the nearest registered size's placement. An
-     * [EmojiNudge] member is drawn [EmojiNudge.PX] left of [cx], as Gboard draws it. A glyph from the
-     * downloaded font is moved neither way: the drops and the nudge were both measured on the system
-     * font's artwork (and [ENABLED] is false, so that branch does not run today). Allocation-free: one
-     * hash lookup for the nudge, one for the drop. The strip draws with [drawCentered], unmoved.
+     * view registered (a popup shrunk to fit) scales the nearest registered size's placement. With
+     * [nudge] (the grid and search results), an [EmojiNudge] member is drawn [EmojiNudge.PX] left of
+     * [cx], as Gboard draws it. The skin-tone popup passes false: it already draws every glyph
+     * [EmojiPanelLayout.POPUP_GLYPH_DX_DP] left of its cells' centres, which puts its People forms on
+     * Gboard's pixel (r14c and r16c, both themes), so the nudge would put them a second pixel left. A
+     * glyph from the downloaded font is moved neither way: the drops and the nudge were both measured
+     * on the system font's artwork (and [ENABLED] is false, so that branch does not run today).
+     * Allocation-free: one hash lookup for the nudge, one for the drop. The strip draws with
+     * [drawCentered], unmoved.
      */
-    fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint) {
+    fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint, nudge: Boolean = true) {
         if (glyphs.containsKey(emoji)) {
             drawCentered(canvas, emoji, cx, baseline, paint)
             return
@@ -306,7 +310,7 @@ internal object EmojiFont {
         }
         val drop = best?.drops?.get(emoji)
         val dy = if (best == null || drop == null) 0f else if (best.size == size) drop.toFloat() else drop * size / best.size
-        val x = if (emoji in nudged) cx - EmojiNudge.PX else cx
+        val x = if (nudge && emoji in nudged) cx - EmojiNudge.PX else cx
         drawCentered(canvas, emoji, x, baseline + dy, paint)
     }
 
@@ -325,14 +329,17 @@ internal object EmojiFont {
 }
 
 /**
- * The emoji Gboard 15.1 draws one whole pixel further left in its grid, skin-tone popup and search
- * results than Frog's centring on the system Noto Color Emoji puts them ([EmojiFont.drawInCell]).
+ * The emoji Gboard 15.1 draws one whole pixel further left in its grid and search results than
+ * Frog's centring on the system Noto Color Emoji puts them ([EmojiFont.drawInCell]). The skin-tone
+ * popup does not use the set: its own [EmojiPanelLayout.POPUP_GLYPH_DX_DP] already matches it.
  *
  * This is measured data, not a rule (parity ledger C49c). On the captures of the Android 16 test
- * phone (r14c and r16c, light and dark, before and after its emoji font update), every cell of the
- * People and Body tab and of the skin-tone popup over it is best matched 1 px left (dx +1, dy 0 in
- * all 54 visible cells), the Smileys tab only for 🥳, 🙂‍↕️ and 🫡 (51 of 54 cells match as they
- * are), and the 'cat' search results only for 🧶, 🐱, 😹, 😻 and 🐛 (the other 11 match). Round 15
+ * phone (r14c and r16c, light and dark, before and after its emoji font update), every grid cell of
+ * the People and Body tab is best matched 1 px left (dx +1, dy 0 in all 54 visible cells; the popup
+ * over it is dx 0), the Smileys tab only for 🥳, 🙂‍↕️ and 🫡 (51 of 54 cells match as they are),
+ * and the 'cat' search results only for 🧶, 🐱, 😹, 😻 and 🐛 (the other 11 match). 🧶 (Activities),
+ * 🐱 and 🐛 (Animals) were measured in search results only; that their grid tabs need the same pixel
+ * is inferred, as no capture covers those tabs yet. Round 15
  * looked for a placement formula that explains it (bounds centring, floor or ceil of measureText,
  * paint flags, clip boxes) and found none: 😹 and 😻 share their clip box and ink width with cat
  * faces that sit on Gboard's pixel. Most likely Gboard's own build of the font differs per glyph.

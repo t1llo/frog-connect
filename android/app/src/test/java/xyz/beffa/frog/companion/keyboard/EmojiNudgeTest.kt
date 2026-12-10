@@ -70,4 +70,20 @@ class EmojiNudgeTest {
         assertEquals(listOf(179f, 179f, 180f, 180f, 180f, 180f), canvas.xs)
         assertEquals(Paint.Align.LEFT, paint.textAlign)
     }
+
+    @Test fun thePopupDrawsPeopleFormsAtItsOwnOffsetOnly() {
+        // The skin-tone popup already sits its glyphs POPUP_GLYPH_DX_DP (-1 px at 3 px per dp) left of
+        // each cell's centre, which matches Gboard (r14c, r16c); the nudge must not add a second pixel.
+        EmojiFont.measure(catalog)
+        val canvas = RecordingCanvas()
+        val paint = FakePaint()
+        val centerX = 106f
+        val glyphDx = EmojiPanelLayout.POPUP_GLYPH_DX_DP * 3f
+        for (e in catalog.cellOf("🙇")!!.variants) {
+            EmojiFont.drawInCell(canvas, e, centerX + glyphDx, 1100f, paint, nudge = false)
+        }
+        EmojiFont.drawInCell(canvas, "👍🏽", centerX + glyphDx, 1100f, paint, nudge = false)
+        assertTrue(canvas.xs.isNotEmpty())
+        for (x in canvas.xs) assertEquals(centerX - 1f, x, 1e-4f)
+    }
 }
