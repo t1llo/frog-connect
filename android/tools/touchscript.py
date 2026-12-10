@@ -422,9 +422,10 @@ TYPING_WORDS = 'hello how are you teh helo'
 
 
 def rec_typing(s, t, words=TYPING_WORDS, tap_gap_ms=TAP_GAP_MS, down_ms=TAP_DOWN_MS, word_gap_ms=250,
-               pause_ms=600, deletes=4, delete_gap_ms=120, after_delete_ms=400, last='world', tail_ms=1500):
+               pause_ms=600, deletes=4, delete_gap_ms=120, after_delete_ms=520, last='world', tail_ms=1500):
     """keyboard_capture's r_typing: 'hello ', 'how ', 'are ', 'you ', 'teh ', 'helo' with 250 ms after
-    each word and 600 ms more after the last; Delete x4 at 120 ms; 400 ms; 'world'."""
+    each word and 600 ms more after the last; Delete x4 at 120 ms; 400 ms; 'world'. Its taps(gap=.12)
+    also sleeps 120 ms after the last Delete, so 'world' starts 520 ms after that Delete's lift."""
     end = _type_words(s, _words(words), t, tap_gap_ms, down_ms, word_gap_ms)
     end = s.taps([KEYS['del']] * deletes, end + word_gap_ms + pause_ms, delete_gap_ms, down_ms)
     end = s.taps([key_for(ch) for ch in last], end + after_delete_ms, tap_gap_ms, down_ms)

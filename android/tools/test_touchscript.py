@@ -368,7 +368,8 @@ class RecipeTest(unittest.TestCase):
         dels = cs[len(typed):len(typed) + 4]
         self.assertEqual(dels[0]['down'] - cs[len(typed) - 1]['up'], 250 + 600)
         self.assertEqual([b['down'] - a['down'] for a, b in zip(dels, dels[1:])], [120] * 3)
-        self.assertEqual(cs[len(typed) + 4]['down'] - dels[-1]['up'], 400)
+        # keyboard_capture's taps(gap=.12) sleeps after the last Delete too, then .4: 520 ms in all
+        self.assertEqual(cs[len(typed) + 4]['down'] - dels[-1]['up'], 120 + 400)
 
     def test_accent_cursor(self):
         _, r = replay('rec_accent_cursor')

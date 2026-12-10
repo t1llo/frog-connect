@@ -577,7 +577,7 @@ The fix plays one absolute timeline to both keyboards. `tools/touchscript.py` (s
 |---|---|---|
 | `rec_glide` | 'hello' over 700 ms (lift at 707), 700 ms, 'world' over 700 ms | 1000 |
 | `glide_hello_world` (still) | 'hello' over 600 ms, 600 ms, 'world' over 600 ms | 800 |
-| `rec_typing` | 'hello ', 'how ', 'are ', 'you ', 'teh ', 'helo' as 40 ms taps 100 ms apart (DOWN to DOWN), 250 ms from a word's last lift to the next word and 600 ms more after 'helo'; Delete ×4 120 ms apart; 400 ms; 'world'. 100 ms (about 120 wpm) puts each tap's DOWN and UP in their own 60 Hz frames and still lets a preview linger into the next tap; fast overlapping typing is `rec_rollover`'s | 1500 |
+| `rec_typing` | 'hello ', 'how ', 'are ', 'you ', 'teh ', 'helo' as 40 ms taps 100 ms apart (DOWN to DOWN), 250 ms from a word's last lift to the next word and 600 ms more after 'helo'; Delete ×4 120 ms apart; 520 ms from the last Delete's lift to 'world' (the old `taps(gap=.12)` sleeps 120 ms after the last Delete too, then 400 ms). 100 ms (about 120 wpm) puts each tap's DOWN and UP in their own 60 Hz frames and still lets a preview linger into the next tap; fast overlapping typing is `rec_rollover`'s | 1500 |
 | `rec_accent_cursor` | 'e' down; at 900 one move +100/−150; lift at 1400; space down at 2000; at 2300 + 80·k moves of −40·(k+1) px (k = 0..6); lift at 2860 | 1000 |
 | `rec_delete_hold` (field with a long text) | Delete down at 500, lift at 4500 | 800 |
 | `rec_rollover` | 'the quick brown fox jumps': a key every 70 ms, each held 100 ms, so it goes down 30 ms before the previous one lifts | 1500 |
