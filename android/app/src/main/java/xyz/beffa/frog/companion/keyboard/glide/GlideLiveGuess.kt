@@ -34,8 +34,10 @@ class GlideLiveGuess {
     private var current: String? = null
     /** Words this glide showed and then replaced: they do not come back ([settle]). */
     private val replaced = ArrayList<String>()
-    /** When [current] came up ([Decode.time]), [NO_TIME] when unknown. */
+    /** When [current] came up on the strip ([Decode.time], [ONSET_MS] on for the first word), [NO_TIME] when unknown. */
     private var shownAt = NO_TIME
+    /** The time of this glide's first update ([Decode.time]), [NO_TIME] before it. */
+    private var startedAt = NO_TIME
 
     /** A new glide: nothing is known about its path yet. */
     fun reset() {
@@ -44,11 +46,13 @@ class GlideLiveGuess {
         steady = false
         current = null
         shownAt = NO_TIME
+        startedAt = NO_TIME
         replaced.clear()
     }
 
     /** The word to show for live decode [d] ([decode]), or null to keep what is shown. */
     fun next(d: Decode): String? {
+        if (startedAt == NO_TIME) startedAt = d.time
         val whole = wholeWord(d.words)
         // A rare word the path fits as a finished glide fits its word, clearly best (GlideRules.liveGuess
         // shows it), is what the lift would type ("multiply", "qwerty" glided to their end): it stands,
@@ -89,7 +93,9 @@ class GlideLiveGuess {
         val was = current
         if (was != guess) {
             if (was != null && was !in replaced) replaced.add(was)
-            shownAt = d.time
+            // The first word reaches the strip only with the frame after the ribbon's first
+            // (GlideLiveOnset): its 80 ms count from then, not from its decode.
+            shownAt = if (was == null && d.time != NO_TIME && startedAt != NO_TIME) maxOf(d.time, startedAt + ONSET_MS) else d.time
         }
         current = guess
         return guess
@@ -306,6 +312,15 @@ class GlideLiveGuess {
             }
             return false
         }
+
+        /**
+         * About how long after the glide's first update its first live word reaches the strip:
+         * GlideLiveOnset holds it through the trail's empty frames ([TrailPoints.RECOGNITION_EMPTY_MS])
+         * and the frame the ribbon first draws in, and shows it in the next (r10: the ribbon 33 ms after
+         * recognition at 60 Hz, the word a frame later). The first word's [GlideRules.LIVE_MIN_SHOW_MS]
+         * count from then, so it is on screen that long, as Gboard's is.
+         */
+        const val ONSET_MS = TrailPoints.RECOGNITION_EMPTY_MS + 17L
 
         /** [Decode.atKey] unknown. */
         const val NO_KEY = '\u0000'

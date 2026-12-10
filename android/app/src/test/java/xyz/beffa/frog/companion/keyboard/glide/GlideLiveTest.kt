@@ -754,17 +754,44 @@ class GlideLiveTest {
 
     /**
      * The word shown stays [GlideRules.LIVE_MIN_SHOW_MS] at least, as Gboard's does, unless the new one
-     * is what lifting now would type: "her" 30 ms after "he" waits for the next update, "hey" fitted as
-     * a finished glide fits its word does not.
+     * is what lifting now would type: "her" 30 ms after "he" waits for a later update, "hey" fitted as
+     * a finished glide fits its word does not. A glide's first word counts its 80 ms from when it
+     * reaches the strip, [GlideLiveGuess.ONSET_MS] after the glide's first update (GlideLiveOnset holds
+     * it until the frame after the ribbon's first), so it too is on screen 80 ms. (A decode that reads
+     * "he" again between those of "her" keeps "her" from being the steady best, which the lift would type.)
      */
     @Test fun aLiveWordStaysUpEightyMilliseconds() {
         val g = GlideLiveGuess()
         g.reset()
-        assertEquals("he", g.next(GlideLiveGuess.Decode(listOf(c("he", -2.0f, -0.8f)), emptyList(), emptyList(), time = 1_000)))
+        val he = listOf(c("he", -2.0f, -0.8f))
         val her = listOf(c("her", -4.4f, -2.4f), c("he", -6.2f, -4.6f))
-        assertEquals(null, g.next(GlideLiveGuess.Decode(her, emptyList(), emptyList(), time = 1_030)))
-        assertEquals("her", g.next(GlideLiveGuess.Decode(her, emptyList(), emptyList(), time = 1_080)))
-        assertEquals("hey", g.next(GlideLiveGuess.Decode(listOf(c("hey", -3.0f, -1.0f), c("her", -6.0f, -4.0f)), emptyList(), emptyList(), time = 1_100)))
+        fun at(words: List<GestureDecoder.Candidate>, time: Long) = g.next(GlideLiveGuess.Decode(words, emptyList(), emptyList(), time = time))
+        assertEquals("he", at(he, 1_000))
+        val onScreen = 1_000 + GlideLiveGuess.ONSET_MS
+        assertEquals(null, at(her, 1_030))
+        assertEquals("he", at(he, 1_050))
+        assertEquals(null, at(her, 1_080))
+        assertEquals("he", at(he, 1_090))
+        assertEquals(null, at(her, onScreen + GlideRules.LIVE_MIN_SHOW_MS - 1))
+        assertEquals("he", at(he, onScreen + GlideRules.LIVE_MIN_SHOW_MS - 1))
+        val herAt = onScreen + GlideRules.LIVE_MIN_SHOW_MS
+        assertEquals("her", at(her, herAt))
+        // Later words count from their own update; the word a lift would type shows at once.
+        assertEquals("hey", at(listOf(c("hey", -3.0f, -1.0f), c("her", -6.0f, -4.0f)), herAt + 20))
+    }
+
+    /** A glide's first word that comes after the onset (no word for the first updates) counts from its own update. */
+    @Test fun aLateFirstWordCountsFromItsOwnUpdate() {
+        val g = GlideLiveGuess()
+        g.reset()
+        val he = listOf(c("he", -2.0f, -0.8f))
+        val her = listOf(c("her", -4.4f, -2.4f), c("he", -6.2f, -4.6f))
+        fun at(words: List<GestureDecoder.Candidate>, time: Long) = g.next(GlideLiveGuess.Decode(words, emptyList(), emptyList(), time = time))
+        assertEquals(null, at(emptyList(), 1_000))
+        assertEquals("he", at(he, 1_200))
+        assertEquals(null, at(her, 1_279))
+        assertEquals("he", at(he, 1_279))
+        assertEquals("her", at(her, 1_280))
     }
 
     /** The person's own words and a second language's common ones are common: the strip shows them live. */
