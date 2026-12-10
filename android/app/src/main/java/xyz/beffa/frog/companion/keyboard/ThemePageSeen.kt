@@ -10,7 +10,8 @@ import android.content.SharedPreferences
  *
  * The flag lives in a preferences file of its own ([FILE]), not in "keyboard": the debug playground's
  * `kbreset` clears that file, and only clearing the app's data (`pm clear`) may reset this one, as
- * only `pm clear` resets Gboard's.
+ * only `pm clear` resets Gboard's. For captures the debug playground sets it on purpose, to match the
+ * Gboard session beside it: `--es kbfresh 1` after Gboard was pm cleared, `--es kbseen 1` otherwise.
  */
 object ThemePageSeen {
     const val FILE = "keyboard_state"

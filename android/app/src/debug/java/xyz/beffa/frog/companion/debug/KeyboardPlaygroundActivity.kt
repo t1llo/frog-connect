@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import xyz.beffa.frog.companion.keyboard.KeyboardDemo
+import xyz.beffa.frog.companion.keyboard.ThemePageSeen
 
 /**
  * Debug-only host for keyboard captures: one focused field whose type comes from the `field` extra
@@ -51,6 +52,7 @@ class KeyboardPlaygroundActivity : Activity() {
         super.onCreate(savedInstanceState)
         val field = intent.getStringExtra("field") ?: "text"
         keyboardPrefs()
+        themePageState()
         // Stored before the field takes focus, so the keyboard sees the demo when the field opens.
         KeyboardDemo.save(this, intent.getStringExtra("mac_demo"), intent.getStringExtra("mac_clip"), System.currentTimeMillis())
         val density = resources.displayMetrics.density
@@ -132,6 +134,24 @@ class KeyboardPlaygroundActivity : Activity() {
         if (reset) edit.clear()
         strings.forEach { (k, v) -> edit.putString(k, v) }
         bools.forEach { (k, v) -> edit.putBoolean(k, v.toBoolean()) }
+        edit.commit()
+    }
+
+    /**
+     * Whether the theme page has been opened ([ThemePageSeen]), which kbreset leaves alone: only an
+     * app data clear resets it, as only `pm clear` resets Gboard's. To match a Gboard session, start
+     * Frog's with `--es kbfresh 1` when Gboard was just pm cleared (Frog then draws the fresh ?123 until
+     * its theme page opens), or `--es kbseen 1` when Gboard's theme page has been opened before.
+     * Stop the app first (am force-stop) so the keyboard reads it afresh.
+     */
+    @Suppress("DEPRECATION") // MODE_MULTI_PROCESS: the keyboard's process owns this file
+    private fun themePageState() {
+        val fresh = intent.getStringExtra("kbfresh") != null
+        val seen = intent.getStringExtra("kbseen") != null
+        if (!fresh && !seen) return
+        val edit = getSharedPreferences(ThemePageSeen.FILE, MODE_MULTI_PROCESS).edit()
+        if (fresh) edit.clear()
+        if (seen) edit.putBoolean(ThemePageSeen.KEY, true)
         edit.commit()
     }
 
