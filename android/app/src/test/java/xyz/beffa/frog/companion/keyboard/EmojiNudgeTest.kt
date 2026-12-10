@@ -1,0 +1,73 @@
+package xyz.beffa.frog.companion.keyboard
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class EmojiNudgeTest {
+    private val catalog by lazy { EmojiCatalog.parse(File("src/main/assets/emoji/emoji.txt").readText()) }
+    private val members by lazy { EmojiNudge.members(catalog) }
+
+    @Test fun peopleCellsAndAllTheirVariantsAreMembers() {
+        val bowing = catalog.cellOf("🙇")!! // the skin_tone scene's long-pressed first cell
+        assertTrue(bowing.emoji in members)
+        assertTrue(bowing.variants.size > 1)
+        for (v in bowing.variants) assertTrue(v, v in members)
+        assertTrue("🙇🏽" in members)
+        assertTrue("🙋" in members && "🙋🏿‍♀️" in members)
+        // Toneless People cells too.
+        assertTrue("🤺" in members && "🧌" in members)
+        val people = catalog.categories.filter { it.group == EmojiCatalog.Group.PEOPLE }.flatMap { it.cells }
+        assertTrue(people.all { c -> c.emoji in members && c.variants.all { it in members } })
+    }
+
+    @Test fun theMeasuredGlyphsOutsidePeopleAreMembers() {
+        for (e in listOf("🥳", "🙂‍↕️", "🫡", "🧶", "🐱", "😹", "😻", "🐛")) assertTrue(e, e in members)
+        // Spelled as the catalog spells them, so the grid's and search's strings hit.
+        for (e in EmojiNudge.EXTRA) assertEquals(e, catalog.cellOf(e)?.emoji)
+    }
+
+    @Test fun everythingElseIsNotAMember() {
+        for (e in listOf("😀", "🤗", "🫠", "🍕", "🇨🇭", "😸", "😺", "🐈", "🐯", "😿")) assertFalse(e, e in members)
+        val people = catalog.categories.filter { it.group == EmojiCatalog.Group.PEOPLE }
+            .flatMap { c -> c.cells.flatMap { listOf(it.emoji) + it.variants } }.toSet()
+        assertEquals(people + EmojiNudge.EXTRA, members)
+    }
+
+    /** Records where text is drawn. The mockable android.jar's constructors are empty. */
+    private class RecordingCanvas : Canvas() {
+        val xs = ArrayList<Float>()
+        override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+            xs.add(x)
+        }
+    }
+
+    private class FakePaint : Paint() {
+        private var align: Align = Align.LEFT
+        override fun getTextSize(): Float = 89.72f
+        override fun getTextAlign(): Align = align
+        override fun setTextAlign(align: Align) {
+            this.align = align
+        }
+    }
+
+    @Test fun cellsDrawMembersOnePixelLeftAndTheStripDoesNot() {
+        // No text size is registered in a JVM test, so measure only installs the nudge set.
+        EmojiFont.measure(catalog)
+        val canvas = RecordingCanvas()
+        val paint = FakePaint()
+        EmojiFont.drawInCell(canvas, "🙇🏽", 180f, 1400f, paint)
+        EmojiFont.drawInCell(canvas, "🥳", 180f, 1400f, paint)
+        EmojiFont.drawInCell(canvas, "😀", 180f, 1400f, paint)
+        EmojiFont.drawInCell(canvas, "🍕", 180f, 1400f, paint)
+        // The strip's path: drawCentered, unmoved for members too.
+        EmojiFont.drawCentered(canvas, "🥳", 180f, 1400f, paint)
+        EmojiFont.drawCentered(canvas, "🙇", 180f, 1400f, paint)
+        assertEquals(listOf(179f, 179f, 180f, 180f, 180f, 180f), canvas.xs)
+        assertEquals(Paint.Align.LEFT, paint.textAlign)
+    }
+}
