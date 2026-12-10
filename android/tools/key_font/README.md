@@ -130,6 +130,7 @@ entry's scales only set its proportions (fitted by IoU against r04's symbols pag
 | > | 320 | 78 | y 1.12 |
 | , | 400 | 118 | y 0.92 |
 | . | 340 | | |
+| § | | | x 1.025, y 0.9825 about the top |
 
 | Medium | wght | wdth | Shape |
 | --- | --- | --- | --- |
