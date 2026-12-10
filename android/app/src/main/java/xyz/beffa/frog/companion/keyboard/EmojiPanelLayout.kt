@@ -171,6 +171,17 @@ object EmojiPanelLayout {
      */
     const val ABC_WIDTH = 0.97f
     const val ABC_STROKE_EM = 0.25f / 45f
+    /**
+     * r18: "ABC" is drawn this many reference px (3 per dp) right of its item's centre; the item, its
+     * pill and its touch span stay. r17c emoji: Gboard's A 31-59, B 64-87, C 91-118 light and A 30-59,
+     * B 64-87, C 91-119 dark; Frog's A 30-58, B 63-85, C 90-118 in both, so each left edge lands on
+     * Gboard's light one and within 1 px of its dark one. Measured on the bundled medium face only:
+     * the system Google Sans Text, Gboard's own face, keeps the item's centre ([abcDxPx]).
+     */
+    const val ABC_DX_PX = 1f
+
+    /** "ABC"'s move right of its item's centre, in reference px: [ABC_DX_PX] in the bundled face, else 0. */
+    fun abcDxPx(bundledFace: Boolean): Float = if (bundledFace) ABC_DX_PX else 0f
     /** Delete's centre from the right edge (1001.5 px). */
     const val DELETE_CX_FROM_RIGHT_DP = 78.5f / 3f
     /** Selected tab: Gboard's filled accent stadium, 115 x 108 px, fully rounded. */
@@ -292,7 +303,32 @@ object EmojiPanelLayout {
      */
     const val LABEL_X_DP = 36.17f / 3f
     const val LABEL_BASELINE_DP = 17.17f
-    const val LABEL_TRACKING_EM = 0.0874f
+    /** Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM]. */
+    const val LABEL_TRACKING_EM = 0.0870f
+    /** The tracking the system Google Sans Text keeps: the pre-r18 value, as r18 measured only the bundled face. */
+    const val SYSTEM_LABEL_TRACKING_EM = 0.0874f
+    /**
+     * r18 (C42): extra room at each space of a section label, 0.625 px at 36 px (Paint.wordSpacing).
+     * Gboard's word gaps are wider than the bundled face's: on r17c emoji (both themes) "SMILEYS AND
+     * EMOTIONS" has its glyphs' left edges at S37 M65 I99 L113 E136 Y159 S184 | A221 N252 D281 | E324
+     * M348 O382 T411 I438 O450 N483 S510 (ending at 529) on Gboard and S37 M63 I99 L113 E136 Y158
+     * S183 | A219 N249 D279 | E320 M345 O380 T411 I437 O449 N483 S511 on Frog (errors 0 -2 0 0 0 -1
+     * -1 | -2 -3 -2 | -4 -3 -2 0 -1 -1 0 +1: max 4, sum 23). The letters' advances are the face's.
+     * The brief's 0.75 px a space with the tracking unchanged rendered (Robolectric, sdk 35, the
+     * device's pixels exactly at r17c) to a last S at 513, 3 px off: a sweep of word against letter
+     * spacing finds max 2 only on a thin diagonal, whose middle at 0.625 px is 0.0004 em less
+     * tracking. Rendered, both themes: S37 M63 I99 L113 E136 Y158 S183 | A219 N250 D280 | E322 M346
+     * O381 T412 I438 O450 N484 S512, ending at 530 (errors 0 -2 0 0 0 -1 -1 | -2 -2 -1 | -2 -2 -1 +1
+     * 0 0 +1 +2: max 2, sum 18). Every r17c measurement is of the bundled medium face; the system
+     * Google Sans Text, the face Gboard itself draws with, keeps its own word gaps ([labelWordSpacingEm]).
+     */
+    const val LABEL_WORD_SPACING_EM = 0.625f / 36f
+
+    /** The section label's tracking: [LABEL_TRACKING_EM] in the bundled face, [SYSTEM_LABEL_TRACKING_EM] in the system one. */
+    fun labelTrackingEm(bundledFace: Boolean): Float = if (bundledFace) LABEL_TRACKING_EM else SYSTEM_LABEL_TRACKING_EM
+
+    /** The section label's extra room per space, in em: [LABEL_WORD_SPACING_EM] in the bundled face, else none. */
+    fun labelWordSpacingEm(bundledFace: Boolean): Float = if (bundledFace) LABEL_WORD_SPACING_EM else 0f
     /** Emoji sit 1 px lower than their row's centre by font metrics, as Gboard's do (21 px under a 135 px row's top). */
     const val EMOJI_DROP_DP = 1f / 3f
 
@@ -489,14 +525,25 @@ object EmojiSearchLayout {
     /** "Search emoji": its S from x 158, its baseline 101.5 px below the top. */
     const val TITLE_X_DP = 52f
     /**
-     * The bundled medium face's word gap is 3 px wider than Gboard's (r11 emoji_search, both themes:
-     * ink 158-518 against 158-515; "Search" best moved +1 px, "emoji" -2 px), so the title is drawn as
-     * two words: "Search" [TITLE_SEARCH_DX_DP] right of [TITLE_X_DP], "emoji" [TITLE_EMOJI_DX_DP] off
-     * where the single run put it. Letter spacing or a narrower scale would spread the error over
-     * every letter. The system face keeps Gboard's own spacing and draws one run.
+     * The bundled medium face sets the title's words differently from Gboard's (r11 emoji_search, both
+     * themes: ink 158-518 against 158-515), so it is drawn as "Search" [TITLE_SEARCH_DX_DP] right of
+     * [TITLE_X_DP], then "emoji" glyph by glyph ([TITLE_EMOJI], [TITLE_EMOJI_DX_PX]). Letter spacing
+     * or a narrower scale would spread the error over every letter. The system face keeps Gboard's
+     * own spacing and draws one run.
      */
     const val TITLE_SEARCH_DX_DP = 1f / 3f
-    const val TITLE_EMOJI_DX_DP = -2f / 3f
+    /** The title's second word, drawn glyph by glyph in the bundled face. */
+    const val TITLE_EMOJI = "emoji"
+    /**
+     * r18: each glyph of [TITLE_EMOJI] moved this many reference px (3 per dp) from its place in a
+     * plain run after "Search " (C26a). r17c emoji_search (both themes) has Gboard's left ink edges
+     * at e369 m405 o455 j492 i507 (its h ends at 347: a 21 px word gap, "emoji" 147 px wide) and
+     * Frog's, the word drawn whole 2 px left of the run, at e366 m403 o456 j494 i510 (a 17 px gap,
+     * 152 px wide). Frog's m is wider than Gboard's (a letterform), so no single letter spacing fits
+     * (-1.2 px a glyph leaves o, j and i 1-2 px off); each glyph takes its own move and lands on
+     * Gboard's edge. "Search" stays (S159 e194 a229 r265 c286 h321, h ending at 348: a 20 px gap).
+     */
+    val TITLE_EMOJI_DX_PX = floatArrayOf(1f, 0f, -3f, -4f, -5f)
     /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
     const val TITLE_BASELINE_DP = 100.5f / 3f
     /** The system Google Sans Text Medium keeps its baseline at 101.5 px. */

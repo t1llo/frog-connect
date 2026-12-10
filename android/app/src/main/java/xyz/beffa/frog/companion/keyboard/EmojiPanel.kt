@@ -869,7 +869,9 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         typeface = theme.keyMediumFace
         textSize = theme.sp(12f)
         // Gboard tracks its labels out: 1.5 px between the capitals at 36 px.
-        letterSpacing = EmojiPanelLayout.LABEL_TRACKING_EM
+        letterSpacing = EmojiPanelLayout.labelTrackingEm(EmojiGlyphs.bundledMedium)
+        // And, in the bundled face, its word gaps wider than the face's: 0.625 px more per space at 36 px.
+        wordSpacing = textSize * EmojiPanelLayout.labelWordSpacingEm(EmojiGlyphs.bundledMedium)
         color = labelColor
     }
 
@@ -1151,6 +1153,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
     private inner class BottomBar : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        /** "ABC"'s fitted move right of its item's centre (bundled face only). */
+        private val abcDx = EmojiPanelLayout.abcDxPx(EmojiGlyphs.bundledMedium) * glyphUnit
         private val abcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = theme.keyMediumFace
@@ -1204,7 +1208,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 }
                 val fg = if (selected) theme.onAccent else iconColor
                 when (item) {
-                    EmojiPanelLayout.BAR_ABC -> canvas.drawText("ABC", cx, baseline(abcPaint, cy), abcPaint)
+                    EmojiPanelLayout.BAR_ABC ->
+                        canvas.drawText("ABC", cx + abcDx, baseline(abcPaint, cy), abcPaint)
                     // Gboard's search glyph: 60 x 59 px of ink, 1 px under the bar's middle.
                     EmojiPanelLayout.BAR_SEARCH -> EmojiGlyphs.drawBarSearch(canvas, cx, cy + glyphUnit, glyphUnit, fg, iconPaint)
                     EmojiPanelLayout.BAR_EMOJI -> icons.drawSmileyOutline(canvas, cx, cy, dp(25.5f), fg)

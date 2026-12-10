@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
@@ -238,6 +239,59 @@ class EmojiPanelLayoutTest {
         assertEquals(37f, 38f + (start - oldStart), 0.5f)
     }
 
+    /**
+     * r18 (C42): the label's word gaps. r17c emoji, both themes, glyph left edges of "SMILEYS AND
+     * EMOTIONS": Gboard S37 M65 I99 L113 E136 Y159 S184 | A221 N252 D281 | E324 M348 O382 T411 I438
+     * O450 N483 S510 (line ends at 529); Frog S37 M63 I99 L113 E136 Y158 S183 | A219 N249 D279 | E320
+     * M345 O380 T411 I437 O449 N483 S511 (ends at 529).
+     */
+    @Test fun sectionLabelWordGapsOpenToGboards() {
+        val textPx = 36f
+        assertEquals(0.625f, EmojiPanelLayout.LABEL_WORD_SPACING_EM * textPx, 1e-4f)
+        assertEquals(-0.0004f, EmojiPanelLayout.LABEL_TRACKING_EM - 0.0874f, 1e-6f)
+        val text = "SMILEYS AND EMOTIONS"
+        val gboard = intArrayOf(37, 65, 99, 113, 136, 159, 184, 221, 252, 281, 324, 348, 382, 411, 438, 450, 483, 510)
+        val frogR17 = intArrayOf(37, 63, 99, 113, 136, 158, 183, 219, 249, 279, 320, 345, 380, 411, 437, 449, 483, 511)
+        // Each glyph moves by the spaces before it times the word spacing, and by its index in the
+        // string (spaces are tracked too) times the tracking change.
+        val moved = FloatArray(gboard.size)
+        var glyph = 0
+        var spaces = 0
+        for ((i, ch) in text.withIndex()) {
+            if (ch == ' ') { spaces++; continue }
+            moved[glyph] = frogR17[glyph] + spaces * EmojiPanelLayout.LABEL_WORD_SPACING_EM * textPx +
+                i * (EmojiPanelLayout.LABEL_TRACKING_EM - 0.0874f) * textPx
+            glyph++
+        }
+        var before = 0f
+        var after = 0f
+        for (k in gboard.indices) {
+            before += abs(frogR17[k] - gboard[k]).toFloat()
+            after += abs(moved[k] - gboard[k])
+            // As continuous positions, before the pixel edges round (E's 321.1 inks from 322).
+            assertEquals("glyph $k", gboard[k].toFloat(), moved[k], 3f)
+        }
+        assertEquals(23f, before, 0f)
+        assertTrue("sum of left-edge errors falls", after < before)
+        // Rendered with Robolectric's native graphics (sdk 35, pixel for pixel the device's r17c Frog
+        // edges before the change), light and dark alike: every left edge within 2 px of Gboard's.
+        val rendered = intArrayOf(37, 63, 99, 113, 136, 158, 183, 219, 250, 280, 322, 346, 381, 412, 438, 450, 484, 512)
+        var sum = 0
+        for (k in gboard.indices) {
+            assertTrue("rendered glyph $k", abs(rendered[k] - gboard[k]) <= 2)
+            sum += abs(rendered[k] - gboard[k])
+        }
+        assertEquals(18, sum)
+    }
+
+    @Test fun sectionLabelFitAppliesToTheBundledFaceOnly() {
+        // r17c measured the bundled medium face; the system Google Sans Text is Gboard's own face.
+        assertEquals(EmojiPanelLayout.LABEL_TRACKING_EM, EmojiPanelLayout.labelTrackingEm(bundledFace = true), 0f)
+        assertEquals(EmojiPanelLayout.LABEL_WORD_SPACING_EM, EmojiPanelLayout.labelWordSpacingEm(bundledFace = true), 0f)
+        assertEquals(0.0874f, EmojiPanelLayout.labelTrackingEm(bundledFace = false), 0f)
+        assertEquals(0f, EmojiPanelLayout.labelWordSpacingEm(bundledFace = false), 0f)
+    }
+
     @Test fun skinToneMarkSitsInGboardsCorner() {
         // skin_tone__gboard: marks 12.5 px a side, right edges 129.75 / 246.75 / 362.75 for the first three
         // columns, bottoms 1485.75 for the row from 1352 (and every 135 px below it).
@@ -455,6 +509,25 @@ class EmojiPanelLayoutTest {
         val half = (121f - 29f) / 2f * EmojiPanelLayout.ABC_WIDTH
         assertEquals(31f, 75f - half, 1f)
         assertEquals(119f, 75f + half, 1f)
+    }
+
+    @Test fun abcSitsOnePixelRightOfItsItem() {
+        // r18 (C26a), r17c emoji: Gboard's A 31-59, B 64-87, C 91-118 light, A 30-59, B 64-87, C 91-119
+        // dark; Frog's A 30-58, B 63-85, C 90-118 in both. One reference pixel right of the item's centre.
+        assertEquals(1f, EmojiPanelLayout.ABC_DX_PX, 0f)
+        val frogR17 = intArrayOf(30, 63, 90)
+        val light = intArrayOf(31, 64, 91)
+        val dark = intArrayOf(30, 64, 91)
+        for (k in 0 until 3) {
+            val left = frogR17[k] + EmojiPanelLayout.ABC_DX_PX.toInt()
+            assertEquals("light $k", light[k], left)
+            assertTrue("dark $k", abs(left - dark[k]) <= 1)
+        }
+        // Only in the bundled face: the system Google Sans Text keeps the item's centre.
+        assertEquals(EmojiPanelLayout.ABC_DX_PX, EmojiPanelLayout.abcDxPx(bundledFace = true), 0f)
+        assertEquals(0f, EmojiPanelLayout.abcDxPx(bundledFace = false), 0f)
+        // The item, its pill and its touch span keep the old centre: only the label moves.
+        assertEquals(74.5f, EmojiPanelLayout.barCenters(1080f, 3f, 1f)[EmojiPanelLayout.BAR_ABC], 1e-4f)
     }
 
     @Test fun fittedTitleLettersLandOnGboardsInk() {
