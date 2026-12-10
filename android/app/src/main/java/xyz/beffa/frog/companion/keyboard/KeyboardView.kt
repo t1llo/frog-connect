@@ -204,6 +204,23 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         isHapticFeedbackEnabled = true
     }
 
+    /**
+     * Whether the theme page has been opened since the app's data was cleared ([ThemePageSeen]): until
+     * then the bottom row's ?123 is drawn at [KeyLabels.SYMBOLS_KEY_FRESH] where
+     * [KeyLabels.freshAppliesTo] says so. The service sets it as each field starts; a view built
+     * between fields starts from the state last read ([ThemePageSeen.lastKnown]).
+     */
+    private var themePageSeen = ThemePageSeen.lastKnown
+
+    fun setThemePageSeen(seen: Boolean) {
+        if (themePageSeen == seen) return
+        themePageSeen = seen
+        if (slots.isEmpty()) return
+        computeTextMetrics()
+        computeSlotLabels()
+        invalidate()
+    }
+
     /** Swaps layout without cancelling active pointers (used for ?123 hold/slide chording). */
     fun setLayoutPreservingTouches(newLayout: KeyboardLayout) {
         preserveTouchesOnLayoutSwap = true
@@ -325,6 +342,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     private fun computeLabelFits(medium: android.graphics.Typeface, regular: android.graphics.Typeface, unit: Float) {
         val pad = layout.padStyle
         val ownModeKey = KeyLabels.ownModeKey(theme.modeKey, theme.specialKey)
+        val fresh = !themePageSeen && KeyLabels.freshAppliesTo(theme.dark)
         labelFits = Array(slots.size) { r ->
             Array(slots[r].size) { c ->
                 val slot = slots[r][c]
@@ -332,7 +350,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 when {
                     pad && slot.key.type == KeyType.TO_MORE_SYMBOLS -> fitLabel(label, regular, KeyLabels.PAD_SYMBOLS_KEY, unit)
                     pad -> null
-                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, ownModeKey = ownModeKey, area = keyArea)
+                    else -> KeyLabels.modifierBox(slot.key.type, label, bottomRow = r == slots.lastIndex, ownModeKey = ownModeKey, area = keyArea, fresh = fresh)
                         ?.let { fitLabel(label, medium, it.forTheme(theme.dark), unit) }
                 }
             }
@@ -355,7 +373,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             }
         }
         symbolsKeyPens = null
-        if (!pad && theme.keyLabelsFitted && KeyLabels.symbolsKeyPens(ownModeKey, keyArea)) {
+        if (!pad && theme.keyLabelsFitted && KeyLabels.symbolsKeyPens(ownModeKey, keyArea, fresh)) {
             val r = slots.lastIndex
             for (c in slots.getOrNull(r).orEmpty().indices) {
                 val slot = slots[r][c]
@@ -908,7 +926,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             // larger + in the digit's colour).
             val digit = VectorDigits.glyphFor(label, layout.name, layout.padStyle, theme.keyLabelsFitted)
             if (digit != null) {
-                drawVectorDigit(canvas, digit, KeyLabels.padDigitX(cx, label, unit), cy)
+                drawVectorDigit(canvas, digit, KeyLabels.padDigitX(cx, label, unit) + KeyLabels.phoneVectorDigitDx(digit) * unit, cy)
             } else {
                 drawPadGlyph(canvas, label, KeyLabels.padDigitX(cx, label, unit) + inkDx, baseline + KeyLabels.padGlyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit, slot.face)
             }

@@ -125,6 +125,7 @@ import xyz.beffa.frog.companion.ui.ThemeCardSpec as Spec
 fun ThemeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val preview = LocalInspectionMode.current
+    LaunchedEffect(Unit) { if (!preview) xyz.beffa.frog.companion.keyboard.ThemePageSeen.markSeen(context) }
     val prefs = remember { if (preview) null else KeyboardPrefs(context) }
     val dynamicAvailable = Build.VERSION.SDK_INT >= 31 && !preview
     val darkPage = isSystemInDarkTheme()

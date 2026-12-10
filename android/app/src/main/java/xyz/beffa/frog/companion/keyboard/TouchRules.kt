@@ -199,14 +199,19 @@ object TouchRules {
  * after release the bubble stays fully opaque and full size for [LINGER_MS], then disappears in a
  * single frame. [LINGER_MS] is fitted on screen, not on the clock: with 100 ms Frog's bubbles stayed
  * a median 130 ms from their first frame to the first frame without them (r03, r04, r05, both
- * themes), Gboard's 100 ms (r02, r03, r05), so 30 ms less brings Frog's on-screen time to Gboard's. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
+ * themes), Gboard's 100 ms (r02, r03, r05), so 30 ms less brings Frog's on-screen time to Gboard's.
+ * Round 17 refit it to 77: each top-row bubble's lifetime from the first frame showing it to the
+ * first frame without it (r14c, r15c, r16c rec_typing), mean Gboard / Frog 107 / 103 and 105 / 101 ms
+ * (r14c light / dark), 109 / 100 and 107 / 102 (r15c), 100 / 82 and 104 / 99 (r16c); overall 105.3
+ * against 97.8, the per-run gap a median 5 ms, so 7 ms more. Both keyboards show at most three top-row
+ * bubbles at once with alike distributions, so the longer linger adds no stacking. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
  * once ("h", "e", "l" of "hello"; r03 showed e, h, l and o together), the newest on top; nothing ever
  * fades translucent over the keys. Every key is drawn normally again the moment it is let go
  * ([pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
-    const val LINGER_MS = 70L
+    const val LINGER_MS = 77L
 
     /**
      * The least time a bubble stays on screen from the first frame that drew it, whatever its

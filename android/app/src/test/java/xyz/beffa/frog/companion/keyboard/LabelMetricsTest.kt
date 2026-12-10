@@ -170,6 +170,47 @@ class LabelMetricsTest {
         assertFalse(KeyLabels.ownModeKey(mine.modeKey, mine.specialKey))
     }
 
+    /**
+     * C141c: a Gboard started right after `pm clear` draws the light bottom-row ?123 at 86 x 33 px
+     * (0.913x the ink) until its theme page has been opened once (r13c and r16c, light scenes before
+     * theme_panel); from then on, and in every dark scene, at 15.1's 90 x 34.
+     */
+    @Test
+    fun freshLightKeyboardDrawsTheOlderQuestionLabelUntilTheThemePageIsOpened() {
+        fun box(dark: Boolean, seen: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED, bottomRow: Boolean = true) =
+            KeyLabels.modifierBox(
+                KeyType.TO_SYMBOLS, "?123", bottomRow = bottomRow, ownModeKey = ownModeKey, area = area,
+                fresh = !seen && KeyLabels.freshAppliesTo(dark),
+            )
+        assertSame(KeyLabels.SYMBOLS_KEY_FRESH, box(dark = false, seen = false))
+        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = false, seen = true))
+        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = true, seen = false))
+        assertSame(KeyLabels.SYMBOLS_KEY, box(dark = true, seen = true))
+        // Floating, one-handed, function-key themes and symbols page 2's third row keep their boxes in both states.
+        for (dark in listOf(false, true)) for (seen in listOf(false, true)) {
+            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY, box(dark, seen, area = KeyArea.FLOATING))
+            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY, box(dark, seen, area = KeyArea.ONE_HANDED))
+            assertSame(KeyLabels.FLOATING_SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false, area = KeyArea.FLOATING))
+            assertSame(KeyLabels.ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false, area = KeyArea.ONE_HANDED))
+            assertSame(KeyLabels.SYMBOLS_KEY_ON_FUNCTION, box(dark, seen, ownModeKey = false))
+            assertSame(KeyLabels.SYMBOLS_KEY_ROW3, box(dark, seen, bottomRow = false))
+        }
+        // ABC and =\< do not change with the state.
+        assertSame(KeyLabels.LETTERS_KEY, KeyLabels.modifierBox(KeyType.TO_LETTERS, "ABC", bottomRow = true, fresh = true))
+        assertSame(KeyLabels.MORE_SYMBOLS_KEY, KeyLabels.modifierBox(KeyType.TO_MORE_SYMBOLS, "=\\<", bottomRow = false, fresh = true))
+        // Narrower and shorter than 15.1's, centred within half a pixel of it and of the key.
+        val fresh = KeyLabels.SYMBOLS_KEY_FRESH
+        val normal = KeyLabels.SYMBOLS_KEY
+        assertTrue(fresh.width < normal.width)
+        assertTrue(fresh.height < normal.height)
+        assertEquals(normal.dx, fresh.dx, 0.5f)
+        assertEquals(0f, fresh.dx, 0.5f)
+        assertEquals(normal.dy, fresh.dy, 0.5f)
+        // Drawn as a whole label: Gboard's fresh "1" and "3" do not sit a pixel left like 15.1's.
+        assertFalse(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.DOCKED, fresh = true))
+        assertTrue(KeyLabels.symbolsKeyPens(ownModeKey = true, area = KeyArea.DOCKED, fresh = false))
+    }
+
     @Test
     fun floatingAndOneHandedPageKeysHaveGboardsSizes() {
         // Gboard's ?123 is 64 x 25 px on the floating card and 78 x 30 one-handed, in both themes: neither
@@ -930,6 +971,25 @@ class LabelMetricsTest {
         // The pads' vector 2 is its plain fit again (r10's shrink moved it away from Gboard's), outlined on dark only.
         assertEquals(0f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = false), 0f)
         assertEquals(0.39f, KeyLabels.textGlyphWeight(KeyGlyphs.Glyph.PAD_DIGIT_2, dark = true), 0f)
+    }
+
+    @Test
+    fun phonePadVectorDigitsMoveTowardGboardsInkInQuarterPixels() {
+        // r14c-r16c rest_phone: the 2 and 7 sat left of Gboard's ink, the 6 and 9 right; each moves in
+        // quarter pixels only as far as no edge at thresholds 30, 60 or 100 widens in either theme.
+        assertEquals(0.5f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_2), 0f)
+        assertEquals(-0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_6), 0f)
+        assertEquals(0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_7), 0f)
+        assertEquals(-0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_9), 0f)
+        // Every nudge is a whole number of quarter pixels and under a pixel.
+        for (g in listOf(KeyGlyphs.Glyph.PAD_DIGIT_2, KeyGlyphs.Glyph.PAD_DIGIT_6, KeyGlyphs.Glyph.PAD_DIGIT_7, KeyGlyphs.Glyph.PAD_DIGIT_9)) {
+            val dx = KeyLabels.phoneVectorDigitDx(g)
+            assertEquals(g.name, 0f, (dx * 4f) % 1f, 0f)
+            assert(kotlin.math.abs(dx) < 1f)
+        }
+        // The letters page's and symbols page's vector digits are not phone pad digits and take none.
+        assertEquals(0f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.DIGIT_2), 0f)
+        assertEquals(0f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.DIGIT_9), 0f)
     }
 
     @Test

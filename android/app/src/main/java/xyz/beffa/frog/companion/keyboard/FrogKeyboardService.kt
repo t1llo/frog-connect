@@ -305,6 +305,7 @@ class FrogKeyboardService :
     override fun onCreate() {
         super.onCreate()
         prefs = KeyboardPrefs(this)
+        ThemePageSeen.preload(this)
         toolbarPrefs = ToolbarPrefs(this)
         toolbarConfig = toolbarPrefs.toolbar
         theme = buildTheme()
@@ -780,6 +781,7 @@ class FrogKeyboardService :
             enterAction == EditorInfo.IME_ACTION_DONE -> EnterLook.DONE
             else -> EnterLook.NEWLINE
         }
+        keys?.setThemePageSeen(ThemePageSeen.seen(this))
         applyKeyboardConfig(layoutName = "letters", enterLook = enterLook, shift = ShiftState.OFF)
         changeKeyboard?.dismiss()
         textEditState.reset()

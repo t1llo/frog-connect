@@ -964,6 +964,24 @@ object KeyLabels {
     fun padDigitX(faceCenterX: Float, digit: String, unit: Float): Float =
         faceCenterX + (if (digit == "0") PAD_ZERO_DX else PAD_DIGIT_DX) * unit
 
+    /**
+     * How far right (reference px) of [padDigitX] the phone pad draws a vector digit ([VectorDigits]).
+     * Their ink centres sat off Gboard's by the same amount in r14c, r15c and r16c rest_phone (light /
+     * dark): the 2 0.67 / 0.62 px left, the 6 0.30 / 0.33 right, the 7 0.41 / 0.40 left and the 9
+     * 0.75 / 0.70 right. Vectors are not snapped to whole pixels, so each moves by its offset in
+     * quarter pixels, as far as every edge of the digit stays as close to Gboard's or closer at
+     * thresholds 30, 60 and 100 in both themes with the same ink (Robolectric render): the 2 half a
+     * pixel, the 6, 7 and 9 a quarter (a quarter more widened an edge of the 2, 7 and 9 a pixel). The
+     * number pad draws the same vectors within 0.22 px of Gboard's centres and keeps them.
+     */
+    fun phoneVectorDigitDx(glyph: KeyGlyphs.Glyph): Float = when (glyph) {
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> 0.5f
+        KeyGlyphs.Glyph.PAD_DIGIT_6 -> -0.25f
+        KeyGlyphs.Glyph.PAD_DIGIT_7 -> 0.25f
+        KeyGlyphs.Glyph.PAD_DIGIT_9 -> -0.25f
+        else -> 0f
+    }
+
     /** Where a phone-pad letter group is centred, for a face centred at [faceCenterX]. */
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
 
@@ -973,16 +991,18 @@ object KeyLabels {
      * bottom row (?123 is drawn tighter and higher there than in the third row of symbols page 2);
      * [ownModeKey]: ?123 sits on a mode key of its own (see [ownModeKey]), where Gboard 15.1 draws the
      * bottom row's ?123 larger, in both its themes; [area]: the one-handed keyboard and the floating
-     * card draw the bottom row's page keys at sizes of their own.
+     * card draw the bottom row's page keys at sizes of their own; [fresh]: the docked keyboard's own
+     * mode key draws ?123 at [SYMBOLS_KEY_FRESH] (see [freshAppliesTo]).
      */
     fun modifierBox(
         type: KeyType, label: String, bottomRow: Boolean, ownModeKey: Boolean = true, area: KeyArea = KeyArea.DOCKED,
+        fresh: Boolean = false,
     ): LabelBox? = when {
         type == KeyType.TO_SYMBOLS && label == "?123" -> when {
             !bottomRow -> SYMBOLS_KEY_ROW3
             area == KeyArea.FLOATING -> if (ownModeKey) FLOATING_SYMBOLS_KEY else FLOATING_SYMBOLS_KEY_ON_FUNCTION
             area == KeyArea.ONE_HANDED -> if (ownModeKey) ONE_HANDED_SYMBOLS_KEY else ONE_HANDED_SYMBOLS_KEY_ON_FUNCTION
-            ownModeKey -> SYMBOLS_KEY
+            ownModeKey -> if (fresh) SYMBOLS_KEY_FRESH else SYMBOLS_KEY
             else -> SYMBOLS_KEY_ON_FUNCTION
         }
         type == KeyType.TO_LETTERS && label == "ABC" -> when {
@@ -1009,11 +1029,35 @@ object KeyLabels {
      */
 
     /**
-     * ?123 on the bottom row: Gboard 15.1's is 90 x 34 px of ink (#151B2C on the #C0C6DC key) in both
-     * themes, its centre 0.5 px right of the key centre's pixel (r05: x 41-130, y 2169-2202); drawn
-     * 90 x 34 with the same ink.
+     * ?123 on the bottom row: Gboard 15.1's is 90 x 34 px of ink (#151B2C on the #C0C6DC key), its
+     * centre 0.5 px right of the key centre's pixel (r05: x 41-130, y 2169-2202); drawn 90 x 34 with
+     * the same ink. That is its size in both themes once its theme page has been opened; a freshly
+     * cleared Gboard draws the light one smaller until then ([SYMBOLS_KEY_FRESH]).
      */
     val SYMBOLS_KEY = LabelBox(90.5f, 34f, dx = 0.25f, dy = -1f)
+
+    /**
+     * ?123 on the bottom row of a fresh keyboard ([ThemePageSeen] not yet set, where [freshAppliesTo]):
+     * a Gboard started right after `pm clear` draws it at an older 86 x 33 px with 0.913x the ink until
+     * its theme page has been opened once (r13c and r16c light scenes before theme_panel: x 43-128,
+     * y 2170-2202, glyphs at 43-60, 66-77, 85-104, 109-128; ink 155.0k against 169.8k), and at
+     * [SYMBOLS_KEY] from then on. Its glyphs are about 0.955x the 15.1 label's in both directions, so
+     * it is asked a little under 33 px tall: at 32.8 the bundled face's ink box is Gboard's (the top
+     * row's fringe 44 against Gboard's 70 of 172), with 0.931x the normal label's ink (Gboard 0.913x;
+     * 33 px gave 0.941x, 32.5 px 0.914x but a pixel short at the top), "1" at 66-77 as Gboard's, and
+     * "?", "2" and "3" a pixel off on one edge each (43-61, 85-103, 108-128). Drawn as a whole label,
+     * not glyph by glyph ([symbolsKeyPens]): the 15.1 label's pull of "123" a pixel left does not hold
+     * here, where Gboard's "1" and "3" start a pixel right of its 15.1 ones. Any dx from -0.75 to
+     * -0.125 draws the same pixels on Robolectric's renderer, the ink box centred on the key's face
+     * (x 13-158) as Gboard's is; -0.25 keeps the asked centre within half a pixel of [SYMBOLS_KEY]'s.
+     */
+    val SYMBOLS_KEY_FRESH = LabelBox(86f, 32.8f, dx = -0.25f, dy = -0.5f)
+
+    /**
+     * Whether a theme draws [SYMBOLS_KEY_FRESH] before the theme page is opened: light only, the only
+     * fresh state captured (every dark scene came after a light run that had opened the theme page).
+     */
+    fun freshAppliesTo(dark: Boolean): Boolean = !dark
 
     /** The page key's label Gboard draws as ?123. */
     const val SYMBOLS_LABEL = "?123"
@@ -1021,9 +1065,11 @@ object KeyLabels {
     /**
      * Whether the bottom row's ?123 is drawn glyph by glyph ([symbolsKeyExtra]): on the docked
      * keyboard's own mode key ([SYMBOLS_KEY]), the one measured; a function key's ?123, symbols page
-     * 2's third-row one and the one-handed and floating ones keep the whole label.
+     * 2's third-row one, the one-handed and floating ones and a [fresh] keyboard's
+     * ([SYMBOLS_KEY_FRESH]) keep the whole label.
      */
-    fun symbolsKeyPens(ownModeKey: Boolean, area: KeyArea): Boolean = ownModeKey && area == KeyArea.DOCKED
+    fun symbolsKeyPens(ownModeKey: Boolean, area: KeyArea, fresh: Boolean = false): Boolean =
+        ownModeKey && area == KeyArea.DOCKED && !fresh
 
     /**
      * Extra advance (reference px) after the character at [index] of the bottom row's ?123, with

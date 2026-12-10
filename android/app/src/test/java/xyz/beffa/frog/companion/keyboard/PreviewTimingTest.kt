@@ -26,8 +26,12 @@ class PreviewTimingTest {
      * frame to the first frame without them (r03, r04 and r05 rec_typing, both themes, the recorder
      * writing a frame on every change), Gboard's 100 ms (r02, r03, r05). Gboard's frames below are
      * screen times, so a Frog key-up is replayed this much later to land on the same screen.
+     * Recalibrated in round 17 on r14c, r15c and r16c rec_typing (both themes): at LINGER_MS 70 Frog's
+     * top-row bubbles lived a mean 97.8 ms from their first frame to the first frame without them;
+     * here a bubble lives its key-up's lead over Gboard's first frame (a mean 2.1 ms over [taps]),
+     * plus this lag, plus LINGER_MS, so the lag is 97.8 - 70 - 2.1, about 26 (it was 30).
      */
-    private val screenLag = 30L
+    private val screenLag = 26L
 
     // "hello how are you teh": Gboard's frames, taps placed just before the frame that first shows them
     // (`input tap` lifts within about 10 ms). The second "l" is not visible as its own bubble (it
@@ -157,10 +161,16 @@ class PreviewTimingTest {
         // first frame showing it to the first frame without it (midpoint of the two bounds), 16 taps
         // per recording: medians Gboard 84.8 / 95.0 ms light (r07c / r08) and 85.8 / 87.5 dark, Frog
         // 90.0 / 82.0 light and 81.0 / 91.0 dark; pooled Gboard 87.2 ms (64 bubbles), Frog 89.5 (63).
-        // The 2.3 ms gap is under a 60 Hz frame (and per recording the sign flips), so it stays 70.
+        // The 2.3 ms gap is under a 60 Hz frame (and per recording the sign flips), so it stayed 70.
         // Bubbles overlapping (three at once where Gboard shows two) follow each keyboard's tap timing
         // in the harness, not the linger.
-        assertEquals(70L, PreviewTiming.LINGER_MS)
+        // Round 17, r14c, r15c and r16c rec_typing, both themes, mean lifetime per run (first frame
+        // showing a top-row bubble to the first frame without it): Gboard 105.3 ms against Frog's 97.8
+        // overall, Frog shorter in all six runs by a median 5 ms; 77 brings it to Gboard's. At most
+        // three top-row bubbles at once on both keyboards, so the 7 ms adds no stacking.
+        assertEquals(77L, PreviewTiming.LINGER_MS)
+        assertEquals(61L, PreviewTiming.MIN_ON_SCREEN_MS)
+        assertEquals(17L, PreviewTiming.SHOW_MS)
         assertEquals(0L, PreviewTiming.DISMISS_MS)
     }
 
