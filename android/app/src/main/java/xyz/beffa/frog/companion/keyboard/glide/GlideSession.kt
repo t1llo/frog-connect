@@ -98,8 +98,8 @@ object GlideRules {
      * The live word to show for a glide in progress, from the decoder's [candidates] (best first, from a
      * decode as wide as [LIVE_DECODE_MARGIN]), or null to keep what is shown; [GlideLiveGuess] adds what
      * successive updates tell. Half a path often fits a rare word best ("wiki" or "Wei" halfway through
-     * w-o-r-l-d, "hajj" through h-e-l-l-o), where Gboard shows the common word the stroke is heading
-     * for ("would", "work", "hell"). So the guess is the best scoring common word
+     * w-o-r-l-d, "hajj" through h-e-l-l-o), where Gboard shows a common word the path fits as well
+     * ("we", "work", "hell"). So the guess is the best scoring common word
      * ([GestureDecoder.Candidate.common]) within [LIVE_MARGIN] of the best score whose path the trace
      * resembles (a [GestureDecoder.Candidate.fit] of at least -[minFit]), an apostrophe form giving
      * way to its plain twin ("hell", not "he'll").
@@ -161,9 +161,10 @@ object GlideRules {
 
     /**
      * The word a glide still being drawn is on its way to, when it beats the live word the whole-word
-     * decode gives ([wholeGuess], from [candidates], null for none): Gboard shows "he" while a path from
-     * h is still on its way to e, "would" while one from w heads for o, and "work" while w-o-r heads on
-     * for k, where the path so far fits rarer whole words better ("hut", "wet", "weekly", "worry").
+     * decode gives ([wholeGuess], from [candidates], null for none): "he" while a path from h is still
+     * on its way to e, where it fits rarer whole words better ("hut", "hr"). [GlideLiveGuess] shows it
+     * only for a glide's first live word, when no common whole word fits ([headsOn]); Gboard's live
+     * word after that is the finished word the path so far decodes to.
      *
      * [between] is [GestureDecoder.decodeOpen]'s list for paths between keys, [onKeys] its list with
      * paths ending on a key too, decoded only when [openAtKeys] allows (else empty). A beginning must
@@ -198,6 +199,42 @@ object GlideRules {
             b2 == null -> b1.word
             else -> if (b2.score > b1.score) b2.word else b1.word
         }
+    }
+
+    /**
+     * Whether a path that fits [word] ([candidates], the whole-word decode) is clearly still on its way to
+     * another word: a beginning of [between] or [onKeys] ([beginningGuess]) the path fits within
+     * [LIVE_MIN_FIT] scores [LIVE_AHEAD] above [word], or (with [byPrior]) [LIVE_BEGIN_PENALTY] above it
+     * and [LIVE_AHEAD_PRIOR] more common. Then the live word is not [word]: Gboard does not
+     * show "hr" on the way from h to e, nor "wet" or "worth" on the way through w-o-r-l-d, where the
+     * path fits them as well as a finished glide but is far likelier heading for "he" and "world".
+     */
+    fun headsOn(
+        word: String,
+        candidates: List<GestureDecoder.Candidate>,
+        between: List<GestureDecoder.Candidate>,
+        onKeys: List<GestureDecoder.Candidate>,
+        byPrior: Boolean = true,
+    ): Boolean {
+        val w = candidates.firstOrNull { it.word == word } ?: return false
+        for (list in arrayOf(between, onKeys)) for (b in list) {
+            if (b.word == word || b.fit < -LIVE_MIN_FIT) continue
+            if (b.score - w.score > LIVE_AHEAD) return true
+            if (byPrior && b.score - w.score > LIVE_BEGIN_PENALTY && b.fit >= -LIVE_GOOD_FIT && b.prior - w.prior > LIVE_AHEAD_PRIOR) return true
+        }
+        return false
+    }
+
+    /**
+     * Whether the path fits another word of [candidates] (a rare acronym aside) [LIVE_FIT_LEAD] better
+     * than it fits [word]: it spells that one ("woo", fitting w-o at -0.7), and only resembles [word]
+     * ("who", at -3). A rare one does not show, so the live word stays.
+     */
+    fun spellsOther(word: String, candidates: List<GestureDecoder.Candidate>): Boolean {
+        var fit = Float.NaN
+        for (c in candidates) if (c.word == word) fit = c.fit
+        if (fit.isNaN()) return false
+        return candidates.any { it.word != word && it.fit - fit > LIVE_FIT_LEAD && (it.common || !isAcronym(it.word)) }
     }
 
     /** The score of [word] among [candidates], or -[Float.MAX_VALUE] when it is not one of them. */
@@ -290,6 +327,26 @@ object GlideRules {
      */
     const val EARLY_BEGIN_LEAD = 2f
 
+    /** How much likelier a word the path is on its way to must be for the word it fits not to show ([headsOn]). */
+    const val LIVE_AHEAD = 3.1f
+
+    /**
+     * ...or how much more common (prior) it must be, scoring [LIVE_BEGIN_PENALTY] above the word and
+     * fitting within [LIVE_GOOD_FIT]: "work" over "worth" (-3.4 against -5.5) but not "help" over "hey"
+     * (-3.4 against -4.0), which Gboard shows on the way from e to l.
+     */
+    const val LIVE_AHEAD_PRIOR = 1.5f
+
+    /** How much better the path must fit another word for a live word not to show ([spellsOther]). */
+    const val LIVE_FIT_LEAD = 1.5f
+
+    /**
+     * How long (ms) a live word stays up at least before another replaces it, unless that one is what
+     * the lift would type ([GlideLiveGuess]): Gboard's live word changes 79 ms apart at the fastest
+     * (rec_glide r14c-r17c, about 125 ms typically).
+     */
+    const val LIVE_MIN_SHOW_MS = 80L
+
     /** How far (nats) below the best score a common word may be to be the live guess. */
     const val LIVE_MARGIN = 6f
 
@@ -339,12 +396,13 @@ object GlideRules {
      * How much better than the whole-word live word a beginning must score ([beginningGuess]): the path
      * has yet to make it, so it takes a word clearly more likely. Enough for "hell" to stay up on l
      * after h-e (its beginnings stand aside there anyway), little enough for "work" (heading for k) to
-     * pass "worry" (ending on y) on the way from r to l.
+     * pass "worry" (ending on y) on the way from r to l. Also how much likelier a much more common
+     * beginning must be for the word the path fits not to show ([headsOn], [LIVE_AHEAD_PRIOR]).
      */
     const val LIVE_BEGIN_PENALTY = 1.5f
 
     /**
-     * How much likelier ([GlideLiveGuess]'s evidence, nats) a new live word must be than the one shown
+     * How much likelier (score, nats) a new live word must be than the one shown
      * for the strip to change to it, so two words the path is about as likely to mean do not take turns.
      */
     const val LIVE_SWITCH = 1f

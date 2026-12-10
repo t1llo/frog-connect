@@ -281,6 +281,105 @@ object GlideTestKit {
         return EvalPath("rec_glide", word, 0, xs.toFloatArray(), ys.toFloatArray())
     }
 
+    /**
+     * A stroke as `uinput` plays it (tools/touchscript.py, `TouchScript.glide`): the touch samples for
+     * [word] in key-area pixels of [captureKeyboard] at their times ([Trace.ts], ms; the first is the
+     * DOWN at [t0]) and the lift ([UinputStroke.liftAt]). glide_points: the key centres with [steps]
+     * linear steps per letter pair, truncated to whole pixels, then the last centre; glide_samples: each
+     * step cut into the whole number of samples closest to [sampleMs], evenly in time over [durMs], times
+     * and positions rounded; the lift one sample after the last. A sample where the finger has not moved
+     * is left out, as the kernel drops an unchanged value: 'hello' sends nothing for the 175 ms its l-l
+     * pair rests on l. rec_glide draws 'hello' and 'world' this way over 700 ms each, 700 ms apart.
+     */
+    fun uinputGlide(word: String, t0: Long = 0L, durMs: Int = 700, sampleMs: Int = 8, steps: Int = 6): UinputStroke {
+        val rows = listOf("qwertyuiop" to (58 to 1726), "asdfghjkl" to (112 to 1877), "zxcvbnm" to (218 to 2033))
+        val keys = word.lowercase().map { c ->
+            val (letters, at) = rows.first { c in it.first }
+            (at.first + letters.indexOf(c) * 107) to at.second
+        }
+        require(keys.size >= 2) { "a glide needs at least two keys" }
+        val px = ArrayList<Int>()
+        val py = ArrayList<Int>()
+        for (i in 0 until keys.size - 1) {
+            val (x0, y0) = keys[i]
+            val (x1, y1) = keys[i + 1]
+            for (k in 0 until steps) {
+                val t = k.toDouble() / steps
+                px.add((x0 + (x1 - x0) * t).toInt())
+                py.add((y0 + (y1 - y0) * t).toInt())
+            }
+        }
+        px.add(keys.last().first)
+        py.add(keys.last().second)
+        val segments = px.size - 1
+        val perStep = maxOf(1, pyRound(durMs.toDouble() / segments / sampleMs))
+        val n = segments * perStep
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        val ts = ArrayList<Long>()
+        val times = LongArray(n + 1) { t0 + pyRound(it.toDouble() * durMs / n) }
+        for (j in 0..n) {
+            val i = j / perStep
+            val k = j % perStep
+            val x: Int
+            val y: Int
+            if (i == segments) {
+                x = px.last()
+                y = py.last()
+            } else {
+                x = pyRound(px[i] + (px[i + 1] - px[i]) * k.toDouble() / perStep)
+                y = pyRound(py[i] + (py[i + 1] - py[i]) * k.toDouble() / perStep)
+            }
+            val fx = x.toFloat()
+            val fy = y - CAPTURE_KEYS_TOP
+            if (xs.isNotEmpty() && xs.last() == fx && ys.last() == fy) continue
+            xs.add(fx)
+            ys.add(fy)
+            ts.add(times[j])
+        }
+        return UinputStroke(Trace(xs.toFloatArray(), ys.toFloatArray(), ts.toLongArray()), times[n] + times[1] - times[0])
+    }
+
+    /** [uinputGlide]'s stroke: its samples, the DOWN first, and when it lifts. */
+    class UinputStroke(val samples: Trace, val liftAt: Long)
+
+    /** Python's `int(math.floor(v + 0.5))`, touchscript.py's `_round`. */
+    private fun pyRound(v: Double): Int = kotlin.math.floor(v + 0.5).toInt()
+
+    /** One delivery of touch samples to the view: what Android hands over at [at], oldest first. */
+    class Batch(val at: Long, val xs: FloatArray, val ys: FloatArray, val ts: LongArray) {
+        val size get() = xs.size
+    }
+
+    /**
+     * [samples] (the first is the DOWN, delivered at once) as the app receives them: moves batched by
+     * the Choreographer, the ones up to each frame together at that frame ([frameMs] apart, the first
+     * [phase] ms after the DOWN), so at 120 samples a second most frames hand over two. A batch's time
+     * ([Batch.at]) is its frame's, whole ms; frames with nothing new deliver nothing.
+     */
+    fun frameBatches(samples: Trace, frameMs: Double = 1000.0 / 60, phase: Double = 0.0): List<Batch> {
+        val out = ArrayList<Batch>()
+        val down = samples.ts[0]
+        var i = 1
+        var frame = 0
+        while (i < samples.size) {
+            val at = down + kotlin.math.ceil(phase + frame * frameMs).toLong()
+            frame++
+            val from = i
+            while (i < samples.size && samples.ts[i] <= at) i++
+            if (i == from) continue
+            out.add(Batch(at, samples.xs.copyOfRange(from, i), samples.ys.copyOfRange(from, i), samples.ts.copyOfRange(from, i)))
+        }
+        return out
+    }
+
+    /** One sample per batch, delivered at its own time: `input motionevent`'s pace ([recGlidePath] every [eventMs]). */
+    fun eventBatches(path: EvalPath, eventMs: Long, t0: Long = 5_000L): List<Batch> =
+        (1 until path.size).map { i ->
+            val t = t0 + i * eventMs
+            Batch(t, floatArrayOf(path.xs[i]), floatArrayOf(path.ys[i]), longArrayOf(t))
+        }
+
     /** One path of `glide/eval_paths.tsv` (see tools/gen_glide_fixture.py), in [captureKeyboard] pixels. */
     /**
      * The handler timer KeyboardView runs for [GlideInput.Host.scheduleGlideTimer], on a test's clock:
