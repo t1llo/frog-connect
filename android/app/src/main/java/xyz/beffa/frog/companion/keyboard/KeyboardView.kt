@@ -794,10 +794,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * [cy] already carries the one-handed lift ([KeyText.charDy]) the text digits beside it get; the vectors add
      * their own ([KeyLabels.vectorDigitDy]) to follow those digits' whole-pixel baselines.
      */
-    private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) {
-        val unit = text.letterCap * text.charScale / if (layout.padStyle) VectorDigits.PAD_CAP else VectorDigits.SYMBOLS_CAP
-        KeyGlyphs.draw(canvas, digit, x, cy + text.vectorDigitDy, unit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(digit, theme.dark))
-    }
+    private fun drawVectorDigit(canvas: Canvas, digit: KeyGlyphs.Glyph, x: Float, cy: Float) =
+        KeyGlyphs.drawDigit(canvas, digit, x, cy + text.vectorDigitDy, text.letterCap * text.charScale, layout.padStyle, theme.dark, labelPaint.color, iconPaint)
 
     private fun drawCharKey(canvas: Canvas, slot: Slot, special: Boolean, cx: Float, keyCy: Float, alpha: Int) {
         val key = slot.key

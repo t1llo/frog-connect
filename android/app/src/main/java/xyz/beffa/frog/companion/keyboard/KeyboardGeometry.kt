@@ -795,6 +795,14 @@ object KeyLabels {
     /** Whether the number row takes [numberRowDx] and [numberRowDy]: the bundled face on the docked keyboard. */
     fun numberRowShifts(fittedFace: Boolean, area: KeyArea): Boolean = fittedFace && area == KeyArea.DOCKED
 
+    /**
+     * How far below the cap-centred line (the digits' baseline less half the [cap]) the number row's
+     * vector digits ([VectorDigits.numberRowGlyphFor]) are centred: as far from the text digits'
+     * baseline as on the symbols keys, whose baseline sits [CAP_DY] above the cap-centred one
+     * (reference px of a [cap] / 50 scale, the vectors' own).
+     */
+    fun numberRowVectorDy(cap: Float): Float = -CAP_DY * cap / VectorDigits.SYMBOLS_CAP
+
     /** Whether ';' is drawn as [KeyGlyphs.Glyph.SEMICOLON], only in place of the bundled face's curled one. */
     fun vectorSemicolon(pad: Boolean, fittedFace: Boolean): Boolean = fittedFace && !pad
 

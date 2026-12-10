@@ -767,7 +767,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         }
     }
 
-    /** Gboard's password strip: the digits 1-0 at key-label size over the top-row keys, nothing else. */
+    /**
+     * Gboard's password strip: the digits 1-0 at key-label size over the top-row keys, nothing else. In
+     * the bundled face 2, 6, 7 and 9 are the symbols page's vectors ([VectorDigits.numberRowGlyphFor]),
+     * as far from the digits' baseline as there ([KeyLabels.numberRowVectorDy]).
+     */
     private fun drawNumberRow(canvas: Canvas, cy: Float) {
         textPaint.typeface = digitFace
         textPaint.textSize = digitSize
@@ -780,11 +784,17 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             else -> KeyArea.DOCKED
         }
         val unit = if (KeyLabels.numberRowShifts(theme.keyLabelsFitted, area)) theme.metrics.glyph(1f / 3f) else 0f
+        val vectorY = baseline - digitCap / 2f + KeyLabels.numberRowVectorDy(digitCap)
         for (i in 0 until 10) {
             val x = geometry.digitCenterX(i)
             if (pressedArea == Area.DIGIT && pressedIndex == i) {
                 paint.color = theme.pressedKey
                 canvas.drawCircle(x, cy, buttonR, paint)
+            }
+            val digit = VectorDigits.numberRowGlyphFor(DIGIT_LABELS[i], theme.keyLabelsFitted, area)
+            if (digit != null) {
+                KeyGlyphs.drawDigit(canvas, digit, x, vectorY, digitCap, pad = false, dark = theme.dark, color = theme.ink, paint = iconPaint)
+                continue
             }
             canvas.drawText(
                 DIGIT_LABELS[i], x - digitWidths[i] / 2f + KeyLabels.numberRowDx(i) * unit, baseline + KeyLabels.numberRowDy(i) * unit, textPaint,
