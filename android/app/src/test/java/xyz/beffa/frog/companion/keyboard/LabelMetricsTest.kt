@@ -711,24 +711,32 @@ class LabelMetricsTest {
     }
 
     /**
-     * ABC on the docked bottom row is drawn glyph by glyph in the bundled face, alike in both themes;
-     * floating, one-handed, Gboard's own face, the bottom row's ?123 (its own pens) and other labels keep
-     * the whole label.
+     * ABC on the docked bottom row and symbols page 2's third-row ?123 are drawn glyph by glyph in the
+     * bundled face (row 3 with pens per theme, as its fit is); floating, one-handed, Gboard's own face,
+     * the bottom row's ?123 (its own pens) and other labels keep the whole label.
      */
     @Test
-    fun abcTakesGlyphPens() {
+    fun abcAndRowThreeQuestionLabelTakeGlyphPens() {
         fun pens(type: KeyType, label: String, bottomRow: Boolean, area: KeyArea = KeyArea.DOCKED, fitted: Boolean = true, dark: Boolean = false) =
             KeyLabels.modifierPens(type, label, bottomRow, area, fitted, dark)
         for (dark in listOf(false, true)) {
             assertSame(KeyLabels.LETTERS_KEY_PENS, pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, dark = dark))
+            assertSame(
+                if (dark) KeyLabels.SYMBOLS_KEY_ROW3_PENS else KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS,
+                pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, dark = dark),
+            )
             assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = true, dark = dark))
             for (area in listOf(KeyArea.ONE_HANDED, KeyArea.FLOATING)) {
                 assertNull(pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, area = area, dark = dark))
+                assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, area = area, dark = dark))
             }
             assertNull(pens(KeyType.TO_LETTERS, "ABC", bottomRow = true, fitted = false, dark = dark))
+            assertNull(pens(KeyType.TO_SYMBOLS, "?123", bottomRow = false, fitted = false, dark = dark))
             assertNull(pens(KeyType.TO_MORE_SYMBOLS, "=\\<", bottomRow = true, dark = dark))
         }
-        for ((label, p) in listOf("ABC" to KeyLabels.LETTERS_KEY_PENS)) {
+        for ((label, p) in listOf(
+            "ABC" to KeyLabels.LETTERS_KEY_PENS, "?123" to KeyLabels.SYMBOLS_KEY_ROW3_PENS, "?123" to KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS,
+        )) {
             assertEquals(label, label.length, p.size)
             for (a in listOf(p.scaleX.size, p.anchorRight.size, p.stroke.size, p.dy.size)) assertEquals(label, label.length, a)
             // The extras move glyphs within the label and keep its centre where the fit puts it.
@@ -765,6 +773,31 @@ class LabelMetricsTest {
         assertTrue(p.stroke[0] < KeyLabels.LETTERS_KEY.stroke)
         assertTrue(p.stroke[1] < KeyLabels.LETTERS_KEY.stroke)
         assertTrue(p.stroke[2] > KeyLabels.LETTERS_KEY.stroke)
+    }
+
+    /**
+     * r17c symbols2: the whole fitted row-3 ?123 drew its "1" two pixels right of Gboard's on dark and
+     * one on light (the light fit, outlined wider, is a little smaller), its "2" three pixels narrower and
+     * a pixel high, and its "?" with 1.08x Gboard's ink in both themes.
+     */
+    @Test
+    fun rowThreeQuestionLabelGlyphsMoveOntoGboards() {
+        val widths = floatArrayOf(22f, 20f, 25f, 25f)
+        for ((p, one) in listOf(KeyLabels.SYMBOLS_KEY_ROW3_PENS to -2f, KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS to -1f)) {
+            val shifts = penShifts("?123", widths, p.dx, p::extraAfter)
+            assertTrue(shifts.contentToString(), shifts.contentEquals(floatArrayOf(0f, one, 0f, 0f)))
+            // "2" 24 px wide like Gboard's (21 drawn), about its left edge, and a pixel lower.
+            assertEquals(24f, 21f * p.scaleX[2], 0.1f)
+            assertFalse(p.anchorRight[2])
+            assertEquals(1f, p.dy[2], 0f)
+            for (i in listOf(0, 1, 3)) assertEquals(0f, p.dy[i], 0f)
+            // "?" lighter than the label's outline in its theme, "2" lighter still for its width.
+            val box = KeyLabels.SYMBOLS_KEY_ROW3.forTheme(dark = p === KeyLabels.SYMBOLS_KEY_ROW3_PENS)
+            assertTrue(p.stroke[0] < box.stroke)
+            assertTrue(p.stroke[2] < p.stroke[0])
+        }
+        // The light theme's outlines are heavier, as the label's are.
+        for (i in 0..3) assertTrue(KeyLabels.SYMBOLS_KEY_ROW3_LIGHT_PENS.stroke[i] > KeyLabels.SYMBOLS_KEY_ROW3_PENS.stroke[i])
     }
 
     /** Pens of [label] with [extra], less the pens Paint itself would use (no extra, no shift). */

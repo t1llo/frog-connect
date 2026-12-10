@@ -842,7 +842,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                     val glyph = KeyGlyphs.Glyph.MORE_SYMBOLS_LABEL
                     KeyGlyphs.draw(canvas, glyph, cx, cy, text.glyphUnit, labelPaint.color, iconPaint, KeyLabels.textGlyphWeight(glyph, theme.dark))
                 } else if (fit != null && run != null) {
-                    // ABC glyph by glyph ([KeyLabels.modifierPens]).
+                    // ABC and symbols page 2's ?123 glyph by glyph ([KeyLabels.modifierPens]).
                     drawGlyphRun(canvas, slot.label, fit, run, cx, cy)
                 } else if (fit != null) {
                     val pens = when {

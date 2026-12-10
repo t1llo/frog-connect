@@ -1087,13 +1087,16 @@ object KeyLabels {
 
     /**
      * The glyph-by-glyph drawing ([GlyphPens]) of a fitted page-key label, or null to draw it as one run
-     * of text: the docked bottom row's ABC ([LETTERS_KEY_PENS]), in the bundled face ([fittedFace]) where
-     * it was measured, the same on a [dark] keyboard as on a light one. The bottom row's ?123 has its own
-     * pens ([symbolsKeyPens]); floating, one-handed and Gboard's own face keep the whole label.
+     * of text: the docked bottom row's ABC ([LETTERS_KEY_PENS]) and symbols page 2's third-row ?123
+     * ([SYMBOLS_KEY_ROW3_PENS] on a [dark] keyboard, [SYMBOLS_KEY_ROW3_LIGHT_PENS] on a light one, as its
+     * fit differs per theme), in the bundled face ([fittedFace]) where they were measured. The bottom
+     * row's ?123 has its own pens ([symbolsKeyPens]); floating, one-handed and Gboard's own face keep the
+     * whole label.
      */
     fun modifierPens(type: KeyType, label: String, bottomRow: Boolean, area: KeyArea, fittedFace: Boolean, dark: Boolean): GlyphPens? = when {
         !fittedFace || area != KeyArea.DOCKED -> null
         type == KeyType.TO_LETTERS && label == "ABC" && bottomRow -> LETTERS_KEY_PENS
+        type == KeyType.TO_SYMBOLS && label == SYMBOLS_LABEL && !bottomRow -> if (dark) SYMBOLS_KEY_ROW3_PENS else SYMBOLS_KEY_ROW3_LIGHT_PENS
         else -> null
     }
 
@@ -1112,6 +1115,39 @@ object KeyLabels {
         scaleX = floatArrayOf(0.967f, 1.027f, 0.933f),
         anchorRight = booleanArrayOf(false, false, true),
         stroke = floatArrayOf(0.25f, 0f, 0.5f),
+    )
+
+    /**
+     * Symbols page 2's third-row ?123 ([SYMBOLS_KEY_ROW3]) on a dark keyboard, glyph by glyph. Gboard's
+     * (r17c symbols2, dark): ? x 38-57, 1 62-76, 2 86-109, 3 112-133, y 2017-2050, ink 37.5k, 35.7k,
+     * 56.0k, 57.1k; the whole fitted label drew ? 38-57 with 1.08x its ink, 1 64-77, 2 85-105 and 3
+     * 112-133 (IoU at threshold 60: 0.82, 0.51, 0.63, 0.81). Here "1" is two pixels further left, "2"
+     * 1.14 as wide about its left edge and a pixel lower (its foot on Gboard's), and each glyph has
+     * its own outline: "?" lighter, "2" lighter for its width (Robolectric render: every box within a
+     * pixel, ink 1.00x, 1.00x, 1.01x and 0.99x, IoU 0.84, 0.90, 0.86, 0.81).
+     */
+    val SYMBOLS_KEY_ROW3_PENS = GlyphPens(
+        extra = floatArrayOf(-2f, 2f, 0f, 0f),
+        scaleX = floatArrayOf(1f, 1f, 1.14f, 1f),
+        anchorRight = booleanArrayOf(false, false, false, false),
+        stroke = floatArrayOf(0.5f, 1.07f, 0.27f, 0.85f),
+        dy = floatArrayOf(0f, 0f, 1f, 0f),
+    )
+
+    /**
+     * ...and on a light one, whose fit (outlined [SYMBOLS_KEY_ROW3]'s lightStroke) is a little smaller:
+     * Gboard's ? x 38-57, 1 62-76, 2 86-109, 3 112-133, y 2017-2050, ink 37.9k, 36.0k, 56.5k, 57.6k;
+     * the whole label drew ? 38-57 with 1.08x its ink, 1 64-77, 2 86-106 and 3 113-133 (IoU 0.80,
+     * 0.59, 0.67, 0.71). "1" a pixel further left, "2" as on dark, "3" 1.03 as wide about its right
+     * edge (Robolectric render: every box within a pixel, ink 1.00x, 1.00x, 1.00x and 1.00x, IoU 0.81,
+     * 0.90, 0.83, 0.82).
+     */
+    val SYMBOLS_KEY_ROW3_LIGHT_PENS = GlyphPens(
+        extra = floatArrayOf(-1f, 1f, 0f, 0f),
+        scaleX = floatArrayOf(1f, 1f, 1.14f, 1.03f),
+        anchorRight = booleanArrayOf(false, false, false, true),
+        stroke = floatArrayOf(0.83f, 1.28f, 0.48f, 1.03f),
+        dy = floatArrayOf(0f, 0f, 1f, 0f),
     )
 
     /**
