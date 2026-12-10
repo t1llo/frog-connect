@@ -2,11 +2,15 @@
 """Side-by-side keyboard captures: Gboard vs Frog Keyboard under identical conditions.
 
 usage: keyboard_capture.py OUTDIR [--ime gboard,frog] [--theme light,dark] [--scenes a,b] [--serial emulator-5554]
+                           [--touch input|uinput]
 Coordinates are for a 1080x2412 @480dpi (360dp) screen with the keyboard's default height.
 Writes OUTDIR/<scene>__<ime>__<theme>.png and a side-by-side OUTDIR/pairs/<scene>__<theme>.png.
 Needs Python 3, Pillow (pip install pillow), adb, and a debug build of Frog Companion on the device.
+--touch uinput (opt-in) plays glide_hello_world and the recorded scenes from absolute-time uinput scripts
+(touchscript.py), so both keyboards get the same touches at the same times, and adds rec_delete_hold,
+rec_rollover and rec_undo_chip: see docs/gboard-parity.md, 'Capturing with absolute-time touches'.
 """
-import os, shutil, subprocess, sys, time, argparse
+import math, os, re, shutil, subprocess, sys, time, argparse
 from PIL import Image, ImageDraw
 
 
@@ -99,9 +103,17 @@ def reset_learning(d):
     d.sh('input keyevent KEYCODE_BACK')
 
 
+# field suffixes ('text+long'): playground extras; --touch uinput's rec_delete_hold deletes a long text
+FIELD_EXTRAS = {
+    'long': "--es text 'The quick brown fox jumps over the lazy dog and then runs back home again before dinner'",
+}
+
+
 def open_field(d, field='text', settle=2.0):
     d.sh('input keyevent KEYCODE_HOME')
-    d.sh(f'am start -W --activity-clear-task -n {PLAY} --es field {field}')
+    field, _, extra = field.partition('+')
+    ex = f' {FIELD_EXTRAS[extra]}' if extra else ''
+    d.sh(f'am start -W --activity-clear-task -n {PLAY} --es field {field}{ex}')
     time.sleep(settle)
 
 
@@ -230,6 +242,97 @@ SCENES = [
 ]
 
 
+# --touch uinput. `input` waits until the keyboard has finished handling each event, so each keyboard's
+# own per-event cost set the stroke speed (r16c dark 'hello': 0.92 s on Gboard, 0.51 s on Frog). These
+# scenes instead push a script with the whole timeline (touchscript.py) and let `uinput` play it, the same
+# on both keyboards. If the shell user may not use uinput on the image, run `adb root` first (google_apis
+# emulator images allow it).
+UINPUT_DIR = '/data/local/tmp'
+UINPUT_START_S = 1.5  # uinput's app_process start-up before its timeline begins, with margin
+touch = {'size': (1080, 2412)}
+
+
+def touch_size(d):
+    """The display's physical size (`wm size`): the virtual touchscreen's axes span it pixel for pixel."""
+    out = d.sh('wm size')
+    if 'Override size' in out:
+        print('warning: `wm size` has an override; the key coordinates assume a plain 1080x2412 display', flush=True)
+    m = re.search(r'Physical size: (\d+)x(\d+)', out)
+    return (int(m.group(1)), int(m.group(2))) if m else (1080, 2412)
+
+
+def push_touchscript(d, recipe):
+    """Write the recipe's uinput script for this display and push it; returns (device path, length in ms)."""
+    import tempfile
+    import touchscript
+    s = touchscript.build(recipe, *touch['size'])
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+        f.write(s.json_lines())
+    remote = f'{UINPUT_DIR}/{recipe}.json'
+    try:
+        p = subprocess.run([ADB, '-s', d.serial, 'push', f.name, remote], capture_output=True, text=True)
+    finally:
+        os.unlink(f.name)
+    if p.returncode != 0:
+        raise RuntimeError(f'adb push {remote} failed: {p.stderr.strip()}')
+    return remote, s.duration_ms()
+
+
+def play_touchscript(d, remote):
+    """Play a pushed script; returns when its timeline, tail included, is over."""
+    p = subprocess.run([ADB, '-s', d.serial, 'shell', 'uinput', remote], capture_output=True, text=True)
+    out = (p.stdout + p.stderr).strip()
+    if p.returncode != 0 or out:
+        print(f'uinput {remote}: exit {p.returncode} {out[:300]}', flush=True)
+    if p.returncode != 0:
+        print('  if the shell user may not use uinput on this image: adb root (google_apis emulator images), then retry',
+              flush=True)
+
+
+def uinput_rec(recipe):
+    """A recorded scene played by uinput; screenrecord starts first, as in record(), and runs long enough
+    for uinput's start-up, the script's lead-in and its tail."""
+    def fn(d, ime, shot):
+        remote, ms = push_touchscript(d, recipe)
+        record(d, shot_path[0], math.ceil(.8 + UINPUT_START_S + ms / 1000), lambda: play_touchscript(d, remote))
+        shot()
+    return fn
+
+
+def uinput_still(recipe):
+    def fn(d, ime, shot):
+        remote, _ = push_touchscript(d, recipe)
+        play_touchscript(d, remote)
+        shot()
+    return fn
+
+
+UINPUT_SCENES = {  # these scenes' actions under --touch uinput
+    'glide_hello_world': uinput_still('glide_hello_world'),
+    'rec_typing': uinput_rec('rec_typing'),
+    'rec_accent_cursor': uinput_rec('rec_accent_cursor'),
+    'rec_glide': uinput_rec('rec_glide'),
+}
+UINPUT_ONLY_SCENES = [  # added under --touch uinput
+    ('rec_delete_hold', 'text+long', uinput_rec('rec_delete_hold')),
+    ('rec_rollover', 'text', uinput_rec('rec_rollover')),
+    ('rec_undo_chip', 'text', uinput_rec('rec_undo_chip')),
+]
+
+
+def unknown_scenes(want, touch):
+    """Messages for requested scene names that would match nothing (empty when all are known)."""
+    known = {n for n, _, _ in SCENES}
+    only = {n for n, _, _ in UINPUT_ONLY_SCENES}
+    msgs = []
+    for n in sorted(want - known):
+        if n in only and touch != 'uinput':
+            msgs.append(f'{n} needs --touch uinput')
+        elif n not in only:
+            msgs.append(f'unknown scene {n}')
+    return msgs
+
+
 def pair(outdir, scene, theme, imes):
     ims = []
     for ime in imes:
@@ -257,11 +360,21 @@ def main():
     ap.add_argument('--theme', default='light,dark')
     ap.add_argument('--scenes', default='')
     ap.add_argument('--serial', default='emulator-5554')
+    ap.add_argument('--touch', choices=('input', 'uinput'), default='input',
+                    help="uinput: glide_hello_world and the rec_ scenes as absolute-time uinput scripts "
+                         "(touchscript.py), plus rec_delete_hold, rec_rollover and rec_undo_chip")
     a = ap.parse_args()
+    want = set(filter(None, a.scenes.split(',')))
+    bad = unknown_scenes(want, a.touch)
+    if bad:
+        ap.error('; '.join(bad))
     d = Dev(a.serial)
     os.makedirs(a.outdir, exist_ok=True)
-    want = set(filter(None, a.scenes.split(',')))
-    scenes = [s for s in SCENES if not want or s[0] in want]
+    all_scenes = SCENES
+    if a.touch == 'uinput':
+        touch['size'] = touch_size(d)
+        all_scenes = [(n, f, UINPUT_SCENES.get(n, fn)) for n, f, fn in SCENES] + UINPUT_ONLY_SCENES
+    scenes = [s for s in all_scenes if not want or s[0] in want]
     imes = a.ime.split(',')
     for theme in a.theme.split(','):
         d.sh('cmd uimode night ' + ('yes' if theme == 'dark' else 'no'))
