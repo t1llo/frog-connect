@@ -29,6 +29,7 @@ with a device capture.
 
 Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`.
 
-The run fails if `refit_to_fresh` or `refit_to_seen` (a laid-out keyboard whose `ThemePageSeen` flag
-changes as the next field starts) is not byte-identical to `fresh_rest_text` or `rest_text`: a flag
-change must refit the labels.
+The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
+bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if
+`refit_to_fresh` or `refit_to_normal` (a laid-out keyboard whose first-input-view flag changes) is not
+byte-identical to `fresh_rest_text` or `rest_text`: a flag change must refit the labels.

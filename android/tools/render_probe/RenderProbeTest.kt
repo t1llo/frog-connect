@@ -88,18 +88,18 @@ class RenderProbeTest {
             render("fl_symbols", dark, Area.FLOATING) { layout = Layouts.symbols(FieldKind.TEXT) }
             render("oh_symbols2", dark, Area.ONE_HANDED) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
             render("fl_symbols2", dark, Area.FLOATING) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
-            // Before the theme page was ever opened (ThemePageSeen): only the docked light ?123 changes.
-            render("fresh_rest_text", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
-            render("fresh_rest_url", dark) { layout = Layouts.letters(FieldKind.URL, false); setThemePageSeen(false) }
-            render("fresh_symbols2", dark) { layout = Layouts.moreSymbols(FieldKind.TEXT); setThemePageSeen(false) }
-            render("fresh_panel_onehanded", dark, Area.ONE_HANDED) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
-            render("fresh_panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
-            // The flag changing on a keyboard already laid out, as the next field starts (setup runs before
-            // layout, width 0, and again after it): must draw exactly as fresh_rest_text and rest_text.
-            render("refit_to_fresh", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(width == 0) }
-            render("refit_to_seen", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(width != 0) }
+            // The first input view of the process (FirstInputView): only the docked ?123 changes, in both themes.
+            render("fresh_rest_text", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(true) }
+            render("fresh_rest_url", dark) { layout = Layouts.letters(FieldKind.URL, false); setFirstInputView(true) }
+            render("fresh_symbols2", dark) { layout = Layouts.moreSymbols(FieldKind.TEXT); setFirstInputView(true) }
+            render("fresh_panel_onehanded", dark, Area.ONE_HANDED) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(true) }
+            render("fresh_panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(true) }
+            // The flag changing on a keyboard already laid out (setup runs before layout, width 0, and
+            // again after it): must draw exactly as fresh_rest_text and rest_text.
+            render("refit_to_fresh", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width != 0) }
+            render("refit_to_normal", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width == 0) }
             val theme = if (dark) "dark" else "light"
-            for ((refit, built) in listOf("refit_to_fresh" to "fresh_rest_text", "refit_to_seen" to "rest_text")) {
+            for ((refit, built) in listOf("refit_to_fresh" to "fresh_rest_text", "refit_to_normal" to "rest_text")) {
                 assertArrayEquals(
                     "$refit must refit its labels as the flag changes ($theme)",
                     File(out, "${built}__$theme.png").readBytes(), File(out, "${refit}__$theme.png").readBytes(),
