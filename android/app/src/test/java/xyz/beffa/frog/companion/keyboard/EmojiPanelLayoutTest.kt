@@ -284,6 +284,14 @@ class EmojiPanelLayoutTest {
         assertEquals(18, sum)
     }
 
+    @Test fun sectionLabelFitAppliesToTheBundledFaceOnly() {
+        // r17c measured the bundled medium face; the system Google Sans Text is Gboard's own face.
+        assertEquals(EmojiPanelLayout.LABEL_TRACKING_EM, EmojiPanelLayout.labelTrackingEm(bundledFace = true), 0f)
+        assertEquals(EmojiPanelLayout.LABEL_WORD_SPACING_EM, EmojiPanelLayout.labelWordSpacingEm(bundledFace = true), 0f)
+        assertEquals(0.0874f, EmojiPanelLayout.labelTrackingEm(bundledFace = false), 0f)
+        assertEquals(0f, EmojiPanelLayout.labelWordSpacingEm(bundledFace = false), 0f)
+    }
+
     @Test fun skinToneMarkSitsInGboardsCorner() {
         // skin_tone__gboard: marks 12.5 px a side, right edges 129.75 / 246.75 / 362.75 for the first three
         // columns, bottoms 1485.75 for the row from 1352 (and every 135 px below it).
@@ -515,6 +523,9 @@ class EmojiPanelLayoutTest {
             assertEquals("light $k", light[k], left)
             assertTrue("dark $k", abs(left - dark[k]) <= 1)
         }
+        // Only in the bundled face: the system Google Sans Text keeps the item's centre.
+        assertEquals(EmojiPanelLayout.ABC_DX_PX, EmojiPanelLayout.abcDxPx(bundledFace = true), 0f)
+        assertEquals(0f, EmojiPanelLayout.abcDxPx(bundledFace = false), 0f)
         // The item, its pill and its touch span keep the old centre: only the label moves.
         assertEquals(74.5f, EmojiPanelLayout.barCenters(1080f, 3f, 1f)[EmojiPanelLayout.BAR_ABC], 1e-4f)
     }

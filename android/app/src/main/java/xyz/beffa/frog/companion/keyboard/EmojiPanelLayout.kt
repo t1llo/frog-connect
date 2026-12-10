@@ -175,9 +175,13 @@ object EmojiPanelLayout {
      * r18: "ABC" is drawn this many reference px (3 per dp) right of its item's centre; the item, its
      * pill and its touch span stay. r17c emoji: Gboard's A 31-59, B 64-87, C 91-118 light and A 30-59,
      * B 64-87, C 91-119 dark; Frog's A 30-58, B 63-85, C 90-118 in both, so each left edge lands on
-     * Gboard's light one and within 1 px of its dark one.
+     * Gboard's light one and within 1 px of its dark one. Measured on the bundled medium face only:
+     * the system Google Sans Text, Gboard's own face, keeps the item's centre ([abcDxPx]).
      */
     const val ABC_DX_PX = 1f
+
+    /** "ABC"'s move right of its item's centre, in reference px: [ABC_DX_PX] in the bundled face, else 0. */
+    fun abcDxPx(bundledFace: Boolean): Float = if (bundledFace) ABC_DX_PX else 0f
     /** Delete's centre from the right edge (1001.5 px). */
     const val DELETE_CX_FROM_RIGHT_DP = 78.5f / 3f
     /** Selected tab: Gboard's filled accent stadium, 115 x 108 px, fully rounded. */
@@ -301,6 +305,8 @@ object EmojiPanelLayout {
     const val LABEL_BASELINE_DP = 17.17f
     /** Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM]. */
     const val LABEL_TRACKING_EM = 0.0870f
+    /** The tracking the system Google Sans Text keeps: the pre-r18 value, as r18 measured only the bundled face. */
+    const val SYSTEM_LABEL_TRACKING_EM = 0.0874f
     /**
      * r18 (C42): extra room at each space of a section label, 0.625 px at 36 px (Paint.wordSpacing).
      * Gboard's word gaps are wider than the bundled face's: on r17c emoji (both themes) "SMILEYS AND
@@ -313,9 +319,16 @@ object EmojiPanelLayout {
      * spacing finds max 2 only on a thin diagonal, whose middle at 0.625 px is 0.0004 em less
      * tracking. Rendered, both themes: S37 M63 I99 L113 E136 Y158 S183 | A219 N250 D280 | E322 M346
      * O381 T412 I438 O450 N484 S512, ending at 530 (errors 0 -2 0 0 0 -1 -1 | -2 -2 -1 | -2 -2 -1 +1
-     * 0 0 +1 +2: max 2, sum 18).
+     * 0 0 +1 +2: max 2, sum 18). Every r17c measurement is of the bundled medium face; the system
+     * Google Sans Text, the face Gboard itself draws with, keeps its own word gaps ([labelWordSpacingEm]).
      */
     const val LABEL_WORD_SPACING_EM = 0.625f / 36f
+
+    /** The section label's tracking: [LABEL_TRACKING_EM] in the bundled face, [SYSTEM_LABEL_TRACKING_EM] in the system one. */
+    fun labelTrackingEm(bundledFace: Boolean): Float = if (bundledFace) LABEL_TRACKING_EM else SYSTEM_LABEL_TRACKING_EM
+
+    /** The section label's extra room per space, in em: [LABEL_WORD_SPACING_EM] in the bundled face, else none. */
+    fun labelWordSpacingEm(bundledFace: Boolean): Float = if (bundledFace) LABEL_WORD_SPACING_EM else 0f
     /** Emoji sit 1 px lower than their row's centre by font metrics, as Gboard's do (21 px under a 135 px row's top). */
     const val EMOJI_DROP_DP = 1f / 3f
 
