@@ -2,6 +2,7 @@ package xyz.beffa.frog.companion.keyboard
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.view.View
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
@@ -12,6 +13,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import javax.imageio.ImageIO
 
 /**
  * Renders keyboard scenes with Robolectric's native graphics (as on a 1080 px, 480 dpi device) into
@@ -154,5 +156,101 @@ class RenderProbeTest {
                 )
             }
         }
+    }
+
+    /**
+     * Symbols page 2's third-row ?123: its "2" as drawn (the bundled face's glyph scaled per
+     * KeyLabels.SYMBOLS_KEY_ROW3_PENS) against Frog's own VectorDigits 2 (KeyGlyphs.DIGIT_2) put in its
+     * place, scored against Gboard's capture in PROBE_CAPS (r17c: symbols2__gboard__<theme>.png, keyboard
+     * top y 1671). Over x 78-111, y 2005-2059, PIL luma against the key face at (28, 2060): IoU at 60 and
+     * 100, ink, and the box over 40. The vector is searched over unit, x scale, outline and centre, best
+     * kept among those whose box is within a pixel of Gboard's (x 86-109, y 2017-2050) with ink within
+     * 3%, isotropic and x-scaled; and the best isotropic one at that ink, whatever its box. Writes
+     * row3_vector2.txt; does nothing without PROBE_CAPS.
+     */
+    @Test
+    fun row3VectorTwo() {
+        val caps = System.getenv("PROBE_CAPS")
+        if (out == null || caps == null) return
+        val x0 = 78; val x1 = 112; val y0 = 2005; val y1 = 2060; val top = 1671
+        val w = x1 - x0; val h = y1 - y0
+        fun luma(c: Int) = (((c shr 16) and 255) * 19595 + ((c shr 8) and 255) * 38470 + (c and 255) * 7471 + 0x8000) shr 16
+        class Score(val iou60: Double, val iou100: Double, val ink: Double, val box: IntArray)
+        fun score(g: IntArray, f: IntArray): Score {
+            var i60 = 0; var u60 = 0; var i100 = 0; var u100 = 0; var gs = 0L; var fs = 0L
+            val box = intArrayOf(Int.MAX_VALUE, Int.MAX_VALUE, -1, -1)
+            for (k in g.indices) {
+                gs += g[k]; fs += f[k]
+                if (g[k] > 60 && f[k] > 60) i60++
+                if (g[k] > 60 || f[k] > 60) u60++
+                if (g[k] > 100 && f[k] > 100) i100++
+                if (g[k] > 100 || f[k] > 100) u100++
+                if (f[k] > 40) {
+                    box[0] = minOf(box[0], x0 + k % w); box[1] = minOf(box[1], y0 + k / w)
+                    box[2] = maxOf(box[2], x0 + k % w); box[3] = maxOf(box[3], y0 + k / w)
+                }
+            }
+            return Score(i60.toDouble() / u60, i100.toDouble() / u100, fs.toDouble() / gs, box)
+        }
+        fun Score.line() = "IoU60 %.3f IoU100 %.3f ink %.3f box x %d-%d y %d-%d".format(iou60, iou100, ink, box[0], box[2], box[1], box[3])
+        val log = StringBuilder()
+        for (dark in listOf(false, true)) {
+            val th = if (dark) "dark" else "light"
+            val v = KeyboardView(RuntimeEnvironment.getApplication(), theme(dark, Area.DOCKED), L)
+            v.layout = Layouts.moreSymbols(FieldKind.TEXT)
+            v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            v.layout(0, 0, 1080, v.measuredHeight)
+            v.layout = Layouts.moreSymbols(FieldKind.TEXT)
+            val full = Bitmap.createBitmap(1080, v.measuredHeight, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(full))
+            val face = full.getPixel(28, 2060 - top)
+            var ink = face
+            var far = -1
+            for (y in y0 - top until y1 - top) for (x in 84 until 110) {
+                val d = Math.abs(luma(full.getPixel(x, y)) - luma(face))
+                if (d > far) { far = d; ink = full.getPixel(x, y) }
+            }
+            val gb = ImageIO.read(File(caps, "symbols2__gboard__$th.png"))
+            val g = IntArray(w * h) { Math.abs(luma(gb.getRGB(x0 + it % w, y0 + it / w)) - luma(gb.getRGB(28, 2060))) }
+            log.append("$th font 2 (as drawn): ").append(score(g, IntArray(w * h) { Math.abs(luma(full.getPixel(x0 + it % w, y0 - top + it / w)) - luma(face)) }).line()).append('\n')
+            var gx = 0.0; var gy = 0.0; var gw = 0.0
+            for (k in g.indices) { gx += g[k] * (k % w + 0.5); gy += g[k] * (k / w + 0.5); gw += g[k] }
+            val small = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(small)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val px = IntArray(w * h)
+            fun vector(unit: Float, sx: Float, heavier: Float, cx: Float, cy: Float): IntArray {
+                small.eraseColor(face)
+                canvas.save(); canvas.translate(cx, cy); canvas.scale(sx, 1f)
+                KeyGlyphs.draw(canvas, KeyGlyphs.Glyph.DIGIT_2, 0f, 0f, unit, ink, paint, heavier)
+                canvas.restore()
+                small.getPixels(px, 0, w, 0, 0, w, h)
+                return IntArray(w * h) { Math.abs(luma(px[it]) - luma(face)) }
+            }
+            val best = arrayOfNulls<Pair<Score, String>>(3)
+            for (ui in 0..20) for (si in 0..10) for (hi in 0..12) {
+                val unit = 0.56f + 0.01f * ui; val sx = 0.85f + 0.05f * si; val heavier = 0.5f * hi
+                val f0 = vector(unit, sx, heavier, w / 2f, h / 2f)
+                var fx = 0.0; var fy = 0.0; var fw = 0.0
+                for (k in f0.indices) { fx += f0[k] * (k % w + 0.5); fy += f0[k] * (k / w + 0.5); fw += f0[k] }
+                if (fw == 0.0) continue
+                val cx0 = (w / 2f + gx / gw - fx / fw).toFloat(); val cy0 = (h / 2f + gy / gw - fy / fw).toFloat()
+                for (ix in -4..4) for (iy in -4..4) {
+                    val cx = cx0 + ix * 0.25f; val cy = cy0 + iy * 0.25f
+                    val s = score(g, vector(unit, sx, heavier, cx, cy))
+                    if (Math.abs(s.ink - 1) > 0.03) continue
+                    val inBox = Math.abs(s.box[0] - 86) <= 1 && Math.abs(s.box[2] - 109) <= 1 && Math.abs(s.box[1] - 2017) <= 1 && Math.abs(s.box[3] - 2050) <= 1
+                    val at = "unit %.2f x scale %.2f outline +%.1f centre (%.2f, %.2f)".format(unit, sx, heavier, cx + x0, cy + y0)
+                    for ((i, wanted) in listOf(inBox && si == 3, inBox, si == 3).withIndex()) {
+                        if (wanted && (best[i] == null || s.iou60 > best[i]!!.first.iou60)) best[i] = s to at
+                    }
+                }
+            }
+            for ((i, name) in listOf("vector 2, isotropic, box and ink", "vector 2, x-scaled, box and ink", "vector 2, isotropic, ink only").withIndex()) {
+                log.append("$th $name: ").append(best[i]?.let { "${it.first.line()}  ${it.second}" } ?: "none").append('\n')
+            }
+        }
+        File(out).mkdirs()
+        File(out, "row3_vector2.txt").writeText(log.toString())
     }
 }

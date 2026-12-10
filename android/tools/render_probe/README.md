@@ -34,6 +34,11 @@ suggestion strip (`Strip`) alone instead, as wide as the keyboard it sits on (th
 scenes: the password field's number row docked, one-handed and floating, and docked with the "2" held
 down; `strip_toolbar` is the idle bar).
 
+With `PROBE_CAPS` set to a capture folder (`PROBE_CAPS=<captures>/r17c tools/render_probe/render.sh OUT`),
+the run also writes `row3_vector2.txt`: symbols page 2's third-row ?123 "2" as drawn, against Frog's own
+vector 2 (VectorDigits) searched over size, x scale, outline and centre in its place, each scored against
+Gboard's `symbols2__gboard__<theme>.png` (IoU at 60 and 100, ink, ink box; C141b).
+
 The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
 bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if
 `refit_to_fresh` or `refit_to_normal` (a laid-out keyboard whose first-input-view flag changes) is not
