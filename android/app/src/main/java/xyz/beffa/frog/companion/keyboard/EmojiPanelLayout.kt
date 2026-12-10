@@ -512,14 +512,25 @@ object EmojiSearchLayout {
     /** "Search emoji": its S from x 158, its baseline 101.5 px below the top. */
     const val TITLE_X_DP = 52f
     /**
-     * The bundled medium face's word gap is 3 px wider than Gboard's (r11 emoji_search, both themes:
-     * ink 158-518 against 158-515; "Search" best moved +1 px, "emoji" -2 px), so the title is drawn as
-     * two words: "Search" [TITLE_SEARCH_DX_DP] right of [TITLE_X_DP], "emoji" [TITLE_EMOJI_DX_DP] off
-     * where the single run put it. Letter spacing or a narrower scale would spread the error over
-     * every letter. The system face keeps Gboard's own spacing and draws one run.
+     * The bundled medium face sets the title's words differently from Gboard's (r11 emoji_search, both
+     * themes: ink 158-518 against 158-515), so it is drawn as "Search" [TITLE_SEARCH_DX_DP] right of
+     * [TITLE_X_DP], then "emoji" glyph by glyph ([TITLE_EMOJI], [TITLE_EMOJI_DX_PX]). Letter spacing
+     * or a narrower scale would spread the error over every letter. The system face keeps Gboard's
+     * own spacing and draws one run.
      */
     const val TITLE_SEARCH_DX_DP = 1f / 3f
-    const val TITLE_EMOJI_DX_DP = -2f / 3f
+    /** The title's second word, drawn glyph by glyph in the bundled face. */
+    const val TITLE_EMOJI = "emoji"
+    /**
+     * r18: each glyph of [TITLE_EMOJI] moved this many reference px (3 per dp) from its place in a
+     * plain run after "Search " (C26a). r17c emoji_search (both themes) has Gboard's left ink edges
+     * at e369 m405 o455 j492 i507 (its h ends at 347: a 21 px word gap, "emoji" 147 px wide) and
+     * Frog's, the word drawn whole 2 px left of the run, at e366 m403 o456 j494 i510 (a 17 px gap,
+     * 152 px wide). Frog's m is wider than Gboard's (a letterform), so no single letter spacing fits
+     * (-1.2 px a glyph leaves o, j and i 1-2 px off); each glyph takes its own move and lands on
+     * Gboard's edge. "Search" stays (S159 e194 a229 r265 c286 h321, h ending at 348: a 20 px gap).
+     */
+    val TITLE_EMOJI_DX_PX = floatArrayOf(1f, 0f, -3f, -4f, -5f)
     /** Gboard's caps 969-1014 and x-height from 980 on emoji_search__gboard; at 101.5 px Frog's sat 1-2 px low. */
     const val TITLE_BASELINE_DP = 100.5f / 3f
     /** The system Google Sans Text Medium keeps its baseline at 101.5 px. */

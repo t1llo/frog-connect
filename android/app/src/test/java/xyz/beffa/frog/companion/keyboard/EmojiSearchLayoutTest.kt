@@ -57,10 +57,27 @@ class EmojiSearchLayoutTest {
     }
 
     @Test fun titleWordsCloseTheBundledFacesWordGap() {
-        // r11 emoji_search: Frog's title inked 158-518 against Gboard's 158-515; "Search" wants +1 px,
-        // "emoji" -2 px, so the gap between them closes by 3 px.
+        // r11 emoji_search: Frog's title inked 158-518 against Gboard's 158-515; "Search" wants +1 px.
         assertEquals(1f, EmojiSearchLayout.TITLE_SEARCH_DX_DP * d, 1e-4f)
-        assertEquals(-2f, EmojiSearchLayout.TITLE_EMOJI_DX_DP * d, 1e-4f)
+    }
+
+    @Test fun titleEmojiGlyphsLandOnGboardsLeftEdges() {
+        // r18, r17c emoji_search (both themes): Gboard's e369 m405 o455 j492 i507, its h ending at 347.
+        val gboard = intArrayOf(369, 405, 455, 492, 507)
+        // Frog's "emoji" drawn whole 2 px left of its plain run: e366 m403 o456 j494 i510, h ending at 348.
+        val frogR17 = intArrayOf(366, 403, 456, 494, 510)
+        val plainRun = IntArray(5) { frogR17[it] + 2 }
+        assertEquals("emoji", EmojiSearchLayout.TITLE_EMOJI)
+        assertEquals(5, EmojiSearchLayout.TITLE_EMOJI_DX_PX.size)
+        val drawn = IntArray(5) { plainRun[it] + EmojiSearchLayout.TITLE_EMOJI_DX_PX[it].toInt() }
+        for (i in 0 until 5) {
+            assertEquals("glyph $i is a whole-pixel move", EmojiSearchLayout.TITLE_EMOJI_DX_PX[i], EmojiSearchLayout.TITLE_EMOJI_DX_PX[i].toInt().toFloat(), 0f)
+            assertEquals("glyph $i", gboard[i], drawn[i])
+        }
+        // The word gap (h's right edge to e's left edge, exclusive) is Gboard's 21 px within 1.
+        assertEquals(21f, (drawn[0] - 348 - 1).toFloat(), 1f)
+        // "emoji" spans e's left edge to i's right edge: Gboard 369-515 (147 px), i 9 px wide on both.
+        assertEquals(147f, (drawn[4] + 8 - drawn[0] + 1).toFloat(), 1f)
     }
 
     @Test fun cardHoldsResultsDividerAndField() {
