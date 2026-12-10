@@ -964,6 +964,24 @@ object KeyLabels {
     fun padDigitX(faceCenterX: Float, digit: String, unit: Float): Float =
         faceCenterX + (if (digit == "0") PAD_ZERO_DX else PAD_DIGIT_DX) * unit
 
+    /**
+     * How far right (reference px) of [padDigitX] the phone pad draws a vector digit ([VectorDigits]).
+     * Their ink centres sat off Gboard's by the same amount in r14c, r15c and r16c rest_phone (light /
+     * dark): the 2 0.67 / 0.62 px left, the 6 0.30 / 0.33 right, the 7 0.41 / 0.40 left and the 9
+     * 0.75 / 0.70 right. Vectors are not snapped to whole pixels, so each moves by its offset in
+     * quarter pixels, as far as every edge of the digit stays as close to Gboard's or closer at
+     * thresholds 30, 60 and 100 in both themes with the same ink (Robolectric render): the 2 half a
+     * pixel, the 6, 7 and 9 a quarter (a quarter more widened an edge of the 2, 7 and 9 a pixel). The
+     * number pad draws the same vectors within 0.22 px of Gboard's centres and keeps them.
+     */
+    fun phoneVectorDigitDx(glyph: KeyGlyphs.Glyph): Float = when (glyph) {
+        KeyGlyphs.Glyph.PAD_DIGIT_2 -> 0.5f
+        KeyGlyphs.Glyph.PAD_DIGIT_6 -> -0.25f
+        KeyGlyphs.Glyph.PAD_DIGIT_7 -> 0.25f
+        KeyGlyphs.Glyph.PAD_DIGIT_9 -> -0.25f
+        else -> 0f
+    }
+
     /** Where a phone-pad letter group is centred, for a face centred at [faceCenterX]. */
     fun padCaptionX(faceCenterX: Float, unit: Float): Float = faceCenterX + PAD_CAPTION_DX * unit
 

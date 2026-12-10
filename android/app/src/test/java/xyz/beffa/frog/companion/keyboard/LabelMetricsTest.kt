@@ -974,6 +974,25 @@ class LabelMetricsTest {
     }
 
     @Test
+    fun phonePadVectorDigitsMoveTowardGboardsInkInQuarterPixels() {
+        // r14c-r16c rest_phone: the 2 and 7 sat left of Gboard's ink, the 6 and 9 right; each moves in
+        // quarter pixels only as far as no edge at thresholds 30, 60 or 100 widens in either theme.
+        assertEquals(0.5f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_2), 0f)
+        assertEquals(-0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_6), 0f)
+        assertEquals(0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_7), 0f)
+        assertEquals(-0.25f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.PAD_DIGIT_9), 0f)
+        // Every nudge is a whole number of quarter pixels and under a pixel.
+        for (g in listOf(KeyGlyphs.Glyph.PAD_DIGIT_2, KeyGlyphs.Glyph.PAD_DIGIT_6, KeyGlyphs.Glyph.PAD_DIGIT_7, KeyGlyphs.Glyph.PAD_DIGIT_9)) {
+            val dx = KeyLabels.phoneVectorDigitDx(g)
+            assertEquals(g.name, 0f, (dx * 4f) % 1f, 0f)
+            assert(kotlin.math.abs(dx) < 1f)
+        }
+        // The letters page's and symbols page's vector digits are not phone pad digits and take none.
+        assertEquals(0f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.DIGIT_2), 0f)
+        assertEquals(0f, KeyLabels.phoneVectorDigitDx(KeyGlyphs.Glyph.DIGIT_9), 0f)
+    }
+
+    @Test
     fun urlSlashIsAPixelHigherDockedOnly() {
         // r10 rest_url, both themes: the bottom row's "/" a pixel up lands on Gboard's (difference 81% lower).
         assertEquals(-1f, KeyLabels.bottomSymbolShiftDy("/", KeyArea.DOCKED, fittedFace = true), 0f)

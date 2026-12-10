@@ -926,7 +926,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             // larger + in the digit's colour).
             val digit = VectorDigits.glyphFor(label, layout.name, layout.padStyle, theme.keyLabelsFitted)
             if (digit != null) {
-                drawVectorDigit(canvas, digit, KeyLabels.padDigitX(cx, label, unit), cy)
+                drawVectorDigit(canvas, digit, KeyLabels.padDigitX(cx, label, unit) + KeyLabels.phoneVectorDigitDx(digit) * unit, cy)
             } else {
                 drawPadGlyph(canvas, label, KeyLabels.padDigitX(cx, label, unit) + inkDx, baseline + KeyLabels.padGlyphShiftDy(label, layout.name, theme.keyLabelsFitted) * unit, slot.face)
             }
