@@ -62,6 +62,9 @@ def frame(state):
     for x, w in state.get('trail', ()):
         if w > 0:
             d.rectangle((x, 1800 - w // 2, x + 3, 1800 - w // 2 + w - 1), fill=TRAIL)
+    for w, sig in state.get('bands', ()):  # trail across x 560-640 at y 1800, w px tall, B - R = sig
+        if w > 0:
+            d.rectangle((560, 1800 - w // 2, 640, 1800 - w // 2 + w - 1), fill=(150, 170, 150 + sig))
     if state.get('flicker') is not None:
         d.rectangle((200, 1900, 259, 1909), fill=state['flicker'])
     if state.get('live') is not None:
@@ -173,6 +176,42 @@ class TypingTest(unittest.TestCase):
         self.assertEqual(by[-1], ('d', 'burst-final'))
         self.assertEqual(sum(1 for c in cls.values() if c == 'word-final'), 6)
         self.assertEqual(sum(1 for t in M.scripted_taps('rec_typing') if t['key'] == 'space'), 5)
+
+    def test_row2_bubble_hidden_by_a_row1_bubble_is_occluded(self):
+        # l (x 972) still shows when o (x 918) comes up: o's masked columns leave too little of l to see,
+        # so l's lifetime is cut short; it is flagged and kept out of the class stats.
+        taps = [{'down_ms': 1000, 'up_ms': 1040, 'key': 'h'}, {'down_ms': 1100, 'up_ms': 1140, 'key': 'l'},
+                {'down_ms': 1200, 'up_ms': 1240, 'key': 'o'}]
+
+        def state(t):
+            ms = t * 1000
+            return {'bubbles': sorted(tp['key'] for tp in taps if tp['down_ms'] <= ms < tp['up_ms'] + 80)}
+        r = M.analyse_typing(vfr(state, grid(1.6, 1 / 60)), hold_ms=40, taps=taps)
+        self.assertEqual(r['align'], 'time')
+        self.assertEqual(r['matched'], 3)
+        self.assertEqual(r['occluded'], 1)
+        b = next(b for b in r['bubbles'] if b['key'] == 'l')
+        self.assertTrue(b['occluded'])
+        self.assertLess(b['life_ms'], 100)  # truly 120, seen until o comes up
+        self.assertEqual(r['classes']['mid-word']['keys'], 'h')
+        self.assertEqual(r['classes']['mid-word']['occluded'], 1)
+        self.assertAlmostEqual(r['classes']['mid-word']['life']['median'], 120, delta=M.FRAME_MS)
+        res = {'rec_typing': {(kb, 'light'): r for kb in M.KBS}}
+        h = r['classes']['mid-word']['linger']['median']
+        self.assertIn('Gboard mid-word %.0f ms' % h, M.verdicts(res)[0])  # h's linger only, not l's
+
+    def test_no_bubbles_reports_instead_of_raising(self):
+        def state(t):
+            return {'space': 0.1 <= t < 0.12}
+        r = M.analyse_typing(vfr(state, grid(0.3, 1 / 60)), hold_ms=40, taps=TAPS)
+        self.assertEqual(r['align'], 'none')
+        self.assertEqual((r['matched'], r['bubbles'], r['classes']), (0, [], {}))
+        self.assertIsNone(r['first_words_ms'])
+        self.assertEqual(r['space']['per_tap'], [])
+        self.assertIsNone(r['space']['median_per_tap'])
+        self.assertEqual(len(r['space']['stray']), 1)
+        res = {'rec_typing': {(kb, th): r for kb in M.KBS for th in M.THEMES}}
+        self.assertIn('rec_typing', M.report(res))
 
     def test_in_order_fallback_for_bursts(self):
         letters = M.classify_letters([{'down_ms': 100 * i, 'up_ms': 100 * i + 40, 'key': c} for i, c in enumerate('hello')])
@@ -286,6 +325,39 @@ class GlideTest(unittest.TestCase):
                 self.assertTrue(lo <= st['median'] <= hi, (x, b, st, lo, hi))
             self.assertAlmostEqual(buckets['0']['median'], 30, delta=1)
 
+    @staticmethod
+    def recross(second):
+        """A trail across x 600 at 0.2 s, narrowing (and dimming) with age, and a second pass over the same
+        y at 0.5 s: second(age_s) -> (w, sig) of the new pass, drawn over the old one."""
+        def state(t):
+            bands = []
+            if t >= 0.2:
+                a = t - 0.2
+                bands.append((width(a), max(0, int(round(100 - 120 * a)))))
+            if t >= 0.5:
+                bands.append(second(t - 0.5))
+            return {'bands': tuple(bands)}
+        return M.analyse_glide(vfr(state, grid(1.2, 1 / 60)), cols=(600,))['trail_width']['600']
+
+    def test_trail_crossing_a_column_again_starts_at_age_0(self):
+        # taller than the old run (30 px over 24): new trail, its ages from the second pass
+        buckets = self.recross(lambda a: (width(a), 100))
+        for b, st in buckets.items():
+            b = int(b)
+            lo = 30 - 20 * (b + 50 + 17) / 1000 - 1
+            hi = 30 - 20 * b / 1000 + 1
+            self.assertTrue(lo <= st['median'] <= hi, (b, st, lo, hi))
+        self.assertEqual(buckets['0']['n'], 6)  # three frames of each pass
+
+    def test_brighter_trail_over_a_fading_one_starts_at_age_0(self):
+        # as tall as the old run (24 px) but bright where the old one has dimmed to 64: new trail
+        buckets = self.recross(lambda a: (24, 100))
+        self.assertEqual(buckets['0']['min'], 24)
+        self.assertEqual(max(int(b) for b in buckets), 650)  # the second pass, 0.5 s .. 1.2 s
+        old = M.analyse_glide(vfr(lambda t: {'bands': ((width(t - 0.2), max(0, int(round(100 - 120 * (t - 0.2))))),)
+                                                       if t >= 0.2 else ()}, grid(1.2, 1 / 60)), cols=(600,))
+        self.assertNotIn('0', {b for b, st in old['trail_width']['600'].items() if st['min'] <= 24})
+
 
 # rec_accent_cursor ---------------------------------------------------------------------------------------
 
@@ -317,6 +389,24 @@ class FramesTest(unittest.TestCase):
             fr = M.Frames.from_dir(d)
             self.assertEqual(fr.times, [0.0, 0.033, 0.05])
             self.assertEqual([int(fr.rgb(i)[0, 0, 0]) for i in range(3)], [10, 20, 30])
+
+    def test_a_video_recorded_again_is_extracted_again(self):
+        with tempfile.TemporaryDirectory() as root:
+            video, d = os.path.join(root, 'rec.mp4'), os.path.join(root, 'frames')
+            os.makedirs(d)
+            with open(video, 'wb') as f:
+                f.write(b'take 1')
+            Image.new('RGB', (8, 8)).save(os.path.join(d, '001.png'))
+            with open(os.path.join(d, 'times.txt'), 'w') as f:
+                f.write('0.000000\n')
+            with open(os.path.join(d, 'source.txt'), 'w') as f:
+                f.write(M.video_stamp(video))
+            self.assertEqual(M.extract(video, d, ffmpeg='/nonexistent/ffmpeg'), d)  # same take: kept
+            st = os.stat(video)
+            os.utime(video, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # recorded again
+            with self.assertRaises(FileNotFoundError):  # it runs ffmpeg again
+                M.extract(video, d, ffmpeg='/nonexistent/ffmpeg')
+            self.assertFalse(os.path.exists(os.path.join(d, 'times.txt')))  # the old take is gone
 
 
 # strip_trace ---------------------------------------------------------------------------------------------
