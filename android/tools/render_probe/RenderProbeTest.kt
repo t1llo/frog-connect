@@ -87,6 +87,12 @@ class RenderProbeTest {
             render("fl_symbols", dark, Area.FLOATING) { layout = Layouts.symbols(FieldKind.TEXT) }
             render("oh_symbols2", dark, Area.ONE_HANDED) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
             render("fl_symbols2", dark, Area.FLOATING) { layout = Layouts.moreSymbols(FieldKind.TEXT) }
+            // Before the theme page was ever opened (ThemePageSeen): only the docked light ?123 changes.
+            render("fresh_rest_text", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
+            render("fresh_rest_url", dark) { layout = Layouts.letters(FieldKind.URL, false); setThemePageSeen(false) }
+            render("fresh_symbols2", dark) { layout = Layouts.moreSymbols(FieldKind.TEXT); setThemePageSeen(false) }
+            render("fresh_panel_onehanded", dark, Area.ONE_HANDED) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
+            render("fresh_panel_floating", dark, Area.FLOATING) { layout = Layouts.letters(FieldKind.TEXT, false); setThemePageSeen(false) }
         }
     }
 }
