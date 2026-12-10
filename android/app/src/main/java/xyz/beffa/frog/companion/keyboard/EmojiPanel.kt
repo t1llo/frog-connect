@@ -1135,7 +1135,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                EmojiFont.drawInCell(canvas, items[i], r.centerX() + glyphDx, r.centerY() + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, items[i], r.centerX() + glyphDx, r.centerY() + dy, emojiPaint, nudge = false)
             }
         }
     }

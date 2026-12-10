@@ -33,7 +33,8 @@ import kotlin.math.abs
  * its own ([placer]), right after the catalog loads, so [EmojiData]'s worker (search index builds)
  * does not wait on it; drawing then costs a hash lookup. The offsets are whole pixels, rounded as
  * Gboard rounds them ([cellDrop]). They are measured with the system font, so they only move glyphs
- * the system font draws.
+ * the system font draws. Some glyphs also sit one pixel further left in Gboard than their bounds
+ * put them; [EmojiNudge] lists them, as measured data rather than a rule.
  *
  * Artwork ([start], [ENABLED]): the newest Noto Color Emoji from the phone's font provider (Google
  * Play services) through androidx.emoji2's default config, so nothing is bundled. EmojiCompat loads
@@ -74,6 +75,12 @@ internal object EmojiFont {
 
     /** One [Placement] per registered text size. Replaced whole, never changed in place. */
     @Volatile private var placements: Array<Placement> = emptyArray()
+
+    /**
+     * The emoji [drawInCell] draws [EmojiNudge.PX] further left ([EmojiNudge.members]). Set once from
+     * the catalog in [measure], off the main thread; replaced whole, never changed in place.
+     */
+    @Volatile private var nudged: Set<String> = emptySet()
 
     /** The text sizes cells draw emoji at, and which of them still need placing. */
     private val book = EmojiPlacementBook<EmojiCatalog>()
@@ -232,6 +239,7 @@ internal object EmojiFont {
      * a finger can reach the emoji key after the keyboard first comes up.
      */
     fun measure(catalog: EmojiCatalog) {
+        nudged = EmojiNudge.members(catalog)
         for (size in book.onCatalog(catalog)) placeLater(catalog, size)
     }
 
@@ -280,11 +288,17 @@ internal object EmojiFont {
     /**
      * Draws [emoji] in a grid, search or popup cell as Gboard does: centred on [cx], and moved from
      * [baseline] (where [REFERENCE] sits) so its bounds are centred as [REFERENCE]'s. A text size no
-     * view registered (a popup shrunk to fit) scales the nearest registered size's placement. A glyph
-     * from the downloaded font is not moved: the placement was measured on the system font's bounds.
-     * Allocation-free.
+     * view registered (a popup shrunk to fit) scales the nearest registered size's placement. With
+     * [nudge] (the grid and search results), an [EmojiNudge] member is drawn [EmojiNudge.PX] left of
+     * [cx], as Gboard draws it. The skin-tone popup passes false: it already draws every glyph
+     * [EmojiPanelLayout.POPUP_GLYPH_DX_DP] left of its cells' centres, which puts its People forms on
+     * Gboard's pixel (r14c and r16c, both themes), so the nudge would put them a second pixel left. A
+     * glyph from the downloaded font is moved neither way: the drops and the nudge were both measured
+     * on the system font's artwork (and [ENABLED] is false, so that branch does not run today).
+     * Allocation-free: one hash lookup for the nudge, one for the drop. The strip draws with
+     * [drawCentered], unmoved.
      */
-    fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint) {
+    fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint, nudge: Boolean = true) {
         if (glyphs.containsKey(emoji)) {
             drawCentered(canvas, emoji, cx, baseline, paint)
             return
@@ -296,7 +310,8 @@ internal object EmojiFont {
         }
         val drop = best?.drops?.get(emoji)
         val dy = if (best == null || drop == null) 0f else if (best.size == size) drop.toFloat() else drop * size / best.size
-        drawCentered(canvas, emoji, cx, baseline + dy, paint)
+        val x = if (nudge && emoji in nudged) cx - EmojiNudge.PX else cx
+        drawCentered(canvas, emoji, x, baseline + dy, paint)
     }
 
     /**
@@ -310,5 +325,57 @@ internal object EmojiFont {
         val glyph = glyphs[emoji]
         if (glyph != null) glyph.draw(canvas, cx, baseline, paint) else canvas.drawText(emoji, cx, baseline, paint)
         paint.textAlign = align
+    }
+}
+
+/**
+ * The emoji Gboard 15.1 draws one whole pixel further left in its grid and search results than
+ * Frog's centring on the system Noto Color Emoji puts them ([EmojiFont.drawInCell]). The skin-tone
+ * popup does not use the set: its own [EmojiPanelLayout.POPUP_GLYPH_DX_DP] already matches it.
+ *
+ * This is measured data, not a rule (parity ledger C49c). On the captures of the Android 16 test
+ * phone (r14c and r16c, light and dark, before and after its emoji font update), every grid cell of
+ * the People and Body tab is best matched 1 px left (dx +1, dy 0 in all 54 visible cells; the popup
+ * over it is dx 0), the Smileys tab only for 🥳, 🙂‍↕️ and 🫡 (51 of 54 cells match as they are),
+ * and the 'cat' search results only for 🧶, 🐱, 😹, 😻 and 🐛 (the other 11 match). 🧶 (Activities),
+ * 🐱 and 🐛 (Animals) were measured in search results only; that their grid tabs need the same pixel
+ * is inferred, as no capture covers those tabs yet. Round 15
+ * looked for a placement formula that explains it (bounds centring, floor or ceil of measureText,
+ * paint flags, clip boxes) and found none: 😹 and 😻 share their clip box and ink width with cat
+ * faces that sit on Gboard's pixel. Most likely Gboard's own build of the font differs per glyph.
+ * Measure again (cells.py on new captures) before adding to or trusting it on another font.
+ */
+internal object EmojiNudge {
+    /** How far left a member is drawn, in pixels. */
+    const val PX = 1f
+
+    /** The measured members outside the People group, as the catalog spells them. */
+    val EXTRA: List<String> = listOf(
+        "\uD83E\uDD73", // 🥳 partying face (Smileys)
+        "\uD83D\uDE42\u200D\u2195\uFE0F", // 🙂‍↕️ head shaking vertically (Smileys)
+        "\uD83E\uDEE1", // 🫡 saluting face (Smileys)
+        "\uD83E\uDDF6", // 🧶 yarn ('cat' results)
+        "\uD83D\uDC31", // 🐱 cat face ('cat' results)
+        "\uD83D\uDE39", // 😹 cat with tears of joy ('cat' results)
+        "\uD83D\uDE3B", // 😻 smiling cat with heart-eyes ('cat' results)
+        "\uD83D\uDC1B", // 🐛 bug ('cat' results)
+    )
+
+    /**
+     * Every emoji of [catalog]'s People group (each cell and all its variants, the toned and gendered
+     * forms the popup draws) plus [EXTRA]. Built once per catalog off the main thread; a few thousand
+     * strings.
+     */
+    fun members(catalog: EmojiCatalog): Set<String> {
+        val out = HashSet<String>(4096)
+        for (cat in catalog.categories) {
+            if (cat.group != EmojiCatalog.Group.PEOPLE) continue
+            for (cell in cat.cells) {
+                out.add(cell.emoji)
+                out.addAll(cell.variants)
+            }
+        }
+        out.addAll(EXTRA)
+        return out
     }
 }
