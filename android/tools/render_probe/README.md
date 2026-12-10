@@ -28,3 +28,7 @@ view, not the screen: add the keyboard's top (and, one-handed or floating, its l
 with a device capture.
 
 Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`.
+
+The run fails if `refit_to_fresh` or `refit_to_seen` (a laid-out keyboard whose `ThemePageSeen` flag
+changes as the next field starts) is not byte-identical to `fresh_rest_text` or `rest_text`: a flag
+change must refit the labels.
