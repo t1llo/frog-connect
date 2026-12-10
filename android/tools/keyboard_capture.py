@@ -320,6 +320,19 @@ UINPUT_ONLY_SCENES = [  # added under --touch uinput
 ]
 
 
+def unknown_scenes(want, touch):
+    """Messages for requested scene names that would match nothing (empty when all are known)."""
+    known = {n for n, _, _ in SCENES}
+    only = {n for n, _, _ in UINPUT_ONLY_SCENES}
+    msgs = []
+    for n in sorted(want - known):
+        if n in only and touch != 'uinput':
+            msgs.append(f'{n} needs --touch uinput')
+        elif n not in only:
+            msgs.append(f'unknown scene {n}')
+    return msgs
+
+
 def pair(outdir, scene, theme, imes):
     ims = []
     for ime in imes:
@@ -351,9 +364,12 @@ def main():
                     help="uinput: glide_hello_world and the rec_ scenes as absolute-time uinput scripts "
                          "(touchscript.py), plus rec_delete_hold, rec_rollover and rec_undo_chip")
     a = ap.parse_args()
+    want = set(filter(None, a.scenes.split(',')))
+    bad = unknown_scenes(want, a.touch)
+    if bad:
+        ap.error('; '.join(bad))
     d = Dev(a.serial)
     os.makedirs(a.outdir, exist_ok=True)
-    want = set(filter(None, a.scenes.split(',')))
     all_scenes = SCENES
     if a.touch == 'uinput':
         touch['size'] = touch_size(d)

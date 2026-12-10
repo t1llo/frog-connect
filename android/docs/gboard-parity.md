@@ -590,7 +590,7 @@ python3 tools/touchscript.py --list
 python3 tools/touchscript.py rec_glide > /tmp/rec_glide.json            # --width/--height, --lead-in MS, --set swipe_px=260
 adb push /tmp/rec_glide.json /data/local/tmp/ && adb shell uinput /data/local/tmp/rec_glide.json
 python3 tools/keyboard_capture.py OUT --touch uinput --scenes glide_hello_world,rec_glide,rec_typing,rec_accent_cursor,rec_delete_hold,rec_rollover,rec_undo_chip
-python3 -m unittest discover -s tools -p 'test_touchscript.py'
+python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
 `--touch uinput` is opt-in; without it every scene runs exactly as before. With it, `keyboard_capture.py` reads the display's physical size (`wm size`), pushes each scene's script to `/data/local/tmp/<scene>.json` before recording, starts `screenrecord` first as before (its time limit covers uinput's start-up, the lead-in and the tail), then runs `adb shell uinput /data/local/tmp/<scene>.json`, which returns when the timeline is over. AOSP lets the shell user do this (adbd gives shell the uhid group, `/dev/uinput` is uhid 0660, `shell.te` allows `uhid_device`); if `uinput` still fails on an image, run `adb root` on a google_apis emulator image and retry.
