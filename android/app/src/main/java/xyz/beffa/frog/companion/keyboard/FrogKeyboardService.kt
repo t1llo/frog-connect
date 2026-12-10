@@ -1598,6 +1598,9 @@ class FrogKeyboardService :
         syncLexicons()
         updateGlide()
         keys?.apply {
+            // Gboard builds another keyboard view for a new language, and that view draws ?123 at its
+            // later size, not the process's first-view one (FirstInputView, C141c).
+            setFirstInputView(false)
             locale = primaryLanguage.locale
             spaceLabel = SuggestionLanguage.spaceLabel(suggestionLanguages)
             if (layout.name == "letters") {
@@ -3171,6 +3174,9 @@ class FrogKeyboardService :
         syncLexicons()
         updateGlide()
         keys?.apply {
+            // Gboard builds another keyboard view for a new language, and that view draws ?123 at its
+            // later size, not the process's first-view one (FirstInputView, C141c).
+            setFirstInputView(false)
             locale = primaryLanguage.locale
             spaceLabel = SuggestionLanguage.spaceLabel(suggestionLanguages)
             if (layout.name == "letters") {
