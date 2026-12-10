@@ -263,8 +263,8 @@ fun ThemeScreen(onBack: () -> Unit) {
                 fonts.title,
                 page.title,
                 Spec.TITLE_BASELINE_DP.dp,
-                // Its 'T' inks at x = 73 px, 2 px left of the page padding plus the letter's spacing.
-                Modifier.padding(start = (Spec.PAGE_PADDING_DP - 2f / 3f).dp).semantics { heading() },
+                // Fitted to Gboard's letters ([ThemeTitleFit]).
+                Modifier.padding(start = ThemeTitleFit.startDp(fonts.bundled).dp).semantics { heading() },
             )
             // My themes: Gboard's "+" card first, then the user's own themes.
             SectionTitle(ThemeCatalog.Section.MINE.title, Spec.FIRST_SECTION_BASELINE_DP.dp, page, fonts)
@@ -415,7 +415,7 @@ private fun rememberThemeFonts(preview: Boolean): ThemeFonts = remember {
         val flex = FontFamily(Font(R.font.frog_sans_regular))
         ThemeFonts(
             barTitle = TextStyle(fontFamily = flex, fontSize = 21.sp, letterSpacing = (-0.03).em),
-            title = TextStyle(fontFamily = flex, fontSize = Spec.TITLE_SP.sp, letterSpacing = 0.035.em),
+            title = TextStyle(fontFamily = flex, fontSize = Spec.TITLE_SP.sp, letterSpacing = ThemeTitleFit.FLEX_TRACKING_EM.em),
             section = TextStyle(
                 fontFamily = FontFamily(Font(R.font.frog_sans_book)),
                 fontSize = (Spec.SECTION_SP + 0.1f).sp,
@@ -436,6 +436,30 @@ private fun SectionTitle(title: String, baseline: Dp, page: ThemePageColors, fon
         baseline,
         Modifier.padding(start = Spec.PAGE_PADDING_DP.dp).semantics { heading() },
     )
+}
+
+/**
+ * The page title "Theme": where it starts and, in the bundled Frog Sans, how it is tracked.
+ *
+ * r18 (C84, 'r18 title'), r17c theme_panel: Gboard's letters ink from T74 h122 e167 m216 e287 light
+ * and T73 h122 e167 m216 e287 dark (boxes T74-114 h122-159 e167-207 m216-279 e287-327; dark T73-114,
+ * e167-208, e287-328). The bundled face at 0.035 em from 2/3 dp inside the page padding inked T72
+ * h121 e168 m218 e290 in both themes (boxes T72-110 h121-156 e168-206 m218-278 e290-328): left
+ * edges -2, -1, +1, +2, +3 px off, 2.94 px of tracking a glyph against Gboard's narrower steps.
+ * Started 1 px (1/3 dp) further right and tracked 1 px a glyph tighter (-1/84 em at 84 px), they
+ * land at T73 h121 e167 m216 e287: within 1 px in both themes. The line's start carries no tracking
+ * on the device (T ink = start + the T's 2.1 px side bearing), so the start moves by the full 1 px.
+ */
+internal object ThemeTitleFit {
+    /** The start against the page padding where the system Google Sans draws it (unchanged). */
+    const val SYSTEM_DX_DP = -2f / 3f
+    /** The start against the page padding in the bundled face: 1 px right of [SYSTEM_DX_DP]. */
+    const val FLEX_DX_DP = -1f / 3f
+    /** The bundled face's tracking: 0.035 em less 1 px a glyph at [Spec.TITLE_SP] (84 px). */
+    const val FLEX_TRACKING_EM = 0.035f - 1f / 84f
+
+    /** The title's start in dp from the page's edge. */
+    fun startDp(bundled: Boolean): Float = Spec.PAGE_PADDING_DP + if (bundled) FLEX_DX_DP else SYSTEM_DX_DP
 }
 
 /**
