@@ -1206,7 +1206,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                 }
                 val fg = if (selected) theme.onAccent else iconColor
                 when (item) {
-                    EmojiPanelLayout.BAR_ABC -> canvas.drawText("ABC", cx, baseline(abcPaint, cy), abcPaint)
+                    EmojiPanelLayout.BAR_ABC ->
+                        canvas.drawText("ABC", cx + EmojiPanelLayout.ABC_DX_PX * glyphUnit, baseline(abcPaint, cy), abcPaint)
                     // Gboard's search glyph: 60 x 59 px of ink, 1 px under the bar's middle.
                     EmojiPanelLayout.BAR_SEARCH -> EmojiGlyphs.drawBarSearch(canvas, cx, cy + glyphUnit, glyphUnit, fg, iconPaint)
                     EmojiPanelLayout.BAR_EMOJI -> icons.drawSmileyOutline(canvas, cx, cy, dp(25.5f), fg)

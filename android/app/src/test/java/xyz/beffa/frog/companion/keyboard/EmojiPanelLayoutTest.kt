@@ -503,6 +503,22 @@ class EmojiPanelLayoutTest {
         assertEquals(119f, 75f + half, 1f)
     }
 
+    @Test fun abcSitsOnePixelRightOfItsItem() {
+        // r18 (C26a), r17c emoji: Gboard's A 31-59, B 64-87, C 91-118 light, A 30-59, B 64-87, C 91-119
+        // dark; Frog's A 30-58, B 63-85, C 90-118 in both. One reference pixel right of the item's centre.
+        assertEquals(1f, EmojiPanelLayout.ABC_DX_PX, 0f)
+        val frogR17 = intArrayOf(30, 63, 90)
+        val light = intArrayOf(31, 64, 91)
+        val dark = intArrayOf(30, 64, 91)
+        for (k in 0 until 3) {
+            val left = frogR17[k] + EmojiPanelLayout.ABC_DX_PX.toInt()
+            assertEquals("light $k", light[k], left)
+            assertTrue("dark $k", abs(left - dark[k]) <= 1)
+        }
+        // The item, its pill and its touch span keep the old centre: only the label moves.
+        assertEquals(74.5f, EmojiPanelLayout.barCenters(1080f, 3f, 1f)[EmojiPanelLayout.BAR_ABC], 1e-4f)
+    }
+
     @Test fun fittedTitleLettersLandOnGboardsInk() {
         // At 3x the title is drawn from x 162 (TITLE_X_DP) on the baseline y 1229, 60 px tall.
         val f = EmojiPanelLayout.TitleFit

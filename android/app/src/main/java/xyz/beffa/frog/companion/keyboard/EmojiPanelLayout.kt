@@ -171,6 +171,13 @@ object EmojiPanelLayout {
      */
     const val ABC_WIDTH = 0.97f
     const val ABC_STROKE_EM = 0.25f / 45f
+    /**
+     * r18: "ABC" is drawn this many reference px (3 per dp) right of its item's centre; the item, its
+     * pill and its touch span stay. r17c emoji: Gboard's A 31-59, B 64-87, C 91-118 light and A 30-59,
+     * B 64-87, C 91-119 dark; Frog's A 30-58, B 63-85, C 90-118 in both, so each left edge lands on
+     * Gboard's light one and within 1 px of its dark one.
+     */
+    const val ABC_DX_PX = 1f
     /** Delete's centre from the right edge (1001.5 px). */
     const val DELETE_CX_FROM_RIGHT_DP = 78.5f / 3f
     /** Selected tab: Gboard's filled accent stadium, 115 x 108 px, fully rounded. */
