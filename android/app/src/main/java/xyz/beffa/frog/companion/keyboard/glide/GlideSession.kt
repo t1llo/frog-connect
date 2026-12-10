@@ -340,6 +340,13 @@ object GlideRules {
     /** How much better the path must fit another word for a live word not to show ([spellsOther]). */
     const val LIVE_FIT_LEAD = 1.5f
 
+    /**
+     * How long (ms) a live word stays up at least before another replaces it, unless that one is what
+     * the lift would type ([GlideLiveGuess]): Gboard's live word changes 79 ms apart at the fastest
+     * (rec_glide r14c-r17c, about 125 ms typically).
+     */
+    const val LIVE_MIN_SHOW_MS = 80L
+
     /** How far (nats) below the best score a common word may be to be the live guess. */
     const val LIVE_MARGIN = 6f
 
