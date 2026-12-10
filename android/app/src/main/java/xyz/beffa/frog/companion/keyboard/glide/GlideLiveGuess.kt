@@ -84,7 +84,7 @@ class GlideLiveGuess {
             current == null -> GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole).let { earlyWord(d, whole, it) ?: it }
             else -> finishing(d)
         }
-        val guess = settle(fresh, d, (lift || arrived) && fresh == finished) ?: return null
+        val guess = settle(fresh, d, (lift || arrived) && fresh == finished, arrived && fresh == finished) ?: return null
         shown = true
         val was = current
         if (was != guess) {
@@ -144,7 +144,9 @@ class GlideLiveGuess {
      * - the word lifting now would type ([lift]: fitting as a finished glide does, a rare word that
      *   stands, or a common one with the finger on its last key) shows at once, so the last update
      *   before the lift shows what the lift types; early in the glide ([Decode.early]) it too waits
-     *   out the word shown ("we", not "wet" 30 ms later);
+     *   out the word shown ("we", not "wet" 30 ms later), unless the finger is on its last key
+     *   ([arrived]): a held word is not shown later, and GlideInput sends no update while the finger
+     *   rests there ("as" then "at" glided in 100 ms);
      * - else the word shown stays for [GlideRules.LIVE_MIN_SHOW_MS] at least, as Gboard's does;
      * - else a whole word that extends the one shown, about as likely as [fresh], is preferred ("hell"
      *   goes on to "hello", not to "help");
@@ -152,11 +154,11 @@ class GlideLiveGuess {
      *   word shown before any fitted (a beginning) gives way at once;
      * - and a word this glide showed and replaced does not come back ("with work with").
      */
-    private fun settle(fresh: String?, d: Decode, lift: Boolean): String? {
+    private fun settle(fresh: String?, d: Decode, lift: Boolean, arrived: Boolean): String? {
         val cur = current ?: return fresh
         if (fresh == null || fresh == cur) return fresh
         val held = d.time != NO_TIME && shownAt != NO_TIME && d.time - shownAt < GlideRules.LIVE_MIN_SHOW_MS
-        if (lift && !(held && d.early)) return fresh
+        if (lift && !(held && d.early && !arrived)) return fresh
         if (held) return null
         val own = d.words.firstOrNull { it.word == fresh } ?: d.finishing?.takeIf { it.word == fresh }
         val freshScore = own?.score ?: -Float.MAX_VALUE

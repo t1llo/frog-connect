@@ -673,6 +673,53 @@ class GlideLiveTest {
         assertTrue("$endsOnIt of $typedRight", endsOnIt >= typedRight * 0.883f)
     }
 
+    /**
+     * A short, quick glide that then rests on its last key: the last live decode comes as the finger
+     * reaches that key, and none after it while the finger rests (GlideInput sends no update while the
+     * path does not grow). Short common words glided in 100 to 300 ms at 60 Hz along the line through
+     * their key centres, resting 100 or 200 ms on the last key before the lift: the last live word is
+     * the word the lift types, as on Gboard. r18's 80 ms floor once held such a word back for good when
+     * it came within 80 ms of the glide's first ("as" then "at", "going" then "go"). Not "hot" and
+     * "sit", whose live decode reads "how" and "sorry" where the lift's types them (as before r18).
+     */
+    @Test fun aShortQuickGlideThatRestsEndsOnTheTypedWord() {
+        val words = listOf(
+            "at", "go", "are", "he", "it", "is", "in", "on", "to", "of", "an", "as", "be", "by", "do", "if", "me",
+            "my", "no", "or", "so", "up", "we", "and", "the", "for", "you", "was", "not", "can", "how", "new",
+            "she", "his", "her", "one", "all", "out", "day", "get", "has", "him", "now", "old", "see", "two", "way", "who",
+            "did", "its", "let", "put", "say", "too", "use", "yes", "yet", "ago", "big", "car", "dog", "eat", "far", "few",
+            "got", "job", "lot", "man", "off", "own", "red", "run", "top", "try", "war", "why", "win", "boy",
+            "that", "with", "have", "this", "from", "they", "will", "what", "when", "your", "said", "each", "time", "very",
+        )
+        val wrong = ArrayList<String>()
+        var checked = 0
+        for (word in words) {
+            val keys = word.map { kb.indexOf(it) }.filterIndexed { i, k -> i == 0 || k != kb.indexOf(word[i - 1]) }
+            if (keys.size < 2) continue
+            for (strokeMs in longArrayOf(100L, 150L, 200L, 300L)) for (rest in longArrayOf(100L, 200L)) {
+                val frames = (strokeMs * 60 / 1000).toInt()
+                val xs = FloatArray(frames + 1)
+                val ys = FloatArray(frames + 1)
+                val ts = LongArray(frames + 1) { 5_000L + it * 1000L / 60 }
+                val segs = keys.size - 1
+                for (f in 0..frames) {
+                    val at = f.toFloat() / frames * segs
+                    val seg = minOf(at.toInt(), segs - 1)
+                    val k = at - seg
+                    xs[f] = kb.centerX[keys[seg]] + (kb.centerX[keys[seg + 1]] - kb.centerX[keys[seg]]) * k
+                    ys[f] = kb.centerY[keys[seg]] + (kb.centerY[keys[seg + 1]] - kb.centerY[keys[seg]]) * k
+                }
+                val (shown, typed) = glideLive(decoder, xs, ys, ts, liftAfter = rest)
+                if (typed == null) continue
+                checked++
+                if (shown.lastOrNull() != typed) wrong.add("$word in $strokeMs ms, resting $rest: $shown -> $typed")
+            }
+        }
+        println("short quick glides: the last live word is the typed one in ${checked - wrong.size} of $checked; $wrong")
+        assertTrue("$checked", checked >= 600)
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
     private fun c(word: String, score: Float, fit: Float) = GestureDecoder.Candidate(word, score, prior = score - fit, fit = fit)
 
     /**
