@@ -29,6 +29,16 @@ with a device capture.
 
 Add a scene by adding a `render(...)` line to `RenderProbeTest.scenes`.
 
+`RenderProbeTest.panels` also draws the emoji panel (`emoji_panel`), the emoji search (`emoji_search`)
+and the Theme page (`theme_page`, the Compose screen in a bare activity), with the bundled faces, as
+on a device without Google Sans Text. `text_edges.py` prints the left ink edges of the text r18 fitted
+there (the section label, the bar's ABC, "Search emoji" and "Theme") against Gboard's r17c edges and
+exits non-zero when one is further off than its fit allows:
+
+```sh
+python3 tools/render_probe/text_edges.py /tmp/render-head
+```
+
 The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
 bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if
 `refit_to_fresh` or `refit_to_normal` (a laid-out keyboard whose first-input-view flag changes) is not

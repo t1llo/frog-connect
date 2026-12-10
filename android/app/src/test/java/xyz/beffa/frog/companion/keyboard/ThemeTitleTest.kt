@@ -44,5 +44,12 @@ class ThemeTitleTest {
             assertTrue("dark $k", abs(left - dark[k]) <= 1)
         }
         assertEquals(3, before.max())
+        // Rendered (tools/render_probe: RenderProbeTest.panels draws the Compose page at sdk 35, the base
+        // commit's title at r17c's Frog edges exactly; text_edges.py), light and dark alike.
+        val rendered = intArrayOf(73, 121, 167, 216, 287)
+        for (k in rendered.indices) {
+            assertTrue("rendered light $k", abs(rendered[k] - light[k]) <= 1)
+            assertTrue("rendered dark $k", abs(rendered[k] - dark[k]) <= 1)
+        }
     }
 }

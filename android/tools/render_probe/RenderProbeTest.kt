@@ -10,6 +10,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowLooper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import xyz.beffa.frog.companion.ui.FrogTheme
+import xyz.beffa.frog.companion.ui.ThemeScreen
 import java.io.File
 import java.io.FileOutputStream
 
@@ -40,6 +46,23 @@ class RenderProbeTest {
         override fun onDeleteRelease() {}
     }
 
+    private object PanelListener : EmojiPanel.Listener {
+        override fun onEmoji(emoji: String) {}
+        override fun onEmojiClose() {}
+        override fun onEmojiSearchStart() {}
+        override fun onDelete(repeat: Int) {}
+        override fun onDeleteRelease() {}
+        override fun onKeyFeedback() {}
+        override fun onKeyFeedback(kind: KeyFeedback) {}
+        override fun canDeleteBeforeCursor() = true
+    }
+
+    private object SearchListener : EmojiSearchBar.Listener {
+        override fun onPickSearchEmoji(emoji: String) {}
+        override fun onClearEmojiSearch() {}
+        override fun onCloseEmojiSearch() {}
+    }
+
     private enum class Area(val width: Int) { DOCKED(1080), ONE_HANDED(948), FLOATING(717) }
 
     private fun render(name: String, dark: Boolean, area: Area = Area.DOCKED, setup: KeyboardView.() -> Unit) {
@@ -59,6 +82,50 @@ class RenderProbeTest {
         v.draw(Canvas(bmp))
         File(out).mkdirs()
         FileOutputStream(File(out, "${name}__${if (dark) "dark" else "light"}.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun save(v: View, w: Int, h: Int, name: String, dark: Boolean) {
+        // Twice: the first pass lets posted work (the panel's catalogue, Compose's first frame) run.
+        repeat(2) {
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, w, h)
+            ShadowLooper.idleMainLooper()
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(out).mkdirs()
+        FileOutputStream(File(out, "${name}__${if (dark) "dark" else "light"}.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /**
+     * The panels' text (r18 C42, C26a, C84): the emoji panel (its sticky "SMILEYS AND EMOTIONS" and
+     * the bar's "ABC"), the search's "Search emoji" and the Theme page's "Theme". `text_edges.py`
+     * prints their glyphs' left edges in r17c screen coordinates.
+     */
+    @Test
+    fun panels() {
+        if (out == null) return
+        for (dark in listOf(false, true)) {
+            RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+            val ctx = RuntimeEnvironment.getApplication()
+            val theme = KeyboardTheme(ctx, KeyboardThemeStyle.CLEAN)
+            val panel = EmojiPanel(ctx, theme, PanelListener)
+            save(panel, 1080, 1000, "probe_init", dark)
+            panel.open()
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(1500)
+            ShadowLooper.idleMainLooper()
+            panel.open()
+            save(panel, 1080, 1000, "emoji_panel", dark)
+            val search = EmojiSearchBar(ctx, theme, SearchListener)
+            search.update("cat", emptyList())
+            save(search, 1080, 603, "emoji_search", dark)
+            val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+            activity.setContent { FrogTheme(dark = dark) { ThemeScreen(onBack = {}) } }
+            ShadowLooper.idleMainLooper()
+            save(activity.window.decorView, 1080, 2412, "theme_page", dark)
+            activity.finish()
+        }
     }
 
     @Test

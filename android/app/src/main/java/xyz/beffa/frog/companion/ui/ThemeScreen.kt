@@ -449,6 +449,8 @@ private fun SectionTitle(title: String, baseline: Dp, page: ThemePageColors, fon
  * Started 1 px (1/3 dp) further right and tracked 1 px a glyph tighter (-1/84 em at 84 px), they
  * land at T73 h121 e167 m216 e287: within 1 px in both themes. The line's start carries no tracking
  * on the device (T ink = start + the T's 2.1 px side bearing), so the start moves by the full 1 px.
+ * Rendered so (tools/render_probe, RenderProbeTest.panels and text_edges.py). Only the bundled face is
+ * fitted; the system Google Sans keeps its start and tracking.
  */
 internal object ThemeTitleFit {
     /** The start against the page padding where the system Google Sans draws it (unchanged). */
