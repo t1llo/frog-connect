@@ -6,8 +6,11 @@ import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** One finished (or in-progress) glide: its path in key-area pixels, the keys it ran over, and Shift then. */
-class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKeyboard, val shift: ShiftState) {
+/**
+ * One finished (or in-progress) glide: its path in key-area pixels, when each point was sampled ([ts], the
+ * touch events' clock; null when unknown), the keys it ran over, and Shift then.
+ */
+class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKeyboard, val shift: ShiftState, val ts: LongArray? = null) {
     val size: Int get() = xs.size
 }
 
@@ -428,7 +431,7 @@ class GlideInput(private val host: Host) {
         }
     }
 
-    private fun snapshot(kb: GlideKeyboard) = GlideStroke(xs.copyOf(count), ys.copyOf(count), kb, shiftAtStart)
+    private fun snapshot(kb: GlideKeyboard) = GlideStroke(xs.copyOf(count), ys.copyOf(count), kb, shiftAtStart, ts.copyOf(count))
 
     companion object {
         private const val NO_POINTER = -1

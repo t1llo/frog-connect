@@ -160,7 +160,7 @@ class GlideEngine {
                 workerDecoderFor = current
             }
             val decoder = workerDecoder ?: return@postAtTime
-            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
             main.post {
                 if (!live.deliver(ticket)) return@post
                 onResult(result)
@@ -187,7 +187,7 @@ class GlideEngine {
     fun decodeLiveNow(stroke: GlideStroke, context: GestureDecoder.Context?): GlideLiveGuess.Decode? {
         val current = indexes ?: return null
         val decoder = mainDecoders(current)
-        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
     }
 
     /** The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index. */
