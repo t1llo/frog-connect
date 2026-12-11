@@ -58,7 +58,7 @@ class FrogSpellChecker(
         var corrected = 0
         var previous: String? = null
         return words.map { w ->
-            val misspelled = SpellRules.isMisspelled(w.text, s, known::knows) { dictionary.knows(it, swissSpelling) }
+            val misspelled = SpellRules.isMisspelled(w.text, s, known::knows) { dictionary.knows(it, swissSpelling, known::knows) }
             val verdict = if (!misspelled) {
                 Verdict.RIGHT
             } else {

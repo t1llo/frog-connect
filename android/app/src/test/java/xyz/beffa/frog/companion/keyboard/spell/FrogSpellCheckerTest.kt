@@ -82,6 +82,19 @@ class FrogSpellCheckerTest {
         assertEquals(listOf("mitenand"), flagged(checker(known = known).checkSentence(text, 5, false), text))
     }
 
+    @Test fun learnedWordsCountInsideWords() {
+        val deEn = SpellSettings(languages = listOf("de", "en"))
+        val text = "Zorbix's Tastatur, Zorbixs Haus und das Zorbix-Haus"
+        assertEquals(listOf("Zorbix's", "Zorbixs", "Zorbix-Haus"), flagged(checker(deEn).checkSentence(text, 5, false), text))
+        val known = KnownWords { UserHistory.keyOf(it) == "zorbix" }
+        assertTrue(flagged(checker(deEn, known = known).checkSentence(text, 5, false), text).isEmpty())
+    }
+
+    @Test fun otherScriptsAreNotUnderlined() {
+        val text = "Привет мир, 日本語のテキスト und مرحبا, aber Tset"
+        assertEquals(listOf("Tset"), flagged(checker(SpellSettings(languages = listOf("de", "en"))).checkSentence(text, 5, false), text))
+    }
+
     @Test fun theKeyboardsSavedWordsAreKnown() {
         val prefs = MemoryPrefs("learned_words" to "grüezi\t3\tGrüezi\nfrog\t2", "kept_words" to "helo")
         val known = SavedKnownWords(KeyboardPrefs(prefs))

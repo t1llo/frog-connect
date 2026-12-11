@@ -76,6 +76,74 @@ class SpellDictionaryTest {
         assertTrue(SpellDictionary.sharpSVariants("Haus").isEmpty())
     }
 
+    @Test fun wordsNoDictionaryCanJudgeAreRight() {
+        // Scripts none of the active languages is written in.
+        for (word in listOf("привет", "мир", "日本語のテキスト", "مرحبا", "שלום", "Ελλάδα")) assertTrue(word, deEn.knows(word))
+        // A Latin letter neither German nor English has.
+        assertTrue(deEn.knows("Smørrebrød"))
+        // Still a typo in letters the dictionaries have.
+        assertFalse(deEn.knows("Hauss"))
+        assertFalse(deEn.knows("qzxv"))
+    }
+
+    @Test fun decomposedTextIsLookedUpComposed() {
+        val decomposed = "Mu\u0308nchen" // "München" with a combining diaeresis
+        assertTrue(de.knows(decomposed))
+        assertTrue(de.knows("Gru\u0308sse", swissSpelling = true))
+        assertFalse(de.knows("Mu\u0308nchem"))
+    }
+
+    @Test fun thePersonsWordsCountForParts() {
+        val mine = setOf("zorbix", "grüezi")
+        val own = { word: String -> word.lowercase() in mine }
+        for (word in listOf("Zorbix's", "Zorbix’s", "Zorbixs", "Grüezi-Tastatur", "Zorbix-Haus", "Grüezis")) {
+            assertTrue(word, deEn.knows(word, alsoKnown = own))
+            assertFalse(word, deEn.knows(word))
+        }
+        // The other part must still be right.
+        assertFalse(deEn.knows("Grüezi-Tastatru", alsoKnown = own))
+    }
+
+    @Test fun elisionsOfListedWords() {
+        val it = SpellDictionary(listOf(Dictionaries.lexicon("it")))
+        for (word in listOf("all'università", "dell'anno", "nell'acqua", "sull'isola", "neanch'io", "un'altra")) assertTrue(word, it.knows(word))
+        assertFalse(it.knows("all'universtià"))
+        assertFalse(it.knows("qzxv'anno"))
+        val fr = SpellDictionary(listOf(Dictionaries.lexicon("fr")))
+        for (word in listOf("jusqu'ici", "lorsqu'il", "quelqu'un")) assertTrue(word, fr.knows(word))
+    }
+
+    @Test fun germanSeparablePrefixes() {
+        for (word in listOf("zuschicken", "anschicken", "umschreiben")) assertTrue(word, de.knows(word))
+        // Only before a small word, and only for a word typed small.
+        assertFalse(de.knows("zuhaus"))
+        assertFalse(de.knows("zuschickem"))
+    }
+
+    @Test fun spanishAndItalianVerbsWithPronouns() {
+        val es = SpellDictionary(listOf(Dictionaries.lexicon("es")))
+        for (word in listOf("dime", "déjame", "ayúdame", "cuéntame", "mírame", "dejame", "Dime")) assertTrue(word, es.knows(word))
+        assertFalse(es.knows("ayúdamr"))
+        assertFalse(es.knows("qzxvme"))
+        val it = SpellDictionary(listOf(Dictionaries.lexicon("it")))
+        for (word in listOf("dammelo", "vederla", "guardatelo", "dimmelo")) assertTrue(word, it.knows(word))
+        assertFalse(it.knows("qzxvlo"))
+        // Only with a Spanish or Italian dictionary.
+        assertFalse(de.knows("dime"))
+    }
+
+    @Test fun britishSpellings() {
+        for (word in listOf("colour", "Colour", "centre", "theatre", "favourite", "organise", "realised", "travelling", "grey", "neighbours", "catalogue", "defence", "analyse")) {
+            assertTrue(word, en.knows(word))
+        }
+        for (word in listOf("colourr", "centrr", "organisse", "greyy")) assertFalse(word, en.knows(word))
+        assertEquals(listOf("color"), SpellDictionary.britishToAmerican("colour"))
+        assertEquals(listOf("colorise", "colourize", "colorize"), SpellDictionary.britishToAmerican("colourise"))
+        assertTrue(SpellDictionary.britishToAmerican("house").isEmpty())
+        // Only with an English dictionary.
+        assertFalse(de.knows("colour"))
+    }
+
     @Test fun lookupsAreQuick() {
         val words = "Morgen gehen wir mit den Kindern auf den Spielplatz und danach essen wir Frühlingsrollen im Restaurant".split(' ')
         repeat(200) { for (w in words) deEn.knows(w) }
