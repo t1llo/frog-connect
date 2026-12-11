@@ -133,6 +133,7 @@ class KeyTouchMachineTest {
             if (typed.isNotEmpty()) typed.setLength(typed.length - 1)
         }
         override fun deleteRepeatFeedback() { events += "deleteFeedback" }
+        override fun deleteSwipeStart() { events += "swipeStart" }
         override fun deleteSwipe(words: Int) { events += "swipe:$words" }
         override fun deleteSwipeEnd(commit: Boolean) { events += "swipeEnd:$commit" }
         override fun deleteRelease() { events += "deleteRelease" }
@@ -1146,18 +1147,26 @@ class KeyTouchMachineTest {
         assertTrue(events.contains("deleteRelease"))
     }
 
+    // Delete swipes at 1 px per dp: a swipe from 18 dp, the first word at 55, one more per 35 (TouchConfig).
+
     @Test fun swipeLeftFromDeleteSelectsWordsAndDeletesNothingUntilItEnds() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
         move(0, x - 10f, y, 20)
-        assertFalse(events.any { it.startsWith("swipe:") })
+        assertFalse(events.any { it.startsWith("swipe") })
+        // A swipe from 18 dp on, before any word is selected: the strip goes idle there.
         move(0, x - 20f, y, 40)
+        assertEquals(listOf("swipeStart"), events.filter { it.startsWith("swipe") })
+        move(0, x - 54f, y, 50)
+        assertFalse(events.any { it.startsWith("swipe:") })
+        move(0, x - 60f, y, 60)
         assertEquals("swipe:1", events.last { it.startsWith("swipe:") })
-        move(0, x - 45f, y, 60)
+        move(0, x - 95f, y, 80)
         assertEquals("swipe:2", events.last { it.startsWith("swipe:") })
+        assertEquals(1, events.count { it == "swipeStart" })
         // The repeat never starts once swiping.
         machine.onTimer(1_000)
-        machine.up(0, x - 45f, y, 1_100)
+        machine.up(0, x - 95f, y, 1_100)
         assertTrue(events.contains("swipeEnd:true"))
         assertFalse(events.contains("deleteRelease"))
         // Nothing was deleted on the way: the swipe's commit takes the words.
@@ -1167,7 +1176,7 @@ class KeyTouchMachineTest {
     @Test fun swipingBackToZeroCancels() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
-        move(0, x - 30f, y, 40)
+        move(0, x - 60f, y, 40)
         move(0, x - 5f, y, 80)
         assertEquals("swipe:0", events.last { it.startsWith("swipe:") })
         machine.up(0, x - 5f, y, 120)
@@ -1178,10 +1187,11 @@ class KeyTouchMachineTest {
     @Test fun eachSwipeWordTicksOnce() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
-        move(0, x - 20f, y, 20) // 1 word
-        move(0, x - 22f, y, 30) // jitter: still 1
-        move(0, x - 45f, y, 40) // 2 words
-        move(0, x - 20f, y, 60) // back to 1
+        move(0, x - 60f, y, 20) // 1 word
+        move(0, x - 62f, y, 30) // jitter: still 1
+        move(0, x - 95f, y, 40) // 2 words
+        move(0, x - 88f, y, 50) // back, within the hysteresis: still 2
+        move(0, x - 60f, y, 60) // back to 1
         assertEquals(listOf("swipe:1", "swipe:2", "swipe:1"), events.filter { it.startsWith("swipe:") })
         assertEquals(3, events.count { it == "haptic:TICK" })
     }
@@ -1190,7 +1200,7 @@ class KeyTouchMachineTest {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
         move(0, x + 40f, y, 30)
-        assertFalse(events.any { it.startsWith("swipe:") })
+        assertFalse(events.any { it.startsWith("swipe") })
         machine.up(0, x + 40f, y, 80)
         assertEquals(listOf("delete:0", "deleteRelease"), events.filter { it.startsWith("delete") })
     }
@@ -1198,7 +1208,7 @@ class KeyTouchMachineTest {
     @Test fun cancelledSwipeDoesNotCommit() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
-        move(0, x - 45f, y, 40)
+        move(0, x - 95f, y, 40)
         machine.cancel(0)
         assertEquals("swipeEnd:false", events.last())
         assertEquals(emptyList<String>(), deletes())
@@ -1207,10 +1217,10 @@ class KeyTouchMachineTest {
     @Test fun aLetterLandingDuringASwipeKeepsTheSwipe() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
-        move(0, x - 45f, y, 40)
+        move(0, x - 95f, y, 40)
         tap("a", 60, id = 1)
         assertFalse(events.contains("deleteRelease"))
-        machine.up(0, x - 45f, y, 200)
+        machine.up(0, x - 95f, y, 200)
         assertEquals("swipeEnd:true", events.last())
         assertEquals(emptyList<String>(), deletes())
     }
@@ -1220,7 +1230,7 @@ class KeyTouchMachineTest {
         machine.onTimer(400)
         val (x, y) = center("DELETE")
         move(0, x - 60f, y, 420)
-        assertFalse(events.any { it.startsWith("swipe:") })
+        assertFalse(events.any { it.startsWith("swipe") })
         up(0, "DELETE", 500)
     }
 
@@ -1270,13 +1280,13 @@ class KeyTouchMachineTest {
         down(1, "DELETE", 40)
         assertFalse(events.any { it.startsWith("text:") })
         val (x, y) = center("DELETE")
-        move(1, x - 45f, y, 80)
-        val firstSwipe = events.indexOfFirst { it.startsWith("swipe:") }
+        move(1, x - 60f, y, 80)
+        val firstSwipe = events.indexOfFirst { it.startsWith("swipe") }
         assertTrue(firstSwipe > 0)
         assertTrue(events.indexOf("text:c") in 0 until firstSwipe)
         up(0, "c", 100)
         assertEquals(1, events.count { it == "text:c" })
-        machine.up(1, x - 45f, y, 140)
+        machine.up(1, x - 60f, y, 140)
         assertEquals(emptyList<String>(), deletes())
     }
 

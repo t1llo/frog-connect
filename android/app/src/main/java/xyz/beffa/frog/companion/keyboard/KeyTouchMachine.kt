@@ -49,6 +49,11 @@ interface TouchOutput<S : Any> {
     fun delete(repeat: Int)
     /** Thinned feedback for a held Delete (every other repeat, like LatinIME). */
     fun deleteRepeatFeedback()
+    /**
+     * A drag from Delete became a swipe ([TouchConfig.deleteSwipeStart]), before any word is selected:
+     * once per press, never for a tap or once a hold repeats. Gboard's strip goes idle here until the lift.
+     */
+    fun deleteSwipeStart() = Unit
     fun deleteSwipe(words: Int)
     fun deleteSwipeEnd(commit: Boolean)
     fun deleteRelease()
@@ -580,6 +585,7 @@ class KeyTouchMachine<S : Any>(
             releaseOlderThan(p, time)
             p.dragging = true
             p.repeatAt = NO_DEADLINE
+            out.deleteSwipeStart()
         }
         val words = TouchRules.swipeWords(dx, p.swipeWords, config)
         if (words != p.swipeWords) {
