@@ -228,12 +228,10 @@ class EmojiPanelLayoutTest {
 
     @Test fun sectionLabelTracksToGboardsWidth() {
         // "SMILEYS AND EMOTIONS" at 12 sp (36 px): Frog's ink ran x 38-540 at 0.102 em, Gboard's 37-529.
-        // r20: the line is about 1 px over 19 steps narrower than r18's, so it ends at 529, not 530.
         val steps = "SMILEYS AND EMOTIONS".length - 1
         val textPx = 36f
         val oldWidth = 540f - 38f + 1f
-        val width = oldWidth - steps * (0.102f - EmojiPanelLayout.LABEL_TRACKING_EM) * textPx +
-            2 * EmojiPanelLayout.LABEL_WORD_SPACING_EM * textPx
+        val width = oldWidth - steps * (0.102f - EmojiPanelLayout.LABEL_TRACKING_EM) * textPx
         assertEquals(529f - 37f + 1f, width, 1f)
         // The first glyph starts half a tracking step after the drawing x; it was at 38 with x 12.3 dp.
         val oldStart = 12.3f * 3f + 0.102f * textPx / 2f
@@ -247,13 +245,15 @@ class EmojiPanelLayoutTest {
      * O450 N483 S510 (line ends at 529); Frog S37 M63 I99 L113 E136 Y158 S183 | A219 N249 D279 | E320
      * M345 O380 T411 I437 O449 N483 S511 (ends at 529).
      *
-     * r20: r19c (r18's fit, both themes) ended at 530 against 529, its ink centroid x 285.95 against
-     * Gboard's 284.77. 0.0015 em less tracking (0.0870 to 0.0855) takes the 1 px off.
+     * r20: r19c (r18's fit, both themes) ends at 530 against 529, the ink centroid x 285.95 against
+     * Gboard's 284.77. 0.0855 em ended at 529 (centroid 0.44 px right) but rendered N, E and M 3 px
+     * left (max 3, sum 25) and the band 25% further from Gboard's pixels (864 to 1079 light), so the
+     * r18 tracking stays: the 1 px is the bundled face's letter widths, not their places.
      */
     @Test fun sectionLabelWordGapsOpenToGboards() {
         val textPx = 36f
         assertEquals(0.625f, EmojiPanelLayout.LABEL_WORD_SPACING_EM * textPx, 1e-4f)
-        assertEquals(-0.0019f, EmojiPanelLayout.LABEL_TRACKING_EM - 0.0874f, 1e-6f)
+        assertEquals(-0.0004f, EmojiPanelLayout.LABEL_TRACKING_EM - 0.0874f, 1e-6f)
         val text = "SMILEYS AND EMOTIONS"
         val gboard = intArrayOf(37, 65, 99, 113, 136, 159, 184, 221, 252, 281, 324, 348, 382, 411, 438, 450, 483, 510)
         val frogR17 = intArrayOf(37, 63, 99, 113, 136, 158, 183, 219, 249, 279, 320, 345, 380, 411, 437, 449, 483, 511)
@@ -273,27 +273,22 @@ class EmojiPanelLayoutTest {
         for (k in gboard.indices) {
             before += abs(frogR17[k] - gboard[k]).toFloat()
             after += abs(moved[k] - gboard[k])
-            assertEquals("glyph $k", gboard[k].toFloat(), moved[k], 4f)
+            // As continuous positions, before the pixel edges round (E's 321.1 inks from 322).
+            assertEquals("glyph $k", gboard[k].toFloat(), moved[k], 3f)
         }
         assertEquals(23f, before, 0f)
-        // The line ends on Gboard's 529: the bundled face's last S inks 18 px right of its left edge.
-        assertEquals(529f, moved.last() + 18f, 0.5f)
-        // r18's render (Robolectric native graphics, sdk 35, pixel for pixel the device's r17c and r19c
-        // Frog edges), light and dark alike: every left edge within 2 px of Gboard's, ending at 530.
-        val r18 = intArrayOf(37, 63, 99, 113, 136, 158, 183, 219, 250, 280, 322, 346, 381, 412, 438, 450, 484, 512)
-        assertEquals(18, gboard.indices.sumOf { abs(r18[it] - gboard[it]) })
-        // r20's render, both themes: ink 37-529 (Gboard's 37-529), centroid 285.21 light and 285.25
-        // dark against 284.77 and 284.79. The middle words' N, E and M go to 3 px left of Gboard's: no
-        // tracking and word-spacing pair (0.0805-0.0860 em, 0.625-2.4 px a space) and no start
-        // (35.6-36.8 px) both ends at 529 with the centroid within half a pixel and keeps every edge
-        // within 2 px; the centroid's remaining offset is how the bundled face spreads its ink.
-        val rendered = intArrayOf(37, 63, 99, 112, 135, 158, 182, 219, 249, 279, 321, 345, 380, 411, 437, 449, 483, 511)
+        assertTrue("sum of left-edge errors falls", after < before)
+        // Rendered with Robolectric's native graphics (sdk 35, pixel for pixel the device's r17c Frog
+        // edges before the change), light and dark alike: every left edge within 2 px of Gboard's.
+        val rendered = intArrayOf(37, 63, 99, 113, 136, 158, 183, 219, 250, 280, 322, 346, 381, 412, 438, 450, 484, 512)
         var sum = 0
         for (k in gboard.indices) {
-            assertTrue("rendered glyph $k", abs(rendered[k] - gboard[k]) <= 3)
+            assertTrue("rendered glyph $k", abs(rendered[k] - gboard[k]) <= 2)
             sum += abs(rendered[k] - gboard[k])
         }
-        assertEquals(25, sum)
+        assertEquals(18, sum)
+        // r20 render (and r19c on the device), both themes: the line ends at 530, 1 px past Gboard's
+        // 529; text_edges.py checks that right edge too, allowing the caption 2 px.
     }
 
     @Test fun sectionLabelFitAppliesToTheBundledFaceOnly() {
