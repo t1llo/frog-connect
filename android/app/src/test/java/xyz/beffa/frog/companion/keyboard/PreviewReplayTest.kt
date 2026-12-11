@@ -11,18 +11,20 @@ import org.junit.Test
  * key's bubble reaches the pool at its down, as in the app (KeyTouchMachine's down -> `downPreview`
  * -> `KeyOverlay.showPreview` -> [PreviewTiming.Pool.show] and an invalidate; nothing waits), and is
  * first drawn in the next frame; its lift reaches the pool at its up. What the screen shows between
- * two frames is what the last frame drew.
+ * two frames is what the last frame drew. The rollover replays run the touches through
+ * [KeyTouchMachine] itself, whose `downPreview` and `hidePreview` drive the pool as the overlay does.
  *
- * On r18c Gboard showed no rec_typing frame with two bubbles (0 of 158 light, 0 of 151 dark) and in
- * rec_rollover two only while two keys were held, one recorded frame at a time, never three. Frog
- * shows two for the whole 30 ms overlap of two held keys, one or two 60 Hz frames (at most 34 ms),
- * which a 30 fps recording sees in about one frame per overlap.
+ * On r18c Gboard showed no rec_typing frame with two bubbles (0 of 158 light, 0 of 151 dark). In
+ * rec_rollover (r18c and r19c) it commits a held key and removes its bubble as the next key goes
+ * down, not at the held key's lift: two bubbles in single recorded frames only (8 of 66 light, 8 of
+ * 71 dark on r19c), never three. Frog does the same in the down's own event, so no frame shows the
+ * older bubble beside the newer.
  */
 class PreviewReplayTest {
 
     /** One touch: its key ([NO_PREVIEW] for keys without a bubble), pointer id, down and up (ms). */
     private class Touch(val key: Char, val pointer: Int, val down: Long, val up: Long?) {
-        val previewed get() = key != NO_PREVIEW
+        val previewed get() = key != NO_PREVIEW && key != SPACE
         /** A slide of this finger onto [slideKey] at [slideAt], or none. */
         var slideKey: Char = NO_PREVIEW
         var slideAt = 0L
@@ -33,9 +35,16 @@ class PreviewReplayTest {
 
     /**
      * Runs [touches] at 1 ms steps from 0 to [end]. Frames come every 60 Hz vsync (the first at or
-     * after each n * 1000 / 60 ms) except while [busy] says the UI thread misses them.
+     * after each n * 1000 / 60 ms) except while [busy] says the UI thread misses them. With
+     * [viaMachine] the touches go through a [KeyTouchMachine] (one key per character, [SPACE] the
+     * space bar), and its output drives the pool; otherwise each touch drives the pool directly.
      */
-    private class Replay(val touches: List<Touch>, val end: Long, val busy: (Long) -> Boolean = { false }) {
+    private class Replay(
+        val touches: List<Touch>,
+        val end: Long,
+        val busy: (Long) -> Boolean = { false },
+        val viaMachine: Boolean = false,
+    ) {
         val pool = PreviewTiming.Pool(4)
         private val order = IntArray(4)
         /** Per ms, the keys on screen (as the last frame drew them), sorted. */
@@ -47,34 +56,95 @@ class PreviewReplayTest {
         val frames = ArrayList<Long>()
         /** For each touch whose lift had a newer bubble held: whether its bubble was still up right after. */
         val liftedBesideNewer = ArrayList<Pair<Touch, Boolean>>()
+        /** With [viaMachine], for each bubble still held as a newer key went down: whether it was still up right after. */
+        val heldAtNewerDown = ArrayList<Pair<Touch, Boolean>>()
+        /** With [viaMachine], when each touch's key was let go (the machine's press off), by touch. */
+        val letGoAt = HashMap<Touch, Long>()
+        /** With [viaMachine], what it typed. */
+        val typed = StringBuilder()
+
+        private var now = 0L
+        /** The touch whose down the machine is handling. */
+        private var downTouch: Touch? = null
+        private val board = RowKeys(
+            touches.map { it.key }.distinct().map { if (it == SPACE) Key(KeyType.SPACE, width = 4f) else Key.char(it.toString()) },
+        )
+        private val pressedBy = HashMap<Int, Touch>()
+        private val machine = KeyTouchMachine(
+            board,
+            object : RecordingOutput() {
+                override fun press(slot: Int, down: Boolean) {
+                    if (down) {
+                        pressedBy[slot] = downTouch ?: return
+                    } else {
+                        pressedBy.remove(slot)?.let { letGoAt[it] = now }
+                    }
+                }
+                override fun downPreview(pointer: Int, slot: Int) {
+                    val i = pool.show(pointer, now, keyId = board.keyOf(slot).text[0].code, newTouch = true)
+                    val s = seen.first { it.touch === downTouch }
+                    owner[i] = s
+                    s.slot = i
+                }
+                override fun hidePreview(pointer: Int, linger: Boolean) {
+                    pool.release(pointer, now, linger)
+                }
+                override fun commitKey(slot: Int) {
+                    typed.append(board.keyOf(slot).text)
+                }
+                override fun space() {
+                    typed.append(SPACE)
+                }
+            },
+            TouchConfig(density = 1f),
+        )
+
+        private fun x(touch: Touch): Float =
+            if (touch.key == SPACE) board.x(KeyType.SPACE) else board.x(KeyType.CHAR, touch.key.toString())
 
         init {
             var nextVsync = 0L
             var n = 0L
             var shown = ""
             for (t in 0L..end) {
-                // Lifts first, then slides, then bubbles that reach the pool now.
-                for (s in seen) {
-                    val up = s.touch.up ?: continue
-                    if (up != t || s.slot < 0) continue
-                    val newerHeld = seen.any { o ->
-                        o !== s && o.touch.down > s.touch.down && o.slot >= 0 && o.touch.down <= t &&
-                            (o.touch.up ?: Long.MAX_VALUE) > t
+                now = t
+                if (viaMachine) {
+                    // Lifts first, then downs, as the touch script's events come.
+                    for (touch in touches) if (touch.up == t) machine.up(touch.pointer, x(touch), RowKeys.Y, t)
+                    for (touch in touches) {
+                        if (touch.down != t) continue
+                        downTouch = touch
+                        machine.down(touch.pointer, x(touch), RowKeys.Y, t)
+                        downTouch = null
+                        for (s in seen) {
+                            val held = s.touch !== touch && s.touch.down < t && (s.touch.up ?: Long.MAX_VALUE) > t
+                            if (held) heldAtNewerDown += s.touch to (owner[s.slot] === s && pool.isVisible(s.slot, t))
+                        }
                     }
-                    pool.release(s.touch.pointer, t, linger = true)
-                    if (newerHeld) liftedBesideNewer += s.touch to pool.isVisible(s.slot, t)
-                }
-                for (s in seen) {
-                    if (s.touch.slideKey != NO_PREVIEW && s.touch.slideAt == t) {
-                        val slot = pool.show(s.touch.pointer, t, keyId = s.touch.slideKey.code)
-                        assertEquals("a slide moves the finger's own bubble", s.slot, slot)
+                } else {
+                    // Lifts first, then slides, then bubbles that reach the pool now.
+                    for (s in seen) {
+                        val up = s.touch.up ?: continue
+                        if (up != t || s.slot < 0) continue
+                        val newerHeld = seen.any { o ->
+                            o !== s && o.touch.down > s.touch.down && o.slot >= 0 && o.touch.down <= t &&
+                                (o.touch.up ?: Long.MAX_VALUE) > t
+                        }
+                        pool.release(s.touch.pointer, t, linger = true)
+                        if (newerHeld) liftedBesideNewer += s.touch to pool.isVisible(s.slot, t)
                     }
-                }
-                for (s in seen) {
-                    if (s.touch.down != t) continue
-                    val slot = pool.show(s.touch.pointer, t, keyId = s.touch.key.code, newTouch = true)
-                    owner[slot] = s
-                    s.slot = slot
+                    for (s in seen) {
+                        if (s.touch.slideKey != NO_PREVIEW && s.touch.slideAt == t) {
+                            val slot = pool.show(s.touch.pointer, t, keyId = s.touch.slideKey.code)
+                            assertEquals("a slide moves the finger's own bubble", s.slot, slot)
+                        }
+                    }
+                    for (s in seen) {
+                        if (s.touch.down != t) continue
+                        val slot = pool.show(s.touch.pointer, t, keyId = s.touch.key.code, newTouch = true)
+                        owner[slot] = s
+                        s.slot = slot
+                    }
                 }
                 if (t >= nextVsync) {
                     n++
@@ -107,6 +177,22 @@ class PreviewReplayTest {
         /** The next bubble's first frame after [s]'s, or -1. */
         fun nextFirstFrame(s: Seen): Long =
             seen.filter { it.touch.down > s.touch.down && it.firstFrame >= 0 }.minOfOrNull { it.firstFrame } ?: -1L
+
+        /**
+         * What a 30 fps recording whose frames fall at [phase] + k * 1000 / 30 ms sees: the number of
+         * bubbles on screen in each of its frames.
+         */
+        fun recordedCounts(phase: Int): List<Int> {
+            val counts = ArrayList<Int>()
+            var k = 0
+            while (true) {
+                val t = phase + k * 1000 / 30
+                if (t > end) break
+                counts += screen[t].length
+                k++
+            }
+            return counts
+        }
 
         /** Every run of ms with at least [count] bubbles on screen, as its length. */
         fun runsOf(count: Int): List<Int> {
@@ -149,9 +235,9 @@ class PreviewReplayTest {
 
     /** rec_rollover: a key every 70 ms, each held 100 ms (neighbours overlap 30 ms), pointers 0 and 1 in turn. */
     private fun recRollover(t0: Long): List<Touch> =
-        "the quick brown fox jumps".mapIndexed { i, ch ->
+        ROLLOVER_TEXT.mapIndexed { i, ch ->
             val down = t0 + i * 70L
-            Touch(if (ch == ' ') NO_PREVIEW else ch, i % 2, down, down + 100)
+            Touch(ch, i % 2, down, down + 100)
         }
 
     // endregion
@@ -176,27 +262,38 @@ class PreviewReplayTest {
         }
     }
 
-    @Test fun rolloverNeverShowsThreeAndTwoOnlyWhileTwoKeysAreHeld() {
-        val replay = Replay(recRollover(1_000L), 5_000L)
+    @Test fun rolloverNeverShowsThreeAndTwoForAtMostOneRecordedFrame() {
+        val replay = Replay(recRollover(1_000L), 5_000L, viaMachine = true)
+        assertEquals(ROLLOVER_TEXT, replay.typed.toString())
         assertTrue(replay.runsOf(3).isEmpty())
-        // Two bubbles once per pair of letters held together (16), each for that pair's 30 ms overlap
-        // as the 60 Hz frames round it: one or two vsyncs, never more (at 30 fps about one recorded frame).
-        val pairs = replay.runsOf(2)
-        assertEquals(16, pairs.size)
-        for (run in pairs) assertTrue("two bubbles for $run ms", run <= 34)
+        // The r19c gate, for a 30 fps recording at any phase: two bubbles in single frames only, never three.
+        for (phase in 0 until 34) {
+            val counts = replay.recordedCounts(phase)
+            assertTrue("phase $phase: three bubbles", counts.none { it >= 3 })
+            for (k in 1 until counts.size) {
+                assertFalse("phase $phase: two bubbles in frames ${k - 1} and $k", counts[k - 1] >= 2 && counts[k] >= 2)
+            }
+        }
         for (s in replay.seen) assertTrue("'${s.touch.key}' at ${s.touch.down} never drawn", s.firstFrame >= 0)
     }
 
-    @Test fun rolloverRemovesALiftedKeyBesideANewerHeldOneAtItsLift() {
-        val replay = Replay(recRollover(1_000L), 5_000L)
-        // Every letter followed by a letter lifts while that newer one is held: 16 of them.
-        assertEquals(16, replay.liftedBesideNewer.size)
-        for ((touch, visible) in replay.liftedBesideNewer) assertFalse("'${touch.key}' at ${touch.down}", visible)
-        for (s in replay.seen) {
-            val lifted = replay.liftedBesideNewer.any { it.first === s.touch }
-            // Gone in the first frame at or after its lift.
-            if (lifted) assertTrue("'${s.touch.key}' gone at ${s.gone}, lifted ${s.touch.up}", s.gone - s.touch.up!! in 0L..16L)
+    @Test fun rolloverRemovesAHeldKeyBesideANewerOneAtTheNewerKeysDown() {
+        val touches = recRollover(1_000L)
+        val replay = Replay(touches, 5_000L, viaMachine = true)
+        // Every letter but the last is still held as the next key (a letter or space) goes down: 20 of them.
+        assertEquals(20, replay.heldAtNewerDown.size)
+        for ((touch, visible) in replay.heldAtNewerDown) assertFalse("'${touch.key}' at ${touch.down}", visible)
+        for ((i, touch) in touches.withIndex()) {
+            val next = touches.getOrNull(i + 1) ?: continue
+            // Each key, a space too, is let go at the next key's down, not at its own lift 30 ms later.
+            assertEquals("'${touch.key}' at ${touch.down}", next.down, replay.letGoAt[touch])
+            val s = replay.seen.firstOrNull { it.touch === touch } ?: continue
+            // Gone in the first frame at or after the newer key's down (Gboard: about 26 ms after it).
+            assertTrue("'${touch.key}' gone at ${s.gone}, next down ${next.down}", s.gone - next.down in 0L..16L)
         }
+        // The last letter, with nothing newer, lingers after its own lift.
+        val last = replay.seen.last()
+        assertTrue(last.gone - last.touch.up!! in PreviewTiming.LINGER_MS - 16..PreviewTiming.LINGER_MS + 16)
     }
 
     @Test fun aKeyPressedAgainWhileItsBubbleLingersKeepsOneBubbleOnScreen() {
@@ -258,6 +355,10 @@ class PreviewReplayTest {
 
     private companion object {
         const val NO_PREVIEW = '\u0000'
+        /** The space bar's touches in the machine replays (no bubble). */
+        const val SPACE = ' '
+        /** touchscript.py's rec_rollover text. */
+        const val ROLLOVER_TEXT = "the quick brown fox jumps"
         /** touchscript.py's TYPING_WORDS, TAP_GAP_MS and TAP_DOWN_MS. */
         const val TYPING_WORDS = "hello how are you teh helo"
         const val TAP_GAP_MS = 100L

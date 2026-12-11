@@ -271,28 +271,35 @@ class KeyTouchMachineTest {
         assertEquals("r", bubblesAt(440 + linger))
     }
 
-    @Test fun aRolledOverKeyLiftedBesideANewerOneGoesAtOnce() {
-        // r18c rec_rollover: Gboard shows two bubbles only while both keys are held, never a lifted one
-        // beside a newer held one; the newest lingers after its own lift.
+    @Test fun aRolledOverKeysBubbleGoesWithoutLingerAtTheNewerKeysDown() {
+        // r18c and r19c rec_rollover: Gboard removes the older key's bubble as the newer key goes down,
+        // while the older is still held; the newest lingers after its own lift.
         val linger = PreviewTiming.LINGER_MS
         down(0, "o", 0)
+        assertEquals("o", bubblesAt(0))
         down(1, "r", 30)
-        assertEquals("or", bubblesAt(30))
+        assertEquals("o", typed.toString())
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("r", bubblesAt(30))
         up(0, "o", 60)
+        // The older finger's own lift changes nothing: no second hide, no commit.
+        assertEquals(listOf("now"), previewHides)
         assertEquals("r", bubblesAt(60))
         up(1, "r", 90)
         assertEquals("or", typed.toString())
+        assertEquals(listOf("now", "linger"), previewHides)
         assertEquals("r", bubblesAt(90 + linger - 1))
         assertEquals("", bubblesAt(90 + linger))
-        // A typed-by-rollover finger (the newer one lifts first): the older is typed and released
-        // while the newer is still held, so it goes; the newer lingers from its lift.
+        // The newer finger lifting first: the older one was already typed at its down.
         down(0, "a", 1_000)
         down(1, "b", 1_030)
+        assertEquals("b", bubblesAt(1_030))
         up(1, "b", 1_060)
-        assertEquals("b", bubblesAt(1_060))
+        assertEquals("orab", typed.toString())
         assertEquals("b", bubblesAt(1_060 + linger - 1))
         up(0, "a", 1_200)
         assertEquals("", bubblesAt(1_060 + linger))
+        assertEquals("orab", typed.toString())
     }
 
     @Test fun aFollowBeforeAGlideShowsMovesTheFingersOwnBubble() {
@@ -368,7 +375,7 @@ class KeyTouchMachineTest {
     }
 
     @Test fun twoThumbInterleavingKeepsExactOrder() {
-        // a down, b down, b up, a up: the older finger is typed first when the newer one lifts.
+        // a down, b down, b up, a up: the older finger is typed first, as the newer one goes down.
         down(0, "a", 0)
         down(1, "b", 30)
         up(1, "b", 80)
@@ -395,16 +402,186 @@ class KeyTouchMachineTest {
         assertEquals("the", typed.toString())
     }
 
-    @Test fun olderFingerCanStillSlideUntilTheNewerOneLifts() {
+    @Test fun anOlderFingerIsTypedWhenANewerKeyGoesDown() {
         down(0, "a", 0)
+        assertTrue("a" in pressed)
         down(1, "k", 20)
-        // The older finger rolls onto s before the newer one lifts: s is what it types.
+        // Gboard (r18c, r19c rec_rollover): the older key is committed and let go at the newer one's down.
+        assertEquals("a", typed.toString())
+        assertFalse("a" in pressed)
+        assertTrue("k" in pressed)
+        // Typed already, the older finger no longer slides: rolling onto s changes nothing.
         val (sx, sy) = center("s")
         move(0, sx, sy, 40)
+        assertFalse("s" in pressed)
         up(1, "k", 70)
-        assertEquals("sk", typed.toString())
+        assertEquals("ak", typed.toString())
         up(0, "s", 90)
-        assertEquals("sk", typed.toString())
+        assertEquals("ak", typed.toString())
+    }
+
+    @Test fun aFingerTypedByANewerDownDoesNothingMoreOnItsLift() {
+        // Two fingers on the same key: the older one's lift must not let go of the newer one's press,
+        // nor type, buzz or touch a bubble again.
+        down(0, "l", 0)
+        down(1, "l", 30)
+        assertEquals("l", typed.toString())
+        assertTrue("l" in pressed)
+        val eventsBefore = events.toList()
+        val hidesBefore = previewHides.toList()
+        up(0, "l", 60)
+        assertTrue("l" in pressed)
+        assertEquals(eventsBefore, events)
+        assertEquals(hidesBefore, previewHides)
+        assertEquals("l", typed.toString())
+        up(1, "l", 90)
+        assertEquals("ll", typed.toString())
+        assertFalse("l" in pressed)
+    }
+
+    @Test fun aHeldSpaceIsTypedAndLetGoAtTheNextLettersDown() {
+        // r19c rec_rollover: Gboard's held space shows pressed in two frames and is let go at q's
+        // down, though it is held 50 ms more.
+        typed.append("the")
+        down(0, "SPACE", 0)
+        assertTrue("SPACE" in pressed)
+        down(1, "q", 70)
+        assertEquals("the ", typed.toString())
+        assertFalse("SPACE" in pressed)
+        assertTrue("q" in pressed)
+        // Typed before q's bubble shows, so the space lands before the letter.
+        assertTrue(events.indexOf("text: ") < events.lastIndexOf("preview:q"))
+        up(0, "SPACE", 100)
+        assertEquals("the ", typed.toString())
+        up(1, "q", 170)
+        assertEquals("the q", typed.toString())
+    }
+
+    @Test fun aWordsLastLetterIsTypedAndItsBubbleGoesAsSpaceGoesDown() {
+        down(0, "e", 0)
+        down(1, "SPACE", 70)
+        assertEquals("e", typed.toString())
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", bubblesAt(70))
+        assertFalse("e" in pressed)
+        // e's long-press (due at 300) is gone with it.
+        runTimersUntil(1_000)
+        assertFalse(machine.isMoreKeysOpen)
+        up(0, "e", 100)
+        up(1, "SPACE", 170)
+        assertEquals("e ", typed.toString())
+    }
+
+    @Test fun aSpaceWhoseLanguageLongPressIsArmedIsSimplyTyped() {
+        machine.config.spaceLongPressEnabled = true
+        down(0, "SPACE", 0)
+        down(1, "a", 100)
+        assertEquals(" ", typed.toString())
+        runTimersUntil(1_000)
+        assertFalse(events.contains("spaceLongPress"))
+        up(1, "a", 1_000)
+        up(0, "SPACE", 1_100)
+        assertEquals(" a", typed.toString())
+    }
+
+    @Test fun aTrackpadDragIsNotTypedByANewLetter() {
+        down(0, "SPACE", 0)
+        val (x, y) = center("SPACE")
+        move(0, x + 30f, y, 200)
+        assertTrue(events.contains("trackpad:true"))
+        down(1, "a", 240)
+        assertEquals("", typed.toString())
+        assertTrue("SPACE" in pressed)
+        move(0, x + 60f, y, 280)
+        assertEquals(4, cursorTotal())
+        up(1, "a", 300)
+        assertEquals("a", typed.toString())
+        machine.up(0, x + 60f, y, 350)
+        assertEquals("a", typed.toString())
+        assertEquals("trackpad:false", events.last { it.startsWith("trackpad") })
+    }
+
+    @Test fun aGlidingFingerIsNotTypedByANewLetter() {
+        down(0, "h", 0)
+        machine.glideStarted(0)
+        down(1, "k", 100)
+        assertEquals("", typed.toString())
+        assertFalse(machine.blocksGlide(0))
+        up(1, "k", 150)
+        assertEquals("k", typed.toString())
+        machine.glideTyped(0)
+        assertEquals("k", typed.toString())
+        assertEquals(0, machine.pointerCount)
+    }
+
+    @Test fun aLongPressPanelOwnerIsUnaffectedByANewFinger() {
+        down(0, "e", 0)
+        runTimersUntil(300)
+        assertTrue(machine.isMoreKeysOpen)
+        down(1, "k", 350)
+        assertTrue(machine.isMoreKeysOpen)
+        assertEquals("", typed.toString())
+        lift(1, 400)
+        assertEquals("", typed.toString())
+        lift(0, 500)
+        // The panel's choice, and nothing for the other finger.
+        assertEquals(1, typed.length)
+        assertTrue(typed[0] in "3éèêëē")
+        assertFalse(machine.isMoreKeysOpen)
+    }
+
+    @Test fun shiftAndSymbolChordsAreUnaffectedByANewLetter() {
+        // Shift held: the older letter is typed at the newer one's down, both capitals; Shift stays held.
+        down(0, "SHIFT", 0)
+        down(1, "a", 40)
+        down(2, "b", 80)
+        assertEquals("A", typed.toString())
+        assertEquals(listOf("shift:ON:held"), shiftEvents())
+        up(1, "a", 100)
+        up(2, "b", 120)
+        up(0, "SHIFT", 200)
+        assertEquals("AB", typed.toString())
+        assertEquals(ShiftState.OFF, board.shiftState)
+
+        // Slid from Shift onto z: that finger ends its chord on its own lift, after a newer letter's.
+        typed.clear()
+        down(0, "SHIFT", 1_000)
+        val (zx, zy) = center("z")
+        move(0, zx, zy, 1_040)
+        down(1, "k", 1_060)
+        assertEquals("", typed.toString())
+        up(1, "k", 1_100)
+        assertEquals("Zk", typed.toString())
+        machine.up(0, zx, zy, 1_120)
+        assertEquals("Zk", typed.toString())
+        assertEquals(ShiftState.OFF, board.shiftState)
+
+        // ?123 held: symbols roll over among themselves and the chord stays until ?123 lifts.
+        typed.clear()
+        down(0, "?123", 2_000)
+        down(1, "1", 2_040)
+        down(2, "2", 2_080)
+        assertEquals("1", typed.toString())
+        assertTrue(machine.isSymbolKeyHeld)
+        assertFalse(events.contains("symbolChordEnd"))
+        lift(1, 2_100)
+        lift(2, 2_120)
+        assertEquals("12", typed.toString())
+        lift(0, 2_200)
+        assertEquals(1, events.count { it == "symbolChordEnd" })
+    }
+
+    @Test fun aNewDeleteLeavesAnOlderLetterToItsOwnRule() {
+        // Delete is not a letter or space: the older letter stays live until a lift or Delete's first act.
+        typed.append("ab")
+        down(0, "c", 0)
+        down(1, "DELETE", 40)
+        assertEquals("ab", typed.toString())
+        assertTrue("c" in pressed)
+        up(1, "DELETE", 100)
+        assertEquals(listOf("text:c", "delete:0"), events.filter { it.startsWith("text:") || it.startsWith("delete:") })
+        up(0, "c", 150)
+        assertEquals("ab", typed.toString())
     }
 
     @Test fun rolloverDoesNotOpenTheOlderFingersPopup() {
@@ -492,11 +669,20 @@ class KeyTouchMachineTest {
 
     @Test fun cancelAllTypesNothing() {
         down(0, "a", 0)
-        down(1, "b", 10)
+        down(1, "ENTER", 10)
         machine.cancelAll()
         up(0, "a", 50)
-        up(1, "b", 60)
+        up(1, "ENTER", 60)
         assertEquals("", typed.toString())
+        assertEquals(0, machine.pointerCount)
+        // b's down typed a (rollover); the cancel takes back only b, still a plain press.
+        down(0, "a", 100)
+        down(1, "b", 110)
+        assertEquals("a", typed.toString())
+        machine.cancelAll()
+        up(0, "a", 150)
+        up(1, "b", 160)
+        assertEquals("a", typed.toString())
         assertEquals(0, machine.pointerCount)
     }
 
