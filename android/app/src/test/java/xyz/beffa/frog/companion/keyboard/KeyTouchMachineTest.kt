@@ -1443,9 +1443,9 @@ class KeyTouchMachineTest {
     }
 
     @Test fun aHeldDeleteFollowsGboardsTimeline() {
-        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 51 ms (LatinIME's 50 plus
-        // the lag Gboard's chain showed, TouchConfig.nextRepeatAt), the key at its rest colour from the first
-        // repeat on, never a whole word, nothing more on release.
+        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 51.55 ms on average
+        // (LatinIME's 50 plus the lag Gboard's chain showed, RepeatSchedule), the key at its rest colour from
+        // the first repeat on, never a whole word, nothing more on release.
         down(0, "DELETE", 0)
         runTimersUntil(399)
         assertEquals(emptyList<String>(), deletes())
@@ -1455,19 +1455,20 @@ class KeyTouchMachineTest {
         assertEquals(listOf("delete:1"), deletes())
         assertFalse("DELETE" in pressed)
         var t = 400L
-        for (repeat in 2..71) {
-            t += TouchConfig.REPEAT_INTERVAL_MS + TouchConfig.REPEAT_LAG_MS
+        for (repeat in 2..70) {
+            t = TouchConfig.repeatDueAt(400L, repeat - 1)
             assertEquals(t, machine.nextDeadline())
             machine.onTimer(t)
             assertEquals("delete:$repeat", deletes().last())
             assertFalse(TouchRules.deletesWord(repeat))
         }
-        // Still single characters at 4 s: 71 of them, as Gboard's 4.0 s hold.
-        assertEquals(3_970L, t)
-        assertEquals(71, deletes().size)
+        // Still single characters at 4 s: 70 of them, as Gboard's 4.0 s hold (r20c); the 71st is due at 4009.
+        assertEquals(3_957L, t)
+        assertEquals(70, deletes().size)
+        assertEquals(4_009L, machine.nextDeadline())
         assertFalse("DELETE" in pressed)
-        up(0, "DELETE", 4_020)
-        assertEquals(71, deletes().size)
+        up(0, "DELETE", 4_000)
+        assertEquals(70, deletes().size)
         assertFalse(events.contains("delete:0"))
         assertEquals(1, events.count { it == "deleteRelease" })
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -1475,7 +1476,7 @@ class KeyTouchMachineTest {
 
     @Test fun releasingDeleteMidRepeatStopsIt() {
         down(0, "DELETE", 0)
-        runTimersUntil(502)
+        runTimersUntil(503)
         assertEquals(listOf("delete:1", "delete:2", "delete:3"), deletes())
         up(0, "DELETE", 520)
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -1493,22 +1494,24 @@ class KeyTouchMachineTest {
     }
 
     @Test fun deleteRepeatTimingIsLatinImes() {
-        // Gboard's held Delete repeats at LatinIME's 400/50 ms, each repeat 1 ms behind as Gboard's ran.
+        // Gboard's held Delete repeats at LatinIME's 400/50 ms, each repeat about 1.55 ms behind as Gboard's ran.
         assertEquals(400L, TouchConfig.REPEAT_START_MS)
         assertEquals(50L, TouchConfig.REPEAT_INTERVAL_MS)
-        assertEquals(1L, TouchConfig.REPEAT_LAG_MS)
+        assertEquals(5_155L, TouchConfig.REPEAT_PERIOD_CENTI_MS)
         down(0, "DELETE", 1_000)
         assertEquals(1_400L, machine.nextDeadline())
         machine.onTimer(1_400)
-        assertEquals(1_451L, machine.nextDeadline())
+        assertEquals(1_452L, machine.nextDeadline())
+        machine.onTimer(1_452)
+        assertEquals(1_503L, machine.nextDeadline())
     }
 
     @Test fun deleteRepeatFeedbackIsThinned() {
         down(0, "DELETE", 0)
         machine.onTimer(400)
-        machine.onTimer(451)
-        machine.onTimer(502)
-        machine.onTimer(553)
+        machine.onTimer(452)
+        machine.onTimer(503)
+        machine.onTimer(555)
         assertEquals(4, deletes().size)
         assertEquals(2, events.count { it == "deleteFeedback" })
         // The touch-down's own feedback is the only one before the first repeat.
@@ -1688,7 +1691,7 @@ class KeyTouchMachineTest {
 
     @Test fun aLetterLandingStopsTheDeleteRepeat() {
         down(0, "DELETE", 0)
-        runTimersUntil(451)
+        runTimersUntil(452)
         down(1, "a", 460)
         machine.onTimer(500)
         // Already repeating: it just stops, with no extra delete for the press.

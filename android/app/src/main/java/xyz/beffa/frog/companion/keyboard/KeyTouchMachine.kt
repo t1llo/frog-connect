@@ -44,7 +44,7 @@ interface TouchOutput<S : Any> {
     fun commitChoice(text: String)
     /**
      * Delete: 0 for a tap (on its release, or as another key lands while it is down), else 1, 2, 3, …
-     * for a hold's repeats (from 400 ms, every 50 ms). Touch-down deletes nothing.
+     * for a hold's repeats (from 400 ms, then 51.55 ms apart on average). Touch-down deletes nothing.
      */
     fun delete(repeat: Int)
     /** Thinned feedback for a held Delete (every other repeat, like LatinIME). */
@@ -115,9 +115,9 @@ interface TouchOutput<S : Any> {
  *   from then on the cell nearest to where the finger really is gets selected (a finger still on
  *   the key picks from the bottom row); lifting types the selection.
  * - Delete, as on Gboard: touch-down deletes nothing; a tap deletes one character on release; a hold
- *   lets go of the pressed look and deletes its first character at 400 ms, then one every 50 ms
- *   (never whole words), with nothing more on release; a swipe left before 400 ms selects words to
- *   delete, nothing gone until it ends.
+ *   lets go of the pressed look and deletes its first character at 400 ms, then one every 51.55 ms on
+ *   average ([RepeatSchedule]; never whole words), with nothing more on release; a swipe left before
+ *   400 ms selects words to delete, nothing gone until it ends.
  * - Space types on release; a sideways drag of 17 dp, from 180 ms after touch-down, turns it into a
  *   cursor trackpad (a quicker flick still types its space). Its long-press (the
  *   language card) is armed only with 2+ languages, after 500 ms, and never steals a drag: moving
@@ -155,6 +155,8 @@ class KeyTouchMachine<S : Any>(
         var longPressAt = NO_DEADLINE
         var repeatAt = NO_DEADLINE
         var repeats = 0
+        /** When a held Delete repeats; [RepeatSchedule.start] resets it per press, so one serves every press. */
+        val repeatSchedule = RepeatSchedule()
         var longPressed = false
         /** Space trackpad or Delete swipe in progress. */
         var dragging = false
@@ -295,7 +297,7 @@ class KeyTouchMachine<S : Any>(
                 scheduleLongPress(p, time)
             }
             // Nothing is deleted yet: a tap deletes on release, a hold from its first repeat.
-            KeyType.DELETE -> p.repeatAt = config.handledAt(time) + TouchConfig.REPEAT_START_MS
+            KeyType.DELETE -> p.repeatAt = p.repeatSchedule.start(config.handledAt(time))
             KeyType.SHIFT -> pressShift(p, time)
             KeyType.TO_SYMBOLS -> {
                 p.chord = CHORD_SYMBOL
@@ -710,9 +712,10 @@ class KeyTouchMachine<S : Any>(
         // Older fingers still down type before the first delete, keeping the order they landed in.
         if (p.repeats == 0) releaseOlderThan(p, now)
         p.repeats++
-        // Armed before this one's delete, 51 ms after this one was due (not handled): neither the delete's
-        // work nor the timer's lateness delays the next, so lateness never adds up over a long hold.
-        p.repeatAt = TouchConfig.nextRepeatAt(p.repeatAt, config.handledAt(now))
+        // Armed before this one's delete, on the series anchored at the first repeat (51.55 ms apart, not
+        // counted from the handling): neither the delete's work nor the timer's lateness delays the next,
+        // so lateness never adds up over a long hold.
+        p.repeatAt = p.repeatSchedule.next(config.handledAt(now))
         // Gboard's held Delete shows its rest colour from the first repeat on, in one frame (no fade).
         if (p.repeats == 1) out.press(p.slot, false)
         // Thinned like LatinIME's PERIOD_FOR_AUDIO_AND_HAPTIC_FEEDBACK_IN_KEY_REPEAT (2): repeats 1, 3, 5, …

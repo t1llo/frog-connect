@@ -4,8 +4,8 @@ package xyz.beffa.frog.companion.keyboard
  * A Delete button pressed outside the keys (the emoji panel's bar), timed as the keys' Delete is
  * ([KeyTouchMachine], [TouchConfig]): a tap deletes on its release (repeat 0); a hold deletes its
  * first at [TouchConfig.REPEAT_START_MS] after the handled touch-down (repeat 1), then as
- * [TouchConfig.nextRepeatAt] says (51 ms apart, anchored), one character each ([TouchRules.deletesWord] never
- * speeds up), every other one with the keys' click or buzz ([feedback]); a release after a hold deletes
+ * [RepeatSchedule] says (51.55 ms apart on average, anchored), one character each ([TouchRules.deletesWord]
+ * never speeds up), every other one with the keys' click or buzz ([feedback]); a release after a hold deletes
  * nothing more. As on the keys, a tap deletes wherever the finger lifts (the keys' Delete has no
  * slide-off; only its leftward word swipe, which the bar has not, takes the tap back). Times on one
  * monotonic clock; the caller posts [nextAt] and calls [fire] when it comes.
@@ -19,9 +19,11 @@ class DeleteHold {
     var nextAt = NONE
         private set
 
+    private val schedule = RepeatSchedule()
+
     fun down(handledAt: Long) {
         repeats = 0
-        nextAt = handledAt + TouchConfig.REPEAT_START_MS
+        nextAt = schedule.start(handledAt)
     }
 
     /**
@@ -31,7 +33,7 @@ class DeleteHold {
     fun fire(handledAt: Long): Int {
         if (nextAt == NONE) return NO_DELETE
         repeats++
-        nextAt = TouchConfig.nextRepeatAt(nextAt, handledAt)
+        nextAt = schedule.next(handledAt)
         return repeats
     }
 
