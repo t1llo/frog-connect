@@ -50,8 +50,9 @@ interface TouchOutput<S : Any> {
     /** Thinned feedback for a held Delete (every other repeat, like LatinIME). */
     fun deleteRepeatFeedback()
     /**
-     * A drag from Delete became a swipe ([TouchConfig.deleteSwipeStart]), before any word is selected:
-     * once per press, never for a tap or once a hold repeats. Gboard's strip goes idle here until the lift.
+     * A swipe from Delete reached [TouchConfig.deleteSwipeStrip], before any word is selected: once per
+     * press, never for a tap, once a hold repeats, or for a swipe lifted short of it (whose
+     * [deleteSwipeEnd] then comes alone). Gboard's strip goes idle here until the lift.
      */
     fun deleteSwipeStart() = Unit
     fun deleteSwipe(words: Int)
@@ -146,6 +147,8 @@ class KeyTouchMachine<S : Any>(
         var longPressed = false
         /** Space trackpad or Delete swipe in progress. */
         var dragging = false
+        /** A Delete swipe went [TouchConfig.deleteSwipeStrip] far and said so ([TouchOutput.deleteSwipeStart]). */
+        var swipeStripIdle = false
         /** Characters the space-bar trackpad has moved the cursor so far, from where the finger went down. */
         var cursorSteps = 0
         var swipeWords = 0
@@ -178,6 +181,7 @@ class KeyTouchMachine<S : Any>(
             repeats = 0
             longPressed = false
             dragging = false
+            swipeStripIdle = false
             cursorSteps = 0
             swipeWords = 0
             slidOff = false
@@ -604,6 +608,10 @@ class KeyTouchMachine<S : Any>(
             releaseOlderThan(p, time)
             p.dragging = true
             p.repeatAt = NO_DEADLINE
+        }
+        // Gboard's strip goes idle 9 dp after the swipe took over (r19c rec_undo_chip), before its first word.
+        if (!p.swipeStripIdle && dx >= config.deleteSwipeStrip) {
+            p.swipeStripIdle = true
             out.deleteSwipeStart()
         }
         val words = TouchRules.swipeWords(dx, p.swipeWords, config)

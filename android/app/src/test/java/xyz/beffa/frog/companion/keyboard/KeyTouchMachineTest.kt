@@ -1340,15 +1340,18 @@ class KeyTouchMachineTest {
         assertTrue(events.contains("deleteRelease"))
     }
 
-    // Delete swipes at 1 px per dp: a swipe from 18 dp, the first word at 55, one more per 35 (TouchConfig).
+    // Delete swipes at 1 px per dp: a swipe from 18 dp, the strip idle from 27, the first word at 55,
+    // one more per 35 (TouchConfig).
 
     @Test fun swipeLeftFromDeleteSelectsWordsAndDeletesNothingUntilItEnds() {
         down(0, "DELETE", 0)
         val (x, y) = center("DELETE")
         move(0, x - 10f, y, 20)
         assertFalse(events.any { it.startsWith("swipe") })
-        // A swipe from 18 dp on, before any word is selected: the strip goes idle there.
-        move(0, x - 20f, y, 40)
+        // A swipe from 18 dp on; the strip goes idle from 27 dp, before any word is selected.
+        move(0, x - 20f, y, 30)
+        assertFalse(events.any { it.startsWith("swipe") })
+        move(0, x - 27f, y, 40)
         assertEquals(listOf("swipeStart"), events.filter { it.startsWith("swipe") })
         move(0, x - 54f, y, 50)
         assertFalse(events.any { it.startsWith("swipe:") })

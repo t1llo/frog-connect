@@ -63,9 +63,16 @@ class TouchConfig(
 
     /**
      * A leftward drag this long from Delete is a swipe: the key no longer repeats or deletes on its lift,
-     * and the strip shows its idle state until the lift ([KeyTouchMachine]'s deleteSwipeStart).
+     * and from [deleteSwipeStrip] the strip shows its idle state until the lift.
      */
     val deleteSwipeStart = 18f * density
+    /**
+     * A swipe from Delete this long turns the strip idle ([TouchOutput.deleteSwipeStart]), once per swipe and
+     * before its first word ([deleteSwipeBase]). r19c rec_undo_chip (the drag moving 0.46 px/ms from 100 ms
+     * after the down): Gboard's strip first changed 252 / 254 ms after the Delete down (light / dark), Frog's
+     * at 18 dp 192 / 188 ms, so Gboard's comes about 28 px (9-10 dp) further, at about 27 dp.
+     */
+    val deleteSwipeStrip = 27f * density
     /**
      * Words a swipe across Delete selects ([TouchRules.swipeWords]): the first at [deleteSwipeBase], one
      * more per [deleteSwipeStep] (165, 270, 375, 480, 585 px at 3 px per dp). Gboard 15.1, measured by
