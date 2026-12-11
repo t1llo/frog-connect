@@ -5,7 +5,7 @@ import kotlin.math.hypot
 
 /**
  * The live word of one glide, update by update: the finished word the path drawn so far decodes to, as
- * Gboard's is ("he her hey hell hello" while hello is drawn, "we work world" for world), not a word the
+ * Gboard's is ("he hey hell hello" while hello is drawn, "we work world" for world), not a word the
  * path is only on its way to ("help" from l towards o). Each update's word is the common whole word
  * [GlideRules.liveGuess] picks from the whole-word decode, or a rare word the path fits clearly best or
  * keeps meaning from one update to the next ([GlideRules.steadyShows]: "glide", "penguin", a word the
@@ -50,6 +50,12 @@ class GlideLiveGuess {
     private var shownLength = Float.NaN
     /** Whether [current] came up as a word whose first keys the path had spelt ([GlideRules.reachedGuess]). */
     private var currentSpelt = false
+    /** The key the path ended nearest at the last update ([Decode.atKey]), [NO_KEY] before the first. */
+    private var lastKey = NO_KEY
+    /** The whole-word live word of the last update when the path ended on its last key, else null ([passing]). */
+    private var lastArrived: String? = null
+    /** When the path reached the last key of [lastArrived] (its first update there), [NO_TIME] for none. */
+    private var arrivedAt = NO_TIME
 
     /** A new glide: nothing is known about its path yet. */
     fun reset() {
@@ -61,6 +67,9 @@ class GlideLiveGuess {
         startedAt = NO_TIME
         shownLength = Float.NaN
         currentSpelt = false
+        lastKey = NO_KEY
+        lastArrived = null
+        arrivedAt = NO_TIME
         replaced.clear()
     }
 
@@ -68,6 +77,12 @@ class GlideLiveGuess {
     fun next(d: Decode): String? {
         if (startedAt == NO_TIME) startedAt = d.time
         val whole = wholeWord(d.words)
+        val enteredKey = d.atKey != NO_KEY && d.atKey != lastKey
+        val wasArrived = lastArrived
+        val wasArrivedAt = arrivedAt
+        lastKey = d.atKey
+        lastArrived = whole?.takeIf { d.atKey != NO_KEY && d.atKey == lastLetter(it) }
+        arrivedAt = if (lastArrived == null) NO_TIME else if (lastArrived == wasArrived) wasArrivedAt else d.time
         // A rare word the path fits as a finished glide fits its word, clearly best (GlideRules.liveGuess
         // shows it), is what the lift would type ("multiply", "qwerty" glided to their end): it stands,
         // not a common word it begins or a beginning near it ("multiple", "quite"). So does, unless a far
@@ -98,6 +113,11 @@ class GlideLiveGuess {
         // must to stand, is what lifting now types too ("wolltet" on t after "Weiler" on r).
         val arrived = best != null && best.common && whole == best.word && best.fit >= -GlideRules.LIVE_RARE_FIT &&
             d.atKey != NO_KEY && d.atKey == lastLetter(best.word)
+        // A word that adds just the key the path has entered to the word shown, the path having reached the
+        // shown word's last key only just before, waits for the next update: the finger may be passing
+        // through that key ("her" on r on the way from e to l in hello, where Gboard keeps "he"); still
+        // there then, it shows ([passing]).
+        if (finished != null && passing(finished, d, enteredKey, wasArrived, wasArrivedAt)) return null
         val stretch = if (finished == null && current != null) finishing(d, movedOn) else null
         // With no finished word and no last stretch, a word that has had its time gives way to the word
         // whose first keys the path has spelt: three keys in at most, unless the word shown is [worn],
@@ -125,6 +145,27 @@ class GlideLiveGuess {
         }
         current = guess
         return guess
+    }
+
+    /**
+     * Whether the finished word [word] would replace the word shown just as the path goes on from that
+     * word's last key to the next: at the last update the path ended on the last key of the word shown,
+     * which the whole-word decode gave ([arrivedBefore]); now it has entered another key ([enteredKey]),
+     * [word] is the word shown with that key added, and the path reached the shown word's last key less
+     * than [GlideRules.LIVE_MIN_SHOW_MS] before ([arrivedAt]). The finger is then as likely passing
+     * through that key as stopping on it: rec_glide's hello turns at e, where "he" is the finished word,
+     * and the next update has the path on r, on its way to l, where h-e-r fits "her" as a finished glide
+     * (r18c and r19c Frog: "he her hey hell hello" in 4 of 4 runs; Gboard "he" through r and t, then
+     * "hey" on y, 4 of 4). [word] waits for the next update: on another key it is gone; still on this
+     * one (the finger slowing into it, or the last stretch decoded when the moves stop, GlideInput) it
+     * shows, and after a finger that dwelt on the shown word's last key it shows at once. A word ending
+     * further on ("hey" on y, three keys past e) does not wait, nor the glide's first word.
+     */
+    private fun passing(word: String, d: Decode, enteredKey: Boolean, arrivedBefore: String?, arrivedAt: Long): Boolean {
+        val cur = current ?: return false
+        if (!enteredKey || arrivedBefore != cur || !extends(word, cur)) return false
+        for (i in cur.length until word.length) if (word[i].lowercaseChar() != d.atKey) return false
+        return arrivedAt != NO_TIME && d.time != NO_TIME && d.time - arrivedAt < GlideRules.LIVE_MIN_SHOW_MS
     }
 
     /**
@@ -177,6 +218,8 @@ class GlideLiveGuess {
         val f = d.finishing ?: return null
         if (!f.common || f.fit < -GlideRules.LIVE_GOOD_FIT) return null
         val cur = current ?: return null
+        // Not the likeliest beginning: only one that goes on from the word shown ("hey" after "he").
+        if (f !== d.between.firstOrNull() && !extends(f.word, cur)) return null
         if (!movedOn) for (c in d.words) if (c.word == cur && c.fit >= -GlideRules.LIVE_MIN_FIT) return null
         return f.word
     }
@@ -213,7 +256,7 @@ class GlideLiveGuess {
      * What the strip shows when this update's own word is [fresh] (the finished word the path decodes
      * to, else before the glide's first word a short word or a beginning, after it the word the path is
      * finishing or, once the word shown has had its time, the one whose first keys the path has spelt),
-     * so that the live word grows like Gboard's ("he her hey hell hello", "we would work world")
+     * so that the live word grows like Gboard's ("he hey hell hello", "we would work world")
      * instead of flickering between words the path is about as likely to mean:
      * - the word lifting now would type ([lift]: fitting as a finished glide does, a rare word that
      *   stands, or a common one with the finger on its last key) shows at once, so the last update
@@ -242,7 +285,7 @@ class GlideLiveGuess {
         val own = d.words.firstOrNull { it.word == fresh } ?: d.finishing?.takeIf { it.word == fresh } ?: d.reached.firstOrNull { it.word == fresh }
         val freshScore = own?.score ?: -Float.MAX_VALUE
         val ext = extension(cur, d, freshScore - GlideRules.LIVE_EXTEND, own?.fit ?: -Float.MAX_VALUE)
-        if (ext != null) return ext
+        if (ext != null) return if (extends(fresh, cur)) fresh else ext
         if (fresh in replaced) return cur
         if (movedOn) return fresh
         val curScore = maxOf(GlideRules.scoreOf(cur, d.words), if (currentSpelt) GlideRules.scoreOf(cur, d.reached) else -Float.MAX_VALUE)
@@ -260,7 +303,7 @@ class GlideLiveGuess {
         var pickScore = atLeast
         for (c in d.words) {
             if (!c.common || c.fit < fit || c.score < pickScore) continue
-            if (c.word.length <= shown.length || !c.word.startsWith(shown, ignoreCase = true) || c.word in replaced) continue
+            if (!extends(c.word, shown) || c.word in replaced) continue
             pick = c.word
             pickScore = c.score
         }
@@ -276,11 +319,12 @@ class GlideLiveGuess {
      * keys, and [onKeys] when the path may be read as heading on from the key it is on; and while the
      * path is short ([early], [EARLY_KEYS]), the [short] common words it has spelt from its start
      * ([GestureDecoder.prefixWords]). [time] is when the update ran ([clock], ms; [NO_TIME] when
-     * unknown), [finishing] the beginning the path is on its last stretch to ([onLastStretch]),
-     * [atKey] the letter of the key the path ends nearest ([NO_KEY] when unknown), [reached] the word
-     * beginnings the path has spelt to their last key, decoded as finished glides (best first, each
-     * named by its commonest word: "would" for w-o, "work" for w-o-r), and [length] how long the path
-     * is, in key widths (NaN when unknown).
+     * unknown), [finishing] the beginning the path is on its last stretch to ([onLastStretch]: the
+     * likeliest of [between], else a common one fitting as a finished glide fits its word), [atKey] the
+     * letter of the key the path ends nearest ([NO_KEY] when unknown), [reached] the word beginnings the
+     * path has spelt to their last key, decoded as finished glides (best first, each named by its
+     * commonest word: "would" for w-o, "work" for w-o-r), and [length] how long the path is, in key
+     * widths (NaN when unknown).
      */
     class Decode(
         val words: List<GestureDecoder.Candidate>,
@@ -335,9 +379,15 @@ class GlideLiveGuess {
             if (beginnings == null) return Decode(w, emptyList(), emptyList(), time = time, length = length / keyboard.keyWidth)
             val between = beginnings.decodeOpen(keyboard, xs, ys, count, context, atKeys = false, max = BEGINNINGS)
             val onKeys = if (GlideRules.openAtKeys(w)) beginnings.decodeOpen(keyboard, xs, ys, count, context, atKeys = true, max = BEGINNINGS) else emptyList()
-            // The word the path heads for, when it is on that word's last stretch.
+            // The word the path heads for, when it is on that word's last stretch: the likeliest beginning,
+            // else a common one fitting as a finished glide fits its word ("hey" from e past r and t towards
+            // y, where "help" leads but the path is not on its way from l to p; GlideLiveGuess.finishing).
             val head = between.firstOrNull()?.takeIf { it.score >= (onKeys.firstOrNull()?.score ?: -Float.MAX_VALUE) }
-            val finishing = if (head != null && onLastStretch(head.word, keyboard, xs, ys, count)) head else null
+            val finishing = head?.let { h ->
+                between.firstOrNull {
+                    (it === h || it.common && it.fit >= -GlideRules.LIVE_GOOD_FIT) && onLastStretch(it.word, keyboard, xs, ys, count)
+                }
+            }
             val early = length <= keyboard.keyWidth * EARLY_KEYS
             val short = if (early) words.prefixWords(keyboard, xs, ys, count, context, max = BEGINNINGS, minPrior = GlideRules.EARLY_MIN_PRIOR) else emptyList()
             val key = if (count > 0) keyboard.nearestKey(xs[count - 1], ys[count - 1]) else -1
@@ -346,6 +396,10 @@ class GlideLiveGuess {
             val reached = beginnings.decode(keyboard, xs, ys, count, context, max = BEGINNINGS)
             return Decode(w, between, onKeys, short, time, early, finishing, atKey, reached, length / keyboard.keyWidth)
         }
+
+        /** Whether [word] is longer than [shown] and begins with it ("hey" and "hello" after "he"). */
+        private fun extends(word: String, shown: String): Boolean =
+            word.length > shown.length && word.startsWith(shown, ignoreCase = true)
 
         /** The last letter of [word] on a key, lowercase ([NO_KEY] for none). */
         private fun lastLetter(word: String): Char {

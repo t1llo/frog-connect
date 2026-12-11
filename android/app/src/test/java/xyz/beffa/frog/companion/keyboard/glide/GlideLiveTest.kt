@@ -517,7 +517,8 @@ class GlideLiveTest {
 
     /**
      * Golden, rec_glide: in 8 of 8 runs (r14c-r17c) Gboard's live word while hello is drawn is "he hey
-     * hell hello" ("her" now and then before "hey"), and while world is drawn "we", a word or two, then
+     * hell hello" (r20: never "her", which r18 to r19 showed as the path passed r on its way from e; Gboard
+     * keeps "he" through r and t, 4 of 4 runs), and while world is drawn "we", a word or two, then
      * "work world": at each moment the finished word the path drawn so far decodes to, never a word it
      * is only on its way to ("help" from l towards o, which r6 to r17 showed). Here the same, after
      * "hello" as before nothing, at every pace the capture sends its events (one `input motionevent`
@@ -527,7 +528,7 @@ class GlideLiveTest {
      * [GlideRules.LIVE_MIN_SHOW_MS], as Gboard's does, except to the word a lift then would type.
      */
     @Test fun recGlideLiveWordsFollowGboards() {
-        val neverHello = setOf("help", "hero", "helps", "helped")
+        val neverHello = setOf("her", "help", "hero", "helps", "helped")
         val neverWorld = setOf("who", "working", "wet", "week", "weekly", "weepy", "wept", "warrior", "wrote", "worth")
         val beforeWor = setOf("we", "were", "will", "would", "with", "wit", "woo")
         val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
@@ -541,9 +542,9 @@ class GlideLiveTest {
             val h = hello.words
             println("rec_glide golden ${pace.name}: ${hello.shown.map { "${it.first - 5_000}:${it.second}" }} -> ${hello.typed}")
             assertEquals("hello", hello.typed)
-            // A first word or not, then he, her or not, hey, hell, and hello once the path rests on o.
+            // A first word or not, then he, hey, hell, and hello once the path rests on o.
             val after = if (h.firstOrNull() == "he") h else h.drop(1)
-            val golden = Regex(if (pace.full) "he( her)? hey hell( hello)?" else "he( her)?( hey)? hell( hello)?")
+            val golden = Regex(if (pace.full) "he hey hell( hello)?" else "he( hey)? hell( hello)?")
             if (!golden.matches(after.joinToString(" "))) wrong.add("hello ${pace.name}: $h")
             if (hello.restMs >= 50 && h.lastOrNull() != "hello") wrong.add("hello ${pace.name} rests ${hello.restMs} ms on o, ends ${h.lastOrNull()}")
             for (w in h) if (w in neverHello || !w.startsWith("he")) wrong.add("hello ${pace.name} shows $w")
@@ -599,9 +600,9 @@ class GlideLiveTest {
      *   53-159 ms, closes before "we" has been up its 80 ms, so there the window is wall-clock, as on
      *   Gboard's clock); work up at some time between 350 and 450 ms; world before the lift; never who,
      *   whom, working; changes at least [GlideRules.LIVE_MIN_SHOW_MS] apart;
-     * - hello: he, her and/or hey, hell, hello; never help or hero; changes 80 ms apart except to the word
-     *   a lift then would type (open, as in r18: her to hey 37-70 ms apart, as the word the lift types
-     *   shows at once and GlideInput sends no later update for a held one while the finger rests);
+     * - hello: he, hey or not, hell, hello (r20: never her); never help or hero; changes 80 ms apart except
+     *   to the word a lift then would type (open, as in r18, as the word the lift types shows at once and
+     *   GlideInput sends no later update for a held one while the finger rests);
      * - both: no word up while the path grows a key or more longer than 240 ms at the uinput pace (the
      *   r19c gate is 250); at an event pace, 250 ms plus two events (the update after the cap comes with
      *   an event, and a whole word stays while the finger is on its last key: "work" on k at 60 ms per
@@ -646,8 +647,8 @@ class GlideLiveTest {
                     if (gap < GlideRules.LIVE_MIN_SHOW_MS) wrong.add("$name: ${shown[i].second} $gap ms after ${shown[i - 1].second}")
                 }
             } else {
-                if (!Regex("he( her| hey| her hey) hell hello").matches(w.joinToString(" "))) wrong.add("$name: $w")
-                for (x in w) if (x in setOf("help", "hero")) wrong.add("$name shows $x")
+                if (!Regex("he( hey)? hell hello").matches(w.joinToString(" "))) wrong.add("$name: $w")
+                for (x in w) if (x in setOf("her", "help", "hero")) wrong.add("$name shows $x")
                 wrong.addAll(tooSoon(run).map { "$name: $it" })
             }
             // No word up longer than 240 ms (uinput) or 250 ms plus two events while the path grows a key width.
@@ -1031,6 +1032,52 @@ class GlideLiveTest {
         assertEquals(null, at(her, 1_279))
         assertEquals("he", at(he, 1_279))
         assertEquals("her", at(her, 1_280))
+    }
+
+    /**
+     * r20: hello's path turns at e, where "he" is the word, and the next update has it on r, on its way
+     * to l, where h-e-r fits "her" as a finished glide (r18c to r19c showed "her"; Gboard keeps "he"
+     * through r and t). A word that goes on from the word shown by just the key the path has entered,
+     * within [GlideRules.LIVE_MIN_SHOW_MS] of the path reaching the shown word's last key, waits for the
+     * next update: gone on, it never shows; still on that key (a "her" glide resting on r), it does.
+     */
+    @Test fun aWordOneKeyOnWaitsForTheNextUpdate() {
+        fun run(vararg updates: Pair<Long, Char>): List<String?> {
+            val g = GlideLiveGuess()
+            g.reset()
+            val he = listOf(c("he", -1.5f, -0.5f), c("her", -4.7f, -3.0f))
+            val her = listOf(c("her", -2.3f, -0.6f), c("here", -5.0f, -2.8f))
+            val hey = listOf(c("hey", -7.5f, -4.5f), c("heart", -9.8f, -6.2f))
+            val head = listOf(c("help", -3.2f, -0.8f))
+            return updates.map { (time, key) ->
+                val words = when (key) { 'g', 'e' -> he; 'r' -> her; else -> hey }
+                g.next(GlideLiveGuess.Decode(words, if (key == 'g') listOf(c("he", -1.7f, -0.7f)) else head, emptyList(), time = time, atKey = key, length = (time - 900) / 60f))
+            }
+        }
+        // hello: on e at 1183, r 16 ms later, then t: "he" throughout.
+        assertEquals(listOf("he", "he", null, null), run(1_065L to 'g', 1_183L to 'e', 1_199L to 'r', 1_234L to 't'))
+        // her: still on r at the next update, it shows.
+        assertEquals(listOf("he", "he", null, "her"), run(1_065L to 'g', 1_183L to 'e', 1_199L to 'r', 1_249L to 'r'))
+        // On e 80 ms or more before r: the finger dwelt there, and "her" shows at once.
+        assertEquals(listOf("he", "he", "he", "her"), run(1_065L to 'g', 1_183L to 'e', 1_233L to 'e', 1_263L to 'r'))
+    }
+
+    /**
+     * r20: after "he", hello's path from e past r and t towards y is on "hey"'s last stretch while "help"
+     * leads the beginnings, heading on to l ([GlideLiveGuess.Decode.finishing] takes a common beginning
+     * that fits as a finished glide does when the leading one is not on its last stretch). "He" has had
+     * its time, so "hey" shows, as "world" does from l towards d; not "heart", a whole word that goes on
+     * from "he" too but which the path fits no better.
+     */
+    @Test fun aWordOnItsLastStretchFollowsTheWordItGoesOnFrom() {
+        val g = GlideLiveGuess()
+        g.reset()
+        fun at(time: Long, words: List<GestureDecoder.Candidate>, between: List<GestureDecoder.Candidate>, finishing: GestureDecoder.Candidate?, key: Char, length: Float) =
+            g.next(GlideLiveGuess.Decode(words, between, emptyList(), time = time, finishing = finishing, atKey = key, length = length))
+        assertEquals("he", at(1_000, listOf(c("he", -1.5f, -0.5f)), emptyList(), null, 'e', 3.5f))
+        val hey = c("hey", -4.1f, -1.1f)
+        val words = listOf(c("hat", -10.0f, -5.8f), c("heart", -10.2f, -6.5f), c("hey", -10.4f, -7.4f))
+        assertEquals("hey", at(1_230, words, listOf(c("help", -3.2f, -0.8f), hey), hey, 't', 5.8f))
     }
 
     /** The person's own words and a second language's common ones are common: the strip shows them live. */
