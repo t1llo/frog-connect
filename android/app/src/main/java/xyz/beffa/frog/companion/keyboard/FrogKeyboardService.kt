@@ -112,6 +112,10 @@ class FrogKeyboardService :
     /** Emoji search's state: whether it runs, the field's Enter look it replaces, which keys show. */
     private val emojiSearch = EmojiSearchSession()
     private val emojiSearchActive: Boolean get() = emojiSearch.active
+    /** Hides the host field's cursor while emoji search has the typing (Android 12+). */
+    private val imeConsumesInput = ImeConsumesInput { on ->
+        if (Build.VERSION.SDK_INT >= 31) runCatching { currentInputConnection?.setImeConsumesInput(on) }
+    }
     private val emojiQuery = StringBuilder()
     /** Snapshot taken when emoji search starts, so each keystroke only runs the search itself. */
     private var emojiSearchUsage: EmojiUsage = EmojiUsage()
@@ -840,6 +844,7 @@ class FrogKeyboardService :
         clipChip.endDeleteRun()
         clipChip.onFieldClosed()
         endWordsHold()
+        imeConsumesInput.finish()
         // The word still being typed stays in the field as typed: the person kept it. Like Gboard, it is
         // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
@@ -3423,6 +3428,8 @@ class FrogKeyboardService :
         syncAutofillVisibility()
         applyEmojiSearchWindow()
         refreshEmojiSearch()
+        // The search field has the input now: the host field hides its cursor under the scrim.
+        imeConsumesInput.start()
     }
 
     override fun onPickSearchEmoji(emoji: String) {
@@ -3447,6 +3454,7 @@ class FrogKeyboardService :
     private fun exitEmojiSearch(restoreEmojiPanel: Boolean) {
         if (!emojiSearchActive && emojiSearchBar?.visibility != View.VISIBLE) return
         val restoreEnter = emojiSearch.end()
+        imeConsumesInput.end()
         emojiQuery.clear()
         emojiSearchBar?.visibility = View.GONE
         stripBoxRef?.visibility = View.VISIBLE
