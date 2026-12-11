@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.ShippedEmoji
+import xyz.beffa.frog.companion.keyboard.StripEmoji
 import xyz.beffa.frog.companion.keyboard.TextRules
 
 /**
@@ -17,7 +18,9 @@ class GlideEmojiTest {
     private val kb = GlideTestKit.keyboard()
     private val decoder = GestureDecoder(GlideIndex.build(kb.chars.concatToString(), listOf(lexicon)))
 
-    private fun afterGlide(word: String): String? = ShippedEmoji.pick(word, lexicon.emojiFor(word))
+    /** As GlideEngine.emojiFor and the service: the gated dictionary emoji, then the strip's pick. */
+    private fun afterGlide(word: String): String? =
+        ShippedEmoji.pick(word, StripEmoji.forGlidedWord(word, listOf(lexicon), listOf("en")))
 
     /** Glides [word] cleanly and lays out the strip after the lift, as the service does. */
     private fun stripAfterGliding(word: String): TextRules.StripSlots {
@@ -35,6 +38,13 @@ class GlideEmojiTest {
         assertEquals("😺", afterGlide("cat"))
         // Words without emoji keep the word between its alternatives.
         for (w in listOf("the", "would", "help", "time")) assertNull(w, afterGlide(w))
+        // Nor does a glided word only a mood or greeting ties an emoji to, as after typing it.
+        for (w in listOf("yo", "bro", "quick")) {
+            assertTrue(w, lexicon.emojiFor(w).isNotEmpty())
+            assertNull(w, afterGlide(w))
+        }
+        assertEquals("🦊", afterGlide("fox"))
+        assertEquals("🦘", afterGlide("jump"))
     }
 
     @Test fun glidedHelloShowsTwoAlternativesAroundTheHuggingFace() {

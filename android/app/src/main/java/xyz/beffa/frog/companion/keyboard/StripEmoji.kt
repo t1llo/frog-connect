@@ -1,5 +1,6 @@
 package xyz.beffa.frog.companion.keyboard
 
+import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
 import java.util.IdentityHashMap
 import java.util.Locale
 
@@ -7,11 +8,11 @@ import java.util.Locale
  * The one emoji Gboard 15 shows in the strip's centre slot for a word: "hello" -> 🤗, "world" -> 🌍,
  * "cat" -> 😺, "pizza" -> 🍕.
  *
- * The candidates are the dictionary's emoji for the word ([Lexicon.emojiFor], not strict) and the word's
- * smiley faces ([Faces]: "grinning cat" for "cat"). Of those the device can draw,
- * the strip shows the one Google's emoji picker lists first ([EmojiCatalog]'s order), which is what
- * Gboard shows in every capture: the smileys come before the waving hand, the cat faces before the
- * animals, and the Europe-Africa globe before the others.
+ * The candidates are the dictionary's emoji for the word ([Lexicon.emojiFor], not strict, for a word that
+ * passes [forTypedWord]) and the word's smiley faces ([Faces]: "grinning cat" for "cat"). Of those the
+ * device can draw, the strip shows the one Google's emoji picker lists first ([EmojiCatalog]'s order),
+ * which is what Gboard shows in every capture: the smileys come before the waving hand, the cat faces
+ * before the animals, and the Europe-Africa globe before the others.
  *
  * Pure, so it runs on the JVM in tests; cheap enough for the main thread on each strip update.
  */
@@ -36,6 +37,35 @@ object StripEmoji {
             }
         }
         return best
+    }
+
+    /**
+     * The dictionary [emoji] (not strict) a word typed or glided may show, or none: only when CLDR ties some
+     * emoji to the word itself ([strict], [Lexicon.emojiFor] strict: "world" -> 🌍, "fox" -> 🦊, "jump" -> 🦘)
+     * or the word is one whose emoji Frog chose by hand ([curated], [CuratedEmojiWords]: "hello" -> 🤗). A
+     * word whose only emoji are moods, greetings or the AOSP shortcuts has none, as on Gboard 15, which shows
+     * "yo | you | your", "bro | brown | brother" and "quick | quickly" without one (Gboard captures r18c).
+     * The word's smiley faces ([Faces], "cat" -> 😺) are not gated.
+     */
+    fun forTypedWord(emoji: List<String>, strict: List<String>, curated: Boolean): List<String> =
+        if (emoji.isNotEmpty() && (curated || strict.isNotEmpty())) emoji else emptyList()
+
+    /**
+     * The emoji for a glided [word] from the glide [sources], whose languages [sourceLanguages] gives in the
+     * same order: from the first source that has some it may show ([forTypedWord], curated in that source's
+     * own language), as typing the word gives them (WordPredictor checks each dictionary the same way).
+     */
+    fun forGlidedWord(word: String, sources: List<GlideLexicon>, sourceLanguages: List<String>): List<String> {
+        require(sources.size == sourceLanguages.size) { "a language for each glide source" }
+        val key = UserHistory.keyOf(word)
+        for (i in sources.indices) {
+            val source = sources[i]
+            val all = source.emojiFor(word)
+            if (all.isEmpty()) continue
+            val emoji = forTypedWord(all, source.emojiFor(word, strict = true), CuratedEmojiWords.contains(sourceLanguages[i], key))
+            if (emoji.isNotEmpty()) return emoji
+        }
+        return emptyList()
     }
 
     /**

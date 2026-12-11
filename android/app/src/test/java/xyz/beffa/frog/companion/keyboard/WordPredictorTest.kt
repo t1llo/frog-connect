@@ -825,6 +825,62 @@ class WordPredictorTest {
         // Strict, the emoji the word itself names.
         assertEquals(listOf("🌎", "🌍"), en.emojiFor("world", strict = true))
         assertTrue(en.emojiFor("hello", strict = true).isEmpty())
+        // Only a word tied to an emoji itself or curated gets one, as on Gboard: "hello" (curated) and "jump"
+        // (🦘) do, "yo" (👋), "bro" (😎) and "quick" (🏃), whose emoji only a mood or greeting gives, do not.
+        assertEquals(listOf("🦘"), en.suggest("jump", TypingContext.NONE).emoji)
+        for (typed in listOf("yo", "bro", "quick", "pi", "fine")) {
+            assertTrue(typed, en.emojiFor(typed).isNotEmpty())
+            assertTrue(typed, en.suggest(typed, TypingContext.NONE).emoji.isEmpty())
+        }
+    }
+
+    /** A curated chat word of each other language keeps its emoji though CLDR ties none to it strictly. */
+    @Test fun curatedWordsOfEveryLanguageKeepTheirEmoji() {
+        val words = mapOf("de" to "tschüss", "fr" to "coucou", "es" to "hola", "it" to "ciao", "pt" to "tchau", "nl" to "doei")
+        for ((lang, word) in words) {
+            val p = WordPredictor(listOf(Dictionaries.lexicon(lang)), UserHistory(), KeyLayout.QWERTY)
+            assertTrue("$lang $word", CuratedEmojiWords.contains(lang, word))
+            assertTrue("$lang $word", p.suggest(word, TypingContext.NONE, allowAutoCorrect = false).emoji.isNotEmpty())
+        }
+    }
+
+    /**
+     * Gboard's "hello how are yo": yo | **you** | your. "yo" is a word, but no dictionary lists it after "are"
+     * while "you" is far likelier there than every other word "yo" starts, so Space completes it; "your" is
+     * offered right of it. Captured in r18c (rec_typing, rec_undo_chip).
+     */
+    @Test fun aRareShortWordTheContextRulesOutCompletesToTheWordItPredicts() {
+        val strip = typingStrip("yo", TextRules.typingContext("hello how are "))
+        assertEquals(TextRules.StripSlots(listOf("yo", "you", "your"), 1, null), strip)
+        assertEquals("you", auto("yo", TextRules.typingContext("how are ")))
+        // Words the context does list, or common ones, stay: "i am so", "he is", "the cat", "wagged its".
+        assertNull(auto("so", TextRules.typingContext("i am ")))
+        assertNull(auto("is", TextRules.typingContext("he ")))
+        assertNull(auto("cat", TextRules.typingContext("the ")))
+        assertNull(auto("its", TextRules.typingContext("the dog wagged ")))
+        // Valid words a person means stay: the completion must add one letter and be the context's first
+        // prediction ("my sis" sister, "a lit" little, "what kin" kind add more or are not first; nothing
+        // shows Gboard turning "hey yo" into you). Found by a sweep of rare 2-3 letter words over chat contexts.
+        val meant = listOf(
+            "my " to "sis", "a " to "lit", "hey " to "yo", "how are " to "bot", "we are " to "bot",
+            "what " to "kin", "what " to "doe", "can you " to "pic", "to " to "tel", "it was " to "jus", "thanks " to "aga",
+        )
+        for ((before, typed) in meant) assertNull("$before$typed", auto(typed, TextRules.typingContext(before)))
+        assertNull(auto("sis", TextRules.typingContext("hey ")))
+        assertNull(auto("yo", TextRules.typingContext("thanks ")))
+        // Where the context's first prediction is one letter on, it completes, as "how are yo".
+        assertEquals("you", auto("yo", TextRules.typingContext("i love ")))
+        // The eval's words typed right stay as typed.
+        for (typed in listOf("the", "cat", "quaint", "zephyr", "its")) assertNull(typed, auto(typed))
+        // Never at a field start or a sentence start without a word before, nor typed with a capital.
+        assertNull(auto("yo", TypingContext.START))
+        assertNull(auto("yo", TypingContext.NONE))
+        assertNull(auto("Yo", TextRules.typingContext("how are ")))
+        // Nor once the person has typed the word, or kept it as typed.
+        val typedBefore = english(UserHistory().apply { learn("yo", null, UserHistory.EXPLICIT) })
+        assertNull(auto("yo", TextRules.typingContext("how are "), typedBefore))
+        val kept = english(UserHistory().apply { keep("yo") })
+        assertNull(auto("yo", TextRules.typingContext("how are "), kept))
     }
 
     /**

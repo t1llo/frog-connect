@@ -208,8 +208,9 @@ class WordPredictor(
             if (first > 0) suggestions.add(0, suggestions.removeAt(first))
         }
         // Like Gboard 15, emoji only for a word typed right that Space keeps ("pizza"): none for a typo or
-        // a pending correction ("helo"), nor for a word that is neither ("th").
-        val emoji = if (valid.asTyped && auto == null) emojiFor(typed) else emptyList()
+        // a pending correction ("helo"), nor for a word that is neither ("th"), nor for one only a mood or
+        // greeting ties an emoji to ("yo", "bro": [typedEmoji]).
+        val emoji = if (valid.asTyped && auto == null) typedEmoji(key) else emptyList()
         // Also without a dictionary emoji: the strip may still find the word's smiley face ([StripEmoji]).
         val beside = if (valid.asTyped && auto == null) besideEmoji(typed, key, ranked.sortedByDescending { it.shownScore }) else null
         return Result(typed, suggestions, auto, valid.asTyped, emoji, beside)
@@ -371,7 +372,7 @@ class WordPredictor(
             }
             return TextRules.matchCase(target, typed, locale)
         }
-        if (valid.asTyped) return contractionInContext(typed, key, context)
+        if (valid.asTyped) return contractionInContext(typed, key, context) ?: completionInContext(typed, key, ranked, context)
         // Typed with at most one capital (checked above), so a word in capitals is never the correction: when
         // one is the best ("usa" -> "USA"), the word stays as typed rather than going to the next ("us").
         valid.caseCorrection?.let { return if (isAllCaps(it)) null else TextRules.matchCase(it, typed, locale) }
@@ -492,6 +493,95 @@ class WordPredictor(
         if (subject != null && subject in after.notAfter) return null
         if (history.pairCount(previous, typed) >= UserHistory.EXPLICIT) return null
         return TextRules.matchCase(target, typed, locale)
+    }
+
+    /**
+     * A short valid word ([SHORT_WORD] letters) the word before rules out, completed on Space to the word it
+     * predicts there, as Gboard: "how are yo" -> "you" ("yo | **you** | your"). Only when no dictionary lists
+     * the typed word after the word before (nor after the two before), one that starts with it is listed
+     * there, and that completion, scored as [contextCompletion] scores one, beats every other completion and
+     * the typed word itself by [SHORT_MARGIN]: "i am so", "he is", "the cat" stay. Nor for a common word
+     * ([isCommon]): the corpus misses "sell you", "is no", "ever eat", which Hex's clean sentences hold, so
+     * only a rare word ("yo", slang or a fragment) is taken for the start of another. The completion adds one
+     * letter and is the word the context predicts first ([isTopFollower]): "how are" -> you, but "my sis",
+     * "a lit", "hey yo", "how are bot", "what kin" stay, as a person typing those words means them (a sweep
+     * of every rare 2-3 letter word over everyday contexts found those without the two rules). Never at a
+     * field start, for a word typed with a capital, a name or a word the blocklist or the person blocks, nor
+     * for a word the person typed before ([UserHistory.EXPLICIT]; one kept as typed never gets here).
+     */
+    private fun completionInContext(typed: String, key: String, ranked: List<Candidate>, context: TypingContext): String? {
+        if (context.previous == null || key.length !in 2..SHORT_WORD || typed.any { !it.isLowerCase() }) return null
+        if (history.count(typed) >= UserHistory.EXPLICIT || history.isBlocked(key) || isNameOrBlocked(key)) return null
+        if (isCommon(key) || followsContext(key)) return null
+        var typedLm = Float.NEGATIVE_INFINITY
+        var best: Candidate? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        var second = Float.NEGATIVE_INFINITY
+        for (c in ranked) {
+            if (c.key == key) typedLm = maxOf(typedLm, c.lm)
+            if (c.key.length <= key.length || !startsWithFolded(c.key, key)) continue
+            // Every completion competes; only a plain lower-case word may win ("you're" is not "yo"'s).
+            val s = c.lm - AUTO_COMPLETION_BASE - AUTO_COMPLETION_PER_CHAR * (letterCount(c.key) - key.length)
+            val eligible = !c.blocked && !c.own && c.display[0].isLowerCase() && mayAddApostrophe(c, key)
+            if (eligible && s > bestScore) {
+                second = maxOf(second, bestScore)
+                bestScore = s
+                best = c
+            } else {
+                second = maxOf(second, s)
+            }
+        }
+        val target = best ?: return null
+        if (typedLm == Float.NEGATIVE_INFINITY || bestScore - maxOf(second, typedLm) < SHORT_MARGIN) return null
+        if (letterCount(target.key) != key.length + 1 || !isTopFollower(target.key) || isNameOrBlocked(target.key)) return null
+        return TextRules.matchCase(target.display, typed, locale)
+    }
+
+    /**
+     * Word [key] is the one the context predicts first: in the longest list of words after the word before
+     * (with the one before it, else alone) that has it, of the first dictionary that lists it after them, no
+     * other word a prediction may show ([predictable]) costs less ("how are" -> you; "are" -> not both).
+     */
+    private fun isTopFollower(key: String): Boolean {
+        for (lx in lexicons.indices) {
+            if (contextPrev[lx] < 0) continue
+            val lex = lexicons[lx]
+            val first = lex.find(key)
+            if (first < 0) continue
+            val end = lex.sameKeyEnd(first)
+            for (list in arrayOf(contextTrigrams[lx], contextBigrams[lx])) {
+                if (list == null) continue
+                var cost = Float.POSITIVE_INFINITY
+                for (w in first until end) list.costOf(w).let { if (!it.isNaN() && it < cost) cost = it }
+                if (cost == Float.POSITIVE_INFINITY) continue
+                for (i in 0 until list.count) {
+                    val w = list.word(i)
+                    if (list.cost(i) < cost && w !in first until end && predictable(lex, w)) return false
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Some dictionary finds [key] a common word ([COMMON_COST]: "you", "any", "no", "eat"; not "yo"). */
+    private fun isCommon(key: String): Boolean {
+        for (lex in lexicons) {
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) if (lex.cost(w) <= COMMON_COST) return true
+        }
+        return false
+    }
+
+    /** Some dictionary marks [key] as a name, or the blocklist marks it. */
+    private fun isNameOrBlocked(key: String): Boolean {
+        for (lex in lexicons) {
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) if (lex.isName(w) || lex.isOffensive(w)) return true
+        }
+        return false
     }
 
     private fun followsContext(lx: Int, key: String): Boolean {
@@ -1066,6 +1156,20 @@ class WordPredictor(
         for (lex in lexicons) {
             val list = lex.emojiFor(key, strict)
             if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    /**
+     * [Result.emoji] for the typed [key]: the emoji of the first language that has some it may show
+     * ([StripEmoji.forTypedWord]: tied to the word itself, or curated, "hello" -> 🤗), else none ("yo", "bro").
+     */
+    private fun typedEmoji(key: String): List<String> {
+        for (lex in lexicons) {
+            val all = lex.emojiFor(key)
+            if (all.isEmpty()) continue
+            val shown = StripEmoji.forTypedWord(all, lex.emojiFor(key, strict = true), CuratedEmojiWords.contains(lex.language, key))
+            if (shown.isNotEmpty()) return shown
         }
         return emptyList()
     }
