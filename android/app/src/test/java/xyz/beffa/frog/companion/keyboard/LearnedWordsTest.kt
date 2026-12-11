@@ -53,6 +53,36 @@ class LearnedWordsTest {
         assertFalse(LearnedWords.knows(prefs, "grüezi"))
     }
 
+    /**
+     * A caller can ask for more than one use, the bar the keyboard itself sets a word no dictionary has
+     * ([UserHistory.EXPLICIT]); a word kept as typed passes any bar. Live and saved alike.
+     */
+    @Test fun countsUsesForACallerThatWantsMoreThanOne() {
+        val raw = MemoryPrefs("learned_words" to "grüezi\t3\nhelo\t1\nteh\t1", "kept_words" to "helo")
+        val prefs = KeyboardPrefs(raw)
+        assertEquals(3, LearnedWords.uses(prefs, "Grüezi"))
+        assertEquals(1, LearnedWords.uses(prefs, "teh"))
+        assertEquals(0, LearnedWords.uses(prefs, "hallo"))
+        assertEquals(0, LearnedWords.uses(prefs, " "))
+        assertTrue(LearnedWords.knows(prefs, "teh"))
+        assertFalse(LearnedWords.knows(prefs, "teh", minUses = UserHistory.EXPLICIT))
+        assertTrue(LearnedWords.knows(prefs, "grüezi", minUses = UserHistory.EXPLICIT))
+        assertTrue(LearnedWords.knows(prefs, "helo", minUses = UserHistory.EXPLICIT))
+
+        val history = PrefsHistoryStore(prefs).load()
+        history.learn("teh", null)
+        assertEquals(2, LearnedWords.uses(prefs, "teh"))
+        assertTrue(LearnedWords.knows(prefs, "teh", minUses = UserHistory.EXPLICIT))
+        history.unlearn("teh", null)
+        assertFalse(LearnedWords.knows(prefs, "teh", minUses = UserHistory.EXPLICIT))
+        history.learn("gäll", null)
+        history.keep("gäll")
+        assertTrue(LearnedWords.knows(prefs, "gäll", minUses = UserHistory.EXPLICIT))
+        history.block("gäll")
+        assertFalse(LearnedWords.knows(prefs, "gäll"))
+        assertEquals(0, LearnedWords.uses(prefs, "gäll"))
+    }
+
     @Test fun forgetsWordsEvictedAsTheRarest() {
         val history = UserHistory(maxWords = 20)
         history.learn("bleibt", null, weight = 5)
@@ -66,6 +96,36 @@ class LearnedWordsTest {
             if (!history.knows(word(it))) forgotten++
         }
         assertTrue(forgotten > 0)
+    }
+
+    /**
+     * Words are forgotten least used first and, among those, learned longest ago first; the word just
+     * learned never goes, even used once (in Schweizerdeutsch it is a word from then on). The order of use
+     * survives a save.
+     */
+    @Test fun forgetsTheOldestOfTheRarestButNeverTheWordJustLearned() {
+        fun word(i: Int) = "wort" + ('a' + i / 26) + ('a' + i % 26)
+        val history = UserHistory(maxWords = 20)
+        history.learn("bleibt", null, weight = 5)
+        repeat(19) { history.learn(word(it), null) }
+        // Full: the next new word drops the two oldest words used once, not itself.
+        history.learn("neu", null)
+        assertTrue(history.knows("neu"))
+        assertFalse(history.knows(word(0)))
+        assertFalse(history.knows(word(1)))
+        assertTrue(history.knows(word(2)))
+        assertTrue(history.knows("bleibt"))
+        // Using an old word again makes it recent (still used once, after the undo).
+        history.learn(word(2), null)
+        history.unlearn(word(2), null)
+        assertEquals(1, history.count(word(2)))
+        val back = UserHistory.decode(history.encodeWords(), maxWords = 20)
+        repeat(3) { back.learn("neuer" + ('a' + it), null) }
+        assertTrue(back.knows(word(2)))
+        assertFalse(back.knows(word(3)))
+        assertFalse(back.knows(word(4)))
+        assertTrue(back.knows("neu"))
+        assertTrue(back.knows("neuerc"))
     }
 
     /** The spell checker asks from its own threads while the suggestion worker learns. */
