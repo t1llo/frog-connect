@@ -78,4 +78,30 @@ class ToolbarIconsGridTest {
         val px = 4f * ring * pxPerUnit * pxPerUnit
         assertEquals(1121f, px, 1121f * 0.02f)
     }
+
+    @Test fun paletteIsTheMaterialSymbolCentredAtGboardsSize() {
+        // The symbol's disc spans 100 to 860 on its 960-unit grid both ways (y from -860 to -100).
+        val left = ToolbarIcons.symbolToBox(100f, yAxis = false)
+        val right = ToolbarIcons.symbolToBox(860f, yAxis = false)
+        val top = ToolbarIcons.symbolToBox(-860f, yAxis = true)
+        val bottom = ToolbarIcons.symbolToBox(-100f, yAxis = true)
+        // Centred on the box, so on the tool's centre when drawn.
+        assertEquals(24f, left + right, 1e-4f)
+        assertEquals(24f, top + bottom, 1e-4f)
+        // 50 px across at 3x, Gboard's palette (rest_text, x 828-878).
+        assertEquals(50f, (right - left) * pxPerUnit, 0.1f)
+        assertEquals(50f, (bottom - top) * pxPerUnit, 0.1f)
+        assertEquals(0.94f, ToolbarIcons.PALETTE_SCALE, 0f)
+    }
+
+    @Test fun palettePathIsTheSymbolAsPublished() {
+        // Material Symbols palette, Outlined w300 fill 24 px: the disc and its four wells, five closed
+        // contours, on the 960-unit grid.
+        val d = ToolbarIcons.PALETTE_PATH
+        assertTrue(d.startsWith("M479.23-100q-77.77 0-146.92-29.96"))
+        assertTrue(d.endsWith("Q678.62-450 700-450Z"))
+        assertEquals(1080, d.length)
+        assertEquals(5, d.count { it == 'Z' })
+        assertEquals(960f, ToolbarIcons.SYMBOL_GRID, 0f)
+    }
 }

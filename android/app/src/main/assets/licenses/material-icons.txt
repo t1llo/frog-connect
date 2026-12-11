@@ -11,10 +11,18 @@ Frog Companion's app screens use a few Material Icons:
   (insert_drive_file, outlined), ic_kind_image.xml (image, outlined), ic_dir_sent.xml
   (arrow_outward) and ic_dir_received.xml (arrow_outward turned to point down and left).
 
-Frog Keyboard's own toolbar, key and panel glyphs are drawn in code for Frog and are not
-Material Icons.
+Frog Keyboard's toolbar, key and panel glyphs are drawn in code for Frog and are not Material
+Icons, except one Material Symbols glyph:
 
-Material Icons are licensed under the Apache License, Version 2.0, reproduced below.
+- the palette (the toolbar's and the features menu's theme tile): Material Symbols "palette",
+  Outlined, weight 300, filled, 24 px optical size, path data taken unchanged from
+  https://github.com/google/material-design-icons/blob/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/palette/materialsymbolsoutlined/palette_wght300fill1_24px.svg
+  (google/material-design-icons, commit 10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7), scaled and
+  placed in Frog's 24-unit icon box in ToolbarIcons.kt.
+
+Material Symbols are published in the same repository under the same license.
+
+Material Icons and Material Symbols are licensed under the Apache License, Version 2.0, reproduced below.
 
 
                                  Apache License

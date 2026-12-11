@@ -5,10 +5,12 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import androidx.core.graphics.PathParser
 import java.util.EnumMap
 
 /**
- * Glyphs for the top bar, the features menu and its panels. Drawn by Frog (no third-party artwork),
+ * Glyphs for the top bar, the features menu and its panels. Drawn by Frog, except the palette, which
+ * is Material Symbols' (Apache 2.0, see [PALETTE_PATH] and assets/licenses/material-icons.txt), and
  * sized to Gboard's measurements: a toolbar glyph spans 20 of the 24 box units, so a 22.4 dp box
  * gives Gboard's 18.7 dp glyph with a 2 unit (about 1.9 dp) stroke.
  *
@@ -168,17 +170,13 @@ object ToolbarIcons {
                 return Glyph(fill, null, units)
             }
             Kind.PALETTE -> {
-                // A disc 50 px across at 3x (Gboard's palette size) with a bite and four wells.
-                val body = Path().apply { addCircle(12f, 12f, 8.93f, Path.Direction.CW) }
-                val notch = Path().apply { addCircle(18.6f, 17.9f, 4.1f, Path.Direction.CW) }
-                body.op(notch, Path.Op.DIFFERENCE)
-                val wells = Path().apply {
-                    addCircle(7.62f, 11.91f, 1.5f, Path.Direction.CW)
-                    addCircle(9.77f, 7.8f, 1.5f, Path.Direction.CW)
-                    addCircle(14.59f, 7.8f, 1.5f, Path.Direction.CW)
-                    addCircle(16.91f, 11.64f, 1.5f, Path.Direction.CW)
-                }
-                body.op(wells, Path.Op.DIFFERENCE)
+                // Material Symbols' palette ([PALETTE_PATH]), its 960-unit grid mapped onto the box
+                // at [PALETTE_SCALE]: 50 px across at 3x, Gboard's palette size.
+                val body = PathParser.createPathFromPathData(PALETTE_PATH)
+                val m = Matrix()
+                m.setScale(PALETTE_SCALE / SYMBOL_GRID * 24f, PALETTE_SCALE / SYMBOL_GRID * 24f)
+                m.postTranslate(symbolToBox(0f, yAxis = false), symbolToBox(0f, yAxis = true))
+                body.transform(m)
                 fill.set(body)
                 return Glyph(fill, null, units)
             }
@@ -441,6 +439,46 @@ object ToolbarIcons {
     internal const val GRID_OUTER_RADIUS = 2.002f
     internal const val GRID_HOLE_SIDE = 4.046f
     internal const val GRID_HOLE_RADIUS = 0.85f
+
+    /**
+     * The toolbar and menu palette: Material Symbols' "palette", Outlined, weight 300, filled, 24 px
+     * optical size (the Rounded and Sharp styles draw it identically), from google/material-design-icons
+     * at commit 10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7,
+     * symbols/web/palette/materialsymbolsoutlined/palette_wght300fill1_24px.svg, Apache License 2.0
+     * (assets/licenses/material-icons.txt). Path data as published, on its 960-unit grid (viewBox 0 -960
+     * 960 960). Chosen by IoU against Gboard's palette on rest_text r18c (ink over 60 levels, Frog's
+     * toolbar box and centre): 0.865 at [PALETTE_SCALE] in both themes, against 0.797 light and 0.795
+     * dark for Frog's own disc with a bite and four wells; every other Material Icons and Symbols
+     * palette (filled, outlined, round, sharp, two-tone; weights 300-500, fill 0 and 1, 20 and 24 px)
+     * scored lower.
+     */
+    internal const val PALETTE_PATH =
+        "M479.23-100q-77.77 0-146.92-29.96-69.16-29.96-120.77-81.58-51.62-51.61-81.58-120.96T100-480q0-79.15 " +
+            "30.77-148.5t83.58-120.65q52.8-51.31 123.54-81.08Q408.62-860 488.77-860q75 0 142.15 25.58 67.16 " +
+            "25.58 117.96 70.81 50.81 45.23 80.96 107.5Q860-593.85 860-521.08q0 103.85-61.73 162.46Q736.54-300 " +
+            "640-300h-72.46q-17.08 0-27.31 11.15Q530-277.69 530-262.46q0 18.54 15 38.54T560-178q0 39.61-21.92 " +
+            "58.81Q516.15-100 479.23-100ZM260-450q21.38 0 35.69-14.31Q310-478.62 310-500q0-21.38-14.31-35.69Q281.38-550 " +
+            "260-550q-21.38 0-35.69 14.31Q210-521.38 210-500q0 21.38 14.31 35.69Q238.62-450 260-450Zm120-160q21.38 " +
+            "0 35.69-14.31Q430-638.62 430-660q0-21.38-14.31-35.69Q401.38-710 380-710q-21.38 0-35.69 14.31Q330-681.38 " +
+            "330-660q0 21.38 14.31 35.69Q358.62-610 380-610Zm200 0q21.38 0 35.69-14.31Q630-638.62 " +
+            "630-660q0-21.38-14.31-35.69Q601.38-710 580-710q-21.38 0-35.69 14.31Q530-681.38 530-660q0 21.38 14.31 " +
+            "35.69Q558.62-610 580-610Zm120 160q21.38 0 35.69-14.31Q750-478.62 750-500q0-21.38-14.31-35.69Q721.38-550 " +
+            "700-550q-21.38 0-35.69 14.31Q650-521.38 650-500q0 21.38 14.31 35.69Q678.62-450 700-450Z"
+
+    /** The side of Material Symbols' grid, in its units. */
+    internal const val SYMBOL_GRID = 960f
+
+    /** How large [PALETTE_PATH] is drawn about the box centre: its 20-unit grid area at 0.94. */
+    internal const val PALETTE_SCALE = 0.94f
+
+    /**
+     * Where a coordinate [v] of a Material Symbols path (x, or with [yAxis] y, on its grid whose top is
+     * at -[SYMBOL_GRID]) lands in the 24-unit box, drawn at [PALETTE_SCALE] about the box centre.
+     */
+    internal fun symbolToBox(v: Float, yAxis: Boolean): Float {
+        val unit = if (yAxis) (v + SYMBOL_GRID) * 24f / SYMBOL_GRID else v * 24f / SYMBOL_GRID
+        return 12f + PALETTE_SCALE * (unit - 12f)
+    }
 
     /**
      * Writes the ⊞'s square [i] (0 top left, 1 top right, 2 bottom left, 3 bottom right), its outer
