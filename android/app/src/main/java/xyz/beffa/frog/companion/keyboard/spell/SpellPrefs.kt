@@ -28,8 +28,11 @@ class SpellPrefs internal constructor(private val prefs: SharedPreferences) {
         get() = SpellRules.hasSwissGerman(prefs.getString(KEY_LANGUAGES, null)) ||
             keyboard.suggestionLanguages.any { it.id == SpellRules.SWISS_GERMAN }
 
-    /** The key layout the keyboard types on, which prices the slips a suggestion undoes. */
-    val keyLayout: KeyLayout get() = keyboard.keyLayout
+    /**
+     * The key layout the keyboard types on, which prices the slips a suggestion undoes. Read without
+     * writing ([KeyboardPrefs.keyLayoutReadOnly]): asked on binder threads, beside the keyboard's own writes.
+     */
+    val keyLayout: KeyLayout get() = keyboard.keyLayoutReadOnly
 
     /** The switches as they are now. */
     fun settings(): SpellSettings {
