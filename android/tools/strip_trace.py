@@ -10,7 +10,7 @@ Why
 
 usage
     adb shell setprop log.tag.FrogStrip DEBUG      # then focus a field (the trace starts with a field)
-    adb logcat -s FrogStrip > strip.log            # type, then stop logcat
+    adb logcat FrogStrip:D '*:S' > strip.log            # type, then stop logcat
     python3 android/tools/strip_trace.py strip.log [--json]
 
 Input: logcat lines in any format that keeps the message, each message `t=<uptime ns> ev=<name> k=v ...`
