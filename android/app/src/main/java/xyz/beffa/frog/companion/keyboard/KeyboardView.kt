@@ -701,7 +701,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         for (row in slots) {
             for (slot in row) {
                 if (drawKey(canvas, slot, now)) {
-                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot), PreviewTiming.pressHoldMs(slot.key.type))
+                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot), PreviewTiming.pressHoldMs(slot.key.type, layout.padStyle))
                     if (at in 1 until redrawAt) redrawAt = at
                 }
             }
@@ -711,7 +711,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     /** 1 while pressed; after release see [PreviewTiming.pressAmount] (held [PreviewTiming.pressHoldMs]); -1 when idle. */
     private fun pressAmount(slot: Slot, now: Long): Float {
-        val hold = PreviewTiming.pressHoldMs(slot.key.type)
+        val hold = PreviewTiming.pressHoldMs(slot.key.type, layout.padStyle)
         val amount = PreviewTiming.pressAmount(slot.pressed, slot.releasedAt, now, hidesUnderPreview(slot), hold)
         if (amount < 0f) slot.releasedAt = 0L
         return amount

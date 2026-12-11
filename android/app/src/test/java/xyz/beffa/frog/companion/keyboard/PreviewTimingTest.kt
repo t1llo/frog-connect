@@ -282,7 +282,7 @@ class PreviewTimingTest {
     @Test fun aPreviewedKeyIsBackAtFullStrengthTheMomentItIsReleased() {
         val releasedAt = 1_000L
         // Held under its bubble: faded label.
-        val hold = PreviewTiming.pressHoldMs(KeyType.CHAR)
+        val hold = PreviewTiming.pressHoldMs(KeyType.CHAR, pad = false)
         val held = PreviewTiming.pressAmount(pressed = true, releasedAt = 0L, now = 990L, previewed = true, holdMs = hold)
         assertTrue(PreviewTiming.labelAlpha(held, underPreview = true) < 255)
         for (dt in listOf(0L, 1L, 16L, 19L, 20L)) {
@@ -298,7 +298,7 @@ class PreviewTimingTest {
         // 1.1 with no hold; at 20 ms r19c reads 1.9 against Gboard's 2.0. Gboard shows no fade, so a
         // hold, then idle at once.
         val releasedAt = 1_000L
-        val delete = PreviewTiming.pressHoldMs(KeyType.DELETE)
+        val delete = PreviewTiming.pressHoldMs(KeyType.DELETE, pad = false)
         assertEquals(20L, delete)
         for (dt in 0L until delete) {
             assertEquals("at +$dt ms", 1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = delete), 0f)
@@ -310,7 +310,7 @@ class PreviewTimingTest {
         // The space bar holds 8 ms: Gboard's visible span per space tap is about 36 ms (1.2-1.4
         // recorded frames) in r18c and r19c rec_typing, where Frog spanned about 20 ms with no hold
         // and 57-74 ms (2.6-3.0 frames) with 20.
-        val space = PreviewTiming.pressHoldMs(KeyType.SPACE)
+        val space = PreviewTiming.pressHoldMs(KeyType.SPACE, pad = false)
         assertEquals(8L, space)
         for (dt in 0L..7L) {
             assertEquals("space at +$dt ms", 1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = space), 0f)
@@ -318,9 +318,13 @@ class PreviewTimingTest {
         for (dt in listOf(8L, 9L, 19L, 20L, 33L)) {
             assertEquals("space at +$dt ms", -1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = space), 0f)
         }
-        // Every other key without a preview keeps the measured Delete's 20 ms (unmeasured on Gboard).
+        // Every other key without a preview keeps the measured Delete's 20 ms (unmeasured on Gboard),
+        // the number and phone pads' space key too: only the letter and symbol space bar is measured.
         for (type in KeyType.entries.filter { it != KeyType.SPACE }) {
-            assertEquals(type.name, PreviewTiming.PRESS_HOLD_MS, PreviewTiming.pressHoldMs(type))
+            assertEquals(type.name, PreviewTiming.PRESS_HOLD_MS, PreviewTiming.pressHoldMs(type, pad = false))
+        }
+        for (type in KeyType.entries) {
+            assertEquals("pad ${type.name}", PreviewTiming.PRESS_HOLD_MS, PreviewTiming.pressHoldMs(type, pad = true))
         }
         // The view redraws once, when the key's hold ends.
         assertEquals(releasedAt + 20L, PreviewTiming.pressChangesAt(releasedAt, previewed = false, holdMs = delete))

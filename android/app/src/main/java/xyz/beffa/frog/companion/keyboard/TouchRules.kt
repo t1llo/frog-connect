@@ -253,7 +253,13 @@ object PreviewTiming {
      * space tap: Gboard 66 0 44 25 20 / 0 27 52 50 24 ms (r19c light / dark) and 28 0 21 52 60 /
      * 35 61 59 27 61 (r18c), a mean of about 36 ms or 1.2-1.4 recorded frames per tap. Frog spanned
      * about 20 ms (1.0 frame) with no hold (r18c) and 57-74 ms (2.6-3.0 frames) with [PRESS_HOLD_MS]
-     * (r19c); between the two, Gboard's 36 ms falls at a hold of 7-8 ms.
+     * (r19c); between the two, Gboard's 36 ms falls at a hold of 7-8 ms. Read against the lift instead
+     * (first recorded frame without the fill, ms after the up), Gboard goes idle about 10 ms after it
+     * (r18c and r19c, both themes), Frog about -5 with no hold and +23 (r19c light) with 20, which also
+     * puts it near 8. The view draws at vsync, so per tap the fill either ends at the first frame
+     * after the lift (when that frame comes 8 ms or more after it, about half the taps at 60 Hz) or
+     * one frame later: about half a frame more per tap on average. Only the letter and symbol
+     * layouts' space bar: the pads' space key keeps [PRESS_HOLD_MS] ([pressHoldMs]).
      */
     const val SPACE_PRESS_HOLD_MS = 8L
 
@@ -262,8 +268,12 @@ object PreviewTiming {
 
     private const val SHOW_FROM_SCALE = 0.98f
 
-    /** How long a key of [type] without a preview keeps its pressed colour after release ([pressAmount]). */
-    fun pressHoldMs(type: KeyType): Long = if (type == KeyType.SPACE) SPACE_PRESS_HOLD_MS else PRESS_HOLD_MS
+    /**
+     * How long a key of [type] without a preview keeps its pressed colour after release ([pressAmount]);
+     * [pad] is a number or phone pad, whose space key is unmeasured and keeps [PRESS_HOLD_MS].
+     */
+    fun pressHoldMs(type: KeyType, pad: Boolean): Long =
+        if (type == KeyType.SPACE && !pad) SPACE_PRESS_HOLD_MS else PRESS_HOLD_MS
 
     /**
      * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for
