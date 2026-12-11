@@ -46,9 +46,15 @@ class EmojiNudgeTest {
         }
     }
 
+    /** measureText gives 0, so a recorded pen is the x the glyph is centred on. */
     private class FakePaint : Paint() {
         private var align: Align = Align.LEFT
-        override fun getTextSize(): Float = 89.72f
+        private var size = 89.72f
+        override fun getTextSize(): Float = size
+        override fun setTextSize(textSize: Float) {
+            size = textSize
+        }
+        override fun measureText(text: String): Float = 0f
         override fun getTextAlign(): Align = align
         override fun setTextAlign(align: Align) {
             this.align = align

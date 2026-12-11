@@ -352,7 +352,9 @@ internal object EmojiFont {
      * An [EmojiClip] member with a clip ([cellClipHalfWidth]) is clipped to that half-width either side of [cx],
      * the cell's centre before the nudge (as Gboard's box is), with whole-pixel edges (Gboard's cut
      * edges are sharp). Allocation-free: one hash lookup each for the nudge, the drop and the clip.
-     * The strip draws with [drawCentered], unmoved and unclipped.
+     * [paint]'s size is the layout size: placements, the clip and the pen are taken at it, and a
+     * system-font glyph's raster is drawn at [EmojiPanelLayout.glyphDrawSize] of it ([drawRaster]).
+     * The strip draws with [drawCentered], unmoved, unclipped and unscaled.
      */
     fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint, nudge: Boolean = true) {
         if (glyphs.containsKey(emoji)) {
@@ -369,15 +371,33 @@ internal object EmojiFont {
         val x = if (nudge && emoji in nudged) cx - EmojiNudge.PX else cx
         val half = best?.clips?.get(emoji)
         if (best == null || half == null) {
-            drawCentered(canvas, emoji, x, baseline + dy, paint)
+            drawRaster(canvas, emoji, x, baseline + dy, paint)
             return
         }
         val hw = if (best.size == size) half else half * size / best.size
         val y = baseline + dy
         val saved = canvas.save()
         canvas.clipRect(floor(cx - hw + 0.5f), y - 2f * size, floor(cx + hw + 0.5f), y + size)
-        drawCentered(canvas, emoji, x, y, paint)
+        drawRaster(canvas, emoji, x, y, paint)
         canvas.restoreToCount(saved)
+    }
+
+    /**
+     * Draws [emoji] with the system font with its pen where a centred draw at [paint]'s size puts it
+     * for [cx] ([EmojiPanelLayout.glyphPenX], measureText at that size, so the same whole pixel), but
+     * its raster at [EmojiPanelLayout.glyphDrawSize] of that size, Gboard's, grown about the pen
+     * origin. [paint]'s size and alignment are restored afterwards. Allocation-free. Also used by the
+     * debug EmojiMetricsDump, so it renders as the panel does.
+     */
+    fun drawRaster(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint) {
+        val size = paint.textSize
+        val align = paint.textAlign
+        val x = EmojiPanelLayout.glyphPenX(cx, paint.measureText(emoji))
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = EmojiPanelLayout.glyphDrawSize(size)
+        canvas.drawText(emoji, x, baseline, paint)
+        paint.textSize = size
+        paint.textAlign = align
     }
 
     /**

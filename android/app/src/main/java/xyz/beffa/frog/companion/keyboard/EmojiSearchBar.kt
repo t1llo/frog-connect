@@ -234,7 +234,7 @@ class EmojiSearchBar(
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }
-                EmojiFont.drawInCell(canvas, results[i], EmojiPanelLayout.glyphX(cx, density), cy + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, results[i], cx, cy + dy, emojiPaint)
             }
         }
 

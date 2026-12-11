@@ -18,6 +18,8 @@ import android.util.Log
 import xyz.beffa.frog.companion.keyboard.EmojiCatalog
 import xyz.beffa.frog.companion.keyboard.EmojiFont
 import xyz.beffa.frog.companion.keyboard.EmojiInkScan
+import xyz.beffa.frog.companion.keyboard.EmojiPanelLayout
+import xyz.beffa.frog.companion.keyboard.emojiTextSize
 import java.io.File
 import java.util.Locale
 
@@ -35,7 +37,8 @@ import java.util.Locale
  * ink extents and centroid on the light and dark grid backgrounds, scanned as emox.py scans the
  * captures. Both grids are drawn whole, as the panel draws them (one row of 9 cells per 135 px from
  * x = 5 dp), once through HWUI (HardwareRenderer, what the keyboard's views use) and once on a
- * software Bitmap canvas, with the grid's paint and with the H3 paint-flag variants.
+ * software Bitmap canvas, with the grid's paint and with the H3 paint-flag variants, and as `panel`
+ * through EmojiFont.drawRaster (the grid's pen, the raster at EmojiPanelLayout.glyphDrawSize).
  *
  * Extras (all optional): `--ef cellw`, `--ef padx` (px; default from the screen width and 5 dp),
  * `--ei count` (cells per grid, default 54), `--es skip '1F9D1 200D 1FA70,1FAC8'` (code points of emoji to
@@ -76,7 +79,10 @@ class EmojiMetricsDump : BroadcastReceiver() {
             EmojiInkScan.codePoints(e) !in skip && runCatching { probe.hasGlyph(e) }.getOrDefault(false)
         }
         val size = emojiTextSize(32f * density)
-        line("# density $density width $width padx $padX cellw $cellW textSize $size sdk ${Build.VERSION.SDK_INT}")
+        line(
+            "# density $density width $width padx $padX cellw $cellW textSize $size " +
+                "drawSize ${EmojiPanelLayout.glyphDrawSize(size)} sdk ${Build.VERSION.SDK_INT}",
+        )
         line("# M grid r c cx emoji codepoints measure origin ibL ibT ibR ibB glyphs(id@x:fL,fT,fR,fB adv)")
         line("# I grid path paint bg r c inkL inkR inkTop inkBottom centroid")
         val variants = paints(size)
@@ -92,7 +98,7 @@ class EmojiMetricsDump : BroadcastReceiver() {
             for ((paintName, paint) in variants) {
                 for (bg in BACKGROUNDS) {
                     for (path in listOf("hw", "sw")) {
-                        val pixels = render(path, items, width, padX, cellW, paint, bg) ?: continue
+                        val pixels = render(path, items, width, padX, cellW, paint, bg, paintName == "panel") ?: continue
                         for ((i, _) in items.withIndex()) {
                             val r = i / COLUMNS
                             val c = i % COLUMNS
@@ -142,6 +148,7 @@ class EmojiMetricsDump : BroadcastReceiver() {
         val aa = Paint.ANTI_ALIAS_FLAG
         return linkedMapOf(
             "grid" to p(aa),
+            "panel" to p(aa),
             "plain" to p(0),
             "subpixel" to p(aa or Paint.SUBPIXEL_TEXT_FLAG),
             "linear" to p(aa or Paint.LINEAR_TEXT_FLAG),
@@ -150,8 +157,13 @@ class EmojiMetricsDump : BroadcastReceiver() {
         )
     }
 
-    /** The grid drawn whole on [bg], as opaque ARGB rows [width] wide; null when [path] fails. */
-    private fun render(path: String, items: List<String>, width: Int, padX: Float, cellW: Float, paint: Paint, bg: Int): IntArray? {
+    /**
+     * The grid drawn whole on [bg], as opaque ARGB rows [width] wide; null when [path] fails. [raster]
+     * draws each glyph as the panel does (EmojiFont.drawRaster), else plainly centred at [paint]'s size.
+     */
+    private fun render(
+        path: String, items: List<String>, width: Int, padX: Float, cellW: Float, paint: Paint, bg: Int, raster: Boolean,
+    ): IntArray? {
         val rows = (items.size + COLUMNS - 1) / COLUMNS
         val height = rows * ROW_PX
         // Vertically as the panel places them (EmojiFont.cellDrop), with 😀's bounds top [INK_TOP] px
@@ -167,7 +179,8 @@ class EmojiMetricsDump : BroadcastReceiver() {
         val draw = { canvas: Canvas ->
             canvas.drawColor(bg)
             for ((i, e) in items.withIndex()) {
-                canvas.drawText(e, padX + (i % COLUMNS + 0.5f) * cellW, baselines[i], paint)
+                val cx = padX + (i % COLUMNS + 0.5f) * cellW
+                if (raster) EmojiFont.drawRaster(canvas, e, cx, baselines[i], paint) else canvas.drawText(e, cx, baselines[i], paint)
             }
         }
         return when (path) {
@@ -216,16 +229,6 @@ class EmojiMetricsDump : BroadcastReceiver() {
             node.discardDisplayList()
             reader.close()
         }
-    }
-
-    /** [EmojiPanel]'s emojiTextSize: the text size at which the system font draws 😀 [glyph] px tall. */
-    private fun emojiTextSize(glyph: Float): Float {
-        val p = Paint()
-        p.textSize = 100f
-        val r = Rect()
-        p.getTextBounds("😀", 0, 2, r)
-        val h = r.height().toFloat()
-        return if (h in 60f..160f) glyph * 100f / h else glyph / 1.17f
     }
 
     private companion object {

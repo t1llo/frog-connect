@@ -760,7 +760,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                             canvas.drawText(sec.items[i], cx, baseline(emoticonPaint, cy), emoticonPaint)
                             emoticonPaint.textSize = base
                         } else {
-                            EmojiFont.drawInCell(canvas, sec.items[i], EmojiPanelLayout.glyphX(cx, theme.density), cy + emojiDy, emojiPaint)
+                            EmojiFont.drawInCell(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
                             if (sec.cells?.get(i)?.hasVariants == true) {
                                 canvas.save()
                                 canvas.translate(
@@ -1147,7 +1147,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                EmojiFont.drawInCell(canvas, items[i], EmojiPanelLayout.glyphX(r.centerX() + glyphDx, theme.density), r.centerY() + dy, emojiPaint, nudge = false)
+                EmojiFont.drawInCell(canvas, items[i], r.centerX() + glyphDx, r.centerY() + dy, emojiPaint, nudge = false)
             }
         }
     }
@@ -1674,7 +1674,9 @@ private val emojiBoundsAt100: Int by lazy {
 }
 
 /**
- * Text size at which the system emoji font draws an emoji [glyph] px tall, at Gboard's raster size
+ * Text size at which the system emoji font lays out an emoji [glyph] px tall
  * ([EmojiPanelLayout.emojiTextSize]): the panel's grid and skin-tone popup and the search results.
+ * Their paints keep it (measuring, placements, baseline); [EmojiFont.drawInCell] rasterises the
+ * glyph at [EmojiPanelLayout.glyphDrawSize] of it.
  */
 internal fun emojiTextSize(glyph: Float): Float = EmojiPanelLayout.emojiTextSize(glyph, emojiBoundsAt100)
