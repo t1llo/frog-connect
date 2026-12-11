@@ -845,6 +845,33 @@ class WordPredictorTest {
     }
 
     /**
+     * Gboard's "hello how are yo": yo | **you** | your. "yo" is a word, but no dictionary lists it after "are"
+     * while "you" is far likelier there than every other word "yo" starts, so Space completes it; "your" is
+     * offered right of it. Captured in r18c (rec_typing, rec_undo_chip).
+     */
+    @Test fun aRareShortWordTheContextRulesOutCompletesToTheWordItPredicts() {
+        val strip = typingStrip("yo", TextRules.typingContext("hello how are "))
+        assertEquals(TextRules.StripSlots(listOf("yo", "you", "your"), 1, null), strip)
+        assertEquals("you", auto("yo", TextRules.typingContext("how are ")))
+        // Words the context does list, or common ones, stay: "i am so", "he is", "the cat", "wagged its".
+        assertNull(auto("so", TextRules.typingContext("i am ")))
+        assertNull(auto("is", TextRules.typingContext("he ")))
+        assertNull(auto("cat", TextRules.typingContext("the ")))
+        assertNull(auto("its", TextRules.typingContext("the dog wagged ")))
+        // The eval's words typed right stay as typed.
+        for (typed in listOf("the", "cat", "quaint", "zephyr", "its")) assertNull(typed, auto(typed))
+        // Never at a field start or a sentence start without a word before, nor typed with a capital.
+        assertNull(auto("yo", TypingContext.START))
+        assertNull(auto("yo", TypingContext.NONE))
+        assertNull(auto("Yo", TextRules.typingContext("how are ")))
+        // Nor once the person has typed the word, or kept it as typed.
+        val typedBefore = english(UserHistory().apply { learn("yo", null, UserHistory.EXPLICIT) })
+        assertNull(auto("yo", TextRules.typingContext("how are "), typedBefore))
+        val kept = english(UserHistory().apply { keep("yo") })
+        assertNull(auto("yo", TextRules.typingContext("how are "), kept))
+    }
+
+    /**
      * Keywords come from CLDR 49 and emoji-test 18.0, as the emoji panel's, but an emoji newer than phones'
      * fonts draw (Emoji 17.0 and up) only follows the emoji every phone draws: "ballet" keeps its shoes before
      * the ballet dancer, "forest" its trees before the hairy creature. Alone it is still offered ("trombone").

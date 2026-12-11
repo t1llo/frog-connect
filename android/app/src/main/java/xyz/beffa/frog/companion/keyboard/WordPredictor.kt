@@ -372,7 +372,7 @@ class WordPredictor(
             }
             return TextRules.matchCase(target, typed, locale)
         }
-        if (valid.asTyped) return contractionInContext(typed, key, context)
+        if (valid.asTyped) return contractionInContext(typed, key, context) ?: completionInContext(typed, key, ranked, context)
         // Typed with at most one capital (checked above), so a word in capitals is never the correction: when
         // one is the best ("usa" -> "USA"), the word stays as typed rather than going to the next ("us").
         valid.caseCorrection?.let { return if (isAllCaps(it)) null else TextRules.matchCase(it, typed, locale) }
@@ -493,6 +493,65 @@ class WordPredictor(
         if (subject != null && subject in after.notAfter) return null
         if (history.pairCount(previous, typed) >= UserHistory.EXPLICIT) return null
         return TextRules.matchCase(target, typed, locale)
+    }
+
+    /**
+     * A short valid word ([SHORT_WORD] letters) the word before rules out, completed on Space to the word it
+     * predicts there, as Gboard: "how are yo" -> "you" ("yo | **you** | your"). Only when no dictionary lists
+     * the typed word after the word before (nor after the two before), one that starts with it is listed
+     * there, and that completion, scored as [contextCompletion] scores one, beats every other completion and
+     * the typed word itself by [SHORT_MARGIN]: "i am so", "he is", "the cat" stay. Nor for a common word
+     * ([isCommon]): the corpus misses "sell you", "is no", "ever eat", which Hex's clean sentences hold, so
+     * only a rare word ("yo", slang or a fragment) is taken for the start of another. Never at a field start,
+     * for a word typed with a capital, a name or a word the blocklist or the person blocks, nor for a word
+     * the person typed before ([UserHistory.EXPLICIT]; one kept as typed never gets here).
+     */
+    private fun completionInContext(typed: String, key: String, ranked: List<Candidate>, context: TypingContext): String? {
+        if (context.previous == null || key.length !in 2..SHORT_WORD || typed.any { !it.isLowerCase() }) return null
+        if (history.count(typed) >= UserHistory.EXPLICIT || history.isBlocked(key) || isNameOrBlocked(key)) return null
+        if (isCommon(key) || followsContext(key)) return null
+        var typedLm = Float.NEGATIVE_INFINITY
+        var best: Candidate? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        var second = Float.NEGATIVE_INFINITY
+        for (c in ranked) {
+            if (c.key == key) typedLm = maxOf(typedLm, c.lm)
+            if (c.key.length <= key.length || !startsWithFolded(c.key, key)) continue
+            // Every completion competes; only a plain lower-case word may win ("you're" is not "yo"'s).
+            val s = c.lm - AUTO_COMPLETION_BASE - AUTO_COMPLETION_PER_CHAR * (letterCount(c.key) - key.length)
+            val eligible = !c.blocked && !c.own && c.display[0].isLowerCase() && mayAddApostrophe(c, key)
+            if (eligible && s > bestScore) {
+                second = maxOf(second, bestScore)
+                bestScore = s
+                best = c
+            } else {
+                second = maxOf(second, s)
+            }
+        }
+        val target = best ?: return null
+        if (typedLm == Float.NEGATIVE_INFINITY || bestScore - maxOf(second, typedLm) < SHORT_MARGIN) return null
+        if (!followsContext(target.key) || isNameOrBlocked(target.key)) return null
+        return TextRules.matchCase(target.display, typed, locale)
+    }
+
+    /** Some dictionary finds [key] a common word ([COMMON_COST]: "you", "any", "no", "eat"; not "yo"). */
+    private fun isCommon(key: String): Boolean {
+        for (lex in lexicons) {
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) if (lex.cost(w) <= COMMON_COST) return true
+        }
+        return false
+    }
+
+    /** Some dictionary marks [key] as a name, or the blocklist marks it. */
+    private fun isNameOrBlocked(key: String): Boolean {
+        for (lex in lexicons) {
+            val first = lex.find(key)
+            if (first < 0) continue
+            for (w in first until lex.sameKeyEnd(first)) if (lex.isName(w) || lex.isOffensive(w)) return true
+        }
+        return false
     }
 
     private fun followsContext(lx: Int, key: String): Boolean {
