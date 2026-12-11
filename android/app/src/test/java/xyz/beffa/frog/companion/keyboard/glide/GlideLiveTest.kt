@@ -587,20 +587,26 @@ class GlideLiveTest {
      * work, world; its live word changes 79 ms apart at the fastest, about every 125 ms): r18's rule kept
      * the word shown until another whole word beat it, and on the top row none did (would, with and
      * work are word beginnings there; who, wet, week, wrote only resemble the path). Now a word that no
-     * longer explains the path ([GlideLiveGuess]: the decode fits it no more) or has been up
-     * [GlideRules.LIVE_HOLD_MS] while the path grew a key gives way, without the hysteresis, to the
-     * finished word, else to the word whose beginning the path has spelt ([GlideRules.reachedGuess]:
-     * "would" on o, "work" back on r). Replayed as the r18c capture plays rec_glide through uinput
-     * ([GlideTestKit.recGlideStroke], three frame phases) and at 17, 40 and 60 ms per event, world with
-     * and without "hello" before it (the capture glides it second), times scaled to the stroke's length
-     * (the capture's 707 ms):
-     * - world: we first; a word the path has spelt (would, with, ...) between 100 and 300 ms (not at
-     *   17 ms per event, where the path is past o before "we" may change); work up at some time between
-     *   350 and 450 ms; world before the lift; never who, whom, working;
-     * - hello: he, her and/or hey, hell, hello; never help or hero;
-     * - both: no word up longer than 250 ms (more when the stroke is slower) while the path grows a key
-     *   or more, changes at least [GlideRules.LIVE_MIN_SHOW_MS] apart (in hello, as in r18, except to
-     *   the word a lift then would type: her to hey), and the lift's word and alternatives as before.
+     * longer explains the path ([GlideLiveGuess]: the decode fits it no more, or, a whole word, the path
+     * has left its end) or has been up [GlideRules.LIVE_HOLD_MS] while the path grew a key gives way,
+     * without the hysteresis, to the finished word, else the last stretch, else the word whose beginning
+     * the path has spelt ([GlideRules.reachedGuess]: "would" on o, "work" back on r, "world" on l).
+     * Replayed as the r18c capture plays rec_glide through uinput ([GlideTestKit.recGlideStroke], three
+     * frame phases) and at 17, 40 and 60 ms per event, world with and without "hello" before it (the
+     * capture glides it second). Where the waypoints' times matter (the 100-300 and 350-450 ms windows)
+     * they are scaled to the stroke's length (the capture's 707 ms); hold times are wall-clock:
+     * - world: we first; another whole word between 100 and 300 ms (at 17 ms per event the scaled window,
+     *   53-159 ms, closes before "we" has been up its 80 ms, so there the window is wall-clock, as on
+     *   Gboard's clock); work up at some time between 350 and 450 ms; world before the lift; never who,
+     *   whom, working; changes at least [GlideRules.LIVE_MIN_SHOW_MS] apart;
+     * - hello: he, her and/or hey, hell, hello; never help or hero; changes 80 ms apart except to the word
+     *   a lift then would type (open, as in r18: her to hey 37-70 ms apart, as the word the lift types
+     *   shows at once and GlideInput sends no later update for a held one while the finger rests);
+     * - both: no word up while the path grows a key or more longer than 240 ms at the uinput pace (the
+     *   r19c gate is 250); at an event pace, 250 ms plus two events (the update after the cap comes with
+     *   an event, and a whole word stays while the finger is on its last key: "work" on k at 60 ms per
+     *   event, up 360 ms from r through r-t-y-u-j to k, where the kept r18 rule shows no beginning such
+     *   as "world" while a common whole word fits); the lift's word and alternatives as before.
      */
     @Test fun recGlideLiveWordNeverFreezes() {
         val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
@@ -623,8 +629,10 @@ class GlideLiveTest {
             if (w.lastOrNull() != word) wrong.add("$name ends ${w.lastOrNull()} before the lift")
             if (word == "world") {
                 if (w.firstOrNull() != "we") wrong.add("$name starts ${w.firstOrNull()}")
-                val spelt = setOf("would", "with", "wit", "will", "were", "woo")
-                if (pace.eventMs != 17L && shown.none { it.first in at(100)..at(300) && it.second in spelt }) wrong.add("$name: no word spelt between 100 and 300 ms")
+                // Another whole word in the window, on the stroke's clock or, at a faster pace, on the wall clock.
+                val windowFrom = minOf(at(100), down + 100)
+                val windowTo = maxOf(at(300), down + 300)
+                if (shown.none { it.first in windowFrom..windowTo && it.second != "we" }) wrong.add("$name: no change between 100 and 300 ms")
                 // "work" on the strip at some moment from 350 to 450 ms.
                 val workUp = shown.indices.any { i ->
                     val (from, x) = shown[i]
@@ -642,8 +650,8 @@ class GlideLiveTest {
                 for (x in w) if (x in setOf("help", "hero")) wrong.add("$name shows $x")
                 wrong.addAll(tooSoon(run).map { "$name: $it" })
             }
-            // No word up longer than 250 ms (scaled for a slower stroke) while the path grows a key width.
-            val limit = maxOf(250.0, 250.0 * scale).toLong()
+            // No word up longer than 240 ms (uinput) or 250 ms plus two events while the path grows a key width.
+            val limit = if (pace.eventMs == null) 240L else 250L + 2 * pace.eventMs
             for (i in 0 until shown.size - 1) {
                 val (from, x) = shown[i]
                 val to = shown[i + 1].first
@@ -652,6 +660,51 @@ class GlideLiveTest {
             }
         }
         assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * r19 review: over the eval's 120 strokes glided in 0.6 and 1.2 s at 60 Hz, a word the strip showed
+     * and replaced comes back only as the word a lift at that moment would type ("first fired first" on
+     * f-i-r-e-d-s-t, "about anno about", as Gboard's "world work world"), never as a word the path is
+     * only passing; and the r19 rule adds few such comebacks (lifted a frame after the last move: 32 of
+     * 240 runs at r19-base, 38 now, most "people put ... people", the target first shown early).
+     */
+    @Test fun aReplacedWordComesBackOnlyAsTheWordTheLiftTypes() {
+        val wrong = ArrayList<String>()
+        var back = 0
+        var runs = 0
+        for (path in GlideTestKit.evalPaths()) for (strokeMs in longArrayOf(600L, 1_200L)) {
+            val cum = FloatArray(path.size)
+            for (i in 1 until path.size) cum[i] = cum[i - 1] + hypot(path.xs[i] - path.xs[i - 1], path.ys[i] - path.ys[i - 1])
+            val frames = (strokeMs * 60 / 1000).toInt()
+            val xs = FloatArray(frames + 1)
+            val ys = FloatArray(frames + 1)
+            val ts = LongArray(frames + 1) { 5_000L + it * 1000L / 60 }
+            var seg = 1
+            for (f in 0..frames) {
+                val d = f.toFloat() / frames * cum.last()
+                while (seg < path.size - 1 && cum[seg] < d) seg++
+                val span = (cum[seg] - cum[seg - 1]).coerceAtLeast(1e-3f)
+                val k = ((d - cum[seg - 1]) / span).coerceIn(0f, 1f)
+                xs[f] = path.xs[seg - 1] + (path.xs[seg] - path.xs[seg - 1]) * k
+                ys[f] = path.ys[seg - 1] + (path.ys[seg] - path.ys[seg - 1]) * k
+            }
+            val batches = (1 until xs.size).map { GlideTestKit.Batch(ts[it], floatArrayOf(xs[it]), floatArrayOf(ys[it]), longArrayOf(ts[it])) }
+            val run = glideLive(decoder, xs[0], ys[0], ts[0], batches, ts.last() + 16)
+            runs++
+            val w = run.words
+            var cameBack = false
+            for (i in w.indices) {
+                if (w[i] !in w.subList(0, i)) continue
+                cameBack = true
+                val lift = run.lifts[i]?.filter { it != '\'' && it != '’' }
+                if (!w[i].filter { it != '\'' && it != '’' }.equals(lift, ignoreCase = true)) wrong.add("${path.set}/${path.word} in $strokeMs ms: ${w[i]} back, a lift then: ${run.lifts[i]} ($w)")
+            }
+            if (cameBack) back++
+        }
+        println("eval strokes: a replaced word came back in $back of $runs runs")
+        assertTrue("$wrong", wrong.isEmpty())
+        assertTrue("$back of $runs", back <= 40)
     }
 
     /**
@@ -897,6 +950,34 @@ class GlideLiveTest {
         val resting = guess()
         assertEquals("with", resting.next(first))
         assertEquals(null, resting.next(later(upAt + 400, 3.5f)))
+    }
+
+    /**
+     * r19 review: a whole word up [GlideRules.LIVE_HOLD_MS] while the path grew a key stays while the
+     * finger is on its last key ("work" on k), and gives way once the path has left its end ("worn": no
+     * decode fits it as a finished glide fits its word) to the word the path has spelt, though more than
+     * [GlideRules.LIVE_SPELT_KEYS] keys in ("world" on l after w-o-r-...-k-l).
+     */
+    @Test fun aWholeWordWhoseEndThePathHasLeftGivesWayAfterItsTime() {
+        var g = GlideLiveGuess()
+        fun at(time: Long, words: List<GestureDecoder.Candidate>, reached: List<GestureDecoder.Candidate>, key: Char, length: Float) =
+            g.next(GlideLiveGuess.Decode(words, emptyList(), emptyList(), time = time, atKey = key, reached = reached, length = length))
+        fun start() {
+            g = GlideLiveGuess().also { it.reset() }
+            assertEquals("work", at(1_000, listOf(c("work", -3.3f, -0.7f)), listOf(c("work", -3.3f, -0.7f)), 'k', 12f))
+        }
+        val upAt = 1_000 + GlideLiveGuess.ONSET_MS
+        val world = listOf(c("world", -4.0f, -0.9f), c("work", -6.5f, -3.9f))
+        // On k, long after, the path four keys longer: still the word a lift would type.
+        start()
+        assertEquals("work", at(upAt + 400, listOf(c("work", -3.5f, -1.0f)), listOf(c("work", -3.5f, -1.0f)), 'k', 16f))
+        // On l before its time: "work" fits poorly but has not been up long enough.
+        start()
+        assertEquals("work", at(upAt + GlideRules.LIVE_HOLD_MS - 1, listOf(c("work", -6.5f, -3.9f)), world, 'l', 17f))
+        // On l after its time: the path has spelt four keys of "world".
+        assertEquals("world", at(upAt + GlideRules.LIVE_HOLD_MS, listOf(c("work", -6.5f, -3.9f)), world, 'l', 17.5f))
+        // Back past k, "work" fits better again but was replaced: "world" stays.
+        assertEquals("world", at(upAt + GlideRules.LIVE_HOLD_MS + GlideRules.LIVE_MIN_SHOW_MS + 20, listOf(c("work", -9.7f, -7.2f)), emptyList(), 'k', 18.8f))
     }
 
     /**

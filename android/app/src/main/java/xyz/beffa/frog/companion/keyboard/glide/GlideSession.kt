@@ -212,7 +212,9 @@ object GlideRules {
      * on t coming back from o, where it is heading for "work"; but "work" on r though "world", after
      * "hello", is likelier, as both go on from w-o-r. And no common whole word of [candidates] may fit
      * as well ([LIVE_GOOD_FIT]): that one is the live word ("thin" on n, not "think"), as word
-     * beginnings show only while no whole word fits. Null when none.
+     * beginnings show only while no whole word fits. At most [maxKeys] keys spelt ([LIVE_SPELT_KEYS];
+     * GlideLiveGuess lifts it when the whole word shown no longer ends where the path does: "world" on l
+     * after "work"). Null when none.
      */
     fun reachedGuess(
         reached: List<GestureDecoder.Candidate>,
@@ -220,13 +222,14 @@ object GlideRules {
         onKeys: List<GestureDecoder.Candidate>,
         candidates: List<GestureDecoder.Candidate>,
         atKey: Char,
+        maxKeys: Int = LIVE_SPELT_KEYS,
     ): String? {
         val best = reached.firstOrNull() ?: return null
         if (best.fit < -LIVE_GOOD_FIT) return null
         for (c in candidates) if (c.common && c.fit >= -LIVE_GOOD_FIT && c.word != best.word) return null
         val key = best.word.indexOf(atKey, startIndex = 1, ignoreCase = true)
         val spelt = if (key > 0) best.word.substring(0, key + 1) else best.word
-        if (keysIn(spelt) > LIVE_SPELT_KEYS) return null
+        if (keysIn(spelt) > maxKeys) return null
         for (list in arrayOf(between, onKeys)) for (b in list) {
             if (b.word == best.word || b.fit < -LIVE_MIN_FIT || b.score <= best.score) continue
             if (!b.word.startsWith(spelt, ignoreCase = true)) return null
@@ -395,11 +398,15 @@ object GlideRules {
 
     /**
      * How long (ms) a live word may stay up while the path grows [LIVE_HOLD_KEYS] before the strip takes
-     * the path's word now, without [LIVE_SWITCH] ([GlideLiveGuess]): with an update at most
-     * GlideInput.UPDATE_MS later, no word stays up through a sweep more than 250 ms (r18c rec_glide held
-     * "we" about 350 ms through w-e-r-t-y-u-i-o and back; Gboard's live word changes about every 125 ms).
+     * the path's word now, without [LIVE_SWITCH] ([GlideLiveGuess]), at the next update (at most
+     * GlideInput.UPDATE_MS later): 170 + 50 leaves a margin under the 250 ms r19 allows (r18c rec_glide
+     * held "we" about 350 ms through w-e-r-t-y-u-i-o and back; Gboard's live word changes about every
+     * 125 ms). It is a cap only where a word follows: the finished word, the last stretch, or the word
+     * whose first keys the path has spelt. A whole word stays while the finger is on its last key ("work"
+     * on k), and any word stays when none of those fits (eval strokes glided in 0.6 and 1.2 s: the
+     * longest hold while the path grows a key is 367 ms at the median, 384 at r19-base).
      */
-    const val LIVE_HOLD_MS = 200L
+    const val LIVE_HOLD_MS = 170L
 
     /** How far (key widths) the path must have grown for [LIVE_HOLD_MS] to apply. */
     const val LIVE_HOLD_KEYS = 1f
