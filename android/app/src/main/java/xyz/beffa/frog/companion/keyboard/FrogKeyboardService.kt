@@ -704,6 +704,18 @@ class FrogKeyboardService :
 
     // region editor lifecycle
 
+    /**
+     * The EditorInfo input last started with. A login request ([onCreateInlineSuggestionsRequest]) run
+     * while the IME's EditorInfo is another one runs inside a field's start, between the two: sized for
+     * that field ([AutofillLayout.requestSizing]).
+     */
+    private var startedInfo: EditorInfo? = null
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        startedInfo = attribute
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         StripTrace.startField()
@@ -3943,12 +3955,14 @@ class FrogKeyboardService :
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
         if (Build.VERSION.SDK_INT >= 30) {
             runCatching {
-                // Sized for the field input is starting in, which the strip may not be set up for yet.
-                val f = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField)
-                val masked = if (f == stripField) field == FieldKind.PASSWORD else f.password
+                // Sized for the field input is starting in, which the strip may not be set up for yet; a
+                // request run before that field starts (the next field of one WebView or Compose host)
+                // cannot tell it, and is sized for a password field.
+                val info = currentInputEditorInfo
+                val sizing = AutofillLayout.requestSizing(info !== startedInfo, info?.inputType, stripField, field == FieldKind.PASSWORD)
                 // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
-                val lead = strip?.let { s -> stripChip(password = masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
-                AutofillRow.request(this, theme, strip?.width ?: 0, f.password, lead)
+                val lead = strip?.let { s -> stripChip(password = sizing.masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+                AutofillRow.request(this, theme, strip?.width ?: 0, sizing.passwordField, lead)
             }.getOrNull()
         } else {
             null

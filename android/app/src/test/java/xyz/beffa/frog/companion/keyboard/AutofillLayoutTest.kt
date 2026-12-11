@@ -135,4 +135,43 @@ class AutofillLayoutTest {
         // No field started (no EditorInfo yet): the strip's own.
         assertEquals(text, AutofillLayout.requestField(null, text))
     }
+
+    @Test fun aFreshRequestIsSizedForTheFieldItStarts() {
+        val text = StripModeRules.FieldInfo(android.text.InputType.TYPE_CLASS_TEXT)
+        val email = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        val password = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        // The password field starting (its own EditorInfo, the strip still the email's): its 4 dp insets
+        // and the masked chip (371 px) leading: 1080 - 2 x 12 - 371 - 24.
+        val inPassword = AutofillLayout.requestSizing(fresh = true, started = password, shown = StripModeRules.FieldInfo(email))
+        assertEquals(AutofillLayout.RequestSizing(passwordField = true, masked = true), inPassword)
+        assertEquals(661, AutofillLayout.requestBudget(inPassword, 1080, 3f, 1f, leadPx = 371))
+        // The email field starting: its side buttons and the 389 px clip chip leave 391, as before.
+        val inEmail = AutofillLayout.requestSizing(fresh = true, started = email, shown = text)
+        assertEquals(AutofillLayout.RequestSizing(passwordField = false, masked = false), inEmail)
+        assertEquals(391, AutofillLayout.requestBudget(inEmail, 1080, 3f, 1f, leadPx = 389))
+        // The field the strip is already set up for: masked as the strip masks it (a number password).
+        val pin = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val inPin = AutofillLayout.requestSizing(true, pin, StripModeRules.FieldInfo(pin), shownMasked = true)
+        assertEquals(AutofillLayout.RequestSizing(passwordField = false, masked = true), inPin)
+        // No EditorInfo: the strip's own field.
+        assertEquals(inEmail, AutofillLayout.requestSizing(true, null, StripModeRules.FieldInfo(email)))
+    }
+
+    @Test fun aRequestBeforeItsFieldStartsIsSizedForAPasswordField() {
+        // r20c extras_autofill: the request ran while the email field was still the started one (the
+        // next field of one host), so it got the email's insets and lead: 391 px, 'demo@fro...'. Now the
+        // field cannot be told, so it gets the password field's budget, whatever the started field is.
+        val email = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        val stale = AutofillLayout.requestSizing(fresh = false, started = email, shown = StripModeRules.FieldInfo(email))
+        assertEquals(AutofillLayout.PASSWORD_REQUEST, stale)
+        assertTrue(stale.passwordField)
+        assertTrue(stale.masked)
+        assertEquals(661, AutofillLayout.requestBudget(stale, 1080, 3f, 1f, leadPx = 371))
+        assertEquals(660, AutofillLayout.requestBudget(stale, 1080, 3f, 1f, leadPx = 372))
+        assertEquals(AutofillLayout.PASSWORD_REQUEST, AutofillLayout.requestSizing(false, null, StripModeRules.FieldInfo(0)))
+        // The 584 px demo login fits whole, and the group starts at x 50 of 1080 between 12 px insets.
+        assertTrue(584 <= AutofillLayout.requestBudget(stale, 1080, 3f, 1f, leadPx = 372))
+        assertEquals(50, AutofillLayout.rowStart(1080, intArrayOf(372, 584), 24, 12))
+        assertEquals(50, AutofillLayout.rowStart(1080, 372 + 24 + 584, AutofillLayout.side(3f, 1f, passwordField = true)))
+    }
 }

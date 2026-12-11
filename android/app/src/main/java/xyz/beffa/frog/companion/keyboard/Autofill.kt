@@ -624,6 +624,49 @@ object AutofillLayout {
     fun requestField(started: Int?, shown: StripModeRules.FieldInfo): StripModeRules.FieldInfo =
         started?.let { StripModeRules.FieldInfo(it) } ?: shown
 
+    /**
+     * What a login request is sized for ([requestSizing]): the row's insets ([passwordField], [side]) and
+     * whether the chip leading the logins is the masked one ([masked]), whose face width the request
+     * leaves room for ([maxChipWidth]'s leadPx).
+     */
+    data class RequestSizing(val passwordField: Boolean, val masked: Boolean)
+
+    /** [requestSizing] for a request whose field cannot be told: a password field's, the widest login. */
+    val PASSWORD_REQUEST = RequestSizing(passwordField = true, masked = true)
+
+    /**
+     * What to size a login request for. [fresh]: the request runs inside a field's start, after the
+     * service took the field's EditorInfo but before onStartInput saw it (the IME's EditorInfo is not the
+     * one onStartInput last got), so [started] (its input type) is the field the request is for, sized
+     * as [requestField] says; masked as in the strip ([shownMasked]) when that is still the field
+     * [shown], else when [started] is a password field.
+     *
+     * Otherwise (the EditorInfo is the one input last started with) the request ran at once, which the
+     * framework does when the new field has the started one's view id: the next field of one WebView or
+     * Compose host. The field it is for has not started yet and cannot be told, so it is sized for a
+     * password field ([PASSWORD_REQUEST]: the 4 dp insets, the masked chip leading), where the demo
+     * login keeps its 584 px. In a text field such a login is wider than its row, which then scrolls
+     * (AutofillRow is a HorizontalScrollView). C53: r20c's login was sized for the email field before
+     * (391 px, 'demo@fro...').
+     */
+    fun requestSizing(
+        fresh: Boolean,
+        started: Int?,
+        shown: StripModeRules.FieldInfo,
+        shownMasked: Boolean = shown.password,
+    ): RequestSizing {
+        if (!fresh) return PASSWORD_REQUEST
+        val f = requestField(started, shown)
+        return RequestSizing(f.password, if (f == shown) shownMasked else f.password)
+    }
+
+    /**
+     * The widest login a request [sizing] asks for in a strip [stripWidth] px wide, the chip leading the
+     * logins [leadPx] wide ([maxChipWidth]).
+     */
+    fun requestBudget(sizing: RequestSizing, stripWidth: Int, density: Float, scale: Float, leadPx: Int): Int =
+        maxChipWidth(stripWidth, density, scale, sizing.passwordField, leadPx)
+
     /** Top of a [chipHeight] chip centred on a row centre [rowCenter] px below the strip top. */
     fun chipTop(rowCenter: Float, chipHeight: Int): Int = Math.round(rowCenter - chipHeight / 2f)
 
