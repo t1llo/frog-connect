@@ -160,7 +160,8 @@ class OneHandedTest {
         val space = letters.rows[3].indexOfFirst { it.type == KeyType.SPACE }
         xs(3, space - 1, 372.0f, 453.57f)
         xs(3, space, 465.67f, 828.0f)
-        val bands = listOf(1750.81f to 1855.67f, 1881.67f to 1986.57f, 2012.57f to 2118.24f, 2144.24f to 2252.62f)
+        // Gboard's row 1 top is 1750.81, 0.19 px above the key view, which clips it: the fill paints it at the view's top.
+        val bands = listOf(1751.0f to 1855.67f, 1881.67f to 1986.57f, 2012.57f to 2118.24f, 2144.24f to 2252.62f)
         bands.forEachIndexed { r, (top, bottom) ->
             grid.rows[r].forEach {
                 near(top, keysTop + it.fill.top, "row ${r + 1} fill top", tol)
@@ -179,14 +180,16 @@ class OneHandedTest {
     }
 
     /**
-     * On other screens, heights and pages the fills stay ordered and close to the faces: vertically the
-     * docked edge's floor (under 13/15 px), the face's rounding (half a pixel) and the two scales' drift
-     * (under 0.4 px) apart.
+     * On other screens, densities, heights and pages the fills stay ordered, inside the key view and
+     * within a pixel of the faces vertically: half a pixel from Frog's unrounded edge
+     * ([OneHandedFill.MAX_SHIFT]) plus the face's rounding. Unbounded, the model put row 2 1.77 px above
+     * its face at 411 dp and density 2.625.
      */
     @Test fun faceFillsStayCloseToTheFacesEverywhere() {
-        for (screenDp in listOf(320, 360, 411, 480)) for (preset in KeyboardHeight.entries) {
-            val m = KeyboardMetrics.forScreen(3f, screenDp.toFloat(), 2.2f * screenDp, screenDp.toFloat(), KeyboardGeometry.presetFactor(preset), OneHandedGeometry.layoutWidthDp(screenDp))
-            val width = OneHandedGeometry.compute(screenDp * 3, OneHandedSide.RIGHT, minRailPx = 90).keysWidth
+        val screens = listOf(320 to 3f, 360 to 3f, 411 to 3f, 480 to 3f, 360 to 2.625f, 411 to 2.625f, 392 to 2.75f, 411 to 3.5f)
+        for ((screenDp, density) in screens) for (preset in KeyboardHeight.entries) {
+            val m = KeyboardMetrics.forScreen(density, screenDp.toFloat(), 2.2f * screenDp, screenDp.toFloat(), KeyboardGeometry.presetFactor(preset), OneHandedGeometry.layoutWidthDp(screenDp))
+            val width = OneHandedGeometry.compute(Math.round(screenDp * density), OneHandedSide.RIGHT, minRailPx = 90).keysWidth
             val letters = Layouts.letters(FieldKind.TEXT, numberRow = false)
             val pages = listOf(letters, Layouts.letters(FieldKind.TEXT, numberRow = true), Layouts.symbols(FieldKind.TEXT), Layouts.numbers(phone = false), Layouts.numbers(phone = true))
             for (page in pages) {
@@ -194,12 +197,12 @@ class OneHandedTest {
                 var above = Float.NEGATIVE_INFINITY
                 for (row in grid.rows) {
                     val f = row[0].fill
-                    val what = "$screenDp dp ${preset.name} ${page.name}"
-                    assertTrue("$what rows ordered", f.top > above && f.bottom > f.top)
+                    val what = "$screenDp dp at $density ${preset.name} ${page.name}"
+                    assertTrue("$what rows ordered", f.top >= 0f && f.top > above && f.bottom > f.top)
                     above = f.bottom
                     for (box in row) {
-                        near(box.face.top, box.fill.top, "$what fill top", 1.75f)
-                        near(box.face.bottom, box.fill.bottom, "$what fill bottom", 1.75f)
+                        near(box.face.top, box.fill.top, "$what fill top", 1f)
+                        near(box.face.bottom, box.fill.bottom, "$what fill bottom", 1f)
                         near(box.face.left, box.fill.left, "$what fill left", 0.5f)
                         near(box.face.right, box.fill.right, "$what fill right", 0.5f)
                     }

@@ -145,8 +145,8 @@ object KeyboardGeometry {
         // ([PadFaceEdges]), docked only; not the phone pad's second page, which was never measured.
         val padEdges = layout.standalonePad && layout.name == KeyLabels.PAD_PAGE && !oneHanded && m.keyArea == null
         val dockedHeight = OneHandedFill.dockedHeight(target ?: spec.heightFor(weights))
-        fun fillTop(r: Int) = OneHandedFill.y(bands[r].first, height, dockedHeight)
-        fun fillBottom(r: Int) = OneHandedFill.y(bands[r].second, height, dockedHeight)
+        fun fillTop(r: Int) = OneHandedFill.edge(bands[r].first, height, dockedHeight)
+        fun fillBottom(r: Int) = OneHandedFill.edge(bands[r].second, height, dockedHeight)
         val rows = layout.rows.mapIndexed { r, row ->
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
@@ -247,7 +247,8 @@ object PadFaceEdges {
  * apart, which this model puts at 1750.80-1855.67, 1881.67-1986.53, 2012.53-2118.27, 2144.27-2252.60.
  * Frog's one-handed rows, and the labels on them, are the docked rows' unrounded lengths times
  * [OneHandedGeometry.LAYOUT_WIDTH_FRACTION] and [OneHandedGeometry.ROW_SCALE] (0.8653): within 0.4 px of
- * these, so the rounded faces are Gboard's but the fractional edges are not.
+ * these, so the rounded faces are Gboard's but the fractional edges are not. Layouts use [edge], the
+ * model bounded to half a pixel of Frog's own edge.
  */
 object OneHandedFill {
     const val SCALE = 13f / 15f
@@ -265,6 +266,23 @@ object OneHandedFill {
      */
     fun y(y: Float, height: Int, dockedHeight: Float): Float =
         height / 2f + (floor(y / FROG_SCALE + 1e-3f) - dockedHeight / 2f) * SCALE
+
+    /**
+     * How far [edge] may move a painted edge from Frog's unrounded row edge. The model was measured at
+     * 360 dp, density 3, default height only, where it moves no edge more than 0.41 px; elsewhere its
+     * floor pulls edges up, as far as 1.8 px above the label's face (411 dp at density 2.625).
+     */
+    const val MAX_SHIFT = 0.5f
+
+    /**
+     * The painted edge for Frog's unrounded one-handed row edge [y]: the modelled edge
+     * ([OneHandedFill.y]) kept within [MAX_SHIFT] of [y], so a painted key stays within a pixel of the
+     * face its label is centred on, and inside the key view (0 to [height]), which clips anything
+     * beyond. Row 1's top therefore paints at 0 where Gboard's sits 0.19 px higher (1750.81 on the
+     * r19c capture, the view's top being 1751).
+     */
+    fun edge(y: Float, height: Int, dockedHeight: Float): Float =
+        y(y, height, dockedHeight).coerceIn(y - MAX_SHIFT, y + MAX_SHIFT).coerceIn(0f, height.toFloat())
 }
 
 /**
