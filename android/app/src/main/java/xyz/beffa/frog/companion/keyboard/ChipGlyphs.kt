@@ -30,7 +30,7 @@ object ChipGlyphs {
         Strip.ChipKind.CLIP -> Kind.CLIP
         Strip.ChipKind.LINK -> Kind.LINK
         Strip.ChipKind.MAC -> Kind.MAC
-        Strip.ChipKind.UNDO -> Kind.UNDO
+        Strip.ChipKind.UNDO, Strip.ChipKind.RESTORE -> Kind.UNDO
     }
 
     /** Draws [kind] centred on ([cx], [cy]) in a [boxPx] square, tinted [color]. Allocates nothing once built. */

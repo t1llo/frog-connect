@@ -9,9 +9,10 @@ import kotlin.math.round
 /**
  * What the strip shows; exactly one at a time, decided by [StripModeRules]. [StripModeRules] never resolves
  * to [EMPTY] (Gboard's strip goes from one kind of content to the next in one frame); it stays for
- * callers that handle every mode.
+ * callers that handle every mode. [RESTORE] is the text a swipe across Delete took, plain and centred
+ * ([Strip.ChipKind.RESTORE]); [UNDO] is a paste's Undo pill.
  */
-enum class StripMode { PANEL_HEADER, AUTOFILL, SUGGESTIONS, CHIP, UNDO, NUMBER_ROW, TOOLBAR, EMPTY }
+enum class StripMode { PANEL_HEADER, AUTOFILL, SUGGESTIONS, CHIP, UNDO, RESTORE, NUMBER_ROW, TOOLBAR, EMPTY }
 
 /** Which keyboard the strip tops: its measured nudges differ per mode ([StripGeometry.layout]). */
 enum class StripLayout { DOCKED, ONE_HANDED, FLOATING }
@@ -27,9 +28,10 @@ enum class StripHold { LIVE, FROZEN, SETTLING }
 /**
  * The single place that decides what the strip shows, as Gboard does:
  * an open panel's header first, then a password manager's chips, then suggestions while there are
- * words to show (the word being typed, else next-word predictions), then the centred chip (a recent
- * clip, or Undo), then the number row of a password field, and otherwise the toolbar. A space-bar
- * cursor drag holds the strip ([StripHold]). Pure, so every captured scene is a JVM test.
+ * words to show (the word being typed, else next-word predictions), then the text a swipe across Delete
+ * took or a paste's Undo, then the centred chip (a recent clip), then the number row of a password field,
+ * and otherwise the toolbar. A space-bar cursor drag holds the strip ([StripHold]). Pure, so every
+ * captured scene is a JVM test.
  */
 object StripModeRules {
     /**
@@ -80,6 +82,7 @@ object StripModeRules {
             panelOpen -> StripMode.PANEL_HEADER
             autofill -> StripMode.AUTOFILL
             words -> StripMode.SUGGESTIONS
+            chip == Strip.ChipKind.RESTORE -> StripMode.RESTORE
             chip == Strip.ChipKind.UNDO -> StripMode.UNDO
             chip != null -> StripMode.CHIP
             password -> StripMode.NUMBER_ROW
@@ -99,9 +102,11 @@ object StripModeRules {
      * while its logins are [autofillShowing], whatever its kind (a clip, link, Mac clip or Undo) and
      * masked as it is (in password fields), else none. [resolve] still puts the logins above the chip;
      * the row draws the chip with the strip's own renderer before them, so a login never takes the
-     * place of the chip Gboard shows there (extras_autofill, r03 to r11: the masked clip chip).
+     * place of the chip Gboard shows there (extras_autofill, r03 to r11: the masked clip chip). The text
+     * a swipe across Delete took is no chip: it never leads the logins, which cover it.
      */
-    fun autofillLead(chip: Strip.Chip?, autofillShowing: Boolean): Strip.Chip? = if (autofillShowing) chip else null
+    fun autofillLead(chip: Strip.Chip?, autofillShowing: Boolean): Strip.Chip? =
+        if (autofillShowing && chip?.kind != Strip.ChipKind.RESTORE) chip else null
 
     /**
      * Whether a rebuild keeps the strip as it is while words not computed yet come ([Words.Hold]): only
@@ -111,7 +116,7 @@ object StripModeRules {
      * password manager's logins.
      */
     fun waitsForWords(typed: Boolean, showing: StripMode): Boolean = typed && when (showing) {
-        StripMode.CHIP, StripMode.UNDO, StripMode.NUMBER_ROW, StripMode.TOOLBAR, StripMode.EMPTY -> true
+        StripMode.CHIP, StripMode.UNDO, StripMode.RESTORE, StripMode.NUMBER_ROW, StripMode.TOOLBAR, StripMode.EMPTY -> true
         StripMode.SUGGESTIONS, StripMode.AUTOFILL, StripMode.PANEL_HEADER -> false
     }
 
@@ -309,7 +314,7 @@ object FirstLetterSwitch {
 
     /** States an earlier prefix's words may replace: those the first letter's words replace. */
     private fun staleShowsOver(mode: StripMode): Boolean = when (mode) {
-        StripMode.CHIP, StripMode.UNDO, StripMode.TOOLBAR, StripMode.NUMBER_ROW, StripMode.EMPTY -> true
+        StripMode.CHIP, StripMode.UNDO, StripMode.RESTORE, StripMode.TOOLBAR, StripMode.NUMBER_ROW, StripMode.EMPTY -> true
         StripMode.SUGGESTIONS, StripMode.AUTOFILL, StripMode.PANEL_HEADER -> false
     }
 
@@ -889,6 +894,37 @@ class StripGeometry(
     fun dividerLeft(i: Int): Float = round(slotEdge(i))
     fun dividerRight(i: Int): Float = round(slotEdge(i) + dp(DIVIDER_DP * widthScale))
 
+    /**
+     * The baseline of the strip's words: their text box ([ascent]..[descent], Paint.getFontMetrics at the
+     * word size) centred on the content row's centre [rowCenterY]. The suggestions and the restore line
+     * share it (Gboard: both on y 1611 at 3x).
+     */
+    fun wordBaseline(rowCenterY: Float, ascent: Float, descent: Float): Float = rowCenterY - (ascent + descent) / 2f
+
+    // The text a swipe across Delete took ---------------------------------------------------------------
+
+    /**
+     * Where the restore line ([StripMode.RESTORE]) is centred: the middle of the suggestion span, between
+     * the side buttons (536.45 px at 1080, the span being 129.5-943.4). Gboard 15.1 (rec_undo_chip r18c and
+     * the lead's swp captures, light): 'you' inks x 487-570, 'are you' 442-616, 'how are you' 385-674,
+     * 'hello how are you' 320-740, all y 1571-1611 as its suggestion words. The strip face's advances
+     * (res/font/strip_word.ttf at the 56.76 px word size, whose ink widths are Gboard's within 2 px: 85,
+     * 176, 290, 420) put each line's ink within 1.2 px of those spans when the whole advance, the trailing
+     * space included ('you ', 102.1 px), is centred here; centred on the strip's middle (540) every line
+     * inked 3.5-4.7 px right of Gboard's.
+     */
+    val restoreCenterX: Float get() = (suggestionLeft + suggestionRight) / 2f
+
+    /**
+     * Widest the restore line may be: the suggestion span, inside the side buttons and their margins
+     * (814 px at 1080). Gboard's longest measured line, 'hello how are you' (420 px of ink), fits; how
+     * Gboard cuts a longer one is unmeasured, so Frog cuts its end with an ellipsis ([cutLabel]).
+     */
+    val restoreRoom: Float get() = (suggestionRight - suggestionLeft).coerceAtLeast(0f)
+
+    /** Where the restore line starts: its whole [advance], a trailing space included, centred on [restoreCenterX]. */
+    fun restoreTextX(advance: Float): Float = restoreCenterX - advance / 2f
+
     // Password number row ------------------------------------------------------------------------------
 
     private val keyColumn: Float get() = (width - 2f * keySidePad) / 10f
@@ -965,6 +1001,7 @@ class StripGeometry(
     /**
      * What a touch at ([x], [y]) hits in [mode]; [sides] says whether the grid and Mac buttons are shown,
      * [chipLeft]..[chipRight] is the chip when one is drawn. Panel headers are hit-tested by the strip.
+     * The text a swipe across Delete took ([StripMode.RESTORE]) takes the whole row between the buttons.
      */
     fun hit(x: Float, y: Float, mode: StripMode, sides: Boolean, chipLeft: Float = 0f, chipRight: Float = 0f): StripHit {
         if (y < -dp(8f) || y > height + dp(8f)) return StripHit.NONE
@@ -976,6 +1013,7 @@ class StripGeometry(
             StripMode.SUGGESTIONS -> StripHit.SUGGESTIONS
             StripMode.CHIP, StripMode.UNDO ->
                 if (chipRight > chipLeft && x >= chipLeft - dp(6f) && x <= chipRight + dp(6f)) StripHit.CHIP else StripHit.NONE
+            StripMode.RESTORE -> StripHit.CHIP
             StripMode.TOOLBAR -> StripHit.TOOLS
         }
     }
@@ -1122,6 +1160,34 @@ class StripGeometry(
 
         /** Gboard's ellipsis after a cut chip label. */
         const val ELLIPSIS = "…"
+
+        /** The most of a restore's text its line is made from: far more than any strip fits. */
+        const val RESTORE_MAX_CHARS = 200
+
+        /**
+         * The restore line for [text] ([restoreTextX]): one line, each run of whitespace (a newline too) one
+         * space and none before the first word, the trailing space kept, as Gboard centres 'you ' with it.
+         * Text beyond [RESTORE_MAX_CHARS] ends in [ELLIPSIS] there, never after half a surrogate pair.
+         */
+        fun restoreLine(text: String): String {
+            val out = StringBuilder(minOf(text.length, RESTORE_MAX_CHARS) + 1)
+            var space = false
+            for (c in text) {
+                if (c.isWhitespace()) {
+                    space = out.isNotEmpty()
+                    continue
+                }
+                if (out.length + (if (space) 2 else 1) > RESTORE_MAX_CHARS) {
+                    if (out.isNotEmpty() && Character.isHighSurrogate(out[out.length - 1])) out.setLength(out.length - 1)
+                    return out.append(ELLIPSIS).toString()
+                }
+                if (space) out.append(' ')
+                space = false
+                out.append(c)
+            }
+            if (space) out.append(' ')
+            return out.toString()
+        }
 
         /**
          * A chip label cut to [avail] px as Gboard cuts it: the longest start of [text] that fits with

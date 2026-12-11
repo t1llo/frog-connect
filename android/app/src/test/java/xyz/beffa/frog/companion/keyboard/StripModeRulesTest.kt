@@ -41,10 +41,12 @@ class StripModeRulesTest {
         assertEquals(masked, StripModeRules.autofillLead(masked, autofillShowing = true))
         assertTrue(StripModeRules.autofillLead(masked, autofillShowing = true)!!.masked)
         // Any kind: a link, the Mac's clip, Undo after a paste from the row.
-        for (kind in Strip.ChipKind.entries) {
+        for (kind in Strip.ChipKind.entries - Strip.ChipKind.RESTORE) {
             val chip = Strip.Chip("Call Anna back", kind)
             assertEquals(chip, StripModeRules.autofillLead(chip, autofillShowing = true))
         }
+        // The text a swipe across Delete took is no chip: the logins cover it.
+        assertNull(StripModeRules.autofillLead(Strip.Chip("you ", Strip.ChipKind.RESTORE), autofillShowing = true))
         assertNull(StripModeRules.autofillLead(null, autofillShowing = true))
         assertNull(StripModeRules.autofillLead(masked, autofillShowing = false))
     }
@@ -109,7 +111,8 @@ class StripModeRulesTest {
     }
 
     @Test fun everyCombinationResolvesToTheHighestPresent() {
-        // Panel header > autofill > suggestions (typing or next-word) > chip (clip or Undo) > number row > toolbar.
+        // Panel header > autofill > suggestions (typing or next-word) > a swipe's deleted text or a paste's
+        // Undo > chip > number row > toolbar.
         val chips = listOf(null) + Strip.ChipKind.entries
         for (pw in listOf(false, true)) for (panel in listOf(false, true)) for (auto in listOf(false, true))
             for (words in listOf(false, true)) for (chip in chips) {
@@ -117,16 +120,34 @@ class StripModeRulesTest {
                     panel -> StripMode.PANEL_HEADER
                     auto -> StripMode.AUTOFILL
                     words -> StripMode.SUGGESTIONS
+                    chip == Strip.ChipKind.RESTORE -> StripMode.RESTORE
                     chip == Strip.ChipKind.UNDO -> StripMode.UNDO
                     chip != null -> StripMode.CHIP
                     pw -> StripMode.NUMBER_ROW
                     else -> StripMode.TOOLBAR
                 }
-                assertEquals("pw=$pw panel=$panel auto=$auto words=$words chip=$chip", expected, StripModeRules.resolve(pw, panel, auto, words, chip))
+                val what = "pw=$pw panel=$panel auto=$auto words=$words chip=$chip"
+                assertEquals(what, expected, StripModeRules.resolve(pw, panel, auto, words, chip))
                 // The data-class form agrees.
                 val type = if (pw) password else text
-                assertEquals(expected, mode(type, StripModeRules.State(panelOpen = panel, autofill = auto, words = words, chip = chip)))
+                assertEquals(what, expected, mode(type, StripModeRules.State(panelOpen = panel, autofill = auto, words = words, chip = chip)))
             }
+    }
+
+    @Test fun aSwipesDeletedTextComesWhereADeletesUndoCame() {
+        // After a swipe across Delete: the text it took, plain and centred, over the clip, the number row and
+        // the toolbar; under a panel, the logins and words, as a paste's Undo pill is.
+        val restore = Strip.ChipKind.RESTORE
+        assertEquals(StripMode.RESTORE, mode(text, StripModeRules.State(chip = restore)))
+        assertEquals(StripMode.RESTORE, mode(message, StripModeRules.State(chip = restore)))
+        assertEquals(StripMode.SUGGESTIONS, mode(text, StripModeRules.State(words = true, chip = restore)))
+        assertEquals(StripMode.AUTOFILL, mode(text, StripModeRules.State(autofill = true, chip = restore)))
+        assertEquals(StripMode.PANEL_HEADER, mode(text, StripModeRules.State(panelOpen = true, chip = restore)))
+        // The paste's Undo stays its own pill.
+        assertEquals(StripMode.UNDO, mode(text, StripModeRules.State(chip = Strip.ChipKind.UNDO)))
+        // A first letter over it waits for its words, as over Undo; a tap anywhere between the buttons restores.
+        assertTrue(StripModeRules.waitsForWords(typed = true, showing = StripMode.RESTORE))
+        assertTrue(FirstLetterSwitch.decide(0L, 60L, "h", "he", StripMode.RESTORE) is FirstLetterSwitch.Decision.Show)
     }
 
     @Test fun nextWordPredictionsComeBeforeTheChip() {
@@ -705,7 +726,7 @@ class StripModeRulesTest {
     // Words for a rebuild -----------------------------------------------------------------------------------
 
     @Test fun onlyAWordTypedOverAnotherStateWaitsForItsWords() {
-        val replacedByWords = setOf(StripMode.CHIP, StripMode.UNDO, StripMode.NUMBER_ROW, StripMode.TOOLBAR, StripMode.EMPTY)
+        val replacedByWords = setOf(StripMode.CHIP, StripMode.UNDO, StripMode.RESTORE, StripMode.NUMBER_ROW, StripMode.TOOLBAR, StripMode.EMPTY)
         for (m in StripMode.entries) {
             // Suggestions stay until the new ones come; a panel header or logins are never covered by words.
             assertEquals("$m", m in replacedByWords, StripModeRules.waitsForWords(typed = true, showing = m))

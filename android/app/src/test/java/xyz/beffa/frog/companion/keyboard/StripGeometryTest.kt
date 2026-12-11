@@ -397,6 +397,90 @@ class StripGeometryTest {
         assertEquals(StripHit.NONE, g.hit(540f, 400f, StripMode.CHIP, sides = true, chipLeft = left, chipRight = right))
     }
 
+    // The text a swipe across Delete took (rec_undo_chip r18c, the lead's swp captures) ------------------
+
+    /**
+     * A restore line in Frog Strip Sans Word (res/font/strip_word.ttf, hmtx and glyf, unhinted, no kerning)
+     * at the docked word size (56.76 px): its [advance] with the trailing space, its ink from [inkLeft] to
+     * [inkRight] past the origin and up to [inkTop] above the baseline (12.35 below it, the 'y'); and
+     * Gboard's ink, x [gboardLeft]..[gboardRight] at 1080 px. The strip face's ink widths are Gboard's
+     * within 2 px, and so are Frog's device-drawn suggestion words (r18c: 'you' 217-300 against 217-299).
+     */
+    private class RestoreLine(
+        val text: String, val advance: Float, val inkLeft: Float, val inkRight: Float, val inkTop: Float,
+        val gboardLeft: Float, val gboardRight: Float,
+    )
+
+    private val restoreLines = listOf(
+        RestoreLine("you ", 102.11f, 0.57f, 85.73f, 30.17f, 487f, 570f),
+        RestoreLine("are you ", 194.26f, 2.07f, 177.88f, 30.17f, 442f, 616f),
+        RestoreLine("how are you ", 310.36f, 3.83f, 293.98f, 41.12f, 385f, 674f),
+        RestoreLine("hello how are you ", 440.05f, 3.83f, 423.68f, 41.12f, 320f, 740f),
+    )
+
+    @Test fun restoreLineInksWhereGboardsDoes() {
+        val docked = StripGeometry(1080f, 156f, 3f, 360f / 411f, 65.5f, 6f, wholePixelCells = true)
+        // The whole advance, the trailing space included, centred between the side buttons: the middle of
+        // the suggestion span (129.5-943.4 px).
+        assertEquals(536.45f, docked.restoreCenterX, 0.1f)
+        for (line in restoreLines) {
+            val x = docked.restoreTextX(line.advance)
+            assertEquals(line.text, docked.restoreCenterX, x + line.advance / 2f, 1e-3f)
+            // Within 2 px of Gboard's ink, as the lead's r19c gate asks of 'you' (3 px of 'how are you').
+            near(line.gboardLeft, x + line.inkLeft, 2f)
+            near(line.gboardRight, x + line.inkRight, 2f)
+        }
+        // Centred on the strip's middle instead, every line inked 3.5-4.7 px right of Gboard's.
+        val you = restoreLines[0]
+        assertTrue(abs(540f - you.advance / 2f + you.inkRight - you.gboardRight) > 4f)
+        // One-handed and floating strips centre it the same way, between their own buttons.
+        assertEquals((oneHanded.suggestionLeft + oneHanded.suggestionRight) / 2f, oneHanded.restoreCenterX, 1e-3f)
+        assertEquals((floating.suggestionLeft + floating.suggestionRight) / 2f, floating.restoreCenterX, 1e-3f)
+    }
+
+    @Test fun restoreLineSitsOnTheSuggestionsBaseline() {
+        // The strip face's font metrics at the word size (hhea): ascent -54.83, descent 16.23 px.
+        val baseline = stripTop + g.wordBaseline(g.rowCenter, -54.83f, 16.23f)
+        // Gboard's restore and suggestion words share their ink rows ('you': y 1571-1611 both, r18c):
+        // x-height top 1570-1571, ascenders from 1558, the 'y' down to 1611.
+        near(1570.5f, baseline - restoreLines[0].inkTop, 1.5f)
+        near(1558f, baseline - restoreLines[3].inkTop, 1.5f)
+        near(1611f, baseline + 12.35f, 1.5f)
+        // The suggestions are drawn on the same baseline: one function for both.
+        assertEquals(g.rowCenter - (-54.83f + 16.23f) / 2f, g.wordBaseline(g.rowCenter, -54.83f, 16.23f), 1e-4f)
+    }
+
+    @Test fun restoreLineIsOneLineAndCutAtItsEnd() {
+        assertEquals("you ", StripGeometry.restoreLine("you "))
+        assertEquals("hello how are you ", StripGeometry.restoreLine("hello how are you "))
+        // Newlines and runs of spaces are one space; none before the first word.
+        assertEquals("dear Anna, see you ", StripGeometry.restoreLine("\n dear Anna,\n\nsee  you\t "))
+        // A long text is cut before it is measured, and says so.
+        val long = StripGeometry.restoreLine("word ".repeat(100))
+        assertTrue(long.endsWith(StripGeometry.ELLIPSIS))
+        assertTrue(long.length <= StripGeometry.RESTORE_MAX_CHARS + 1)
+        // Never after half a surrogate pair.
+        val emoji = StripGeometry.restoreLine("a" + "😀".repeat(StripGeometry.RESTORE_MAX_CHARS))
+        assertFalse(Character.isHighSurrogate(emoji[emoji.length - 2]))
+        // Wider than the room between the buttons (814 px docked): cut at its end with an ellipsis.
+        val docked = StripGeometry(1080f, 156f, 3f, 360f / 411f, 65.5f, 6f, wholePixelCells = true)
+        near(813.9f, docked.restoreRoom, 0.5f)
+        val perChar = 28f
+        val shown = StripGeometry.cutLabel(StripGeometry.restoreLine("hello how are you doing today, my old friend from school "), docked.restoreRoom) { it.length * perChar }
+        assertTrue(shown, shown.startsWith("hello how are you doing to"))
+        assertTrue(shown.endsWith(StripGeometry.ELLIPSIS))
+        assertTrue(shown.length * perChar <= docked.restoreRoom)
+    }
+
+    @Test fun aTapAnywhereBetweenTheButtonsRestores() {
+        val y = 1579f - stripTop
+        for (x in listOf(130f, 300f, 540f, 800f, 930f)) assertEquals("$x", StripHit.CHIP, g.hit(x, y, StripMode.RESTORE, sides = true))
+        // The side buttons keep their own taps.
+        assertEquals(StripHit.MENU, g.hit(60f, y, StripMode.RESTORE, sides = true))
+        assertEquals(StripHit.MAC, g.hit(1010f, y, StripMode.RESTORE, sides = true))
+        assertEquals(StripHit.NONE, g.hit(540f, 400f, StripMode.RESTORE, sides = true))
+    }
+
     @Test fun noChipWhenTheStripIsTooNarrow() {
         val narrow = StripGeometry(400f, 156f, 3f, 360f / 411f, 65.5f, 6f)
         assertNull(narrow.chipWidth(10f))

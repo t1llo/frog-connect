@@ -901,7 +901,8 @@ class FrogKeyboardService :
             if (composing.isEmpty() && lastCommittedWord != null) recheckNextWordContext(newSelStart, newSelEnd)
         }
         // The cursor left where the deletes put it (a tap in the app, a selection, the field cleared):
-        // their Undo goes. A swipe across Delete selects the words it takes, so it is left alone.
+        // their text is no longer offered back. A swipe across Delete selects the words it takes, so it is
+        // left alone.
         if (swipeDeleteAnchorEnd < 0 && clipChip.deleteUndo.onSelection(newSelStart, newSelEnd, SystemClock.elapsedRealtime())) {
             refreshStrip()
         }
@@ -1302,7 +1303,8 @@ class FrogKeyboardService :
             lastCommittedWord = null
             autoSpace = false
             correction = null
-            // The swiped words join the run: Gboard then offers Undo for all of them.
+            // The swiped words join the run: from the lift the strip shows all of it, plain and centred,
+            // and a tap puts it back (Gboard 15.1, rec_undo_chip).
             if (swiped != null && deleteUndoAllowed()) {
                 clipChip.deleteUndo.swiped(swiped, SystemClock.elapsedRealtime(), cursorBefore = if (anchor >= 0) anchor else selStart)
             }
@@ -2225,8 +2227,9 @@ class FrogKeyboardService :
         val behind = if (typed.isEmpty() && glided == null) heldDeleteWord.behindAt(cursorStart(), cursorEnd(), composing = false) else null
         val query = when {
             behind != null -> behindQuery(behind)
-            // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip.
-            glided == null && (typed.isNotEmpty() || chip?.kind != Strip.ChipKind.UNDO) -> suggestionQuery(typed)
+            // Next-word predictions hide a clip on offer (Gboard's nextword scene) but not an Undo chip, nor
+            // the text a swipe across Delete took.
+            glided == null && (typed.isNotEmpty() || (chip?.kind != Strip.ChipKind.UNDO && chip?.kind != Strip.ChipKind.RESTORE)) -> suggestionQuery(typed)
             else -> null
         }
         stripQuery = query
@@ -2383,7 +2386,10 @@ class FrogKeyboardService :
         s.settleCursorDrag()
     }
 
-    /** The chip on offer now: a recent clip, or Undo ([ClipChipState.chip]). */
+    /**
+     * The chip on offer now: a recent clip, a paste's Undo or the text a swipe across Delete took
+     * ([ClipChipState.chip]).
+     */
     private fun stripChip(password: Boolean = field == FieldKind.PASSWORD): Strip.Chip? {
         // While a swipe across Delete selects its words, the selection is the swipe's own.
         val swiping = swipeDeleteAnchorEnd >= 0
@@ -2397,7 +2403,8 @@ class FrogKeyboardService :
 
     /**
      * The bar's own state: pinned tools for this field, the Mac button's tone, the number row of a
-     * password field and the [chip] (a recent clip, or Undo), woken again when the chip changes by itself.
+     * password field and the [chip] (a recent clip, a paste's Undo or a swipe's deleted text), woken again
+     * when the chip changes by itself.
      */
     private fun refreshToolbar(s: Strip, chip: Strip.Chip?) {
         s.tools = toolbarConfig.visibleIn(field)
@@ -2518,7 +2525,7 @@ class FrogKeyboardService :
                 beforeCursor.committed(tap.text)
             }
             is ClipChipState.Tap.Restore -> {
-                // Gboard's Undo after deleting: what the deletes took comes back at the cursor.
+                // The text a swipe across Delete took, tapped on the strip: it comes back at the cursor.
                 ic.beginBatchEdit()
                 if (composing.isNotEmpty()) {
                     ic.finishComposingText()

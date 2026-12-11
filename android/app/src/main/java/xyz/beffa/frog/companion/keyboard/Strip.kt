@@ -27,8 +27,10 @@ import kotlin.math.round
  * - Suggestions: Gboard's 3 slots (48.3dp..width-52.5dp, the centre one 36% wide; the typed word left,
  *   the best word centre, bold when Space commits it, or Gboard's one emoji) with 1dp dividers between
  *   filled slots; long-press a word to offer "Remove suggestion".
- * - Chip: a centred recent clip (lined clipboard, link or green Mac glyph), or Undo after a paste or a
- *   bulk delete; a tap anywhere on it pastes or undoes.
+ * - Chip: a centred recent clip (lined clipboard, link or green Mac glyph), or Undo after a paste; a tap
+ *   anywhere on it pastes or undoes.
+ * - Restore: after a swipe across Delete, the text it took as one plain line in the suggestions' face,
+ *   centred between the side buttons, no pill; a tap between them puts it back.
  * - Number row: password fields show the digits 1-0 over the top-row keys, without the side buttons.
  * - Autofill: the password manager's chips cover the middle (drawn by [AutofillRow]).
  * - Panel header: back circle, title and the panel's own header actions.
@@ -74,8 +76,11 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
     enum class ActivePanel { NONE, CLIPBOARD, LANGUAGE, EMOJI, MENU, TEXT_EDIT, RESIZE, MAC }
     enum class ClipHeaderAction { TOGGLE, EDIT, PIN, DELETE }
 
-    /** What the centred chip offers: a clip (plain, link or from the Mac) or Undo after a paste or delete. */
-    enum class ChipKind { CLIP, LINK, MAC, UNDO }
+    /**
+     * What the centred chip offers: a clip (plain, link or from the Mac), Undo after a paste, or the text
+     * a swipe across Delete took ([RESTORE]: drawn as plain centred text, not a pill).
+     */
+    enum class ChipKind { CLIP, LINK, MAC, UNDO, RESTORE }
 
     /**
      * Like Gboard's, the chip is a kind glyph and the text, no caption: a Mac clip is marked by the
@@ -128,7 +133,8 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         set(value) {
             if (field != value) {
                 field = value
-                if (value != null) labelFor(value)
+                if (value != null && value.kind != ChipKind.RESTORE) labelFor(value)
+                contentDescription = if (value?.kind == ChipKind.RESTORE) RESTORE_DESCRIPTION else null
                 invalidate()
             }
         }
@@ -603,6 +609,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         when (mode) {
             StripMode.SUGGESTIONS -> drawSuggestions(canvas, cy)
             StripMode.CHIP, StripMode.UNDO -> drawChip(canvas, cy)
+            StripMode.RESTORE -> drawRestore(canvas, cy)
             StripMode.NUMBER_ROW -> drawNumberRow(canvas, cy)
             StripMode.TOOLBAR -> drawToolbarIcons(canvas, cy)
             // The logins' row covers the middle and leads with the chip, drawn through [drawChipFace].
@@ -823,9 +830,10 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /**
      * Width in whole px of [chip]'s face as the strip draws it ([drawChipFace]); 0 when the strip, not
-     * laid out yet or too narrow, has no room for a chip.
+     * laid out yet or too narrow, has no room for a chip, and for the text a swipe took, which has no face.
      */
-    fun chipFaceWidth(chip: Chip): Float = geometry.chipWidth(chipLabelWidth(chip))?.let { round(it) } ?: 0f
+    fun chipFaceWidth(chip: Chip): Float =
+        if (chip.kind == ChipKind.RESTORE) 0f else geometry.chipWidth(chipLabelWidth(chip))?.let { round(it) } ?: 0f
 
     /** Height in px of the chip's face: the rows CHIP mode draws it on ([chipFaceCenterY]). */
     val chipFaceHeight: Float get() = geometry.chipBottom - geometry.chipTop
@@ -876,6 +884,45 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** A tap on the chip's face where a password manager's row draws it: as a tap on the strip's chip. */
     fun tapChipFace() = listener.onChip()
+
+    // The text a swipe across Delete took, as drawn: its line ([StripGeometry.restoreLine]) cut to the
+    // room ([StripGeometry.cutLabel]) and measured once per text, room and size.
+    private var restoreSource: String? = null
+    private var restoreRoom = 0f
+    private var restoreSize = 0f
+    private var restoreShown = ""
+    private var restoreAdvance = 0f
+    private val measureWord: (String) -> Float = { textPaint.measureText(it) }
+
+    /**
+     * Gboard's strip after a swipe across Delete: the whole deleted text as one line in the suggestions'
+     * regular face, size and colour, its advance (the trailing space included) centred between the side
+     * buttons ([StripGeometry.restoreCenterX]), on the suggestions' baseline; no pill, icon or dividers,
+     * the side buttons kept. Cut at its end with an ellipsis when wider than [StripGeometry.restoreRoom].
+     */
+    private fun drawRestore(canvas: Canvas, cy: Float) {
+        val text = chip?.text ?: return
+        textPaint.typeface = wordFace
+        textPaint.textSize = StripGeometry.suggestionTextSize(theme.density, s, geometry.textScale)
+        textPaint.textScaleX = 1f
+        textPaint.color = theme.ink
+        val room = geometry.restoreRoom
+        if (text != restoreSource || room != restoreRoom || textPaint.textSize != restoreSize) {
+            restoreShown = StripGeometry.cutLabel(StripGeometry.restoreLine(text), room, measureWord)
+            restoreAdvance = textPaint.measureText(restoreShown)
+            restoreSource = text
+            restoreRoom = room
+            restoreSize = textPaint.textSize
+        }
+        val x = geometry.restoreTextX(restoreAdvance)
+        if (pressedArea == Area.CHIP) {
+            val pad = theme.dp(RESTORE_PRESS_PAD_DP)
+            drawPressed(canvas, x - pad, x + restoreAdvance + pad)
+        }
+        textPaint.getFontMetrics(fontMetrics)
+        canvas.drawText(restoreShown, x, geometry.wordBaseline(cy, fontMetrics.ascent, fontMetrics.descent), textPaint)
+        textPaint.typeface = theme.keyFace
+    }
 
     // The chip label as drawn, cut once per label, room and size ([StripGeometry.cutLabel]).
     private var cutSource: String? = null
@@ -932,7 +979,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             textPaint.textScaleX = sugFitScale[i]
             val tw = textPaint.measureText(shown)
             textPaint.getFontMetrics(fontMetrics)
-            canvas.drawText(shown, (left + right - tw) / 2f, cy - (fontMetrics.ascent + fontMetrics.descent) / 2f, textPaint)
+            canvas.drawText(shown, (left + right - tw) / 2f, geometry.wordBaseline(cy, fontMetrics.ascent, fontMetrics.descent), textPaint)
             textPaint.textScaleX = 1f
         }
         textPaint.typeface = theme.keyFace
@@ -1068,6 +1115,9 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
         const val MIN_SCALE_X = 0.7f
         const val REMOVE_LABEL = "Remove suggestion"
         const val UNDO_LABEL = "Undo"
+        const val RESTORE_DESCRIPTION = "Restore deleted text"
+        /** The pressed look reaches this far past the restore line's ends. */
+        const val RESTORE_PRESS_PAD_DP = 12f
         val DIGIT_LABELS = arrayOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         val WHITESPACE = Regex("\\s+")
     }
