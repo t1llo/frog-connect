@@ -605,7 +605,7 @@ class GlideInputTest {
      * 20 ms after the first fast move on both), so the second stroke's short onset on the device was not
      * an earlier recognition. Until round 19 both showed at recognition, their key preview drawn in one
      * or two 60 Hz frames by phase; round 19 showed them 34 ms after the touch-down, round 20 at
-     * [GlideInput.ONSET_MIN_MS] (65 ms), the preview in at least three 60 Hz frames at every phase, and
+     * [GlideInput.ONSET_MIN_MS] (50 ms), the preview in at least three 60 Hz frames at every phase, and
      * the touch is the glide's from recognition on. The floor stays under Gboard's quickest touch to
      * first ribbon ([GlideTimingReference.GboardUinputOnset]).
      */
@@ -709,8 +709,8 @@ class GlideInputTest {
         val board = GlideTestKit.captureKeyboard()
         val decoder = GestureDecoder(GlideIndex.build(board.chars.concatToString(), listOf(GlideTestKit.shippedEnglish())))
         for (word in listOf("hello", "world")) {
-            // The rec_glide path in 50 ms, a sample every 2 ms: lifted 52 ms after the touch-down.
-            val stroke = GlideTestKit.uinputGlide(word, t0 = 1_000L, durMs = 50, sampleMs = 2)
+            // The rec_glide path in 40 ms, a sample every 2 ms: lifted about 42 ms after the touch-down.
+            val stroke = GlideTestKit.uinputGlide(word, t0 = 1_000L, durMs = 40, sampleMs = 2)
             val s = stroke.samples
             assertTrue(word, stroke.liftAt - s.ts[0] < GlideInput.ONSET_MIN_MS)
             val h = FakeHost(board)

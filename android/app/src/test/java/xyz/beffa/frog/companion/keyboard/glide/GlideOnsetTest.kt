@@ -375,17 +375,23 @@ class GlideOnsetTest {
     /**
      * r20: rec_glide's uinput strokes ([GlideTestKit.uinputGlide]: 'hello' down at 1 000 ms, 'world' at
      * 2 407, a sample every 7-8 ms, both recognised 29 ms after the touch-down) replayed at 60 Hz, the
-     * touch-down at every phase. Counted as recording_metrics counts it, from the frame the key preview
-     * first shows in (the first after the touch-down) to the stroke's first ribbon frame, the onset lies
-     * within Gboard's on the same script ([GlideTimingReference.GboardUinputOnset], 77 to 111 ms) at every
-     * phase: the glide shows [GlideInput.ONSET_MIN_MS] after the touch-down, the next frame is the frame
-     * of recognition and the trail's hold ([TrailPoints.RECOGNITION_EMPTY_MS]) skips one more. Round 19's
-     * 34 ms floor gave 67 ms at most phases (r19c Frog: 83, 63, 81, 54 by the recordings).
+     * touch-down at every phase, counted as recording_metrics counts it: from the frame the key preview
+     * first shows in (the first after the touch-down) to the stroke's first ribbon frame. The glide shows
+     * [GlideInput.ONSET_MIN_MS] after the touch-down, the next frame is the frame of recognition and the
+     * trail's hold ([TrailPoints.RECOGNITION_EMPTY_MS]) skips one more, so replayed the onset is the floor
+     * plus 33 or 34 ms on both strokes (67 at round 19's 34 ms floor).
+     *
+     * On the device the strokes differ after that: r19c Frog was 83 and 63 light, 81 and 54 dark, 16 and
+     * 14 ms over the replay on 'hello', 4 and 13 under on 'world' ([GlideTimingReference.GboardUinputOnset]).
+     * Taking those offsets as they were, per stroke and theme, the floor must put 'hello' within a frame
+     * (the metric's 17 ms gate) of Gboard's in both themes (a later floor, 65 ms, would put it about 113
+     * against Gboard's 86 and 81) and 'world' in light; dark 'world' (99 on Gboard) stays short until the
+     * cause of the second stroke's earlier ribbon on the device is found, as no floor reaches it without
+     * taking 'hello' past the gate.
      */
-    @Test fun theUinputStrokesFirstRibbonComesWithinGboardsTouchToTrail() {
-        val gboard = GlideTimingReference.GboardUinputOnset.ALL
-        val onsets = ArrayList<String>()
-        val wrong = ArrayList<String>()
+    @Test fun theUinputStrokesFirstRibbonComesWithinGboardsTouchToTrailPerStroke() {
+        val ref = GlideTimingReference.GboardUinputOnset
+        val replayed = HashMap<String, ArrayList<Long>>()
         for (phase in 0 until 17) {
             val r = Rig(1000.0 / 60)
             for ((word, down) in listOf("hello" to 1_000L, "world" to 2_407L)) {
@@ -397,13 +403,25 @@ class GlideOnsetTest {
                 r.advanceTo(stroke.liftAt + 100, inclusive = true)
                 assertEquals("$word phase $phase", s.ts[0] + GlideInput.ONSET_MIN_MS, r.shownAt)
                 val preview = r.frames.first { it.time >= s.ts[0] }.time
-                val onset = r.frames[r.firstRibbon(s.ts[0])].time - preview
-                onsets.add("$word+$phase:$onset")
-                if (onset < gboard.min() || onset > gboard.max()) wrong.add("$word phase $phase: $onset ms")
+                replayed.getOrPut(word) { ArrayList() }.add(r.frames[r.firstRibbon(s.ts[0])].time - preview)
             }
         }
-        println("uinput touch (preview frame) -> first ribbon at 60 Hz: $onsets")
-        assertTrue("$wrong", wrong.isEmpty())
+        println("uinput touch (preview frame) -> first ribbon at 60 Hz: $replayed")
+        // Replayed, both strokes alike: the floor plus the frame of recognition and the hold.
+        for ((word, onsets) in replayed) for (o in onsets) assertTrue("$word: $o", o - GlideInput.ONSET_MIN_MS in 33L..34L)
+        val r19Replayed = GlideTimingReference.GboardUinputOnset.FROG_R19C_FLOOR + 33
+        val shift = GlideInput.ONSET_MIN_MS - GlideTimingReference.GboardUinputOnset.FROG_R19C_FLOOR
+        fun predicted(frog: Int) = frog + shift
+        val gaps = ArrayList<String>()
+        for ((theme, frog, gboard) in listOf(Triple("light", ref.FROG_R19C_LIGHT, ref.R19C_LIGHT), Triple("dark", ref.FROG_R19C_DARK, ref.R19C_DARK))) {
+            for ((i, word) in listOf("hello", "world").withIndex()) {
+                val p = predicted(frog[i])
+                gaps.add("$word $theme: ${frog[i] - r19Replayed} ms off the replay, about $p ms against Gboard's ${gboard[i]}")
+                val within = kotlin.math.abs(p - gboard[i]) <= ref.GATE_MS
+                if (word == "hello" || theme == "light") assertTrue(gaps.last(), within)
+            }
+        }
+        println("device onset at a ${GlideInput.ONSET_MIN_MS} ms floor, from r19c's: $gaps")
     }
 
     /** The update number of a Rig word ("s2w7" -> 7). */

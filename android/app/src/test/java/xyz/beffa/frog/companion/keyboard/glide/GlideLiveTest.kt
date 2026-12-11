@@ -445,6 +445,29 @@ class GlideLiveTest {
     }
 
     /**
+     * r20 review: very quick glides, rec_glide's paths at 10 and 12 ms per event (240 to 290 ms strokes,
+     * faster than any golden above), decoded on the worker in 1, 8 and 25 ms. The onset floor
+     * ([GlideInput.ONSET_MIN_MS]) holds their first update back, so their first word comes with more
+     * path than before; it is still the short word the path has spelt ("he", "we"), never one of the
+     * words Gboard never shows there, and with decodes of 8 ms or less the last live word is the glided
+     * one. (At 8 ms per event, a 190 ms stroke, 'world' starts on "who" at a 50 ms floor; at 65 it was
+     * "help" for hello and "would", not "we", for world.)
+     */
+    @Test fun veryQuickGlidesStartOnTheShortWordTheyHaveSpelt() {
+        val never = setOf("her", "help", "hero", "helps", "helped", "who", "whom", "working", "wet", "worth")
+        val wrong = ArrayList<String>()
+        for (pace in longArrayOf(10L, 12L)) for (decodeMs in longArrayOf(1L, 8L, 25L)) for (word in listOf("hello", "world")) {
+            val path = GlideTestKit.recGlidePath(word)
+            val shown = glideLiveOnWorker(path.xs, path.ys, LongArray(path.size) { 5_000L + it * pace }, decodeMs, liftAfter = pace)
+            println("rec_glide $word @${pace}ms, decodes of $decodeMs ms: $shown")
+            if (shown.firstOrNull() != (if (word == "hello") "he" else "we")) wrong.add("$word @$pace, $decodeMs ms decodes: starts ${shown.firstOrNull()}")
+            for (w in shown) if (w in never) wrong.add("$word @$pace, $decodeMs ms decodes: shows $w")
+            if (decodeMs <= 8 && shown.lastOrNull() != word) wrong.add("$word @$pace, $decodeMs ms decodes: ends ${shown.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
      * Over the eval's 30 clean strokes, glided in 0.6 s and in 1.2 s at 60 Hz (as keyboard_quality.py
      * does on the emulator) and lifted a frame after the last move or after resting 100 ms on the last
      * key: whenever the finger reached the word's last key 50 ms or more before the lift, the last live

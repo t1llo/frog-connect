@@ -460,21 +460,25 @@ class GlideInput(private val host: Host) {
         /**
          * A recognised glide shows (its preview goes, its trail starts) no sooner than this after its
          * touch-down, so its key preview, up from the touch-down until the show, is drawn in at least three
-         * 60 Hz frames at any phase and two of the emulator's ~30 fps recorded frames at most phases.
+         * 60 Hz frames at any phase and in one or two of the emulator's ~30 fps recorded frames.
          * Recognition itself is unchanged: the touch is the glide's from then on (no tap, no long-press),
          * and decoding has every point from the touch-down; a glide lifted sooner shows and types at its
          * lift ([up]).
          *
          * rec_glide's uinput strokes, samples 7-8 ms apart, replayed through this class (GlideInputTest):
-         * 'hello' (16 px a sample) and 'world' (31 px) are both recognised 29 ms after their touch-down.
-         * Gboard's touch to first ribbon: 86 and 95 ms light, 81 and 99 dark (r19c; r18c 87, 86 and 77,
-         * 111). Round 19's 34 ms floor put Frog's at 83 and 63 light, 81 and 54 dark, its dark 'world'
-         * preview in one recorded frame where Gboard's was in two ('we'); 65 moves both shows 31 ms later,
-         * 'world' to about Gboard's. The r08 and r09 recordings, 40 ms per event, are recognised at their
-         * second move, 80 ms in, and show then as before; faster paces (17 to 32 ms per event, recognised
-         * at their second or third move) and the eval's 0.4 s strokes now show at this floor.
+         * 'hello' (16 px a sample) and 'world' (31 px) are both recognised 29 ms after their touch-down, so
+         * the floor moves both shows alike. Gboard's touch to first ribbon: 86 and 95 ms light, 81 and 99
+         * dark (r19c; r18c 87, 86 and 77, 111). Round 19's 34 ms floor put Frog's at 83 and 63 light, 81
+         * and 54 dark: on the device Frog's second stroke comes 20 to 27 ms sooner after its preview than
+         * its first, Gboard's 9 to 18 ms later, which no floor here can undo (it arises after this class).
+         * Each ms of floor moved Frog's onset by about one (r18c to r19c, 29 to 34 ms: 77 to 83 on
+         * 'hello'), so 50 puts 'hello' at about 99 and 97 ms and 'world' at about 79 and 70: three of the
+         * four within a frame (17 ms) of Gboard's, where 34 and 65 each leave two (65: 'hello' about
+         * 113). The r08 and r09 recordings, 40 ms per event, are recognised at their second move, 80 ms
+         * in, and show then as before; faster paces (17 to 24 ms per event, recognised at their second or
+         * third move) and the eval's 0.4 s strokes show at this floor.
          */
-        const val ONSET_MIN_MS = 65L
+        const val ONSET_MIN_MS = 50L
 
         /** Up to this path length (key widths) a glide that found no word falls back to typing a key. */
         private const val SHORT_SLIDE_KEYS = 2.5f

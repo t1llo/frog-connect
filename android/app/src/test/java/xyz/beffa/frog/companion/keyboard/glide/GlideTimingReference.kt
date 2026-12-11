@@ -37,7 +37,7 @@ object GlideTimingReference {
      * clock), its `input motionevent`s [EVENT_MS] apart: about 62 px an event along h-e, 126 along w-o.
      * The start key's preview, at most one hop, one frame with nothing, then the trail from the start
      * key at the [SHOWN_AT_MOVE]th move event, about 80 ms and 1.2 to 2.4 key widths of path from the
-     * touch-down: [GestureStartDetector]'s rule; GlideInput.ONSET_MIN_MS (65 ms since r20) comes before
+     * touch-down: [GestureStartDetector]'s rule; GlideInput.ONSET_MIN_MS (50 ms since r20) comes before
      * that move at this pace, so it changes nothing here. GlideInputTest replays it.
      */
     object GboardOnset {
@@ -97,5 +97,11 @@ object GlideTimingReference {
         /** Frog r19c at ONSET_MIN_MS = 34 ms, the same order. */
         val FROG_R19C_LIGHT = listOf(83, 63)
         val FROG_R19C_DARK = listOf(81, 54)
+
+        /** The floor Frog's r19c ran with (GlideInput.ONSET_MIN_MS), ms. */
+        const val FROG_R19C_FLOOR = 34L
+
+        /** recording_metrics' ONSET gate: Frog's touch to trail within this of Gboard's, per stroke and theme. */
+        const val GATE_MS = 17
     }
 }
