@@ -137,6 +137,17 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
         return prefs.getString(layoutKey(language), null)?.let(KeyLayout::byId) ?: KeyLayout.defaultFor(language.locale)
     }
 
+    /**
+     * [keyLayout] as it is once the one-time migration ([migrateGlobalLayout]) has run, without writing
+     * it: for readers on other threads (the spell checker), which must not race the keyboard's own writes.
+     */
+    val keyLayoutReadOnly: KeyLayout
+        get() {
+            val primary = suggestionLanguages.first()
+            prefs.getString(layoutKey(primary), null)?.let(KeyLayout::byId)?.let { return it }
+            return legacyLayout() ?: KeyLayout.defaultFor(primary.locale)
+        }
+
     /** Picks [language]'s key layout; its locale's default is stored as no choice, so it keeps following it. */
     fun setLayoutFor(language: SuggestionLanguage, layout: KeyLayout) {
         migrateGlobalLayout()
@@ -151,10 +162,21 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
      * language's own choice, once; the global keys are then dropped.
      */
     private fun migrateGlobalLayout() {
+        if (prefs.getString(KEY_GLOBAL_LAYOUT, null) == null && prefs.getString(KEY_LEGACY_LANGUAGE, null) == null) return
+        val old = legacyLayout()
+        val primary = suggestionLanguages.first()
+        val edit = prefs.edit().remove(KEY_GLOBAL_LAYOUT).remove(KEY_LEGACY_LANGUAGE)
+        if (old != null && old != KeyLayout.defaultFor(primary.locale) && !prefs.contains(layoutKey(primary))) {
+            edit.putString(layoutKey(primary), old.id)
+        }
+        edit.apply()
+    }
+
+    /** The one layout older versions kept for every language, if one is still saved and known. */
+    private fun legacyLayout(): KeyLayout? {
         val saved = prefs.getString(KEY_GLOBAL_LAYOUT, null)
         val legacy = prefs.getString(KEY_LEGACY_LANGUAGE, null)
-        if (saved == null && legacy == null) return
-        val old = saved?.let(KeyLayout::byId) ?: when (legacy) {
+        return saved?.let(KeyLayout::byId) ?: when (legacy) {
             "de_umlaut" -> KeyLayout.QWERTZ_UMLAUT
             "de", "de_ch" -> KeyLayout.QWERTZ
             "fr" -> KeyLayout.AZERTY
@@ -162,12 +184,6 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
             "en", "it", "pt", "nl" -> KeyLayout.QWERTY
             else -> null
         }
-        val primary = suggestionLanguages.first()
-        val edit = prefs.edit().remove(KEY_GLOBAL_LAYOUT).remove(KEY_LEGACY_LANGUAGE)
-        if (old != null && old != KeyLayout.defaultFor(primary.locale) && !prefs.contains(layoutKey(primary))) {
-            edit.putString(layoutKey(primary), old.id)
-        }
-        edit.apply()
     }
 
     private fun layoutKey(language: SuggestionLanguage) = "key_layout_${language.id}"

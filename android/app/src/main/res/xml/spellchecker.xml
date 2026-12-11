@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frog spell checker (keyboard/spell/FrogSpellCheckerService), as Android's spell checker settings list it.
+     Its gear opens the app. One subtype per language it knows, labelled by the system with the language's
+     name; Deutsch (Schweiz) takes "ss" for "ß". Which words it accepts comes from the keyboard's own
+     languages whatever the subtype: Schweizerdeutsch among them, nothing is underlined. -->
+<spell-checker xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:label="@string/spell_checker_label"
+    android:settingsActivity="xyz.beffa.frog.companion.ui.MainActivity"
+    tools:targetApi="30">
+    <subtype android:subtypeLocale="en" android:languageTag="en" />
+    <subtype android:subtypeLocale="de" android:languageTag="de" />
+    <subtype android:subtypeLocale="de_CH" android:languageTag="de-CH" />
+    <subtype android:subtypeLocale="fr" android:languageTag="fr" />
+    <subtype android:subtypeLocale="it" android:languageTag="it" />
+    <subtype android:subtypeLocale="es" android:languageTag="es" />
+    <subtype android:subtypeLocale="pt" android:languageTag="pt" />
+    <subtype android:subtypeLocale="nl" android:languageTag="nl" />
+</spell-checker>

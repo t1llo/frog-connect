@@ -306,6 +306,7 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
             )
         }
         row { FrogSwitchRow("Auto-correction", autocorrect, { autocorrect = !autocorrect; prefs.autocorrect = autocorrect }) }
+        spellCheckerRows()
         row { FrogSwitchRow("Capitalize sentences", autoCapitalize, { autoCapitalize = !autoCapitalize; prefs.autoCapitalize = autoCapitalize }) }
         row { FrogSwitchRow("Double space for a period", doubleSpace, { doubleSpace = !doubleSpace; prefs.doubleSpacePeriod = doubleSpace }) }
         row {

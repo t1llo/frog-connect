@@ -43,6 +43,7 @@ import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveOnset
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideSession
+import xyz.beffa.frog.companion.keyboard.spell.SharedLexicons
 import xyz.beffa.frog.companion.protocol.ClipKind
 import xyz.beffa.frog.companion.service.CompanionStatus
 import xyz.beffa.frog.companion.service.Link
@@ -314,7 +315,8 @@ class FrogKeyboardService :
         toolbarConfig = toolbarPrefs.toolbar
         theme = buildTheme()
         suggestionEngine = SuggestionEngine(
-            openLexicon = { language -> runCatching { assets.open("dict/$language.dict").use(Lexicon::read) }.getOrNull() },
+            // One copy per process, shared with the Frog spell checker.
+            openLexicon = { language -> runCatching { SharedLexicons.open(this, language) }.getOrNull() },
             store = PrefsHistoryStore(prefs),
             deliver = mainExecutor,
         )
