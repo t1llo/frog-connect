@@ -350,6 +350,39 @@ object EmojiPanelLayout {
     /** Emoji sit 1 px lower than their row's centre by font metrics, as Gboard's do (21 px under a 135 px row's top). */
     const val EMOJI_DROP_DP = 1f / 3f
 
+    /**
+     * The text size factor that brings an emoji drawn by [emojiTextSize] to Gboard's raster size.
+     * The size is fitted from 😀's getTextBounds height, a whole-pixel Rect, so it came out about
+     * 0.3 % small: on r20c, 55 grid glyphs measured a radius (second moment of the ink) 0.9967 of
+     * Gboard's, the 'cat' search results 0.9971 and the skin-tone popup 0.9970, light and dark alike,
+     * each blob ringed by a 1 px outline in the diff. 1 / 0.9968 = 1.0032. It is measured, not derived
+     * from float bounds: the system emoji font is a colour font (bitmap or COLR glyphs), for which
+     * Paint.getTextPath need not give an outline, and its metrics do not give the ink box. The strip's
+     * emoji suggestion has a size of its own and does not use it.
+     */
+    const val GLYPH_SIZE_FACTOR = 1.0032f
+
+    /**
+     * Emoji in the grid, the search results and the skin-tone popup are drawn this many reference
+     * pixels (Gboard at 1080 px, 3 per dp) right of where they were centred: r20c put their ink
+     * centroids 0.17-0.18 px left of Gboard's in all three (dx -0.17, -0.16 and -0.18 px, both
+     * themes; dy +0.07, left as it is). Applied by [glyphX], on top of any whole-pixel move a cell
+     * already makes ([POPUP_GLYPH_DX_DP], [EmojiNudge]).
+     */
+    const val GLYPH_DX_PX = 0.17f
+
+    /** The x an emoji centred on [cx] is drawn at, [GLYPH_DX_PX] right of it at [density]. */
+    fun glyphX(cx: Float, density: Float): Float = cx + GLYPH_DX_PX * density / 3f
+
+    /**
+     * The text size at which the system emoji font draws an emoji [glyphPx] tall, given the height
+     * [boundsAt100] (px) of 😀's getTextBounds at text size 100: scaled to fit, then by
+     * [GLYPH_SIZE_FACTOR] for the bounds' whole-pixel rounding. A height outside 60-160 px (no emoji
+     * font, a failed measure) falls back to Noto Color Emoji's 1.17 em, unscaled.
+     */
+    fun emojiTextSize(glyphPx: Float, boundsAt100: Int): Float =
+        if (boundsAt100 in 60..160) glyphPx * 100f / boundsAt100 * GLYPH_SIZE_FACTOR else glyphPx / 1.17f
+
     /** Top of row [row] of a section whose label band starts at [sectionTop] (px). */
     fun rowTop(sectionTop: Float, row: Int, density: Float): Float =
         sectionTop + (SECTION_HEIGHT_DP + row * ROW_HEIGHT_DP) * density

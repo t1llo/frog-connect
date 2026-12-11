@@ -579,4 +579,29 @@ class EmojiPanelLayoutTest {
         assertEquals(297, (x + f.J_DOT_X + f.DOT_RADIUS).toInt())
         assertEquals(312, (x + f.I_DOT_X + f.DOT_RADIUS).toInt())
     }
+
+    @Test fun emojiTextSizeIsScaledToGboardsRaster() {
+        // 32 dp at density 3: the old size fitted to the whole-pixel bounds height, times 1.0032.
+        assertEquals(1.0032f, EmojiPanelLayout.GLYPH_SIZE_FACTOR, 0f)
+        for (h in listOf(117, 118, 119)) {
+            val old = 96f * 100f / h
+            assertEquals(old * 1.0032f, EmojiPanelLayout.emojiTextSize(96f, h), 1e-4f)
+        }
+        // r20c: Frog's glyph radius 0.9967-0.9971 of Gboard's; the factor brings it within 0.001.
+        for (ratio in listOf(0.9967f, 0.9970f, 0.9971f)) {
+            assertEquals(1f, ratio * EmojiPanelLayout.GLYPH_SIZE_FACTOR, 0.001f)
+        }
+        // No emoji font measured: Noto Color Emoji's 1.17 em, as before.
+        assertEquals(96f / 1.17f, EmojiPanelLayout.emojiTextSize(96f, 0), 1e-4f)
+        assertEquals(96f / 1.17f, EmojiPanelLayout.emojiTextSize(96f, 200), 1e-4f)
+    }
+
+    @Test fun emojiGlyphsMoveAFifthOfAPixelRight() {
+        assertEquals(0.17f, EmojiPanelLayout.GLYPH_DX_PX, 0f)
+        // At Gboard's density 3 the move is 0.17 px; it scales with the density, as the cells do.
+        assertEquals(60.17f, EmojiPanelLayout.glyphX(60f, 3f), 1e-4f)
+        assertEquals(60f + 0.17f * 2.625f / 3f, EmojiPanelLayout.glyphX(60f, 2.625f), 1e-4f)
+        // The popup's whole-pixel move stays on top of it: 1 px left, then 0.17 px right.
+        assertEquals(100f - 1f + 0.17f, EmojiPanelLayout.glyphX(100f + EmojiPanelLayout.POPUP_GLYPH_DX_DP * 3f, 3f), 1e-4f)
+    }
 }

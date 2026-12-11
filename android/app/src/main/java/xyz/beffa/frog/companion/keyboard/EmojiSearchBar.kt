@@ -196,14 +196,8 @@ class EmojiSearchBar(
     private inner class Results : View(context) {
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = run {
-                // The text size at which the emoji font draws a 32 dp emoji, as the panel's grid.
-                val p = Paint().apply { textSize = 100f }
-                val r = Rect()
-                p.getTextBounds("😀", 0, 2, r)
-                val h = r.height().toFloat()
-                if (h in 60f..160f) dp(32f) * 100f / h else dp(32f) / 1.17f
-            }
+            // The text size at which the emoji font draws a 32 dp emoji, as the panel's grid.
+            textSize = emojiTextSize(dp(32f))
             EmojiFont.registerSize(textSize)
         }
         private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -240,7 +234,7 @@ class EmojiSearchBar(
                         pressedRadius, pressedRadius, pressPaint,
                     )
                 }
-                EmojiFont.drawInCell(canvas, results[i], cx, cy + dy, emojiPaint)
+                EmojiFont.drawInCell(canvas, results[i], EmojiPanelLayout.glyphX(cx, density), cy + dy, emojiPaint)
             }
         }
 

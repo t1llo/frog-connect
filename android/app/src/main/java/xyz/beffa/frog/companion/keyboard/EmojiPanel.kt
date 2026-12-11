@@ -760,7 +760,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                             canvas.drawText(sec.items[i], cx, baseline(emoticonPaint, cy), emoticonPaint)
                             emoticonPaint.textSize = base
                         } else {
-                            EmojiFont.drawInCell(canvas, sec.items[i], cx, cy + emojiDy, emojiPaint)
+                            EmojiFont.drawInCell(canvas, sec.items[i], EmojiPanelLayout.glyphX(cx, theme.density), cy + emojiDy, emojiPaint)
                             if (sec.cells?.get(i)?.hasVariants == true) {
                                 canvas.save()
                                 canvas.translate(
@@ -1147,7 +1147,7 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             for (i in items.indices) {
                 val r = rects[i]
                 if (i == hover) canvas.drawRoundRect(r, pressedRadius, pressedRadius, hoverPaint)
-                EmojiFont.drawInCell(canvas, items[i], r.centerX() + glyphDx, r.centerY() + dy, emojiPaint, nudge = false)
+                EmojiFont.drawInCell(canvas, items[i], EmojiPanelLayout.glyphX(r.centerX() + glyphDx, theme.density), r.centerY() + dy, emojiPaint, nudge = false)
             }
         }
     }
@@ -1272,16 +1272,6 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             }
             return true
         }
-    }
-
-    /** Text size at which the system emoji font draws an emoji [glyph] px tall. */
-    private fun emojiTextSize(glyph: Float): Float {
-        val p = Paint()
-        p.textSize = 100f
-        val r = Rect()
-        p.getTextBounds("😀", 0, 2, r)
-        val h = r.height().toFloat()
-        return if (h in 60f..160f) glyph * 100f / h else glyph / 1.17f
     }
 
     /** Filled category glyphs and the bar's smiley, drawn from our own shapes on a 24-unit grid. */
@@ -1672,3 +1662,19 @@ internal object EmojiGlyphs {
         end(canvas, paint)
     }
 }
+
+/**
+ * The height of 😀's getTextBounds at text size 100 in the system emoji font, measured once per
+ * process (a view built later reuses it).
+ */
+private val emojiBoundsAt100: Int by lazy {
+    val r = Rect()
+    Paint().apply { textSize = 100f }.getTextBounds("😀", 0, 2, r)
+    r.height()
+}
+
+/**
+ * Text size at which the system emoji font draws an emoji [glyph] px tall, at Gboard's raster size
+ * ([EmojiPanelLayout.emojiTextSize]): the panel's grid and skin-tone popup and the search results.
+ */
+internal fun emojiTextSize(glyph: Float): Float = EmojiPanelLayout.emojiTextSize(glyph, emojiBoundsAt100)
