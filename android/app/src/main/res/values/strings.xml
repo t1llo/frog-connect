@@ -9,6 +9,8 @@
     <string name="shortcut_send_long">Send clipboard to Mac</string>
     <string name="keyboard_label">Frog Keyboard</string>
     <string name="keyboard_subtype">Frog Keyboard</string>
+    <!-- Frog spell checker, as Android's spell checker settings list it. -->
+    <string name="spell_checker_label">Frog spell checker</string>
     <!-- Frog Keyboard's subtypes in the system "Change keyboard" dialog: each language by its own name, then its key layout. -->
     <string name="subtype_en_us" translatable="false">English (US)</string>
     <string name="subtype_es_us" translatable="false">Español (EE.UU.)</string>

@@ -137,6 +137,21 @@
                 android:resource="@xml/method" />
         </service>
 
+        <!-- Frog spell checker: picked in Android's spell checker settings, it underlines what the keyboard's
+             dictionaries do not know, never Schweizerdeutsch or words typed before (keyboard/spell). -->
+        <service
+            android:name=".keyboard.spell.FrogSpellCheckerService"
+            android:exported="true"
+            android:label="@string/spell_checker_label"
+            android:permission="android.permission.BIND_TEXT_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.textservice.SpellCheckerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.textservice.scs"
+                android:resource="@xml/spellchecker" />
+        </service>
+
         <receiver
             android:name=".service.BootReceiver"
             android:exported="true">
@@ -165,6 +180,10 @@
         </intent>
         <intent>
             <action android:name="android.view.InputMethod" />
+        </intent>
+        <!-- Settings names the spell checker in use when it is not Frog's. -->
+        <intent>
+            <action android:name="android.service.textservice.SpellCheckerService" />
         </intent>
         <!-- androidx.emoji2 finds the phone's emoji font provider (Play services) through this
              action; the AAR does not declare it, so without it API 30+ hides the provider. -->
