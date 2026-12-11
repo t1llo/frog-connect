@@ -298,6 +298,18 @@ class EmojiSearchBar(
         private val titleSplit = EmojiGlyphs.bundledMedium
         private val titleSearchX = dp(EmojiSearchLayout.TITLE_X_DP) +
             if (titleSplit) dp(EmojiSearchLayout.TITLE_SEARCH_DX_DP) else 0f
+        /**
+         * The bundled face's S is drawn wider ([EmojiSearchLayout.TITLE_S_WIDEN]) about its right ink edge;
+         * "earch" stays. getTextBounds already applies the paint's textScaleX.
+         */
+        private val titleSRight = titleSearchX +
+            Rect().also { titlePaint.getTextBounds(EmojiSearchLayout.TITLE_SEARCH, 0, 1, it) }.right
+        private val titleSPaint = Paint(titlePaint).apply {
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = EmojiSearchLayout.TITLE_S_STROKE_PX / 3f * density
+        }
+        private val titleEarchX = titleSearchX +
+            titlePaint.getRunAdvance(EmojiSearchLayout.TITLE_SEARCH, 0, EmojiSearchLayout.TITLE_SEARCH.length, 0, EmojiSearchLayout.TITLE_SEARCH.length, false, 1)
         /** Each glyph's origin: its place in a plain run after "Search ", moved by its fitted offset. */
         private val titleEmojiX = FloatArray(EmojiSearchLayout.TITLE_EMOJI.length).also { xs ->
             val word = EmojiSearchLayout.TITLE_EMOJI
@@ -361,7 +373,11 @@ class EmojiSearchBar(
                 canvas.drawCircle(backCx, backCy, backR, paint)
                 EmojiGlyphs.drawBack(canvas, backCx, backCy, glyphUnit, theme.ink, iconPaint)
                 if (titleSplit) {
-                    canvas.drawText("Search", titleSearchX, titleBaseline, titlePaint)
+                    val widened = canvas.save()
+                    canvas.scale(EmojiSearchLayout.TITLE_S_WIDEN, 1f, titleSRight, titleBaseline)
+                    canvas.drawText(EmojiSearchLayout.TITLE_SEARCH, 0, 1, titleSearchX, titleBaseline, titleSPaint)
+                    canvas.restoreToCount(widened)
+                    canvas.drawText(EmojiSearchLayout.TITLE_SEARCH, 1, EmojiSearchLayout.TITLE_SEARCH.length, titleEarchX, titleBaseline, titlePaint)
                     val word = EmojiSearchLayout.TITLE_EMOJI
                     for (i in titleEmojiX.indices) canvas.drawText(word, i, i + 1, titleEmojiX[i], titleBaseline, titlePaint)
                 } else {

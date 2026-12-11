@@ -244,6 +244,11 @@ class EmojiPanelLayoutTest {
      * EMOTIONS": Gboard S37 M65 I99 L113 E136 Y159 S184 | A221 N252 D281 | E324 M348 O382 T411 I438
      * O450 N483 S510 (line ends at 529); Frog S37 M63 I99 L113 E136 Y158 S183 | A219 N249 D279 | E320
      * M345 O380 T411 I437 O449 N483 S511 (ends at 529).
+     *
+     * r20: r19c (r18's fit, both themes) ends at 530 against 529, the ink centroid x 285.95 against
+     * Gboard's 284.77. 0.0855 em ended at 529 (centroid 0.44 px right) but rendered N, E and M 3 px
+     * left (max 3, sum 25) and the band 25% further from Gboard's pixels (864 to 1079 light), so the
+     * r18 tracking stays: the 1 px is the bundled face's letter widths, not their places.
      */
     @Test fun sectionLabelWordGapsOpenToGboards() {
         val textPx = 36f
@@ -282,6 +287,8 @@ class EmojiPanelLayoutTest {
             sum += abs(rendered[k] - gboard[k])
         }
         assertEquals(18, sum)
+        // r20 render (and r19c on the device), both themes: the line ends at 530, 1 px past Gboard's
+        // 529; text_edges.py checks that right edge too, allowing the caption 2 px.
     }
 
     @Test fun sectionLabelFitAppliesToTheBundledFaceOnly() {
@@ -486,6 +493,23 @@ class EmojiPanelLayoutTest {
         assertEquals(EmojiPanelLayout.HINT_DROP_DP, EmojiPanelLayout.hintDropDp(bundled = true), 0f)
         assertEquals(111f, EmojiPanelLayout.hintXDp(bundled = false) * 3f, 0.01f)
         assertEquals(0f, EmojiPanelLayout.hintDropDp(bundled = false), 0f)
+    }
+
+    @Test fun searchHintSWidensToGboardsS() {
+        // r20, r19c emoji (both themes): Gboard's "Search" inks x 489-636, centroid x 560.84 light and
+        // 561.75 dark (inkbox.py); Frog's 491-636, 1.4 and 1.2 px right of it. Letter by letter only the
+        // S differs: Gboard's 489-513, the bundled face's 491-513 (e518 a545 r572 h615 match). Widening
+        // the whole word (1.064, from 110.5 px) left e to c 1-2 px off; the S alone is drawn wider
+        // about its right ink edge instead: 23 columns become 24.6 and the S inks from 489.
+        assertEquals(1.07f, EmojiPanelLayout.HINT_S_WIDEN, 0f)
+        assertEquals(489f, 514f - 23f * EmojiPanelLayout.HINT_S_WIDEN, 0.5f)
+        // Rendered (render_probe, both themes): ink 489-636, S 489-513 with Gboard's ink, the centroid
+        // 0.34 px (light) and 0.21 px (dark) right of Gboard's in the same box; the rest of the word
+        // and the h's height ([HINT_H_STRETCH] 1.05: 1.075 reaches y 1188 but takes the centroid past
+        // half a pixel) unchanged.
+        assertEquals(112.5f, EmojiPanelLayout.HINT_X_DP * 3f, 0.01f)
+        assertEquals(1.05f, EmojiPanelLayout.HINT_WIDTH, 0f)
+        assertEquals(1.05f, EmojiPanelLayout.HINT_H_STRETCH, 0f)
     }
 
     @Test fun skinTonePopupCellsAre116PxApartInEveryRow() {

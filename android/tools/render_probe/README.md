@@ -42,8 +42,9 @@ Gboard's `symbols2__gboard__<theme>.png` (IoU at 60 and 100, ink, ink box; C141b
 `RenderProbeTest.panels` also draws the emoji panel (`emoji_panel`), the emoji search (`emoji_search`)
 and the Theme page (`theme_page`, the Compose screen in a bare activity), with the bundled faces, as
 on a device without Google Sans Text. `text_edges.py` prints the left ink edges of the text r18 fitted
-there (the section label, the bar's ABC, "Search emoji" and "Theme") against Gboard's r17c edges and
-exits non-zero when one is further off than its fit allows:
+there (the section label, the pill's "Search" hint, the bar's ABC, "Search emoji" and "Theme") against
+Gboard's device edges, and the right ink edge of the label, the hint and the title, and exits non-zero
+when one is further off than its fit allows:
 
 ```sh
 python3 tools/render_probe/text_edges.py /tmp/render-head

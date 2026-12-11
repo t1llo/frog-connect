@@ -62,7 +62,8 @@ object EmojiPanelLayout {
      * [HINT_X_DP] into the pill, [HINT_DROP_DP] under the font's centred baseline, [HINT_WIDTH] wide
      * (was 1.08) and the h [HINT_H_STRETCH] tall: ink (490,1189)-(637,1227) against Gboard's
      * (489,1188)-(637,1227), was (489,1190)-(639,1226); every letter within 1 px. Ink 1-2% over
-     * Gboard's in both themes (was 2%).
+     * Gboard's in both themes (was 2%). r20: r19c (inkbox.py) measured Gboard's ink at x 489-636 and
+     * Frog's at 491-636, the same right edge; only the S differs, so it is widened alone ([HINT_S_WIDEN]).
      */
     const val HINT_X_DP = 112.5f / 3f
     const val HINT_DROP_DP = 1f / 3f
@@ -76,6 +77,14 @@ object EmojiPanelLayout {
     fun hintDropDp(bundled: Boolean): Float = if (bundled) HINT_DROP_DP else 0f
     const val HINT_WIDTH = 1.05f
     const val HINT_H_STRETCH = 1.05f
+    /**
+     * r20: the bundled face's S is narrower than Gboard's (r19c emoji, both themes: 491-513 against
+     * 489-513, the rest of the word on Gboard's letters), so it is drawn this much wider about its
+     * right ink edge. Rendered: ink 489-636 like Gboard's, S 489-513 with Gboard's ink, the centroid
+     * 0.34 / 0.21 px (light / dark) right of Gboard's (was 1.4 / 1.2). A wider word (1.064 from
+     * 110.5 px) matched the box too but put e to c 1-2 px left.
+     */
+    const val HINT_S_WIDEN = 1.07f
 
     class Header(
         val backCx: Float,
@@ -303,7 +312,16 @@ object EmojiPanelLayout {
      */
     const val LABEL_X_DP = 36.17f / 3f
     const val LABEL_BASELINE_DP = 17.17f
-    /** Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM]. */
+    /**
+     * Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM].
+     * r20 kept it: r19c ends the line at 530 against Gboard's 529 (centroid x 285.95 against 284.77),
+     * but 0.0855 em, which ends at 529 with the centroid 0.44 px right, put N, E and M of the middle
+     * words 3 px left (left-edge errors max 3, sum 25 against r18's 2 and 18) and raised the caption
+     * band's pixel difference to Gboard's capture from 864 to 1079 (light; 940 to 1148 dark). No
+     * tracking, word spacing and start (0.0805-0.0860 em, 0.625-2.4 px, 35.6-36.8 px) ending at 529
+     * kept every edge within 2 px or the difference under 989: the 1 px and the centroid are the
+     * bundled face's letter widths (the last S 19 px against Gboard's 20, M and O 2 px wider).
+     */
     const val LABEL_TRACKING_EM = 0.0870f
     /** The tracking the system Google Sans Text keeps: the pre-r18 value, as r18 measured only the bundled face. */
     const val SYSTEM_LABEL_TRACKING_EM = 0.0874f
@@ -532,6 +550,19 @@ object EmojiSearchLayout {
      * own spacing and draws one run.
      */
     const val TITLE_SEARCH_DX_DP = 1f / 3f
+    /** The title's first word, its S drawn on its own ([TITLE_S_WIDEN]) in the bundled face. */
+    const val TITLE_SEARCH = "Search"
+    /**
+     * r20: the bundled medium face's S is narrower and lighter than Gboard's (r19c emoji_search, both
+     * themes: 159-189 against 158-189, ink 502 against 523), which alone held the title's centroid about
+     * 0.7 px right. It is drawn this much wider about its right ink edge and stroked [TITLE_S_STROKE_PX]
+     * (reference px). Rendered: S 158-189 with ink 521 against 523, the title 158-514 against 158-515,
+     * every left edge within 1 px, the centroid 0.20 / 0.19 px (light / dark) left of Gboard's to
+     * y 1011 (was 1.36 / 1.28 right). [TITLE_SEARCH_DX_DP] 0 instead reached 158 but left e and a 2 px
+     * off and the centroid 0.8 px right.
+     */
+    const val TITLE_S_WIDEN = 1.045f
+    const val TITLE_S_STROKE_PX = 0.15f
     /** The title's second word, drawn glyph by glyph in the bundled face. */
     const val TITLE_EMOJI = "emoji"
     /**
@@ -568,7 +599,9 @@ object EmojiSearchLayout {
      * row's centre is 80.25 px below the card's top (the yarn ball half a pixel under a 159 px grid's
      * 79.5), and the next rows follow [RESULT_ROW_STEP_DP] apart: Gboard's second-row cat faces are
      * inked at 1267-1357 on both captures, 1 px under 160.5 px rows' 1268-1358 and 2 px over 159 px
-     * rows' 1265-1355. Centres at 80.25 and 239.75 px fit both rows within half a pixel.
+     * rows' 1265-1355. Centres at 80.25 and 239.75 px fit both rows within half a pixel. r20: r19c
+     * has both keyboards' second-row tops at 1267 and every cell's ink centroid 0.05-0.13 px under
+     * Gboard's in both rows, so the step stays.
      */
     const val RESULT_ROW1_CENTER_DP = 80.25f / 3f
     /** Distance between result row centres; see [RESULT_ROW1_CENTER_DP]. */
