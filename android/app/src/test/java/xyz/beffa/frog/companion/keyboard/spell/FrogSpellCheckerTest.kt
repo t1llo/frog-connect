@@ -83,7 +83,7 @@ class FrogSpellCheckerTest {
     }
 
     @Test fun theKeyboardsSavedWordsAreKnown() {
-        val prefs = MemoryPrefs("learned_words" to "grüezi\t3\tGrüezi\nfrog\t1", "kept_words" to "helo")
+        val prefs = MemoryPrefs("learned_words" to "grüezi\t3\tGrüezi\nfrog\t2", "kept_words" to "helo")
         val known = SavedKnownWords(KeyboardPrefs(prefs))
         assertTrue(known.knows("Grüezi"))
         assertTrue(known.knows("grüezi"))
@@ -93,10 +93,34 @@ class FrogSpellCheckerTest {
         // The keyboard saves again: read from then on.
         val before = known.history()
         assertSame(before, known.history())
-        prefs.edit().putString("learned_words", "grüezi\t3\tGrüezi\nmitenand\t1").apply()
+        prefs.edit().putString("learned_words", "grüezi\t3\tGrüezi\nmitenand\t2").apply()
         assertTrue(known.knows("mitenand"))
         assertFalse(known.knows("frog"))
         assertTrue(known.history() !== before)
+    }
+
+    @Test fun aWordTypedOnceIsTheOneBeingChecked() {
+        // The keyboard learns each word it commits at once: a typo typed once is in the history, and still a typo.
+        val prefs = MemoryPrefs("learned_words" to "tset\t1\nmitenand\t2")
+        val known = SavedKnownWords(KeyboardPrefs(prefs))
+        assertFalse(known.knows("Tset"))
+        assertTrue(known.knows("mitenand"))
+        val text = "Das ist ein Tset"
+        assertEquals(listOf("Tset"), flagged(checker(known = known).checkSentence(text, 5, false), text))
+        // Typed a second time, it is the person's word.
+        prefs.edit().putString("learned_words", "tset\t2\nmitenand\t2").apply()
+        assertTrue(flagged(checker(known = known).checkSentence(text, 5, false), text).isEmpty())
+    }
+
+    @Test fun removedSuggestionsAreNoCorrections() {
+        val prefs = MemoryPrefs()
+        val known = SavedKnownWords(KeyboardPrefs(prefs))
+        val suggested = { checker(known = known, history = known.history()).checkSentence("Hauss", 5, false).single().verdict.suggestions }
+        assertTrue(suggested().toString(), "Haus" in suggested())
+        // Removed from the strip with "Remove suggestion": the keyboard blocks it, and so does the spell checker.
+        prefs.edit().putString("blocked_words", "haus").apply()
+        assertTrue(known.history().isBlocked("Haus"))
+        assertFalse(suggested().toString(), "Haus" in suggested())
     }
 
     @Test fun suggestsThePersonsOwnWords() {
