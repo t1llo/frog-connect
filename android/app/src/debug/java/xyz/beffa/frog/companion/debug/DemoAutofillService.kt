@@ -29,7 +29,8 @@ import androidx.autofill.inline.v1.InlineSuggestionUi
 /**
  * Debug builds only: a pretend password manager for captures of the keyboard's autofill chips. It
  * offers one login, as an inline suggestion, for password fields of this app (the keyboard
- * playground) and nothing anywhere else. Turn it on with
+ * playground), else for its email fields (`--es field email`: a text field's row, side buttons and the
+ * clip chip leading, C53), and nothing anywhere else. Turn it on with
  *
  *     adb shell settings put secure autofill_service com.tillo.frogcompanion/xyz.beffa.frog.companion.debug.DemoAutofillService
  *
@@ -51,7 +52,8 @@ class DemoAutofillService : AutofillService() {
     private fun response(request: FillRequest): FillResponse? {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
         if (structure.activityComponent?.packageName != packageName) return null
-        val target = passwordField(structure) ?: return null
+        val password = field(structure, ::isPassword)
+        val target = password ?: field(structure, ::isEmail) ?: return null
         val spec = request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull() ?: return null
         if (!UiVersions.getVersions(spec.style).contains(UiVersions.INLINE_UI_VERSION_1)) return null
 
@@ -72,29 +74,35 @@ class DemoAutofillService : AutofillService() {
         }
         @Suppress("DEPRECATION")
         val dataset = Dataset.Builder()
-            .setValue(target, AutofillValue.forText(PASSWORD), menu, inline)
+            .setValue(target, AutofillValue.forText(if (password != null) PASSWORD else LOGIN), menu, inline)
             .build()
         return FillResponse.Builder().addDataset(dataset).build()
     }
 
-    /** The first text password field in the window. */
-    private fun passwordField(structure: AssistStructure): AutofillId? {
+    /** The first field in the window that [wanted] says is one. */
+    private fun field(structure: AssistStructure, wanted: (Int) -> Boolean): AutofillId? {
         for (i in 0 until structure.windowNodeCount) {
-            find(structure.getWindowNodeAt(i).rootViewNode)?.let { return it }
+            find(structure.getWindowNodeAt(i).rootViewNode, wanted)?.let { return it }
         }
         return null
     }
 
-    private fun find(node: AssistStructure.ViewNode): AutofillId? {
-        val type = node.inputType
-        val variation = type and InputType.TYPE_MASK_VARIATION
-        if (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
-            (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
-        ) {
-            node.autofillId?.let { return it }
-        }
-        for (i in 0 until node.childCount) find(node.getChildAt(i))?.let { return it }
+    private fun find(node: AssistStructure.ViewNode, wanted: (Int) -> Boolean): AutofillId? {
+        if (wanted(node.inputType)) node.autofillId?.let { return it }
+        for (i in 0 until node.childCount) find(node.getChildAt(i), wanted)?.let { return it }
         return null
+    }
+
+    private fun isPassword(type: Int): Boolean {
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+    }
+
+    private fun isEmail(type: Int): Boolean {
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
     }
 
     /** A key in the keyboard's ink colour for this theme, drawn by Frog. */
