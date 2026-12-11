@@ -343,6 +343,38 @@ object GlideTestKit {
     /** [uinputGlide]'s stroke: its samples, the DOWN first, and when it lifts. */
     class UinputStroke(val samples: Trace, val liftAt: Long)
 
+    /**
+     * rec_glide's [word] at a pace, as the app receives it: with [eventMs] null, the r18c capture's
+     * uinput timeline ([uinputGlide]: a sample every 7.3 ms over 700 ms, sample for sample the capture's
+     * ts_rec_glide.json, 73 samples for hello and 97 for world, w-o at +175 ms, back on r at +350, l at
+     * +525, d at +700, the lift at +707) in 60 Hz frame batches from [phase] ms after the DOWN; else one
+     * `input motionevent` every [eventMs] ([recGlidePath], [eventBatches]), lifted [liftAfter] ms after
+     * the last. The DOWN is at [t0].
+     */
+    fun recGlideStroke(word: String, eventMs: Long? = null, phase: Double = 0.0, t0: Long = 5_000L, liftAfter: Long = 16): PacedStroke {
+        if (eventMs == null) {
+            val stroke = uinputGlide(word, t0 = t0)
+            return PacedStroke(stroke.samples, frameBatches(stroke.samples, phase = phase), stroke.liftAt)
+        }
+        val path = recGlidePath(word)
+        val samples = Trace(path.xs, path.ys, LongArray(path.size) { t0 + it * eventMs })
+        val batches = eventBatches(path, eventMs, t0)
+        return PacedStroke(samples, batches, batches.last().at + liftAfter)
+    }
+
+    /** [recGlideStroke]'s stroke: its [samples] (the DOWN first), how they are handed over, and when it lifts. */
+    class PacedStroke(val samples: Trace, val batches: List<Batch>, val liftAt: Long) {
+        /** How long (key widths of [keyWidth]) the path drawn by [time] is. */
+        fun lengthAt(time: Long, keyWidth: Float): Float {
+            var length = 0f
+            for (i in 1 until samples.size) {
+                if (samples.ts[i] > time) break
+                length += hypot(samples.xs[i] - samples.xs[i - 1], samples.ys[i] - samples.ys[i - 1])
+            }
+            return length / keyWidth
+        }
+    }
+
     /** Python's `int(math.floor(v + 0.5))`, touchscript.py's `_round`. */
     private fun pyRound(v: Double): Int = kotlin.math.floor(v + 0.5).toInt()
 
