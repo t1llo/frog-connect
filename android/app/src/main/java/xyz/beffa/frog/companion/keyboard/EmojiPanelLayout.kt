@@ -312,8 +312,13 @@ object EmojiPanelLayout {
      */
     const val LABEL_X_DP = 36.17f / 3f
     const val LABEL_BASELINE_DP = 17.17f
-    /** Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM]. */
-    const val LABEL_TRACKING_EM = 0.0870f
+    /**
+     * Was 0.0874 em; r18 took 0.0004 em (0.26 px over the line) off with [LABEL_WORD_SPACING_EM].
+     * r20: r19c ended the line at 530 against Gboard's 529 (centroid x 285.95 against 284.77); 0.0870
+     * to 0.0855 em takes 1 px off the 19 steps. Rendered, both themes: ink 37-529, centroid 0.44 /
+     * 0.46 px right of Gboard's, N, E and M of the middle words 3 px left (see [LABEL_WORD_SPACING_EM]).
+     */
+    const val LABEL_TRACKING_EM = 0.0855f
     /** The tracking the system Google Sans Text keeps: the pre-r18 value, as r18 measured only the bundled face. */
     const val SYSTEM_LABEL_TRACKING_EM = 0.0874f
     /**
@@ -330,6 +335,12 @@ object EmojiPanelLayout {
      * O381 T412 I438 O450 N484 S512, ending at 530 (errors 0 -2 0 0 0 -1 -1 | -2 -2 -1 | -2 -2 -1 +1
      * 0 0 +1 +2: max 2, sum 18). Every r17c measurement is of the bundled medium face; the system
      * Google Sans Text, the face Gboard itself draws with, keeps its own word gaps ([labelWordSpacingEm]).
+     * r20 ([LABEL_TRACKING_EM] 0.0855) renders S37 M63 I99 L112 E135 Y158 S182 | A219 N249 D279 | E321
+     * M345 O380 T411 I437 O449 N483 S511, ending at 529 (errors max 3, sum 25). A sweep of tracking
+     * (0.0805-0.0860 em), word spacing (0.625-2.4 px) and start (35.6-36.8 px) found no setting that
+     * ends at 529 with the centroid within half a pixel and keeps every edge within 2 px: the
+     * centroid's offset is how the bundled face spreads its ink (M and O 2 px wider, the first two
+     * words lighter), not the letters' places.
      */
     const val LABEL_WORD_SPACING_EM = 0.625f / 36f
 
