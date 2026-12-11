@@ -3929,7 +3929,8 @@ class FrogKeyboardService :
         val word = glideSession.word ?: return null
         if (suggestionsOff || composing.isNotEmpty()) return null
         val emoji = glideEngine?.let { stripEmojiFor(word, it.emojiFor(word)) }
-        return GlideRules.afterGlideSlots(word, glideSession.alternatives, emoji)
+        // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages.
+        return GlideRules.afterGlideSlots(word, GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages), emoji)
     }
 
     // Password managers ----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
 import xyz.beffa.frog.companion.keyboard.TextRules
 import java.util.Locale
 
@@ -93,6 +94,53 @@ object GlideRules {
 
     private fun isAcronymFor(alternative: String, word: String): Boolean =
         alternative.count { it.isUpperCase() } >= 2 && alternative.none { it.isLowerCase() } && word.any { it.isLowerCase() }
+
+    /**
+     * The glided [word] as its keys spell it: its letters with each run of one letter (in any case) taken
+     * once, in the word's own case ("hello" -> "helo", "Hello" -> "Helo", "HELLO" -> "HELO"), the keys the
+     * trace passes ([GlideIndex.keysOf] for plain letters). Null when that is the word itself ("world"),
+     * has fewer than [KEY_SPELLING_MIN] letters ("all" -> "al"), or the word has anything but plain
+     * letters: an apostrophe, hyphen or digit, or an accent that folds onto another key ([GlideIndex.fold]).
+     */
+    fun keySpelling(word: String): String? {
+        var out: StringBuilder? = null
+        var last = ' '
+        for ((i, ch) in word.withIndex()) {
+            if (!ch.isLetter()) return null
+            val c = ch.lowercaseChar()
+            if (GlideIndex.fold(c) != null) return null
+            if (i > 0 && c == last) {
+                if (out == null) out = StringBuilder(word.length).append(word, 0, i)
+            } else {
+                out?.append(ch)
+            }
+            last = c
+        }
+        return out?.takeIf { it.length >= KEY_SPELLING_MIN }?.toString()
+    }
+
+    /**
+     * A glided [word]'s [alternatives] (best first, the word among them or not) with the word's
+     * [keySpelling] in front, Gboard's left slot after a glide: "helo | 🤗 | help" after "hello" (rec_glide
+     * r14c-r19c, 12 of 12 runs, both themes), "helo | hello | help" without an emoji; the decoder's best
+     * alternative moves to the right slot. Only when the strip offers it ([offers]) and it is not among
+     * [alternatives] already in any case (a learned "helo" the decoder ranks first stays where it is).
+     * Never while Schweizerdeutsch is one of [languages]: what the strip offers there stays the person's
+     * own words and the dictionary's. The glided word, the decode and the learned words are untouched;
+     * a tap on the key spelling swaps it in as any alternative.
+     */
+    fun withKeySpelling(word: String, alternatives: List<String>, languages: List<SuggestionLanguage>): List<String> {
+        if (SuggestionLanguage.GSW in languages) return alternatives
+        val spelt = keySpelling(word) ?: return alternatives
+        if (!offers(spelt, word) || alternatives.any { it.equals(spelt, ignoreCase = true) }) return alternatives
+        val out = ArrayList<String>(alternatives.size + 1)
+        out.add(spelt)
+        out.addAll(alternatives)
+        return out
+    }
+
+    /** The fewest letters a glided word's [keySpelling] has for the strip to offer it. */
+    const val KEY_SPELLING_MIN = 3
 
     /**
      * The live word to show for a glide in progress, from the decoder's [candidates] (best first, from a

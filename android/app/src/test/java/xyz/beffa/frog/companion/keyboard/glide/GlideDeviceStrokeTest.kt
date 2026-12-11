@@ -8,6 +8,7 @@ import xyz.beffa.frog.companion.keyboard.GlideStroke
 import xyz.beffa.frog.companion.keyboard.GlideTrail
 import xyz.beffa.frog.companion.keyboard.Lexicon
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
 import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.io.File
 import java.util.Locale
@@ -107,15 +108,19 @@ class GlideDeviceStrokeTest {
         assertEquals("shifts of up to 40 px that lose 'meeting'", 0, flips)
     }
 
+    /** As the service's glideStripSlots: the glided word's key spelling first, then the decoder's alternatives. */
+    private fun alternatives(words: List<String>): List<String> = GlideRules.withKeySpelling(words[0], words, listOf(SuggestionLanguage.EN))
+
     /** The two words the strip shows beside a glided word (and its emoji), as the service lays it out. */
     private fun sides(got: List<GestureDecoder.Candidate>): List<String> =
-        got.drop(1).map { it.word }.filter { GlideRules.offers(it, got[0].word) }.distinct().take(2)
+        alternatives(got.map { it.word }).filter { GlideRules.offers(it, got[0].word) }.distinct().take(2)
 
     /**
      * rec_glide after the lift: Gboard "works | 🌍 | worlds" and "helo | 🤗 | help"; round 4 offered
      * "wield | 🌍 | world's" (a rare word tracing nearly the same keys, and an apostrophe form of
      * "worlds") and "help | 🤗 | halo". The capture's own strokes, at its event pace, with and without
-     * the context bonus "hello" gives "world" (which once pushed every other word out of reach).
+     * the context bonus "hello" gives "world" (which once pushed every other word out of reach). Beside
+     * hello: its key spelling "helo" (r20, GlideRules.withKeySpelling) and the best common word, "help".
      */
     @Test fun recGlideOffersCommonAlternatives() {
         val afterHello = GlideRules.contextOf(listOf("there", "world", "and", "everyone"))
@@ -131,9 +136,10 @@ class GlideDeviceStrokeTest {
                 val h = decoder.decodeWithAlternatives(kb, stroke.xs, stroke.ys, stroke.size, context)
                 assertEquals("hello", h[0].word)
                 val offered = sides(h)
-                assertEquals("${h.map { it.word }}", 2, offered.size)
-                assertTrue("${h.map { it.word }}", "help" in offered)
-                assertTrue("${h.map { it.word }}", offered.all { index.prior[index.idOf(it)] >= GlideRules.COMMON_PRIOR })
+                assertEquals("${h.map { it.word }}", listOf("helo", "help"), offered)
+                // The decoder's own alternatives are common words; the key spelling is none.
+                assertTrue("${h.map { it.word }}", offered.drop(1).all { index.prior[index.idOf(it)] >= GlideRules.COMMON_PRIOR })
+                assertEquals(-1, index.idOf("helo"))
             }
         }
     }
@@ -141,7 +147,8 @@ class GlideDeviceStrokeTest {
     /**
      * Gboard's strip after rec_glide's and glide_hello_world's "hello world" (r07c, r08), captured light
      * then dark, each in a new field: "works | 🌍 | worlds", "would | 🌍 | works", "works | 🌍 | wood" and
-     * the like, a lone globe once in eight; "helo | 🤗 | help" after every hello. The four glides replayed
+     * the like, a lone globe once in eight; "helo | 🤗 | help" after every hello (Frog's too from r20, the
+     * key spelling in front of the decoder's best alternative). The four glides replayed
      * through [GlideInput] with the history the service keeps (each glided word learned as it is typed,
      * after the word before it): world keeps two alternatives beside its globe every time, however often
      * the pair was written (r08's rule that dropped them from the third time is gone).
@@ -156,16 +163,16 @@ class GlideDeviceStrokeTest {
             val h = decoder.decodeWithAlternatives(kb, helloStroke.xs, helloStroke.ys, helloStroke.size, null).map { it.word }
             assertEquals("hello", h.first())
             // The field's first word: nothing before it.
-            val helloStrip = GlideRules.afterGlideSlots("hello", h, "🤗")
+            val helloStrip = GlideRules.afterGlideSlots("hello", alternatives(h), "🤗")
             history.learn("hello", null, sentenceStart = true)
             val world = GlideTestKit.recGlidePath("world")
             val stroke = strokeOf(kb, world.xs, world.ys, 34)
             val w = decoder.decodeWithAlternatives(kb, stroke.xs, stroke.ys, stroke.size, afterHello).map { it.word }
             assertEquals("world", w.first())
-            val worldStrip = GlideRules.afterGlideSlots("world", w, "🌍")
+            val worldStrip = GlideRules.afterGlideSlots("world", alternatives(w), "🌍")
             history.learn("world", "hello")
             strips.add("${helloStrip.words} ${worldStrip.words}")
-            assertTrue("$scene: $strips", helloStrip.words[0].isNotEmpty() && helloStrip.words[2].isNotEmpty())
+            assertEquals("$scene: $strips", listOf("helo", "", "help"), helloStrip.words)
             assertEquals("$scene: $strips", setOf("works", "worlds"), setOf(worldStrip.words[0], worldStrip.words[2]))
             assertEquals("", worldStrip.words[1])
             assertEquals("🌍", worldStrip.emoji)

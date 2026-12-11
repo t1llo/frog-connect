@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
 import xyz.beffa.frog.companion.keyboard.TextRules
 import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Locale
@@ -139,11 +140,16 @@ class GlideSessionTest {
                 if (GlideRules.needsLeadingSpace(editor.text)) editor.commit(" ")
                 session.commit(editor, words.first(), words)
                 history.learn(word, before, sentenceStart = before == null)
-                val strip = GlideRules.afterGlideSlots(session.word!!, session.alternatives, emoji)
+                // As the service's glideStripSlots: the word's key spelling first (r20), English only.
+                val strip = GlideRules.afterGlideSlots(session.word!!, GlideRules.withKeySpelling(session.word!!, session.alternatives, listOf(SuggestionLanguage.EN)), emoji)
                 strips.add("$word ${strip.words}")
                 assertEquals("glide $glide $word: $strips", emoji, strip.emoji)
                 assertEquals("glide $glide $word: $strips", "", strip.words[1])
                 assertTrue("glide $glide $word: $strips", strip.words[0].isNotEmpty() && strip.words[2].isNotEmpty())
+                if (word == "hello") assertEquals("glide $glide: $strips", listOf("helo", "", "help"), strip.words)
+                // Never committed: the glided word is what the editor has and what is learned.
+                assertEquals(word, session.word)
+                assertTrue(editor.text, editor.text.endsWith(word))
             }
         }
         assertTrue(editor.text, editor.text.startsWith("hello world hello world"))
