@@ -59,7 +59,11 @@ class SpellModel(
 /**
  * Loads the [SpellModel] for the keyboard's languages on [loader] (one background thread), once per set
  * of languages and key layout, and keeps it until they change. A question waits at most [waitMs] for a
- * load in progress: until it is done, nothing is underlined. Thread-safe.
+ * load in progress: until it is done, nothing is underlined. A load that failed (a dictionary that could
+ * not be read for a reason other than not being there) underlines nothing and is not kept: the next
+ * question loads again, rather than underlining every word of the language that failed. Thread-safe.
+ *
+ * [open] gives a language's dictionary, null when the app has none ("gsw"), and throws when reading it failed.
  */
 class SpellModels(
     private val open: (language: String) -> Lexicon?,
@@ -85,6 +89,7 @@ class SpellModels(
         } catch (e: TimeoutException) {
             null
         } catch (e: ExecutionException) {
+            forget(future)
             null
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -98,6 +103,12 @@ class SpellModels(
         model = null
         languages = null
         layout = null
+    }
+
+    /** Drops [failed], unless a newer load replaced it already. */
+    @Synchronized
+    private fun forget(failed: Future<SpellModel?>) {
+        if (model === failed) release()
     }
 
     @Synchronized
@@ -117,8 +128,9 @@ class SpellModels(
         return task
     }
 
+    /** Null when none of [languages] has a dictionary; throws when one could not be read. */
     private fun build(languages: List<String>, layout: KeyLayout): SpellModel? {
-        val lexicons = languages.mapNotNull { runCatching { open(it) }.getOrNull() }
+        val lexicons = languages.mapNotNull { open(it) }
         if (lexicons.isEmpty()) return null
         return SpellModel(lexicons, layout, history).also { runCatching { it.warm() } }
     }

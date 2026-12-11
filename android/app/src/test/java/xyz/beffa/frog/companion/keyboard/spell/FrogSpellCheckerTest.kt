@@ -174,6 +174,29 @@ class FrogSpellCheckerTest {
         assertNull(models.get(emptyList()))
     }
 
+    @Test fun aLoadThatFailedIsTriedAgain() {
+        var fail = true
+        val models = SpellModels(
+            { if (fail) throw OutOfMemoryError("busy") else open(it) },
+            { KeyLayout.QWERTZ }, { UserHistory() }, runNow,
+        )
+        val c = FrogSpellChecker({ SpellSettings(languages = listOf("de", "en")) }, { false }, models)
+        // Nothing underlined while a dictionary is missing for a passing reason, rather than all of its words.
+        assertTrue(c.checkSentence("Das ist ein Tset", 5, false).none { it.verdict.misspelled })
+        fail = false
+        assertEquals(listOf("Tset"), flagged(c.checkSentence("Das ist ein Tset", 5, false), "Das ist ein Tset"))
+    }
+
+    @Test fun oneLanguageFailingUnderlinesNothing() {
+        val models = SpellModels(
+            { if (it == "en") throw java.io.IOException("broken") else open(it) },
+            { KeyLayout.QWERTZ }, { UserHistory() }, runNow,
+        )
+        val c = FrogSpellChecker({ SpellSettings(languages = listOf("de", "en")) }, { false }, models)
+        // German alone would underline "weekend"; with English failing, nothing is.
+        assertTrue(c.checkSentence("Das weekend", 5, false).none { it.verdict.misspelled })
+    }
+
     @Test fun aFailingLoadUnderlinesNothing() {
         val models = SpellModels({ throw IllegalStateException("broken") }, { KeyLayout.QWERTY }, { UserHistory() }, runNow)
         val c = FrogSpellChecker({ SpellSettings(languages = listOf("de")) }, { false }, models)
