@@ -898,15 +898,36 @@ class FieldTextTest(unittest.TestCase):
         res = {'rec_rollover': {('gboard', 'light'): rec([1050, 1120, 1190]), ('frog', 'light'): rec([1100, 1180, 1230])},
                'rec_typing': {('gboard', 'dark'): rec([1050, 1150, 1250]), ('frog', 'dark'): rec([1040, 1170, 1250])}}
         v = M.verdicts(res)
+        tail = "; on that clock the later bubbles drift Gboard -, Frog - ms; a letter's commit after its own bubble Gboard -, Frog - ms (medians)"
         self.assertIn("COMMIT LAG (rollover light): Frog - Gboard median +50 ms [+40..+60], 3 of 3 Frog changes paired "
-                      "(gate: median within 17 ms of Gboard's): FAIL", v)
+                      "(gate: median within 17 ms of Gboard's): FAIL" + tail, v)
         self.assertIn('COMMIT LAG (typing dark): Frog - Gboard median +0 ms [-10..+20], 3 of 3 Frog changes paired '
-                      '(gate: median <= +17 ms): pass', v)
+                      '(gate: median <= +17 ms): pass' + tail, v)
         res['rec_rollover'][('frog', 'light')] = rec([1040, 1130, 1205])
-        self.assertTrue(next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (rollover')).endswith('pass'))
+        self.assertIn('): pass;', next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (rollover')))
         res['rec_typing'][('frog', 'dark')] = rec([1080, 1180, 1270])
-        self.assertTrue(next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')).endswith('FAIL'))
+        self.assertIn('): FAIL;', next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')))
         self.assertEqual(M.commit_lag_summary(res)['rec_typing']['dark']['median'], 30)
+        # the drift of each keyboard's later bubbles and its commit after its own bubble ride along
+        res['rec_rollover'][('gboard', 'light')].update(bubble_drift=M.stats([-30, -26, -20]), commit_after_bubble=[60, 68, 70])
+        res['rec_rollover'][('frog', 'light')].update(bubble_drift=M.stats([20, 30]), commit_after_bubble=[75, 80, 90])
+        line = next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (rollover'))
+        self.assertTrue(line.endswith("on that clock the later bubbles drift Gboard -26, Frog +25 ms; a letter's commit after "
+                                      "its own bubble Gboard +68, Frog +80 ms (medians)"), line)
+
+    def test_bubble_drift_and_commit_after_the_own_bubble(self):
+        taps = [{'down_ms': 1000, 'key': 'h'}, {'down_ms': 1070, 'key': 'e'}, {'down_ms': 1140, 'key': 'space'},
+                {'down_ms': 1210, 'key': 'w'}, {'down_ms': 1280, 'key': 'del'}]
+        letters = M.classify_letters(taps)
+        starts = {'h': 600, 'e': 690, 'w': 845}  # the first on time (offset -400), then 20 and 35 ms late
+        pairs = [({'key': L['key'], 'start_ms': starts[L['key']]}, L) for L in letters]
+        off = M.first_offset(pairs)
+        self.assertEqual(off, -400)
+        self.assertEqual(M.bubble_drift(pairs, off), {'median': 27.5, 'min': 20, 'max': 35, 'n': 2})
+        changes = [{'ms': v} for v in (1030, 1130, 1290, 1330)]  # h, e, w, Delete (the space moves no ink)
+        self.assertEqual(M.commit_after_bubble(changes, taps, pairs, off), [30, 40, 45])
+        self.assertIsNone(M.commit_after_bubble(changes[:3], taps, pairs, off))  # two letters in one frame
+        self.assertIsNone(M.bubble_drift(pairs[:1], off))
 
 
 ROLL_TAPS = [{'down_ms': 1000, 'up_ms': 1100, 'key': 'h'}, {'down_ms': 1070, 'up_ms': 1170, 'key': 'e'},
@@ -939,6 +960,10 @@ class RolloverTest(unittest.TestCase):
         self.assertEqual([(c['line'], c['edge']) for c in ch], [edge_of(['h']), edge_of(['he']), edge_of(['he w'])])
         for c, tap in zip(ch, (1000, 1070, 1210)):
             self.assertAlmostEqual(c['ms'], tap + ROLL_COMMIT_MS, delta=M.FRAME_MS + 1)
+        self.assertAlmostEqual(self.r['bubble_drift']['median'], 0, delta=M.FRAME_MS + 1)
+        self.assertEqual(len(self.r['commit_after_bubble']), 3)
+        for v in self.r['commit_after_bubble']:
+            self.assertAlmostEqual(v, ROLL_COMMIT_MS, delta=M.FRAME_MS + 1)
 
     def test_space_press_and_the_word_final_bubble(self):
         sp = self.r['space']
@@ -981,13 +1006,13 @@ DH_LINES = ['aaaa bbbb ', 'cccc dd ', 'eee']  # wrapped: a line's trailing space
 DH_PRESS, DH_FIRST, DH_LIFT = 1.0, 1.4, 2.18  # s
 
 
-def delete_hold_state(t, cadence=0.05, lift=DH_LIFT):
+def delete_hold_state(t, cadence=0.05, lift=DH_LIFT, text_lines=DH_LINES):
     """Delete pressed from DH_PRESS to lift; the first character goes at DH_FIRST, then one every cadence
     s; the cursor blinks every 0.5 s before the press."""
-    text = ''.join(DH_LINES)
+    text = ''.join(text_lines)
     n = 0 if t < DH_FIRST else 1 + int((min(t, lift - 1e-9) - DH_FIRST) / cadence + 1e-9)
     left, lines = len(text) - min(n, len(text)), []
-    for line in DH_LINES:
+    for line in text_lines:
         lines.append(line[:max(0, left)])
         left -= len(line)
     while len(lines) > 1 and not lines[-1]:
@@ -1017,14 +1042,34 @@ class DeleteHoldTest(unittest.TestCase):
     def test_delete_hold_verdict(self):
         F = M.analyse_delete_hold(vfr(lambda t: delete_hold_state(t, lift=DH_LIFT - 0.05), grid(3.0, 0.01)))
         self.assertEqual(F['chars'], 15)
+        self.assertAlmostEqual(self.r['rate_ms'], 50, delta=1)
+        # one character fewer at the same time per character: within Gboard's own 70 / 71 spread
         v = M.verdicts({'rec_delete_hold': {('gboard', 'light'): self.r, ('frog', 'light'): F}})
-        self.assertEqual(v, ['DELETE HOLD (light): final text Gboard line 1 x67, Frog line 1 x95; changes 13 / 12, 16 / 15 '
-                             'characters deleted; cadence Gboard 50.0, Frog 50.0 ms; first change +400 / +400 ms after the '
-                             'press (gate: the same final text, edge within 2 px on the same line, cadence within 1 ms): FAIL'])
+        self.assertEqual(v, ['DELETE HOLD (light): characters deleted Gboard 16, Frog 15; time per character Gboard %.2f, '
+                             'Frog %.2f ms (median gap between changes 50.0 / 50.0); final text Gboard line 1 x67, Frog '
+                             'line 1 x95 (not the same); changes 13 / 12; first change +400 / +400 ms after the press '
+                             '(report only) (gate: characters deleted within 1 of Gboard\'s, time per character within '
+                             '1 ms): pass' % (self.r['rate_ms'], F['rate_ms'])])
         v = M.verdicts({'rec_delete_hold': {('gboard', 'dark'): self.r, ('frog', 'dark'): self.r}})
         self.assertTrue(v[0].endswith('pass'), v)
-        slow = dict(self.r, cadence_ms=51.5)
+        self.assertIn('(the same)', v[0])
+        slow = dict(self.r, rate_ms=self.r['rate_ms'] + 1.5)
         self.assertTrue(M.verdicts({'rec_delete_hold': {('gboard', 'dark'): self.r, ('frog', 'dark'): slow}})[0].endswith('FAIL'))
+        short = dict(self.r, chars=self.r['chars'] - 2)
+        self.assertTrue(M.verdicts({'rec_delete_hold': {('gboard', 'dark'): self.r, ('frog', 'dark'): short}})[0].endswith('FAIL'))
+
+    def test_rate_per_character_not_the_median_gap(self):
+        # 30 fps frames and a space every 5 characters: the visible gaps are 33, 67 and (over a hidden space)
+        # 100 ms, so their median says nothing about the 50.5 ms per character; the span over the characters does
+        lines = ['aaaa bbbb ' * 5, 'cccc dddd ' * 5, 'eeee ffff ' * 3 + 'gggg']
+        cadence, lift = 0.0505, DH_FIRST + 0.0505 * 70 + 0.02  # 71 characters, the last one a letter
+        r = M.analyse_delete_hold(vfr(lambda t: delete_hold_state(t, cadence, lift, lines), grid(6.0, 1 / 30)))
+        self.assertEqual(r['chars'], 71)
+        self.assertEqual(r['final'], edge_of([lines[0], 'cccc dddd ccc']))
+        self.assertAlmostEqual(r['rate_ms'], 50.5, delta=0.5)
+        self.assertGreater(abs(r['cadence_ms'] - 50.5), 1)
+        self.assertEqual(M.delete_rate(1000.0, 1100.0, 3), 50.0)
+        self.assertIsNone(M.delete_rate(1000.0, 1000.0, 1))
 
 
 # post-lift strip, undo travel ------------------------------------------------------------------------------
@@ -1063,7 +1108,20 @@ class PostLiftStripTest(unittest.TestCase):
                'glide_hello_world': {('gboard', 'light'): {'slots': []}}}
         v = [l for l in M.verdicts(res) if l.startswith('POST-LIFT')]
         self.assertEqual(v, ['POST-LIFT STRIP (light): stroke 1 Gboard 99 | emoji 59 | 99, Frog 98 | emoji 60 | 104; '
-                             'still Gboard -, Frog - (ink width px per slot, left to right; report only)'])
+                             'still Gboard -, Frog - (ink width px per slot, left to right; the boxes are listed above '
+                             'the verdicts; report only)'])
+
+    def test_slot_boxes_listed_in_full(self):
+        sl = [{'box': (188, 1558, 328, 1600), 'w': 141, 'emoji': False}, {'box': (507, 1552, 567, 1610), 'w': 61, 'emoji': True},
+              {'box': None, 'w': 0, 'emoji': False}]
+        self.assertEqual(M.slot_boxes_str(sl), '188-328/1558-1600 | emoji 507-567/1552-1610 | -')
+        self.assertEqual(M.slot_boxes_str([]), '-')
+        res = {'glide_hello_world': {('gboard', 'dark'): {'slots': sl}, ('frog', 'dark'): {'slots': sl[:2]}}}
+        text = M.report(res)
+        self.assertIn('glide_hello_world dark gboard (ink box per slot, x0-x1/y0-y1 px): 188-328/1558-1600 | '
+                      'emoji 507-567/1552-1610 | -', text)
+        self.assertIn('glide_hello_world dark frog (ink box per slot, x0-x1/y0-y1 px): 188-328/1558-1600 | '
+                      'emoji 507-567/1552-1610', text)
 
 
 @needs_imaging
@@ -1096,10 +1154,12 @@ class SwipeTravelTest(unittest.TestCase):
 
 # one-handed key faces -------------------------------------------------------------------------------------
 
-def faces_luma(rows, bg=31.0, face=52.0, glyph=227.0, dx=0.0):
+def faces_luma(rows, bg=31.0, face=52.0, glyph=227.0, dx=0.0, dark_glyph=False):
     """A keyboard still as luma: per row (top, bottom) faces [(left, right)] in fractional px (dx added to
     every x), the edge pixels partly covered, a bright glyph in each face's middle (more glyph than face
-    along the centre column, as Frog's dark 'k')."""
+    along the centre column, as Frog's dark 'k'). dark_glyph: the glyph in the background's luma and 12 px
+    wide instead (dark '?123' on a bright dark-theme face), splitting the middle scanline and the centre
+    column."""
     np = M._np()
     im = np.full((H, W), bg)
 
@@ -1112,7 +1172,11 @@ def faces_luma(rows, bg=31.0, face=52.0, glyph=227.0, dx=0.0):
             cx = cover(l + dx, r + dx, W)
             im += np.outer(cy, cx) * (face - bg)
             m = int((l + r) / 2 + dx)
-            im[int(t) + 10:int(b) - 10, m - 3:m + 4] = glyph
+            if dark_glyph:
+                c = int((t + b) / 2)
+                im[c - 15:c + 15, m - 6:m + 6] = bg
+            else:
+                im[int(t) + 10:int(b) - 10, m - 3:m + 4] = glyph
     return im
 
 
@@ -1149,6 +1213,35 @@ class OneHandedEdgesTest(unittest.TestCase):
         ds, unpaired = M.face_deltas(G, whole)
         self.assertEqual((len(ds), unpaired), (10, 0))
         self.assertAlmostEqual(max(abs(v) for d in ds for v in d['d']), 0.43, delta=0.03)
+
+    def test_a_background_glyph_does_not_split_its_face(self):
+        bright = dict(face=199.0, dark_glyph=True)  # wider than oh_gap, in the background's luma
+        r = M.onehanded_faces(faces_luma(OH_ROWS, **bright))
+        self.assertEqual(len(r['rows']), 2)
+        for row, ((t, b), faces) in zip(r['rows'], OH_ROWS):
+            self.assertEqual(len(row['faces']), len(faces))
+            for f, (l, rr) in zip(row['faces'], faces):
+                self.assertAlmostEqual(f['x'][0], l, delta=0.02)
+                self.assertAlmostEqual(f['x'][1], rr, delta=0.02)
+                self.assertAlmostEqual(f['y'][0], t, delta=0.02)
+                self.assertAlmostEqual(f['y'][1], b, delta=0.02)
+        near = M.onehanded_faces(faces_luma(OH_ROWS, dx=0.1, **bright))
+        line = M.verdicts({'panel_onehanded': {('gboard', 'dark'): r, ('frog', 'dark'): near}})[0]
+        self.assertIn('40 edges of 10 faces compared, 0 over 0.15 px', line)
+        self.assertTrue(line.endswith('pass'), line)
+
+    def test_an_unpaired_face_fails(self):
+        G = M.onehanded_faces(faces_luma(OH_ROWS))
+        missing = M.onehanded_faces(faces_luma([OH_ROWS[0], (OH_ROWS[1][0], OH_ROWS[1][1][:-1])]))
+        moved = M.onehanded_faces(faces_luma([OH_ROWS[0], (OH_ROWS[1][0], OH_ROWS[1][1][:-1] + [(569.24, 650.76)])]))
+        for F in (missing, moved):  # a key gone, or 10 px off: no partner within 6 px
+            ds, unpaired = M.face_deltas(G, F)
+            self.assertEqual((len(ds), unpaired), (9, 1 if F is missing else 2))
+            line = M.verdicts({'panel_onehanded': {('gboard', 'dark'): G, ('frog', 'dark'): F}})[0]
+            self.assertIn('0 over 0.15 px', line)
+            self.assertTrue(line.endswith('FAIL'), line)
+        ds, unpaired = M.face_deltas(G, {'rows': G['rows'][:1]})  # a row only Gboard has
+        self.assertEqual((len(ds), unpaired), (5, 5))
 
 
 # strip_trace ---------------------------------------------------------------------------------------------

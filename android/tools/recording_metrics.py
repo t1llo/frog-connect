@@ -16,7 +16,7 @@ into the numbers the open decisions and the judging rest on:
                        (commit lag), the held space's pressed frames and the word-final bubbles after it
     rec_undo_chip      the strip's state during a swipe from Delete and after the lift, the swipe's travel at
                        its first change, and the words it deleted (rec_undo_chip_380: a 380 px swipe)
-    rec_delete_hold    the text Delete deletes while held: changes, cadence, characters and the final text
+    rec_delete_hold    the text Delete deletes while held: changes, time per character, characters, final text
     panel_onehanded    (still, read with rec_glide) the key faces' fractional edges
 
 usage: recording_metrics.py CAPDIR [--scenes rec_typing,rec_glide,...] [--out OUTDIR]
@@ -157,8 +157,11 @@ GEOM = {
     # by > oh_diff. Along a row's middle scanline (and a column through each face's centre) a face is a
     # run of such pixels >= oh_min_w long, gaps up to oh_gap px joined (a glyph's antialiasing crosses the
     # background's luma); its fractional edges add the partial coverage (luma - bg) / (face - bg) of the
-    # pixels outside its fully covered (>= 0.95) part.
+    # pixels outside its fully covered (>= 0.95) part. A face is a run on any of the scanlines at oh_scan_y
+    # of the row's height (columns at oh_scan_x of the face's width for its top and bottom): a dark glyph
+    # on a bright dark-theme face (?123, Enter) crosses the background's luma on the middle line only.
     'oh_y0': 1735, 'oh_diff': 6, 'oh_row_frac': 0.3, 'oh_row_min': 40, 'oh_min_w': 20, 'oh_gap': 4,
+    'oh_scan_y': (0.25, 0.5, 0.75), 'oh_scan_x': (0.1, 0.5, 0.9),
 }
 
 FRAME_MS = 17  # one 60 Hz frame: the tolerance of every gate below
@@ -178,7 +181,8 @@ PRESS_TOL = {'space': 0.3, 'del': 0.4}  # PRESS gates: |mean pressed frames per 
 CHANGE_MIN_MS = 79  # LIVE HOLD: Frog's shortest gap >= min(this, Gboard's shortest)
 LAG_TOL_MS = {'rec_rollover': FRAME_MS, 'rec_typing': FRAME_MS}  # COMMIT LAG: |median| (rollover), median <= (typing)
 ROLLOVER_SPACE_TOL = 1.0  # ROLLOVER SPACE: |mean pressed frames per space tap - Gboard's|
-CADENCE_TOL_MS = 1.0  # DELETE HOLD: |median interval between text changes - Gboard's|
+CADENCE_TOL_MS = 1.0  # DELETE HOLD: |time per character - Gboard's| (delete_rate)
+CHARS_TOL = 1  # DELETE HOLD: |characters deleted - Gboard's|; Gboard deletes 70 or 71 in its own 4 s holds (r18c, r19c)
 EDGE_TOL_PX = 0.15  # ONE-HANDED EDGES: |Frog's fractional key-face edge - Gboard's|
 TEXT_TOL_PX = 2  # UNDO AFTER LIFT: the text's extents against Gboard's
 NAME_RE = re.compile(r'^(?P<scene>.+)__(?P<kb>gboard|frog)__(?P<theme>light|dark)\.mp4$')
@@ -649,6 +653,28 @@ def first_offset(pairs):
     return b['start_ms'] - L['down_ms']
 
 
+def bubble_drift(pairs, offset):
+    """How far the later bubbles start from their scripted DOWN on the clock `offset` (first_offset's):
+    stats of bubble start - (DOWN + offset) over every matched bubble but the earliest (whose residual is 0
+    by construction). A keyboard whose whole touch pipeline falls behind during a burst drifts late; one
+    whose first bubble was slow drifts early. None without later bubbles."""
+    later = sorted(pairs, key=lambda p: p[0]['start_ms'])[1:]
+    return stats([b['start_ms'] - (L['down_ms'] + offset) for b, L in later])
+
+
+def commit_after_bubble(changes, taps, pairs, offset):
+    """Each letter's field change minus its own bubble's start (ms, both in the same recording: no clock
+    between keyboards). The changes (text_changes on the clock `offset`) map in order to the taps that
+    move the text's ink (letters and Delete; a space moves none), so only when their counts agree; a
+    letter without a matched bubble is left out. None when the counts differ (two letters committed in
+    one frame, an auto-correction's extra change)."""
+    text = [i for i, t in enumerate(taps) if len(t['key']) == 1 or t['key'] == 'del']
+    if not changes or len(changes) != len(text):
+        return None
+    start = {L['index']: b['start_ms'] for b, L in pairs}
+    return [c['ms'] + offset - start[i] for c, i in zip(changes, text) if i in start]
+
+
 # rec_typing -----------------------------------------------------------------------------------------
 
 def scripted_taps(recipe='rec_typing', **params):
@@ -830,6 +856,7 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     spans = press_spans(times, space_frames)
     stray = [{'t': times[i], 'rgb': space[i][1]} for i in stray_i]
     off1 = first_offset(pairs)
+    changes = text_changes(times, field, off1 or 0.0, g['field_edge_tol'])
     del_pressed = [i for i, (d, _) in enumerate(dele) if d > g['space_diff']]
     del_per_tap, del_stray = press_per_tap(times, del_pressed, [t for t in taps if t['key'] == 'del'], mode, offset,
                                            g['space_window_ms'], between)
@@ -856,7 +883,9 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
         'stacking': stacking(times, keysets),
         # the field text's changes on the first bubble's clock (COMMIT LAG)
         'first_offset_ms': off1,
-        'field_changes': text_changes(times, field, off1 or 0.0, g['field_edge_tol']),
+        'field_changes': changes,
+        'bubble_drift': None if off1 is None else bubble_drift(pairs, off1),
+        'commit_after_bubble': None if off1 is None else commit_after_bubble(changes, taps, pairs, off1),
     }
 
 
@@ -894,8 +923,9 @@ def analyse_rollover(fr, g=GEOM, taps=None):
         if nxt and nxt['key'] == 'space' and not b['occluded']:
             after.append({'key': L['key'], 'index': L['index'], 'ms': b['start_ms'] + b['life_ms'] - (nxt['down_ms'] + off)})
     after.sort(key=lambda a: a['index'])
-    return dict(out, align='time', first_offset_ms=off, matched=len(pairs),
-                field_changes=text_changes(times, field, off, g['field_edge_tol']),
+    changes = text_changes(times, field, off, g['field_edge_tol'])
+    return dict(out, align='time', first_offset_ms=off, matched=len(pairs), field_changes=changes,
+                bubble_drift=bubble_drift(pairs, off), commit_after_bubble=commit_after_bubble(changes, taps, pairs, off),
                 space={'frames': [times[i] for i in pressed],
                        'down_ms': [(times[p[0]] * 1000 - off) if p else None for p in frames],
                        'per_tap': [len(p) for p in frames], 'mean_per_tap': _mean([len(p) for p in frames]),
@@ -1205,16 +1235,23 @@ def analyse_accent(fr, g=GEOM):
 
 # one-handed key faces ---------------------------------------------------------------------------------
 
-def face_edges(line, bg, g=GEOM):
+def face_edges(line, bg, g=GEOM, spans=None):
     """Fractional (start, end) of the key faces along a 1-D luma line (start inclusive, end exclusive, in
-    px): runs of |luma - bg| > oh_diff at least oh_min_w long (gaps up to oh_gap joined); a face's luma is
-    the median of the 5 px just inside each end of its run (a glyph never reaches them); each end adds the coverage (luma - bg) / (face - bg), clipped to 0..1, of the pixels
-    between the face's fully covered (>= 0.95) part and the background."""
+    px). The faces are `spans` ((first, last) index runs, face_spans' across several lines), each trimmed
+    to the line's own pixels with |luma - bg| > oh_diff; without spans, the line's own runs of those at
+    least oh_min_w long (gaps up to oh_gap joined). A face's luma is the median of the 5 px just inside
+    each end of its run (a glyph never reaches them); each end adds the coverage (luma - bg) / (face - bg),
+    clipped to 0..1, of the pixels between the face's fully covered (>= 0.95) part and the background."""
     np = _np()
     line = np.asarray(line, dtype=float)
     n = len(line)
+    diff = np.abs(line - bg) > g['oh_diff']
     out = []
-    for a, b in runs(np.abs(line - bg) > g['oh_diff'], g['oh_min_w'], g['oh_gap']):
+    for a0, b0 in runs(diff, g['oh_min_w'], g['oh_gap']) if spans is None else spans:
+        own = np.nonzero(diff[a0:b0 + 1])[0]
+        if not len(own):
+            continue
+        a, b = a0 + int(own[0]), a0 + int(own[-1])
         face = float(np.median(np.concatenate([line[a + 2:a + 7], line[b - 6:b - 1]])))  # by its ends: no glyph there
         if abs(face - bg) <= g['oh_diff']:
             continue
@@ -1228,10 +1265,23 @@ def face_edges(line, bg, g=GEOM):
     return out
 
 
+def face_spans(lines, bg, g=GEOM):
+    """The key faces across several parallel luma lines through one row (or one face): runs at least
+    oh_min_w long (gaps up to oh_gap joined) of positions where any line has |luma - bg| > oh_diff. A
+    glyph or icon drawn in the background's luma (dark '?123' on a bright face) splits a single scanline
+    but not all of them, so it cannot split its face; the gaps between keys are background on every line."""
+    np = _np()
+    mask = (np.abs(np.asarray(lines, dtype=float) - bg) > g['oh_diff']).any(0)
+    return runs(mask, g['oh_min_w'], g['oh_gap'])
+
+
 def onehanded_faces(luma, g=GEOM):
     """The key faces of a keyboard still: the background luma and per key row its coarse rows (y0, y1)
     and its faces, dicts x (left, right) along the row's middle scanline and y (top, bottom) along a
-    column through the face's centre (None when that column finds no face across the row)."""
+    column through the face's centre (None when that column does not find one face across the row). The
+    faces come from face_spans over the scanlines at oh_scan_y of the row's height (the columns at
+    oh_scan_x of the face's width for y), so a glyph cannot split a face; the edges are read on the middle
+    scanline (the centre column)."""
     np = _np()
     y0 = g['oh_y0']
     reg = luma[y0:].astype(float)
@@ -1241,11 +1291,15 @@ def onehanded_faces(luma, g=GEOM):
     rows = []
     for a, b in runs(prof, g['oh_row_min'], 1):
         a, b = a + y0, b + y0
+        mid = (a + b) // 2
+        spans = face_spans([luma[int(a + f * (b - a))] for f in g['oh_scan_y']], bg, g)
         faces = []
-        for l, r in face_edges(luma[(a + b) // 2], bg, g):
+        for l, r in face_edges(luma[mid], bg, g, spans):
             x = int((l + r) / 2)
             lo = max(0, a - 10)
-            ys = [(p + lo, q + lo) for p, q in face_edges(luma[lo:b + 11, x], bg, g) if p + lo < b and q + lo > a]
+            cols = [luma[lo:b + 11, min(luma.shape[1] - 1, int(l + f * (r - l)))] for f in g['oh_scan_x']]
+            ys = [(p + lo, q + lo) for p, q in face_edges(luma[lo:b + 11, x], bg, g, face_spans(cols, bg, g))
+                  if p + lo < b and q + lo > a]
             faces.append({'x': (round(l, 2), round(r, 2)), 'y': (round(ys[0][0], 2), round(ys[0][1], 2)) if len(ys) == 1 else None})
         rows.append({'rows': (a, b), 'faces': faces})
     return {'bg': bg, 'rows': rows}
@@ -1253,9 +1307,10 @@ def onehanded_faces(luma, g=GEOM):
 
 def face_deltas(gb, fg, max_px=6):
     """Frog's face edges minus Gboard's (onehanded_faces of each): rows in order; within a row each Gboard
-    face paired with Frog's face whose centre is nearest among those with both ends within max_px (an icon
-    that splits a face on one keyboard leaves its parts unpaired). Returns (dicts row, face (Gboard's x),
-    d (left, right, top, bottom: Frog - Gboard; None where a column found no face), the unpaired count)."""
+    face paired with Frog's face whose centre is nearest among those with both ends within max_px. Returns
+    (dicts row, face (Gboard's x), d (left, right, top, bottom: Frog - Gboard; None where a column found no
+    face), the unpaired count: faces of either keyboard without a partner, and every face of a row only
+    one keyboard has). An unpaired face is a key that is missing, extra or more than max_px off."""
     out, unpaired = [], 0
     for k, (gr, fr_) in enumerate(zip(gb['rows'], fg['rows'])):
         used = set()
@@ -1273,7 +1328,8 @@ def face_deltas(gb, fg, max_px=6):
             d += [b['y'][0] - a['y'][0], b['y'][1] - a['y'][1]] if a['y'] and b['y'] else [None, None]
             out.append({'row': k, 'face': a['x'], 'd': d})
         unpaired += len(fr_['faces']) - len(used)
-    unpaired += abs(len(gb['rows']) - len(fg['rows']))
+    longer = gb['rows'] if len(gb['rows']) > len(fg['rows']) else fg['rows']
+    unpaired += sum(len(r['faces']) for r in longer[min(len(gb['rows']), len(fg['rows'])):])
     return out, unpaired
 
 
@@ -1282,9 +1338,10 @@ def face_deltas(gb, fg, max_px=6):
 def analyse_delete_hold(fr, g=GEOM):
     """rec_delete_hold: Delete held 4 s in a field whose text wraps. The press is the first frame whose
     Delete patch (del_px) differs from frame 0 by more than space_diff; the text's changes (text_changes,
-    every line); the median interval between them (the repeat's cadence); the characters deleted: the
-    changes plus a space for every change but the last that removes a word (field_word_count drops), as
-    deleting the space before it moves no ink; the final text (line, edge)."""
+    every line); the characters deleted: the changes plus a space for every change but the last that
+    removes a word (field_word_count drops), as deleting the space before it moves no ink; the repeat's
+    time per character (delete_rate, rate_ms) and, secondary, the median interval between visible changes
+    (cadence_ms); the final text (line, edge)."""
     rgb0 = fr.rgb(0)
     dh = g['del_half']
     dx, dy = g['del_px']
@@ -1306,6 +1363,7 @@ def analyse_delete_hold(fr, g=GEOM):
     # without moving the ink (a wrapped line's trailing space too)
     # (the change after it proves that space went; a word taken by the last change may keep its space)
     hidden = sum(1 for c in ch[:-1] if words[c['frame']] < words[c['frame'] - 1])
+    chars = len(ch) + hidden
     final = states[-1]
     return {
         'frames': len(fr),
@@ -1314,8 +1372,17 @@ def analyse_delete_hold(fr, g=GEOM):
         'changes': len(ch), 'change_ms': [c['ms'] for c in ch],
         'first_change_ms': None if press is None or not ch else ch[0]['ms'] - times[press] * 1000,
         'last_change_s': ch[-1]['ms'] / 1000 if ch else None,
-        'cadence_ms': cadence, 'chars': len(ch) + hidden, 'words': (words[0], words[-1]),
+        'cadence_ms': cadence, 'rate_ms': delete_rate(ch[0]['ms'], ch[-1]['ms'], chars) if ch else None,
+        'chars': chars, 'words': (words[0], words[-1]),
     }
+
+
+def delete_rate(first_ms, last_ms, chars):
+    """The repeat's time per character: from the first change to the last over the characters deleted
+    between them (chars - 1: the first change deletes one), hidden spaces included. A median of the gaps
+    between visible changes mixes one-character gaps with the two-character gaps over a hidden space and
+    sits a frame's jitter from the rate; this spans the whole hold. None for fewer than 2 characters."""
+    return (last_ms - first_ms) / (chars - 1) if chars >= 2 else None
 
 
 # rec_undo_chip --------------------------------------------------------------------------------------
@@ -1427,6 +1494,14 @@ def slots_str(slots):
     if not slots:
         return '-'
     return ' | '.join(('emoji %d' % s['w'] if s['emoji'] else '%d' % s['w']) if s['box'] else '-' for s in slots)
+
+
+def slot_boxes_str(slots):
+    """'200-330/1565-1595 | emoji 480-600/1560-1600 | -': each slot's ink box, x0-x1/y0-y1 inclusive."""
+    if not slots:
+        return '-'
+    return ' | '.join(('emoji ' if s['emoji'] else '') + '%d-%d/%d-%d' % (s['box'][0], s['box'][2], s['box'][1], s['box'][3])
+                      if s['box'] else '-' for s in slots)
 
 
 def field_words(luma, g=GEOM):
@@ -1804,8 +1879,11 @@ def commit_lag_summary(results):
                     or 'field_changes' not in G or 'field_changes' not in F):
                 continue
             pairs = commit_lags(G['field_changes'], F['field_changes'])
-            out.setdefault(scene, {})[th] = dict(stats([p['lag_ms'] for p in pairs]) or {}, pairs=pairs,
-                                                 gboard=len(G['field_changes']), frog=len(F['field_changes']))
+            out.setdefault(scene, {})[th] = dict(
+                stats([p['lag_ms'] for p in pairs]) or {}, pairs=pairs,
+                gboard=len(G['field_changes']), frog=len(F['field_changes']),
+                drift={kb: (r.get('bubble_drift') or {}).get('median') for kb, r in (('gboard', G), ('frog', F))},
+                after_bubble={kb: (stats(r.get('commit_after_bubble') or ()) or {}).get('median') for kb, r in (('gboard', G), ('frog', F))})
     return out
 
 
@@ -1822,9 +1900,13 @@ def _lag_verdicts(results):
                 ok, rule = abs(c['median']) <= tol, 'median within %d ms of Gboard\'s' % tol
             else:
                 ok, rule = c['median'] <= tol, 'median <= +%d ms' % tol
+            dr, ab = c.get('drift', {}), c.get('after_bubble', {})
             lines.append('COMMIT LAG (%s %s): Frog - Gboard median %+.0f ms [%+.0f..%+.0f], %d of %d Frog changes paired '
-                         '(gate: %s): %s' % (scene[len('rec_'):], th, c['median'], c['min'], c['max'], c['n'], c['frog'],
-                                             rule, 'pass' if ok else 'FAIL'))
+                         '(gate: %s): %s; on that clock the later bubbles drift Gboard %s, Frog %s ms; a letter\'s commit '
+                         'after its own bubble Gboard %s, Frog %s ms (medians)'
+                         % (scene[len('rec_'):], th, c['median'], c['min'], c['max'], c['n'], c['frog'],
+                            rule, 'pass' if ok else 'FAIL', _sgn(dr.get('gboard')), _sgn(dr.get('frog')),
+                            _sgn(ab.get('gboard')), _sgn(ab.get('frog'))))
     return lines
 
 
@@ -1877,14 +1959,17 @@ def _delete_hold_verdicts(dh):
         gf, ff = G['final'], F['final']
         same = (gf is None and ff is None) or (gf is not None and ff is not None and gf[0] == ff[0]
                                                and abs(gf[1] - ff[1]) <= TEXT_TOL_PX)
-        ok = same and G['cadence_ms'] is not None and F['cadence_ms'] is not None and \
-            abs(F['cadence_ms'] - G['cadence_ms']) <= CADENCE_TOL_MS + 1e-9
-        lines.append('DELETE HOLD (%s): final text Gboard %s, Frog %s; changes %d / %d, %d / %d characters deleted; cadence '
-                     'Gboard %s, Frog %s ms; first change %s / %s ms after the press (gate: the same final text, edge '
-                     'within %d px on the same line, cadence within %.0f ms): %s'
-                     % (th, _text_str(gf), _text_str(ff), G['changes'], F['changes'], G['chars'], F['chars'],
-                        _f(G['cadence_ms'], '%.1f'), _f(F['cadence_ms'], '%.1f'), _sgn(G['first_change_ms']),
-                        _sgn(F['first_change_ms']), TEXT_TOL_PX, CADENCE_TOL_MS, 'pass' if ok else 'FAIL'))
+        gr, fr_ = G.get('rate_ms'), F.get('rate_ms')
+        ok = abs(F['chars'] - G['chars']) <= CHARS_TOL and gr is not None and fr_ is not None and \
+            abs(fr_ - gr) <= CADENCE_TOL_MS + 1e-9
+        lines.append('DELETE HOLD (%s): characters deleted Gboard %d, Frog %d; time per character Gboard %s, Frog %s ms '
+                     '(median gap between changes %s / %s); final text Gboard %s, Frog %s (%s); changes %d / %d; first '
+                     'change %s / %s ms after the press (report only) (gate: characters deleted within %d of Gboard\'s, '
+                     'time per character within %.0f ms): %s'
+                     % (th, G['chars'], F['chars'], _f(gr, '%.2f'), _f(fr_, '%.2f'), _f(G['cadence_ms'], '%.1f'),
+                        _f(F['cadence_ms'], '%.1f'), _text_str(gf), _text_str(ff), 'the same' if same else 'not the same',
+                        G['changes'], F['changes'], _sgn(G['first_change_ms']), _sgn(F['first_change_ms']), CHARS_TOL,
+                        CADENCE_TOL_MS, 'pass' if ok else 'FAIL'))
     return lines
 
 
@@ -1905,7 +1990,8 @@ def _post_lift_verdicts(gl, still):
         if sg or sf:
             parts.append('still Gboard %s, Frog %s' % (slots_str((sg or {}).get('slots')), slots_str((sf or {}).get('slots'))))
         if parts:
-            lines.append('POST-LIFT STRIP (%s): %s (ink width px per slot, left to right; report only)' % (th, '; '.join(parts)))
+            lines.append('POST-LIFT STRIP (%s): %s (ink width px per slot, left to right; the boxes are listed above the '
+                         'verdicts; report only)' % (th, '; '.join(parts)))
     return lines
 
 
@@ -1917,15 +2003,18 @@ def _edge_verdicts(st):
             continue
         ds, unpaired = face_deltas(G, F)
         vals = [(abs(v), r) for r in ds for v in r['d'] if v is not None]
+        unread = sum(1 for r in ds if r['d'][2] is None)
         top = max(vals, key=lambda v: v[0], default=None)
         over = sum(1 for v, _ in vals if v > EDGE_TOL_PX + 1e-9)
         rows = ', '.join('%.2f-%.2f' % r['faces'][len(r['faces']) // 2]['y'] for r in G['rows']
                          if r['faces'] and r['faces'][len(r['faces']) // 2]['y'])
+        ok = vals and not over and not unpaired and not unread
         lines.append('ONE-HANDED EDGES (%s): %d edges of %d faces compared, %d over %.2f px, largest |Frog - Gboard| %s%s; '
-                     '%d faces unpaired (icons split a face); Gboard rows y %s (gate: every paired edge within %.2f px of Gboard\'s): %s'
+                     '%d faces unpaired, %d without a top and bottom; Gboard rows y %s (gate: every face paired, within '
+                     '%.2f px of Gboard\'s at all four edges): %s'
                      % (th, len(vals), len(ds), over, EDGE_TOL_PX, '-' if not top else '%.2f px' % top[0],
                         '' if not top else ' (row %d, Gboard face x %.2f-%.2f)' % (top[1]['row'] + 1, top[1]['face'][0], top[1]['face'][1]),
-                        unpaired, rows or '-', EDGE_TOL_PX, 'pass' if vals and not over else 'FAIL'))
+                        unpaired, unread, rows or '-', EDGE_TOL_PX, 'pass' if ok else 'FAIL'))
     return lines
 
 
@@ -1996,7 +2085,9 @@ def report(results):
                  ('  >=2 runs, longest', lambda r: '%d, %d fr %.0f ms' % (len(r['stacking']['runs']), r['stacking']['longest_frames'],
                                                                      r['stacking']['longest_ms']) if 'stacking' in r else 'n/a'),
                  ('first bubble offset ms', lambda r: _f(r.get('first_offset_ms'))),
-                 ('field text changes', lambda r: str(len(r.get('field_changes', ()))))]
+                 ('field text changes', lambda r: str(len(r.get('field_changes', ())))),
+                 ('  later bubbles drift ms', lambda r: _st(r.get('bubble_drift'))),
+                 ('  commit after bubble ms', lambda r: _st(stats(r.get('commit_after_bubble') or ())))]
         out += _table('rec_typing (lifetimes ms: median [min..max] n; linger = life - hold)', rows, ty) + ['']
     ro = results.get('rec_rollover')
     if ro:
@@ -2009,6 +2100,8 @@ def report(results):
             ('  run lengths (frames)', lambda r: (' '.join(str(x['frames']) for x in r['stacking']['runs']) or '-')[:23]),
             ('first bubble offset ms', lambda r: _f(r.get('first_offset_ms'))),
             ('field text changes', lambda r: str(len(r.get('field_changes', ())))),
+            ('  later bubbles drift ms', lambda r: _st(r.get('bubble_drift'))),
+            ('  commit after bubble ms', lambda r: _st(stats(r.get('commit_after_bubble') or ()))),
             ('space frames per tap', lambda r: ' '.join(map(str, r['space'].get('per_tap', ()))) or '-'),
             ('  pressed ms per tap', lambda r: ' '.join('%.0f' % v for v in r['space'].get('span_ms', ())) or '-'),
             ('  first pressed ms', lambda r: ' '.join(_f(v) for v in r['space'].get('down_ms', ())) or '-'),
@@ -2045,7 +2138,14 @@ def report(results):
             ]
         rows.append(('live-word states', lambda r: str(len(r['live_states']))))
         rows.append(('  head keys', lambda r: ''.join(st['head'] or '.' for st in r['live_states'])[:22]))
-        out += _table('rec_glide (frames are 0-based indices)', rows, gl) + ['']
+        out += _table('rec_glide (frames are 0-based indices)', rows, gl)
+        for th in THEMES:
+            for kb in KBS:
+                for k, s_ in enumerate((gl.get((kb, th)) or {}).get('strokes', ())):
+                    if 'post_lift' in s_:
+                        out.append('post-lift strip %s %s stroke %d (ink box per slot, x0-x1/y0-y1 px): %s'
+                                   % (th, kb, k + 1, slot_boxes_str(s_['post_lift']['slots'])))
+        out.append('')
         cols = sorted({x for r in gl.values() for x in r['trail_width']}, key=int)
         for th in THEMES:
             for x in cols:
@@ -2094,14 +2194,20 @@ def report(results):
             ('text changes', lambda r: str(r['changes'])),
             ('  first change ms', lambda r: _sgn(r['first_change_ms'])),
             ('  last change s', lambda r: _f(r['last_change_s'], '%.3f')),
-            ('cadence ms (median)', lambda r: _f(r['cadence_ms'], '%.1f')),
+            ('ms per character', lambda r: _f(r.get('rate_ms'), '%.2f')),
+            ('  median gap ms', lambda r: _f(r['cadence_ms'], '%.1f')),
             ('characters deleted', lambda r: str(r['chars'])),
             ('words before / final', lambda r: '%d / %d' % tuple(r['words']))], dh) + ['']
     st = results.get('glide_hello_world')
     if st:
         out += _table('glide_hello_world still (strip slots: ink width px; emoji)', [
-            ('slot widths', lambda r: slots_str(r['slots'])[:23]),
-            ('slot ink x', lambda r: ' '.join('-' if not v['box'] else '%d-%d' % (v['box'][0], v['box'][2]) for v in r['slots'])[:23])], st) + ['']
+            ('slot widths', lambda r: slots_str(r['slots'])[:23])], st)
+        for th in THEMES:
+            for kb in KBS:
+                if (kb, th) in st:
+                    out.append('glide_hello_world %s %s (ink box per slot, x0-x1/y0-y1 px): %s'
+                               % (th, kb, slot_boxes_str(st[(kb, th)]['slots'])))
+        out.append('')
     for still in EDGE_STILLS:
         oh = results.get(still)
         if not oh:
