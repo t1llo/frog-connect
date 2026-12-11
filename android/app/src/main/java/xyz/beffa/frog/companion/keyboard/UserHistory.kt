@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What this person typed, kept on the phone only: words with how often and how they write them
@@ -11,7 +12,7 @@ import java.util.Locale
  * Continuations are counted per context: one word ("you") or two ("are you", or [SENTENCE_START] and a
  * word for a sentence's first word). A word picked from the strip counts [PICK], a word typed 1.
  *
- * Not thread-safe: the suggestion worker owns it. [encodeWords], [encodePairs], [encodeBlocked] and
+ * Not thread-safe: the suggestion worker owns it; only [knows] may be asked from any thread. [encodeWords], [encodePairs], [encodeBlocked] and
  * [encodeKept] are the storage format (a two-word context is stored as its words joined by a space, which no word holds);
  * [decode] also reads the older "word<TAB>count" lines.
  */
@@ -25,6 +26,8 @@ class UserHistory(
     class Word(var display: String, var count: Int)
 
     private val words = HashMap<String, Word>()
+    /** The keys of [words], kept in step with it for [knows], which other threads read. */
+    private val known: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val pairs = HashMap<String, HashMap<String, Int>>()
     private var pairCount = 0
     private val blocked = LinkedHashSet<String>()
@@ -40,6 +43,12 @@ class UserHistory(
     fun count(word: String): Int = words[keyOf(word)]?.count ?: 0
 
     fun word(key: String): Word? = words[key]
+
+    /**
+     * Whether the person has typed [word] (any case) and it is still one of their words: not removed, not
+     * forgotten as one of the rarest. Thread-safe, unlike the rest: the spell checker asks it ([LearnedWords]).
+     */
+    fun knows(word: String): Boolean = keyOf(word) in known
 
     fun forEachWord(action: (key: String, word: Word) -> Unit) = words.forEach { (k, w) -> action(k, w) }
 
@@ -101,6 +110,7 @@ class UserHistory(
             word.substring(1) == word.substring(1).lowercase(Locale.ROOT)
         if (entry == null) {
             words[key] = Word(if (capitalOnlyForSentence) key else word, weight)
+            known.add(key)
         } else {
             entry.count += weight
             if (!capitalOnlyForSentence) entry.display = word
@@ -127,7 +137,10 @@ class UserHistory(
         val entry = words[key] ?: return
         entry.count--
         total--
-        if (entry.count <= 0) words.remove(key)
+        if (entry.count <= 0) {
+            words.remove(key)
+            known.remove(key)
+        }
         if (previous != null) {
             uncount(keyOf(previous), key)
             if (beforePrevious != null) uncount(contextOf(beforePrevious, previous), key)
@@ -150,6 +163,7 @@ class UserHistory(
     fun block(word: String) {
         val key = keyOf(word)
         words.remove(key)?.let { total -= it.count }
+        known.remove(key)
         pairs.values.forEach { if (it.remove(key) != null) pairCount-- }
         blocked.add(key)
         if (blocked.size > maxBlocked) blocked.remove(blocked.first())
@@ -158,6 +172,7 @@ class UserHistory(
 
     fun clear() {
         words.clear()
+        known.clear()
         pairs.clear()
         blocked.clear()
         kept.clear()
@@ -169,6 +184,7 @@ class UserHistory(
         // Drop the rarest tenth so a long-lived keyboard doesn't grow forever.
         words.entries.sortedBy { it.value.count }.take(maxWords / 10).forEach {
             words.remove(it.key)
+            known.remove(it.key)
             total -= it.value.count
         }
     }
@@ -229,6 +245,7 @@ class UserHistory(
                     if (key.isEmpty() || count <= 0) return@forEach
                     val display = parts.getOrNull(2)?.takeIf { keyOf(it) == key } ?: key
                     this.words[key] = Word(display, count)
+                    known.add(key)
                     total += count
                 }
                 pairs?.lineSequence()?.forEach { line ->

@@ -223,10 +223,14 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
     }
 }
 
-/** Keeps the keyboard's [UserHistory] in [KeyboardPrefs]; called on the suggestion thread. */
+/**
+ * Keeps the keyboard's [UserHistory] in [KeyboardPrefs]; called on the suggestion thread. The history it
+ * loads is the live one [LearnedWords] answers from.
+ */
 class PrefsHistoryStore(private val prefs: KeyboardPrefs) : SuggestionEngine.HistoryStore {
     override fun load(): UserHistory =
         UserHistory.decode(prefs.learnedWords, prefs.learnedPairs, prefs.blockedWords, kept = prefs.keptWords)
+            .also(LearnedWords::attach)
 
     override fun save(history: UserHistory) {
         prefs.learnedWords = history.encodeWords()
