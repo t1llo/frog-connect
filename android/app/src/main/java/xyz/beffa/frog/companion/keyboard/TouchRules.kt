@@ -205,30 +205,32 @@ object TouchRules {
 }
 
 /**
- * Key preview timing, as Gboard shows it (rec_typing, 30 fps): a 17 ms pop from 98% to full size;
- * after release the bubble stays fully opaque and full size for [LINGER_MS], then disappears in a
- * single frame. [LINGER_MS] is fitted on screen, not on the clock: with 100 ms Frog's bubbles stayed
- * a median 130 ms from their first frame to the first frame without them (r03, r04, r05, both
- * themes), Gboard's 100 ms (r02, r03, r05), so 30 ms less brings Frog's on-screen time to Gboard's.
- * Round 17 refit it to 77: each top-row bubble's lifetime from the first frame showing it to the
- * first frame without it (r14c, r15c, r16c rec_typing), mean Gboard / Frog 107 / 103 and 105 / 101 ms
- * (r14c light / dark), 109 / 100 and 107 / 102 (r15c), 100 / 82 and 104 / 99 (r16c); overall 105.3
- * against 97.8, the per-run gap a median 5 ms, so 7 ms more. Both keyboards show at most three top-row
- * bubbles at once with alike distributions, so the longer linger adds no stacking. Bubbles linger independently, so fast typing shows two or three opaque bubbles at
- * once ("h", "e", "l" of "hello"; r03 showed e, h, l and o together), the newest on top; nothing ever
- * fades translucent over the keys. Every key is drawn normally again the moment it is let go
- * ([pressAmount]).
+ * Key preview timing, as Gboard shows it: a 17 ms pop from 98% to full size; after release the bubble
+ * stays fully opaque and full size for [LINGER_MS], then disappears in a single frame; nothing ever
+ * fades translucent over the keys.
+ *
+ * Round 19 refit it on r18c, the first capture where both keyboards got the same uinput touch
+ * timeline (rec_typing: 40 ms down, 60 ms up, 250 ms between words). Gboard's bubbles stay a median
+ * 33 / 39 ms (light / dark) after a word-final lift and 59 / 63 ms after a mid-word one, and it never
+ * shows a released bubble next to a newer one: 0 of 158 and 0 of 151 frames with two bubbles, where
+ * Frog's 77 ms (fitted on older `input`-paced captures, whose lag it absorbed) showed 15 and 12. In
+ * rec_rollover (a key every 70 ms, each held 100 ms) Gboard shows two bubbles only while two keys are
+ * held, one recorded frame at a time, never three; Frog showed three in 4 frames. So [LINGER_MS] is 48,
+ * within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a released bubble the moment
+ * a newer touch's bubble shows or a newer touch is held when it lifts. Every key is drawn normally
+ * again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed colour
+ * [PRESS_HOLD_MS] longer ([pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
-    const val LINGER_MS = 77L
+    const val LINGER_MS = 48L
 
     /**
      * The least time a bubble stays on screen from the first frame that drew it, whatever its
      * [LINGER_MS] says: a frame that comes late (the UI thread busy between a tap and its first
-     * draw) must not eat the linger, as it did to the "o" of r07c rec_typing light "world" (drawn
-     * 13 ms, Gboard's shortest 57). One 60 Hz frame under [LINGER_MS], so a tap drawn in the frame
-     * after its release never outlives its linger and on-screen medians stay as fitted.
+     * draw) must not eat the linger, as it did to the "o" of r07c rec_typing light "world". One 60 Hz
+     * frame under [LINGER_MS], so a tap drawn in the frame after its release never outlives its linger.
+     * A newer touch's bubble still overrides it ([Pool.show], [Pool.release]).
      */
     const val MIN_ON_SCREEN_MS = LINGER_MS - 16L
 
@@ -236,11 +238,13 @@ object PreviewTiming {
     const val DISMISS_MS = 0L
 
     /**
-     * How long a key without a preview bubble fades its pressed colour back after release: none.
-     * Gboard shows the pressed fill only while the finger is down (r03: space pressed for the two
-     * frames it was touched, at rest in the next; a tapped Delete never tinted), so it goes in one frame.
+     * How long a key without a preview bubble (space, Delete, Enter, Shift, ?123, emoji, globe, the
+     * number pads' keys) keeps its full pressed colour after release, then idle in one step: Gboard
+     * shows no fade, but its pressed fill outlasts the touch. r18c rec_typing, recorded frames pressed
+     * per 40 ms tap: space 1.4 on Gboard (1 0 1 2 2 light, 1 2 2 1 2 dark) against Frog's 1.0 with no
+     * hold, Delete 1.9 against 1.1. 20 ms is about half a recorded frame (33 ms).
      */
-    const val PRESS_FADE_MS = 0L
+    const val PRESS_HOLD_MS = 20L
 
     /** A key held under its preview bubble keeps 30% of its label contrast (Gboard). */
     const val PRESSED_LABEL_FADE = 0.7f
@@ -248,17 +252,23 @@ object PreviewTiming {
     private const val SHOW_FROM_SCALE = 0.98f
 
     /**
-     * How pressed a key looks at [now]: 1 while [pressed], then for a key without a preview a fade
-     * to 0 over [PRESS_FADE_MS] after [releasedAt]; -1 once idle. A key that showed a preview
-     * ([previewed]) is idle the moment it is released: its face and label come back at full strength.
-     * With [PRESS_FADE_MS] 0 every key is idle the moment it is released.
+     * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for
+     * [PRESS_HOLD_MS] after [releasedAt] and is idle (-1) from then on, in one step. A key that showed
+     * a preview ([previewed]) is idle the moment it is released: its face and label come back at full
+     * strength under the lingering bubble.
      */
     fun pressAmount(pressed: Boolean, releasedAt: Long, now: Long, previewed: Boolean): Float {
         if (pressed) return 1f
-        if (releasedAt == 0L || previewed || PRESS_FADE_MS <= 0L) return -1f
-        val elapsed = now - releasedAt
-        return if (elapsed in 0 until PRESS_FADE_MS) 1f - elapsed.toFloat() / PRESS_FADE_MS else -1f
+        if (releasedAt == 0L || previewed) return -1f
+        return if (now - releasedAt in 0 until PRESS_HOLD_MS) 1f else -1f
     }
+
+    /**
+     * When a key released at [releasedAt] with [previewed] as for [pressAmount] next changes its look
+     * (its hold ends), or 0 when it already is idle at release. The view redraws then.
+     */
+    fun pressChangesAt(releasedAt: Long, previewed: Boolean): Long =
+        if (releasedAt == 0L || previewed) 0L else releasedAt + PRESS_HOLD_MS
 
     /**
      * Label alpha (0..255) of a key at [press] ([pressAmount]). Only a key held under its own preview
@@ -269,8 +279,16 @@ object PreviewTiming {
 
     /**
      * The bubbles on screen, as plain bookkeeping (the overlay keeps their rects and labels in arrays
-     * of the same [capacity]). Every bubble lingers on its own after its key-up; a new key going down
-     * never removes the others. Nothing is allocated after construction.
+     * of the same [capacity]). Nothing is allocated after construction.
+     *
+     * A released bubble lingers [LINGER_MS] only while nothing newer is up, as Gboard's do on the
+     * r18c uinput captures (no frame of rec_typing with a released bubble beside a newer one):
+     *  - a new touch's bubble ([show] with newTouch) removes every released bubble of another key in
+     *    the frame that first draws it, so the screen never goes blank between them; a key pressed
+     *    again while its own bubble lingers ("ll" of "hello") gets that bubble back;
+     *  - a key lifted while a newer touch's bubble is held goes at once ([release]): in rollover the
+     *    two held keys show together, a lifted one never stays beside them.
+     * A finger sliding to a neighbour moves its own bubble and removes nothing else.
      */
     class Pool(val capacity: Int) {
         private val pointer = IntArray(capacity) { -1 }
@@ -278,23 +296,28 @@ object PreviewTiming {
         private val shownAt = LongArray(capacity)
         /** Order of showing, for drawing the newest bubble on top (equal timestamps still order). */
         private val serial = LongArray(capacity)
+        /** Order of the touches the bubbles belong to: a slide keeps its touch's, a key down takes a new one. */
+        private val touch = LongArray(capacity)
         private val releasedAt = LongArray(capacity)
         /** When the bubble was first drawn ([drawOrder]), 0 until then: [MIN_ON_SCREEN_MS] counts from it. */
         private val drawnAt = LongArray(capacity)
         private val active = BooleanArray(capacity)
         private var nextSerial = 1L
+        private var nextTouch = 1L
 
         /**
          * A finger's bubble shows for [keyId] at [now], and the index to draw into is returned: on a key
          * down ([newTouch]) or as the finger slides onto another key. A sliding finger's own held bubble
          * moves along; a key whose bubble still lingers gets that bubble back; otherwise a free index is
          * used, and with none left the oldest released bubble (or, with every bubble held, the oldest
-         * one) is taken over.
+         * one) is taken over. On a key down every other released bubble goes (the new one is drawn in
+         * the same frame, so no frame is blank between them).
          *
          * A new touch never takes over another touch's bubble: a bubble still held under the same
          * pointer id belongs to an earlier touch whose lift never reached the pool (a lost or late up
-         * in a fast burst, where Android reuses pointer id 0 for every tap), so it lingers from [now] as
-         * a lifted bubble would, and the new key gets a bubble of its own.
+         * in a fast burst, where Android reuses pointer id 0 for every tap), so it is released at [now]
+         * as a lifted bubble would be (and so goes with the other released ones unless it is this same
+         * key's), and the new key gets a bubble of its own.
          */
         fun show(pointerId: Int, now: Long, keyId: Int = NO_KEY, newTouch: Boolean = false): Int {
             var slot = held(pointerId)
@@ -302,6 +325,7 @@ object PreviewTiming {
                 releasedAt[slot] = now.coerceAtLeast(1L)
                 slot = -1
             }
+            val touchOrder = if (slot >= 0) touch[slot] else nextTouch++
             if (keyId != NO_KEY) {
                 val lingering = lingering(keyId, now)
                 if (lingering >= 0) {
@@ -310,11 +334,15 @@ object PreviewTiming {
                     slot = lingering
                 }
             }
+            if (newTouch) {
+                for (i in 0 until capacity) if (i != slot && active[i] && releasedAt[i] != 0L) active[i] = false
+            }
             if (slot < 0) slot = takeSlot(now)
             pointer[slot] = pointerId
             key[slot] = keyId
             shownAt[slot] = now
             serial[slot] = nextSerial++
+            touch[slot] = touchOrder
             releasedAt[slot] = 0L
             drawnAt[slot] = 0L
             active[slot] = true
@@ -322,13 +350,14 @@ object PreviewTiming {
         }
 
         /**
-         * The finger lifted at [now]: its bubble lingers for [LINGER_MS], or with [linger] false goes
-         * at once. Other bubbles, held or lingering, are left alone. Returns its index or -1.
+         * The finger lifted at [now]: its bubble lingers for [LINGER_MS], or goes at once with [linger]
+         * false or while a newer touch's bubble is held (rollover). Other bubbles are left alone.
+         * Returns its index or -1.
          */
         fun release(pointerId: Int, now: Long, linger: Boolean): Int {
             val i = held(pointerId)
             if (i < 0) return -1
-            if (linger) releasedAt[i] = now.coerceAtLeast(1L) else active[i] = false
+            if (linger && !newerHeld(i)) releasedAt[i] = now.coerceAtLeast(1L) else active[i] = false
             return i
         }
 
@@ -387,6 +416,12 @@ object PreviewTiming {
         private fun held(pointerId: Int): Int {
             for (i in 0 until capacity) if (active[i] && releasedAt[i] == 0L && pointer[i] == pointerId) return i
             return -1
+        }
+
+        /** Whether a touch newer than bubble [i]'s still holds a bubble. */
+        private fun newerHeld(i: Int): Boolean {
+            for (j in 0 until capacity) if (j != i && active[j] && releasedAt[j] == 0L && touch[j] > touch[i]) return true
+            return false
         }
 
         private fun lingering(keyId: Int, now: Long): Int {

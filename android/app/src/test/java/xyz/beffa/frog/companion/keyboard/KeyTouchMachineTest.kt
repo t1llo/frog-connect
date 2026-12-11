@@ -229,18 +229,19 @@ class KeyTouchMachineTest {
 
     // region preview bubbles in a fast burst
 
-    @Test fun anUpAndTheNextDownInOneFrameKeepBothBubbles() {
+    @Test fun anUpAndTheNextDownInOneFrameHandTheScreenToTheNewBubble() {
         // r07c rec_typing "world": "o" lifted and "r" went down in one 13 ms frame, both under pointer
-        // id 0 (Android reuses it for every tap); the "o" bubble must linger its own time, not be cut.
+        // id 0 (Android reuses it for every tap). "r" gets a bubble of its own and, as Gboard shows on
+        // r18c, a released bubble never stays beside a newer one: "o" goes as "r" shows.
         val linger = PreviewTiming.LINGER_MS
         down(0, "w", 0)
         up(0, "w", 50)
+        assertEquals("w", bubblesAt(50 + linger - 1))
         down(0, "o", 70)
+        assertEquals("o", bubblesAt(70))
         up(0, "o", 110)
         down(0, "r", 110)
-        assertEquals("orw", bubblesAt(110))
-        assertEquals("or", bubblesAt(50 + linger))
-        assertEquals("or", bubblesAt(110 + linger - 1))
+        assertEquals("r", bubblesAt(110))
         assertEquals("r", bubblesAt(110 + linger))
         up(0, "r", 150)
         assertEquals("wor", typed.toString())
@@ -248,42 +249,48 @@ class KeyTouchMachineTest {
         assertEquals("", bubblesAt(150 + linger))
     }
 
-    @Test fun aDownWhoseLiftWasLostLetsTheOldBubbleLinger() {
+    @Test fun aDownWhoseLiftWasLostGetsItsOwnBubble() {
         // The "o" lift never arrives: the next down under the same pointer id drops the "o" touch
-        // without typing it, but its bubble lingers as a lifted one would.
+        // without typing it; its bubble counts as lifted and goes as the new one shows, and "r" keeps
+        // a bubble of its own that its own lift releases.
         val linger = PreviewTiming.LINGER_MS
         down(0, "o", 0)
         down(0, "r", 40)
-        assertEquals("or", bubblesAt(40))
-        assertEquals("or", bubblesAt(40 + linger - 1))
-        assertEquals("r", bubblesAt(40 + linger))
+        assertEquals("r", bubblesAt(40))
         up(0, "r", 200)
         assertEquals("r", typed.toString())
+        assertEquals("r", bubblesAt(200 + linger - 1))
+        assertEquals("", bubblesAt(200 + linger))
         // The same through a new gesture (ACTION_DOWN while the machine still tracks a finger).
         down(0, "o", 400)
         clock = 440
         machine.cancelAll(lingerPreviews = true)
+        assertEquals("o", bubblesAt(440))
         down(0, "r", 440)
-        assertEquals("or", bubblesAt(440 + linger - 1))
+        assertEquals("r", bubblesAt(440))
         assertEquals("r", bubblesAt(440 + linger))
     }
 
-    @Test fun rolledOverBubblesEachLingerOnTheirOwn() {
+    @Test fun aRolledOverKeyLiftedBesideANewerOneGoesAtOnce() {
+        // r18c rec_rollover: Gboard shows two bubbles only while both keys are held, never a lifted one
+        // beside a newer held one; the newest lingers after its own lift.
         val linger = PreviewTiming.LINGER_MS
         down(0, "o", 0)
         down(1, "r", 30)
+        assertEquals("or", bubblesAt(30))
         up(0, "o", 60)
+        assertEquals("r", bubblesAt(60))
         up(1, "r", 90)
         assertEquals("or", typed.toString())
-        assertEquals("or", bubblesAt(60 + linger - 1))
-        assertEquals("r", bubblesAt(60 + linger))
         assertEquals("r", bubblesAt(90 + linger - 1))
         assertEquals("", bubblesAt(90 + linger))
-        // A typed-by-rollover finger (the newer one lifts first) lingers from its own typing.
+        // A typed-by-rollover finger (the newer one lifts first): the older is typed and released
+        // while the newer is still held, so it goes; the newer lingers from its lift.
         down(0, "a", 1_000)
         down(1, "b", 1_030)
         up(1, "b", 1_060)
-        assertEquals("ab", bubblesAt(1_060 + linger - 1))
+        assertEquals("b", bubblesAt(1_060))
+        assertEquals("b", bubblesAt(1_060 + linger - 1))
         up(0, "a", 1_200)
         assertEquals("", bubblesAt(1_060 + linger))
     }

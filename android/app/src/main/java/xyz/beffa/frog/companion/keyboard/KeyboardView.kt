@@ -164,7 +164,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         var upperLetter = false
         var hintDx = 0f
         var pressed = false
-        /** When the key was let go, for its fade back; 0 = not fading. */
+        /** When the key was let go, for its pressed hold ([PreviewTiming.PRESS_HOLD_MS]); 0 = idle. */
         var releasedAt = 0L
     }
 
@@ -695,16 +695,21 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(theme.background)
         val now = SystemClock.uptimeMillis()
-        var animating = false
+        // A key without a preview keeps its pressed colour PRESS_HOLD_MS after release: one redraw when
+        // the earliest such hold ends, not a frame per vsync until then.
+        var redrawAt = Long.MAX_VALUE
         for (row in slots) {
             for (slot in row) {
-                if (drawKey(canvas, slot, now)) animating = true
+                if (drawKey(canvas, slot, now)) {
+                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot))
+                    if (at in 1 until redrawAt) redrawAt = at
+                }
             }
         }
-        if (animating) postInvalidateOnAnimation()
+        if (redrawAt != Long.MAX_VALUE) postInvalidateDelayed((redrawAt - now).coerceAtLeast(0L))
     }
 
-    /** 1 while pressed; after release see [PreviewTiming.pressAmount]; -1 when idle. */
+    /** 1 while pressed; after release see [PreviewTiming.pressAmount] (held [PreviewTiming.PRESS_HOLD_MS]); -1 when idle. */
     private fun pressAmount(slot: Slot, now: Long): Float {
         val amount = PreviewTiming.pressAmount(slot.pressed, slot.releasedAt, now, hidesUnderPreview(slot))
         if (amount < 0f) slot.releasedAt = 0L
@@ -1670,9 +1675,13 @@ private class KeyText {
 
 /**
  * Key previews and long-press panels drawn above the keyboard and strip. Previews pop in, stay fully
- * opaque for [PreviewTiming.LINGER_MS] after their own key-up and then go in a single frame, each on
- * its own ([PreviewTiming.Pool]), so fast typing shows two or three solid bubbles at once, the newest
- * on top, as Gboard does. While a long-press panel is open nothing behind it is dimmed
+ * opaque for [PreviewTiming.LINGER_MS] (48 ms) after their own key-up and then go in a single frame,
+ * but never beside a newer touch's bubble ([PreviewTiming.Pool]): a new key's bubble removes the
+ * released ones in the frame it first draws, and a key lifted while a newer one is held goes at once.
+ * On r18c, both keyboards driven by the same uinput timeline, Gboard showed no frame of rec_typing with
+ * two bubbles (Frog's earlier stacking showed 15 and 12) and in rec_rollover two only while two keys
+ * were held, one recorded frame at a time, never three; the newest is drawn on top. While a
+ * long-press panel is open nothing behind it is dimmed
  * ([OverlayStyle.DIM_BEHIND]); the panel itself is Gboard's: the key colour, a soft two-layer shadow,
  * rounded ends and a round selection in the Enter key's colours, popping in from the pressed key's
  * top centre ([MoreKeysStyle]) and, once a choice is typed, staying for two more frames over the
@@ -1837,10 +1846,10 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     /**
      * Shows Gboard's key preview: a 54 dp circle in the key colour, centred 53.1 dp above the key and
      * free to rise above the keyboard's top edge, shifted sideways only to stay on screen
-     * ([OverlayStyle.PREVIEW_RISE_DP]). Bubbles of keys already let go keep lingering; [keyId] (any
-     * stable number per key) lets a key pressed again while its bubble lingers take that bubble back
-     * instead of stacking a second one. A key down ([newTouch]) never moves an earlier touch's bubble
-     * still held under the same pointer id; a slide (the default) moves the finger's own bubble.
+     * ([OverlayStyle.PREVIEW_RISE_DP]). A key down ([newTouch]) removes the bubbles of keys already
+     * let go, in the frame this one first draws; [keyId] (any stable number per key) lets a key pressed
+     * again while its bubble lingers take that bubble back. A key down never moves an earlier touch's
+     * bubble still held under the same pointer id; a slide (the default) moves the finger's own bubble.
      */
     fun showPreview(
         pointerId: Int,
