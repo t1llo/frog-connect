@@ -208,6 +208,11 @@ class EmojiSearchLayoutTest {
         assertEquals(239.75f, EmojiSearchLayout.resultCenterY(1, d), 0.001f)
         assertEquals(80.25f, EmojiSearchLayout.resultCenterY(14, d), 0.001f)
         assertEquals(239.75f, EmojiSearchLayout.resultCenterY(15, d), 0.001f)
+        // r20, r19c emoji_search (both themes): the second row's tops are at 1267 in all seven columns
+        // on both keyboards (one dark cell of Frog's at 1268), and each cell's ink centroid sits
+        // 0.05-0.13 px under Gboard's in both rows alike: the step stays 159.5 px; 158.5 would lift the
+        // second row a pixel over Gboard's.
+        assertEquals(159.5f, EmojiSearchLayout.RESULT_ROW_STEP_DP * d, 0.001f)
         // The rows still end above the divider at y 1392.
         assertTrue(cardTop + EmojiSearchLayout.resultCenterY(1, d) + 46f < top + EmojiSearchLayout.dividerTop(d))
     }

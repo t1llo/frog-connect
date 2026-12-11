@@ -601,7 +601,9 @@ object EmojiSearchLayout {
      * row's centre is 80.25 px below the card's top (the yarn ball half a pixel under a 159 px grid's
      * 79.5), and the next rows follow [RESULT_ROW_STEP_DP] apart: Gboard's second-row cat faces are
      * inked at 1267-1357 on both captures, 1 px under 160.5 px rows' 1268-1358 and 2 px over 159 px
-     * rows' 1265-1355. Centres at 80.25 and 239.75 px fit both rows within half a pixel.
+     * rows' 1265-1355. Centres at 80.25 and 239.75 px fit both rows within half a pixel. r20: r19c
+     * has both keyboards' second-row tops at 1267 and every cell's ink centroid 0.05-0.13 px under
+     * Gboard's in both rows, so the step stays.
      */
     const val RESULT_ROW1_CENTER_DP = 80.25f / 3f
     /** Distance between result row centres; see [RESULT_ROW1_CENTER_DP]. */
