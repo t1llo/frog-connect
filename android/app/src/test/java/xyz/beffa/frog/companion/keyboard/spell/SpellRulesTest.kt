@@ -61,7 +61,7 @@ class SpellRulesTest {
     }
 
     @Test fun skipsWhole() {
-        for (chunk in listOf("frog.app", "beffa.xyz/frog", "a@b.ch", "@frog", "#tag", "http://x", "WWW.example.com", "notes.txt", "ende.dann")) {
+        for (chunk in listOf("frog.app", "beffa.xyz/frog", "a@example.com", "@frog", "#tag", "http://x", "WWW.example.com", "notes.txt", "ende.dann")) {
             assertTrue(chunk, SpellRules.skipsWhole(chunk))
         }
         for (chunk in listOf("Hallo.Wie", "z.B", "und/oder", "hallo", "3.5", "e.g")) {
