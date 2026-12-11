@@ -11,9 +11,10 @@ import org.junit.Test
  * - r07c: Gboard deleted 71 characters and stopped at "The quick brown |", its repeats 51.0 ms apart (65
  *   intervals in 3.316 s); Frog (r7) deleted 72 and stopped at "The quick brown|", 50.56 ms apart.
  * - r19c: Gboard deleted 71 again in both themes, 51.2 ms apart. Frog (r19, each repeat chained 50 ms from
- *   when the last was handled, never under 51 from when it was due) drifted to 52.9 ms apart, its timer
- *   about 2-3 ms late a repeat: in light it kept one character more than Gboard (text edge x 438 against
- *   402), in dark the same.
+ *   when the last was handled, never under 51 from when it was due) took 51.73 ms a character in light
+ *   against Gboard's 50.56 (recording_metrics DELETE HOLD; an earlier median of 52.9 ms counted the cursor
+ *   blink), its timer about 1-3 ms late a repeat: in light it kept one character more than Gboard (text
+ *   edge x 438 against 402), in dark the same (50.64 against 50.68 ms).
  *
  * In the model a touch reaches the keyboard [Device.dispatchMs] after its event time, each repeat's delete
  * takes [Device.workMs] of main-thread time, and the k-th timer fires [Device.late] ms after it is due.

@@ -125,8 +125,9 @@ class TouchConfig(
          * When a held Delete repeats next, its repeat due at [due] handled at [handledAt]: [REPEAT_PERIOD_MS]
          * after [due], not after the handling, so repeat n is due at the first's time + (n - 1) x 51 ms
          * however late each timer runs or however long its delete takes. Timer lateness no longer adds up:
-         * chained from the handling (r19), Frog's repeats drifted to 52.9 ms apart on r19c, its timer about
-         * 2-3 ms late a repeat, and its light 4.0 s hold kept one character more than Gboard's. A 4.0 s hold
+         * chained from the handling (r19), Frog's light r19c hold took 51.73 ms a character against Gboard's
+         * 50.56 (recording_metrics DELETE HOLD; an earlier median of 52.9 ms counted the cursor blink), its
+         * timer about 1-3 ms late a repeat, and kept one character more than Gboard's. A 4.0 s hold
          * now deletes 71 characters for any lift from 3.972 to 4.020 s after the down at up to 1 ms of
          * lateness a repeat (from 3.973 s at 2 ms, 3.974 s at 3). A repeat handled a whole period late, at
          * or after the next one's due time (a busy main thread), re-anchors the schedule [REPEAT_PERIOD_MS]
