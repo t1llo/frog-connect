@@ -16,7 +16,7 @@ import java.util.concurrent.Executors
  * what the keyboard's own dictionaries do not know, and never Schweizerdeutsch, the person's own words or
  * anything when its switch is off ([FrogSpellChecker], [SpellRules]); its corrections are the keyboard's.
  *
- * It runs in the app's one process, beside the keyboard, so it reads the keyboard's settings and saved
+ * It runs in the app's one process, beside the keyboard, so it reads the keyboard's settings and learned
  * words directly and shares its dictionaries ([SharedLexicons]). Android binds it while apps hold spell
  * checker sessions and lets it go when they close them; the dictionaries go with it ([onDestroy]).
  */
@@ -28,9 +28,10 @@ class FrogSpellCheckerService : SpellCheckerService() {
     override fun onCreate() {
         super.onCreate()
         val prefs = SpellPrefs(this)
+        // Corrections read the saved history (with its removed suggestions); whether a word is the person's
+        // own is asked live, so a word typed a second time is not underlined before the keyboard saves.
         val saved = SavedKnownWords(prefs.keyboard)
-        // Once the keyboard keeps its learned words in LearnedWords: KnownWords { LearnedWords.knows(this, it) }.
-        val known: KnownWords = saved
+        val known: KnownWords = TypedWords(prefs.keyboard)
         loader = Executors.newSingleThreadExecutor { task ->
             Thread({
                 // Reading a dictionary must not take time from the keyboard's frames.

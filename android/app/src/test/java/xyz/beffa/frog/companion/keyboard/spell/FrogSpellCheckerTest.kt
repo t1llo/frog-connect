@@ -9,8 +9,10 @@ import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.Dictionaries
 import xyz.beffa.frog.companion.keyboard.KeyLayout
 import xyz.beffa.frog.companion.keyboard.KeyboardPrefs
+import xyz.beffa.frog.companion.keyboard.LearnedWords
 import xyz.beffa.frog.companion.keyboard.Lexicon
 import xyz.beffa.frog.companion.keyboard.MemoryPrefs
+import xyz.beffa.frog.companion.keyboard.PrefsHistoryStore
 import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Collections
 import java.util.concurrent.Executor
@@ -123,6 +125,38 @@ class FrogSpellCheckerTest {
         // Typed a second time, it is the person's word.
         prefs.edit().putString("learned_words", "tset\t2\nmitenand\t2").apply()
         assertTrue(flagged(checker(known = known).checkSentence(text, 5, false), text).isEmpty())
+    }
+
+    /**
+     * The service asks [TypedWords]: [LearnedWords] at the keyboard's bar. Before the keyboard runs, the
+     * last save answers; once it has loaded its history, a word stops being underlined at its second use,
+     * before the keyboard saves again, and is underlined again once removed from the strip.
+     */
+    @Test fun typedWordsFollowTheKeyboardLive() {
+        val raw = MemoryPrefs("learned_words" to "tset\t1\nmitenand\t2\nzorbixx\t1", "kept_words" to "zorbixx")
+        val prefs = KeyboardPrefs(raw)
+        val known = TypedWords(prefs)
+        val text = "Das ist ein Tset von Zorbix"
+        val underlined = { flagged(checker(known = known).checkSentence(text, 5, false), text) }
+        LearnedWords.attach(null)
+        try {
+            assertTrue(known.knows("Mitenand"))
+            assertTrue(known.knows("zorbixx"))
+            assertFalse(known.knows("tset"))
+            assertEquals(listOf("Tset", "Zorbix"), underlined())
+            // The keyboard loads its history: from now on it answers.
+            val history = PrefsHistoryStore(prefs).load()
+            history.learn("zorbix", null)
+            assertEquals(listOf("Tset", "Zorbix"), underlined())
+            history.learn("tset", null)
+            history.learn("Zorbix", null)
+            assertEquals(emptyList<String>(), underlined())
+            assertEquals("tset\t1\nmitenand\t2\nzorbixx\t1", raw.values["learned_words"])
+            history.block("tset")
+            assertEquals(listOf("Tset"), underlined())
+        } finally {
+            LearnedWords.attach(null)
+        }
     }
 
     @Test fun removedSuggestionsAreNoCorrections() {

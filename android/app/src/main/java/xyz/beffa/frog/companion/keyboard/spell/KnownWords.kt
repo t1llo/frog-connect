@@ -1,11 +1,22 @@
 package xyz.beffa.frog.companion.keyboard.spell
 
 import xyz.beffa.frog.companion.keyboard.KeyboardPrefs
+import xyz.beffa.frog.companion.keyboard.LearnedWords
 import xyz.beffa.frog.companion.keyboard.UserHistory
 
 /** Whether the person typed [word] before: the spell checker never underlines their own words. */
 fun interface KnownWords {
     fun knows(word: String): Boolean
+}
+
+/**
+ * The words the person typed before, live: [LearnedWords] at the keyboard's own bar ([UserHistory.EXPLICIT]
+ * uses, or kept by undoing an autocorrection), the rule [SavedKnownWords.typedBefore] applies to a save.
+ * Once the keyboard has loaded its history in this process a word counts from the moment it reaches the
+ * bar, not from the keyboard's next save; before that, [LearnedWords] reads the last save. Thread-safe.
+ */
+class TypedWords(private val prefs: KeyboardPrefs) : KnownWords {
+    override fun knows(word: String): Boolean = LearnedWords.knows(prefs, word, UserHistory.EXPLICIT)
 }
 
 /**
