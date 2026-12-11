@@ -88,19 +88,24 @@ interface TouchOutput<S : Any> {
 /**
  * The keyboard's touch behaviour as a pure state machine, matched to Gboard and AOSP LatinIME:
  *
- * - Rollover, as Gboard does it on the device (r18c and r19c rec_rollover: a key every 70 ms, each
- *   held 100 ms): a letter or space going down types every older letter or space still down, oldest
- *   first, before it shows; their press and bubble go at once. Gboard commits the older key, ends its
- *   pressed fill and removes its bubble at the newer key's down, not at the older one's lift: in
- *   "brown" the o bubble shows at 1827 ms while r is held until 1870, r's already gone; a held space
- *   is drawn pressed in two frames and let go at q's down, 50 ms before its lift. A finger in a
- *   gesture (glide, trackpad, Delete swipe), long-pressed, slid on from Shift or ?123, or holding a
- *   modifier stays live; a finger typed this way first types the older fingers its own lift would, so
- *   the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types every older finger
- *   first. Delete, Enter, emoji and the globe leave older fingers live: they are typed when a newer
- *   finger lifts (older ones first, LatinIME's releaseAllPointersOlderThan, so the order is exact) or
- *   just before Delete first acts (its first repeat or a swipe), whose repeat may start while they are
- *   still down. A key landing while Delete waits for its release deletes first.
+ * - Rollover, as Gboard does it on the device (r18c-r20c rec_rollover: a key every 70 ms, each held
+ *   100 ms): a letter or space going down types every older letter or space still down, oldest first,
+ *   before it shows, and lets go of its press. Gboard commits the older key and ends its pressed fill
+ *   at the newer key's down, not at the older one's lift (its letter is drawn pressed about 66-70 ms,
+ *   never two keys at once; a held space is drawn pressed in two frames and let go at q's down, 50 ms
+ *   before its lift), but keeps the older letter's bubble beside the newer one until the older finger
+ *   lifts (r20c light: t and h both up at 1066 ms, t's label unfaded and its face at rest, t's bubble
+ *   gone at 1100, t's lift), never three. So the older bubble stays ([Pointer.bubbleKept]) until its
+ *   own lift, then goes at once while a newer finger is down (a held space too), else lingers as a
+ *   lifted one; the next key's down, a long-press panel, a cancel or the pointer's end removes it
+ *   sooner. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on from Shift or
+ *   ?123, or holding a modifier stays live; a finger typed this way first types the older fingers its
+ *   own lift would, so the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types
+ *   every older finger first, their bubbles lingering as lifted ones. Delete, Enter, emoji and the
+ *   globe leave older fingers live: they are typed when a newer finger lifts (older ones first,
+ *   LatinIME's releaseAllPointersOlderThan, so the order is exact) or just before Delete first acts
+ *   (its first repeat or a swipe), whose repeat may start while they are still down. A key landing
+ *   while Delete waits for its release deletes first.
  * - Shift: shown on touch-down; a tap gives one capital, a second press within 300 ms of the first
  *   tap's release locks caps (a quick second tap after the tap that unlocks is ignored); held while
  *   typing with the other thumb it types capitals and drops on release; slid onto a letter it types
@@ -142,6 +147,11 @@ class KeyTouchMachine<S : Any>(
         var released = false
         /** [released] and its press let go already (typed by rollover or settled): its lift sends nothing. */
         var letGo = false
+        /**
+         * Typed at a newer key's down, its bubble stays up until this finger lifts (Gboard's rollover);
+         * at most one pointer keeps one ([keepBubbleUntilLift], [dropKeptBubble]).
+         */
+        var bubbleKept = false
         var longPressAt = NO_DEADLINE
         var repeatAt = NO_DEADLINE
         var repeats = 0
@@ -177,6 +187,7 @@ class KeyTouchMachine<S : Any>(
             ignored = false
             released = false
             letGo = false
+            bubbleKept = false
             longPressAt = NO_DEADLINE
             repeatAt = NO_DEADLINE
             repeats = 0
@@ -227,8 +238,10 @@ class KeyTouchMachine<S : Any>(
     fun down(id: Int, x: Float, y: Float, time: Long) {
         find(id)?.let { stale ->
             // Same guard as cancel(): a pointer that already acted (or was ignored) must not be undone.
-            // Its lift was lost, so its bubble lingers as a lifted one would instead of being cut.
+            // Its lift was lost, so its bubble (a kept one too) lingers as a lifted one would instead of
+            // being cut.
             if (!stale.ignored && !stale.released) abandon(stale, lingerPreview = true)
+            dropKeptBubble(stale, linger = true)
             free(stale)
         }
         if (active.size >= MAX_POINTERS) return
@@ -241,17 +254,21 @@ class KeyTouchMachine<S : Any>(
             return
         }
         val type = board.keyOf(slot).type
+        // A bubble kept from an earlier rollover stays only until the next key goes down: it goes at once
+        // now, so with the one this down may keep there are never three.
+        dropKeptBubbles()
         when {
             isModifier(type) -> releaseAll(except = null, time = time)
             // A letter or space landing types the older letters and spaces still down, oldest first,
-            // before it shows (Gboard); every other older finger only settles. A finger typed early first
+            // before it shows (Gboard), and lets go of their press; a letter's bubble stays beside the new
+            // one until its own lift. Every other older finger only settles. A finger typed early first
             // releases every finger older than itself (an Enter, a slid Shift letter), as its own lift
             // would, so the text keeps the order the fingers went down in.
             type == KeyType.CHAR || type == KeyType.SPACE -> for (i in 0 until active.size) {
                 val o = active[i]
                 if (typesAtNewerDown(o)) {
                     releaseOlderThan(o, time)
-                    release(o, time, linger = false)
+                    release(o, time, keepBubble = true)
                 } else {
                     settleForNewKey(o)
                 }
@@ -304,9 +321,12 @@ class KeyTouchMachine<S : Any>(
         val p = find(id) ?: return
         if (p.released) {
             // A layout key acted on its touch-down and still shows pressed. A finger already typed (a
-            // newer key went down) or settled let go of its press then: its lift does nothing more, and
+            // newer key went down) or settled let go of its press then: its lift types nothing more, and
             // never lets go of the same key held by a newer finger.
             if (!p.letGo) out.press(p.slot, false)
+            // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once while a newer
+            // finger is still down, whose bubble stays, else lingering as a lifted one does.
+            dropKeptBubble(p, linger = !hasNewerFinger(p))
         } else if (!p.ignored) {
             moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
@@ -417,22 +437,27 @@ class KeyTouchMachine<S : Any>(
 
     // endregion
 
-    /** The system cancelled one pointer (palm or accidental touch, MotionEvent.FLAG_CANCELED): it types nothing. */
+    /**
+     * The system cancelled one pointer (palm or accidental touch, MotionEvent.FLAG_CANCELED): it types
+     * nothing, and its bubble (a kept one too) goes at once.
+     */
     fun cancel(id: Int) {
         val p = find(id) ?: return
         if (!p.ignored && !p.released) abandon(p)
+        dropKeptBubble(p, linger = false)
         free(p)
     }
 
     /**
      * Ends every pointer without typing (gesture cancelled, layout replaced, keyboard hidden). With
      * [lingerPreviews] (a new gesture began while fingers were still tracked: their lifts were lost)
-     * their bubbles linger as lifted ones do instead of going at once.
+     * their bubbles, kept ones too, linger as lifted ones do instead of going at once.
      */
     fun cancelAll(lingerPreviews: Boolean = false) {
         for (i in 0 until active.size) {
             val p = active[i]
             if (!p.ignored && !p.released) abandon(p, lingerPreviews)
+            dropKeptBubble(p, lingerPreviews)
         }
         while (active.isNotEmpty()) free(active[active.lastIndex])
         clearShiftTap()
@@ -666,6 +691,8 @@ class KeyTouchMachine<S : Any>(
                 layoutMoreKeys(moreKeys, p.slot, items.size)
                 moreKeys.beginTracking(p.lastX, p.lastY)
                 moreKeysOwner = p
+                // The panel owns the keyboard: no bubble stays beside it, not even an older finger's kept one.
+                dropKeptBubbles()
                 out.hidePreview(p.id, linger = false)
                 out.haptic(TouchHaptic.LONG_PRESS)
                 out.showMoreKeys(p.id, p.slot, items, moreKeys)
@@ -812,9 +839,10 @@ class KeyTouchMachine<S : Any>(
 
     /**
      * Acts on a pointer as if it lifted now: types its key or ends its modifier. A letter's bubble
-     * lingers as a lifted one does, or with [linger] false (a newer key went down) goes at once.
+     * lingers as a lifted one does, or with [keepBubble] (a newer letter or space went down while this
+     * finger is still down) stays until the finger's own lift ([keepBubbleUntilLift], [up]).
      */
-    private fun release(p: Pointer<S>, time: Long, linger: Boolean = true) {
+    private fun release(p: Pointer<S>, time: Long, keepBubble: Boolean = false) {
         p.released = true
         p.letGo = true
         p.longPressAt = NO_DEADLINE
@@ -845,7 +873,7 @@ class KeyTouchMachine<S : Any>(
                     }
                 } else {
                     if (p.aimed) out.commitKey(slot, p.downX, p.downY) else out.commitKey(slot, Float.NaN, Float.NaN)
-                    out.hidePreview(p.id, linger = linger)
+                    if (keepBubble) keepBubbleUntilLift(p) else out.hidePreview(p.id, linger = true)
                 }
                 if (p.slid) endModifierSlide(p, time)
             }
@@ -864,6 +892,38 @@ class KeyTouchMachine<S : Any>(
             KeyType.LANGUAGE -> if (!p.longPressed && !p.slidOff) out.switchKey(KeyType.LANGUAGE)
             KeyType.TO_LETTERS, KeyType.TO_MORE_SYMBOLS, KeyType.TO_NUMBERS -> Unit
         }
+    }
+
+    /**
+     * [p] was typed at a newer key's down but its finger is still down: its bubble stays beside the
+     * newer one until [p] lifts, as Gboard's does (r20c rec_rollover). Only one bubble is kept at a
+     * time, so one kept before goes at once.
+     */
+    private fun keepBubbleUntilLift(p: Pointer<S>) {
+        dropKeptBubbles()
+        p.bubbleKept = true
+    }
+
+    /** Hides [p]'s kept bubble, if it has one: lingering as a lifted one does with [linger], else at once. */
+    private fun dropKeptBubble(p: Pointer<S>, linger: Boolean) {
+        if (!p.bubbleKept) return
+        p.bubbleKept = false
+        out.hidePreview(p.id, linger)
+    }
+
+    /** Hides every kept bubble at once (a newer key went down, a long-press panel opened). */
+    private fun dropKeptBubbles() {
+        for (i in 0 until active.size) dropKeptBubble(active[i], linger = false)
+    }
+
+    /** Whether a finger that went down after [p] (a held space too) is still down on a key. */
+    private fun hasNewerFinger(p: Pointer<S>): Boolean {
+        for (i in active.size - 1 downTo 0) {
+            val o = active[i]
+            if (o === p) return false
+            if (!o.ignored) return true
+        }
+        return false
     }
 
     /** Ends a pointer without typing anything; its bubble goes at once, or with [lingerPreview] lingers. */
@@ -928,7 +988,12 @@ class KeyTouchMachine<S : Any>(
         return p
     }
 
+    /**
+     * Forgets [p]. A bubble it still keeps goes at once, so no path that ends a pointer leaves one on
+     * screen with nothing left to remove it (the paths above drop it first, lingering where they should).
+     */
     private fun free(p: Pointer<S>) {
+        dropKeptBubble(p, linger = false)
         if (p === moreKeysOwner) moreKeysOwner = null
         active.remove(p)
         p.choices = emptyList()

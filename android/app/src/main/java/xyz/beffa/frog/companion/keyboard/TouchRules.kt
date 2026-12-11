@@ -230,13 +230,20 @@ object TouchRules {
  * timeline (rec_typing: 40 ms down, 60 ms up, 250 ms between words). Gboard's bubbles stay a median
  * 33 / 39 ms (light / dark) after a word-final lift and 59 / 63 ms after a mid-word one, and it never
  * shows a released bubble next to a newer one: 0 of 158 and 0 of 151 frames with two bubbles, where
- * Frog's 77 ms (fitted on older `input`-paced captures, whose lag it absorbed) showed 15 and 12. In
- * rec_rollover (a key every 70 ms, each held 100 ms) Gboard shows two bubbles only while two keys are
- * held, one recorded frame at a time, never three; Frog showed three in 4 frames. So [LINGER_MS] is 48,
- * within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a released bubble the moment
- * a newer touch's bubble shows or a newer touch is held when it lifts. Every key is drawn normally
- * again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed colour
- * a little longer ([pressHoldMs], [pressAmount]).
+ * Frog's 77 ms (fitted on older `input`-paced captures, whose lag it absorbed) showed 15 and 12. So
+ * [LINGER_MS] is 48, within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a
+ * released bubble the moment a newer touch's bubble shows or a newer touch is held when it lifts.
+ *
+ * In rec_rollover (a key every 70 ms, each held 100 ms, so 30 ms of overlap) Gboard commits the older
+ * key and draws it at rest at the newer key's down, but keeps the older bubble beside the newer one
+ * until the older finger lifts, then removes it at once: r20c shows two bubbles in 9 / 8 recorded
+ * frames (light / dark; longest runs 2 and 1), never three (t and h at 1066 ms light, t's label
+ * unfaded and its face at rest, t's bubble gone at its lift at 1100). A word's last letter still held
+ * as space goes down keeps its bubble the same way: it goes 17-134 ms after the space's down (its own
+ * lift is 30 ms after it). The touch machine keeps that bubble held in the pool (no release) and
+ * releases it at the older finger's lift, at once while a newer finger is down. Every key is drawn
+ * normally again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed
+ * colour a little longer ([pressHoldMs], [pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -329,7 +336,10 @@ object PreviewTiming {
      *    again while its own bubble lingers ("ll" of "hello") gets that bubble back;
      *  - a key lifted while a newer touch's bubble is held goes at once ([release]): in rollover the
      *    two held keys show together, a lifted one never stays beside them.
-     * A finger sliding to a neighbour moves its own bubble and removes nothing else.
+     * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
+     * still held here, so a new touch's bubble leaves it alone; it is released when that finger lifts.
+     * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
+     * neighbour moves its own bubble and removes nothing else.
      */
     class Pool(val capacity: Int) {
         private val pointer = IntArray(capacity) { -1 }
