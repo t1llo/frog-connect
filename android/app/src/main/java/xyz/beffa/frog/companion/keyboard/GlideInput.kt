@@ -456,23 +456,22 @@ class GlideInput(private val host: Host) {
         const val LEAVE_KEYS = 0.65f
         /**
          * A recognised glide shows (its preview goes, its trail starts) no sooner than this after its
-         * touch-down, so its key preview, up from the touch-down until the show, is drawn in at least two
-         * 60 Hz frames at any phase (any 34 ms holds two vsyncs 16.7 ms apart). Recognition itself is
-         * unchanged: the touch is the glide's from then on, and decoding has every point from the touch-down.
+         * touch-down, so its key preview, up from the touch-down until the show, is drawn in at least three
+         * 60 Hz frames at any phase and two of the emulator's ~30 fps recorded frames at most phases.
+         * Recognition itself is unchanged: the touch is the glide's from then on (no tap, no long-press),
+         * and decoding has every point from the touch-down; a glide lifted sooner shows and types at its
+         * lift ([up]).
          *
-         * r18c's rec_glide, its uinput samples 7-8 ms apart, replayed through this class (GlideInputTest):
-         * 'hello' (16 px a sample) and 'world' (31 px) are both recognised 29 ms after their touch-down, and
-         * were shown then until round 19, their preview drawn in one or two 60 Hz frames by phase. On the
-         * device the second stroke's onset differed from the first only by that phase against the
-         * emulator's 30 fps compositor: the preview was caught in 2 recorded frames on 'hello' but none
-         * (light) and 1 (dark) on 'world', where Gboard's showed in 2 and 3 ('ww', 'wwe'). Gboard's touch
-         * to first ribbon over the four r18c strokes averages 90 ms (87, 77, 86, 111), Frog's 77 on 'hello'.
-         * 34 is also the most that leaves every stroke at 17 to 60 ms per event as it was: the soonest any
-         * of them is recognised is at its second move, 34 ms in at 17 ms ('world' on rec_glide's path, by
-         * the sustained rule); the r08 and r09 recordings, 40 ms per event, show at 80 as before. 'hello'
-         * and 'world' under uinput show 5 ms later than before.
+         * rec_glide's uinput strokes, samples 7-8 ms apart, replayed through this class (GlideInputTest):
+         * 'hello' (16 px a sample) and 'world' (31 px) are both recognised 29 ms after their touch-down.
+         * Gboard's touch to first ribbon: 86 and 95 ms light, 81 and 99 dark (r19c; r18c 87, 86 and 77,
+         * 111). Round 19's 34 ms floor put Frog's at 83 and 63 light, 81 and 54 dark, its dark 'world'
+         * preview in one recorded frame where Gboard's was in two ('we'); 65 moves both shows 31 ms later,
+         * 'world' to about Gboard's. The r08 and r09 recordings, 40 ms per event, are recognised at their
+         * second move, 80 ms in, and show then as before; faster paces (17 to 32 ms per event, recognised
+         * at their second or third move) and the eval's 0.4 s strokes now show at this floor.
          */
-        const val ONSET_MIN_MS = 34L
+        const val ONSET_MIN_MS = 65L
 
         /** Up to this path length (key widths) a glide that found no word falls back to typing a key. */
         private const val SHORT_SLIDE_KEYS = 2.5f

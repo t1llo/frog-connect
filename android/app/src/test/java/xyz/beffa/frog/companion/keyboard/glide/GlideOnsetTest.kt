@@ -372,6 +372,40 @@ class GlideOnsetTest {
         }
     }
 
+    /**
+     * r20: rec_glide's uinput strokes ([GlideTestKit.uinputGlide]: 'hello' down at 1 000 ms, 'world' at
+     * 2 407, a sample every 7-8 ms, both recognised 29 ms after the touch-down) replayed at 60 Hz, the
+     * touch-down at every phase. Counted as recording_metrics counts it, from the frame the key preview
+     * first shows in (the first after the touch-down) to the stroke's first ribbon frame, the onset lies
+     * within Gboard's on the same script ([GlideTimingReference.GboardUinputOnset], 77 to 111 ms) at every
+     * phase: the glide shows [GlideInput.ONSET_MIN_MS] after the touch-down, the next frame is the frame
+     * of recognition and the trail's hold ([TrailPoints.RECOGNITION_EMPTY_MS]) skips one more. Round 19's
+     * 34 ms floor gave 67 ms at most phases (r19c Frog: 83, 63, 81, 54 by the recordings).
+     */
+    @Test fun theUinputStrokesFirstRibbonComesWithinGboardsTouchToTrail() {
+        val gboard = GlideTimingReference.GboardUinputOnset.ALL
+        val onsets = ArrayList<String>()
+        val wrong = ArrayList<String>()
+        for (phase in 0 until 17) {
+            val r = Rig(1000.0 / 60)
+            for ((word, down) in listOf("hello" to 1_000L, "world" to 2_407L)) {
+                val stroke = GlideTestKit.uinputGlide(word, t0 = down + phase)
+                val s = stroke.samples
+                r.down(s.xs[0], s.ys[0], s.ts[0])
+                for (i in 1 until s.size) r.move(s.xs[i], s.ys[i], s.ts[i])
+                assertTrue(r.up(s.xs.last(), s.ys.last(), stroke.liftAt))
+                r.advanceTo(stroke.liftAt + 100, inclusive = true)
+                assertEquals("$word phase $phase", s.ts[0] + GlideInput.ONSET_MIN_MS, r.shownAt)
+                val preview = r.frames.first { it.time >= s.ts[0] }.time
+                val onset = r.frames[r.firstRibbon(s.ts[0])].time - preview
+                onsets.add("$word+$phase:$onset")
+                if (onset < gboard.min() || onset > gboard.max()) wrong.add("$word phase $phase: $onset ms")
+            }
+        }
+        println("uinput touch (preview frame) -> first ribbon at 60 Hz: $onsets")
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
     /** The update number of a Rig word ("s2w7" -> 7). */
     private fun updateOf(word: String): Int = word.substringAfter('w').toInt()
 

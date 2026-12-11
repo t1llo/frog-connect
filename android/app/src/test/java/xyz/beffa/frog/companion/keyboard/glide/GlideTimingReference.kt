@@ -37,7 +37,8 @@ object GlideTimingReference {
      * clock), its `input motionevent`s [EVENT_MS] apart: about 62 px an event along h-e, 126 along w-o.
      * The start key's preview, at most one hop, one frame with nothing, then the trail from the start
      * key at the [SHOWN_AT_MOVE]th move event, about 80 ms and 1.2 to 2.4 key widths of path from the
-     * touch-down: [GestureStartDetector]'s rule, with no time floor. GlideInputTest replays it.
+     * touch-down: [GestureStartDetector]'s rule; GlideInput.ONSET_MIN_MS (65 ms since r20) comes before
+     * that move at this pace, so it changes nothing here. GlideInputTest replays it.
      */
     object GboardOnset {
         /** One glide's onset: its previews (key, frame), the empty frame, the trail's first frame and its span in x. */
@@ -76,5 +77,25 @@ object GlideTimingReference {
          * touch-down was fitted at Gboard's pace and let six keys go by at 20 ms per event.
          */
         const val R08_FROG_TRAIL_AT = 0.928
+    }
+
+    /**
+     * Gboard's touch (its first key-preview frame) to first ribbon, ms, on the rec_glide captures whose
+     * uinput script draws a sample every 7.3 ms ([GlideTestKit.uinputGlide]; recording_metrics' ONSET):
+     * 'hello' then 'world', light then dark. Frog recognises both strokes 29 ms after the touch-down;
+     * at round 19's 34 ms floor its own were 83 and 63 light, 81 and 54 dark (r19c), its dark 'world'
+     * preview in one recorded frame where Gboard's was in two.
+     */
+    object GboardUinputOnset {
+        val R18C_LIGHT = listOf(87, 86)
+        val R18C_DARK = listOf(77, 111)
+        val R19C_LIGHT = listOf(86, 95)
+        val R19C_DARK = listOf(81, 99)
+
+        val ALL: List<Int> = R18C_LIGHT + R18C_DARK + R19C_LIGHT + R19C_DARK
+
+        /** Frog r19c at ONSET_MIN_MS = 34 ms, the same order. */
+        val FROG_R19C_LIGHT = listOf(83, 63)
+        val FROG_R19C_DARK = listOf(81, 54)
     }
 }

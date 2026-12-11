@@ -120,8 +120,8 @@ class GlideLiveTest {
         for (path in GlideTestKit.evalPaths().filter { it.word in setOf("world", "hello") && it.set != "holdout" }) {
             val r = replay(path)
             assertTrue("${path.set} ${path.word} never glided", r.startedAt >= 0)
-            // Shown (trail, live word) the moment it is recognised.
-            assertEquals("${path.set} ${path.word} shown", r.startedAt, r.shownAt)
+            // Shown (trail, live word) the moment it is recognised, GlideInput.ONSET_MIN_MS after the touch-down at the soonest.
+            assertEquals("${path.set} ${path.word} shown", maxOf(r.startedAt, GlideInput.ONSET_MIN_MS), r.shownAt)
             // The first update is the moment the glide shows: no live word before its trail.
             assertEquals(r.shownAt, r.updates.first())
             val first = r.guesses.firstOrNull()
