@@ -463,10 +463,11 @@ def rec_rollover(s, t, text='the quick brown fox jumps', interval_ms=70, overlap
 def rec_undo_chip(s, t, text='hello how are you ', tap_gap_ms=TAP_GAP_MS, down_ms=TAP_DOWN_MS,
                   word_gap_ms=250, pause_ms=600, start_x=KEYS['del'][0], start_y=KEYS['del'][1],
                   swipe_px=230, end_y=None, dwell_ms=100, swipe_ms=500, end_dwell_ms=300, tail_ms=2000):
-    """Type 'hello how are you ', then swipe left from Delete about three words' worth and lift:
-    Gboard selects words as the finger goes and deletes them on the lift, then offers Undo in the
-    strip. swipe_px 230 sits in the middle of the three-word band of Frog's swipe-delete rule
-    (TouchRules: first word past 12 dp, one more per 24 dp, so three from 64 dp = 192 px to 88 dp)."""
+    """Type 'hello how are you ', then swipe left from Delete and lift: Gboard selects words as the
+    finger goes, deletes them on the lift and shows the deleted text in the strip. Gboard 15.1's
+    measured word thresholds for this 500 ms swipe (r19, emulator): 1 word in (140, 170] px, 2 in
+    (260, 300], 3 in (360, 380], 4 in (460, 500], 5 in (500, 600]. The default swipe_px 230 deletes one
+    word on Gboard; --set swipe_px=380 (the rec_undo_chip_380 scene) deletes three."""
     end = _type_words(s, _words(text), t, tap_gap_ms, down_ms, word_gap_ms)
     t = end + word_gap_ms + pause_ms
     y1 = start_y if end_y is None else end_y
