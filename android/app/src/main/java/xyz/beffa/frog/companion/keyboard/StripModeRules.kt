@@ -30,8 +30,9 @@ enum class StripHold { LIVE, FROZEN, SETTLING }
  * an open panel's header first, then a password manager's chips, then suggestions while there are
  * words to show (the word being typed, else next-word predictions), then the text a swipe across Delete
  * took or a paste's Undo, then the centred chip (a recent clip), then the number row of a password field,
- * and otherwise the toolbar. A space-bar cursor drag holds the strip ([StripHold]). Pure, so every
- * captured scene is a JVM test.
+ * and otherwise the toolbar. While a finger swipes across Delete the strip is idle (the clip on offer,
+ * the number row or the toolbar), never words. A space-bar cursor drag holds the strip ([StripHold]).
+ * Pure, so every captured scene is a JVM test.
  */
 object StripModeRules {
     /**
@@ -60,14 +61,20 @@ object StripModeRules {
         /** A cursor drag's hold, and what the strip showed when the drag began ([held]). */
         val hold: StripHold = StripHold.LIVE,
         val held: StripMode = StripMode.TOOLBAR,
+        /** A finger swipes across Delete: the strip is idle until the lift ([resolve]). */
+        val deleteSwiping: Boolean = false,
     )
 
     fun resolve(field: FieldInfo, state: State): StripMode =
-        resolve(field.password, state.panelOpen, state.autofill, state.words, state.chip, state.hold, state.held)
+        resolve(field.password, state.panelOpen, state.autofill, state.words, state.chip, state.hold, state.held, state.deleteSwiping)
 
     /**
      * Allocation-free form for drawing. While a cursor drag [hold]s the strip (frozen or settling) it
-     * keeps [held]; an open panel and a password manager's chips are never held back.
+     * keeps [held]; an open panel and a password manager's chips are never held back. While a finger
+     * is [deleteSwiping], the strip is idle as Gboard's is from the drag's start to the lift (rec_undo_chip
+     * r18c: the clip chip, centred, from 17-72 px of travel on, also after a committed word hid it): the
+     * chip on offer ([ClipChipState.chip] with deleteSwiping), else the number row of a password field,
+     * else the toolbar; never words, nor the text an earlier swipe took.
      */
     fun resolve(
         password: Boolean,
@@ -77,10 +84,16 @@ object StripModeRules {
         chip: Strip.ChipKind?,
         hold: StripHold = StripHold.LIVE,
         held: StripMode = StripMode.TOOLBAR,
+        deleteSwiping: Boolean = false,
     ): StripMode {
         val live = when {
             panelOpen -> StripMode.PANEL_HEADER
             autofill -> StripMode.AUTOFILL
+            deleteSwiping -> when (chip) {
+                null, Strip.ChipKind.RESTORE -> if (password) StripMode.NUMBER_ROW else StripMode.TOOLBAR
+                Strip.ChipKind.UNDO -> StripMode.UNDO
+                else -> StripMode.CHIP
+            }
             words -> StripMode.SUGGESTIONS
             chip == Strip.ChipKind.RESTORE -> StripMode.RESTORE
             chip == Strip.ChipKind.UNDO -> StripMode.UNDO

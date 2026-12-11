@@ -465,7 +465,8 @@ class ClipChipStateTest {
         // 'hello how are you |' (cursor 18): a swipe takes 'you ' and lifts at `up`, leaving the cursor at 14.
         val s = ClipChipState()
         val up = t0 + 900
-        // While the finger is down nothing is taken yet: no restore.
+        // While the finger is down nothing is taken yet: no restore, the strip is idle.
+        assertNull(s.chip(up - 100, password = false, deleteSwiping = true))
         assertNull(s.chip(up - 1, password = false, selStart = 14, selEnd = 18))
         s.deleteUndo.swiped("you ", up, cursorBefore = 18)
         val restore = Strip.Chip("you ", Strip.ChipKind.RESTORE)
@@ -551,6 +552,30 @@ class ClipChipStateTest {
         // A swipe after the paste: its text comes first, the paste's Undo pill waits behind it.
         s.deleteUndo.swiped("back", t0 + 1_000, cursorBefore = 14)
         assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 1_000, password = false)?.kind)
+    }
+
+    @Test fun whileSwipingTheStripShowsTheClipOnOffer() {
+        // rec_undo_chip: after 'you ' was committed (the clip hidden in this field), Gboard's strip shows
+        // 'Call Anna b…' from the drag's start to the lift.
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        s.onWordCommitted()
+        assertNull(s.chip(t0 + 100, password = false))
+        assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(t0 + 100, password = false, deleteSwiping = true))
+        // Masked in a password field, as always.
+        assertTrue(s.chip(t0 + 100, password = true, deleteSwiping = true)!!.masked)
+        // Never an earlier swipe's text while the next swipe runs; it is back after a lift that takes nothing.
+        s.deleteUndo.swiped("you ", t0 + 200, cursorBefore = 18)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 200, password = false)?.kind)
+        assertEquals(Strip.ChipKind.CLIP, s.chip(t0 + 1_000, password = false, deleteSwiping = true)?.kind)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 1_100, password = false, selStart = 14, selEnd = 14)?.kind)
+        // No clip on offer: nothing, so the strip shows its toolbar.
+        assertNull(ClipChipState().chip(t0, password = false, deleteSwiping = true))
+        // A paste's Undo is the idle strip's chip too.
+        val p = ClipChipState()
+        p.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        p.tap(t0 + 10)
+        assertEquals(Strip.ChipKind.UNDO, p.chip(t0 + 20, password = false, deleteSwiping = true)?.kind)
     }
 
     @Test fun oneDeleteOffersNothing() {

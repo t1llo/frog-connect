@@ -53,6 +53,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         fun onKeyReleaseFeedback() {}
         fun onText(text: String)
         fun onDelete(repeat: Int)
+        /** A drag from Delete became a swipe, before it selects a word: the strip goes idle until the lift. */
+        fun onDeleteSwipeStart() {}
         fun onDeleteSwipeUpdate(wordCount: Int)
         fun onDeleteSwipeCommit(commit: Boolean)
         fun onSpace()
@@ -1217,6 +1219,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             // Like LatinIME: no buzz when a held Delete has nothing left to remove.
             if (listener.canDeleteBeforeCursor()) listener.onKeyFeedback(KeyFeedback.DELETE)
         }
+        override fun deleteSwipeStart() = listener.onDeleteSwipeStart()
         override fun deleteSwipe(words: Int) = listener.onDeleteSwipeUpdate(words)
         override fun deleteSwipeEnd(commit: Boolean) = listener.onDeleteSwipeCommit(commit)
         override fun deleteRelease() = listener.onDeleteRelease()

@@ -30,7 +30,8 @@ import kotlin.math.round
  * - Chip: a centred recent clip (lined clipboard, link or green Mac glyph), or Undo after a paste; a tap
  *   anywhere on it pastes or undoes.
  * - Restore: after a swipe across Delete, the text it took as one plain line in the suggestions' face,
- *   centred between the side buttons, no pill; a tap between them puts it back.
+ *   centred between the side buttons, no pill; a tap between them puts it back. While the finger swipes,
+ *   the strip is idle ([deleteSwiping]).
  * - Number row: password fields show the digits 1-0 over the top-row keys, without the side buttons.
  * - Autofill: the password manager's chips cover the middle (drawn by [AutofillRow]).
  * - Panel header: back circle, title and the panel's own header actions.
@@ -139,6 +140,10 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
             }
         }
 
+    /** A finger swipes across Delete: the strip is idle until the lift ([StripModeRules.resolve]). */
+    var deleteSwiping = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
     var linkTone: Tone = Tone.OFF
         set(value) { if (field != value) { field = value; invalidate() } }
 
@@ -185,7 +190,7 @@ class Strip(context: Context, private val theme: KeyboardTheme, private val list
 
     /** What the strip shows now (see [StripModeRules]). */
     val mode: StripMode
-        get() = StripModeRules.resolve(passwordField, panelOpen, autofillShowing, hasWords, chip?.kind, freeze.hold, freeze.held)
+        get() = StripModeRules.resolve(passwordField, panelOpen, autofillShowing, hasWords, chip?.kind, freeze.hold, freeze.held, deleteSwiping)
 
     /**
      * A space-bar cursor drag's hold: frozen, the strip is not rebuilt; settling, it is rebuilt but keeps

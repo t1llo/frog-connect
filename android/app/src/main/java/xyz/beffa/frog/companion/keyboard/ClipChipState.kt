@@ -210,13 +210,19 @@ class ClipChipState {
      * back when it goes unused. A clip hidden in this field by a committed word ([endedInField]) gives no
      * chip. In password fields, and for a clip the app marked sensitive, the clip is masked, one dot per
      * character, so the strip never holds the secret (a paste's Undo chip shows no text).
+     *
+     * While a finger is [deleteSwiping], the strip is idle as Gboard's is until the lift: the clip on
+     * offer even where a committed word hid it (rec_undo_chip: 'Call Anna b…' after 'you '), never the
+     * text an earlier swipe took.
      */
     fun chip(
         now: Long,
         password: Boolean,
         selStart: Int = DeleteUndo.UNCHECKED,
         selEnd: Int = DeleteUndo.UNCHECKED,
+        deleteSwiping: Boolean = false,
     ): Strip.Chip? {
+        if (deleteSwiping) return current(now)?.let { clipChip(it, password) }
         deleteUndo.text(now)?.let {
             // The cursor went elsewhere since the deletes: the text is not offered back (Gboard drops it
             // too). The editor's own echoes of the deletes, due in just after the lift, do not count.

@@ -133,6 +133,7 @@ class KeyTouchMachineTest {
             if (typed.isNotEmpty()) typed.setLength(typed.length - 1)
         }
         override fun deleteRepeatFeedback() { events += "deleteFeedback" }
+        override fun deleteSwipeStart() { events += "swipeStart" }
         override fun deleteSwipe(words: Int) { events += "swipe:$words" }
         override fun deleteSwipeEnd(commit: Boolean) { events += "swipeEnd:$commit" }
         override fun deleteRelease() { events += "deleteRelease" }
@@ -1153,12 +1154,16 @@ class KeyTouchMachineTest {
         val (x, y) = center("DELETE")
         move(0, x - 10f, y, 20)
         assertFalse(events.any { it.startsWith("swipe") })
+        // A swipe from 18 dp on, before any word is selected: the strip goes idle there.
+        move(0, x - 20f, y, 40)
+        assertEquals(listOf("swipeStart"), events.filter { it.startsWith("swipe") })
         move(0, x - 54f, y, 50)
         assertFalse(events.any { it.startsWith("swipe:") })
         move(0, x - 60f, y, 60)
         assertEquals("swipe:1", events.last { it.startsWith("swipe:") })
         move(0, x - 95f, y, 80)
         assertEquals("swipe:2", events.last { it.startsWith("swipe:") })
+        assertEquals(1, events.count { it == "swipeStart" })
         // The repeat never starts once swiping.
         machine.onTimer(1_000)
         machine.up(0, x - 95f, y, 1_100)
