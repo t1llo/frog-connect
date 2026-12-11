@@ -261,9 +261,19 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 Slot(layout.rows[r][i], RectF(h.left, h.top, h.right, h.bottom), face, fill, r, i, i == row.lastIndex)
             }
         }
+        // Row 1's anti-aliased top may lie a pixel above the view: the parents leave that to this view
+        // ([allowKeysToPaintAbove]), which clips itself to its own box plus that row.
+        paintClip.set(0, grid.paintTop, width, height)
+        clipBounds = paintClip
         computeTextMetrics()
         computeSlotLabels()
     }
+
+    /** What [computeRects] clips the drawing to ([KeyGrid.paintTop]); the view copies it. */
+    private val paintClip = Rect()
+
+    /** The view's own background, painted over its box only: the row above is the strip's. */
+    private val backgroundPaint = Paint().apply { color = theme.background }
 
     /** Which keyboard this view draws: its function glyphs and page labels have sizes of their own. */
     private val keyArea: KeyArea
@@ -696,7 +706,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         overlay != null && slot.key.type == KeyType.CHAR && !layout.padStyle
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
         val now = SystemClock.uptimeMillis()
         // A key without a preview keeps its pressed colour its hold (PreviewTiming.pressHoldMs) after
         // release: one redraw when the earliest such hold ends, not a frame per vsync until then.

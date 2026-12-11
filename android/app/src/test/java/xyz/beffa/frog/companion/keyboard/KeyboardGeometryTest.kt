@@ -54,8 +54,10 @@ class KeyboardGeometryTest {
                 "docked 411 dp" to KeyboardGeometry.layout(page, 1079, KeyboardMetrics.forScreen(2.625f, 411f, 914f, 411f), weights),
                 if (page.standalonePad) "floating" to KeyboardGeometry.layout(page, 717, floating, weights) else null,
             )
-            for ((what, grid) in grids) for (row in grid.rows) for (box in row) {
-                assertEquals("$what ${page.name}", box.face, box.fill)
+            for ((what, grid) in grids) {
+                for (row in grid.rows) for (box in row) assertEquals("$what ${page.name}", box.face, box.fill)
+                // Docked, nothing paints above the key view: it clips to its own box, as before r21.
+                assertEquals("$what ${page.name} paint top", 0, grid.paintTop)
             }
         }
     }

@@ -156,6 +156,8 @@ class FloatingGeometryTest {
                 assertEquals("row ${r + 1} fill bottom", bottom, keysTop + box.fill.bottom, tol)
             }
         }
+        // Row 1's top (1586.35) lies above the key view (1587): it paints the pixel row above, the strip's last.
+        assertEquals(-1, grid.paintTop)
     }
 
     /** The faces (labels, previews, glide) and hit areas stay r20's: whole-pixel faces, hits on the unrounded cells. */
@@ -215,6 +217,8 @@ class FloatingGeometryTest {
                 for (page in pages) {
                     val grid = KeyboardGeometry.layout(page, width, metrics, KeyboardGeometry.referenceWeights(page, letters))
                     val what = "$dp dp at $density, $fraction x $height, ${page.name}"
+                    // At most the strip's last pixel row under row 1's top.
+                    assertTrue("$what paint top ${grid.paintTop}", grid.paintTop in -1..0)
                     var above = Float.NEGATIVE_INFINITY
                     for (row in grid.rows) {
                         var left = 0f

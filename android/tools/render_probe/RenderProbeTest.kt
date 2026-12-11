@@ -215,6 +215,7 @@ class RenderProbeTest {
             render("refit_to_normal", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width == 0) }
             val theme = if (dark) "dark" else "light"
             checkFillEdges(theme)
+            checkFloatingHints(theme)
             for ((refit, built) in listOf("refit_to_fresh" to "fresh_rest_text", "refit_to_normal" to "rest_text")) {
                 assertArrayEquals(
                     "$refit must refit its labels as the flag changes ($theme)",
@@ -222,6 +223,118 @@ class RenderProbeTest {
                 )
             }
         }
+    }
+
+    /**
+     * r21 (R21-05b): the floating card's corner hints (KeyLabels.FLOATING_HINT_SCALE) against Gboard's
+     * r20c panel_floating, measured as SP/p21/plan/hint.py does: per q-p key, the window x left+38 until
+     * left+60, y 1588 until 1612 (screen; the render's key view starts at x 350, y 1587), ink as summed
+     * |luma - background| / 255, the background at (left of q + 30, 1600), the box over 40. Each digit's
+     * ink must be within 6% of Gboard's and its box on Gboard's rows, 1594 down to 1608 or 1609.
+     */
+    private fun checkFloatingHints(theme: String) {
+        val img = ImageIO.read(File(out, "panel_floating__$theme.png"))
+        fun luma(c: Int) = (((c shr 16) and 255) * 19595 + ((c shr 8) and 255) * 38470 + (c and 255) * 7471 + 0x8000) shr 16
+        val ox = 350; val oy = 1587
+        val lefts = floatArrayOf(356.82f, 428.18f, 499.65f, 571.00f, 642.35f, 713.82f, 785.18f, 856.65f, 928.00f, 999.35f)
+        val gboard = if (theme == "dark") {
+            doubleArrayOf(25.1, 40.2, 41.6, 40.4, 43.6, 42.1, 30.5, 50.2, 42.4, 49.0)
+        } else {
+            doubleArrayOf(28.6, 47.5, 48.5, 47.5, 50.6, 49.5, 35.2, 58.9, 49.4, 57.3)
+        }
+        val bg = luma(img.getRGB(lefts[0].toInt() + 30 - ox, 1600 - oy))
+        for ((i, l) in lefts.withIndex()) {
+            val digit = (i + 1) % 10
+            var ink = 0.0
+            var top = Int.MAX_VALUE; var bottom = -1
+            for (y in 1588 until 1612) for (x in (l + 38).toInt() until (l + 60).toInt()) {
+                val d = Math.abs(luma(img.getRGB(x - ox, y - oy)) - bg)
+                ink += d / 255.0
+                if (d > 40) { top = minOf(top, y); bottom = maxOf(bottom, y) }
+            }
+            val ratio = ink / gboard[i]
+            check(ratio in 0.94..1.06) { "floating hint $digit ($theme): ink %.1f against Gboard's %.1f".format(ink, gboard[i]) }
+            check(top == 1594 && bottom in 1608..1609) { "floating hint $digit ($theme): rows $top-$bottom, Gboard's 1594-1608/1609" }
+        }
+    }
+
+    /**
+     * r21 (C130, R21-05a, R21-09): row 1's anti-aliased top lies above the key view, floating (1586.35
+     * against the view's 1587) and one-handed (1750.82 against 1751). The service's stack (the strip over
+     * a body holding the key view and a panel, as FrogKeyboardService builds it, with
+     * allowKeysToPaintAbove) must paint that part of a pixel over the strip's last row, and nothing more:
+     * docked, the strip's rows are the strip's alone; with the keys hidden under an open panel that floods
+     * its canvas (drawColor, as EmojiPanel, FeaturesMenu and TextEditPanel do), the strip stays the strip.
+     * Writes row1_top.txt: the strip's last row over row 1's first key, as a fraction of the key colour.
+     */
+    @Test
+    fun rowOneTopOverTheStrip() {
+        if (out == null) return
+        File(out).mkdirs()
+        val log = StringBuilder()
+        for (dark in listOf(false, true)) for (area in Area.values()) {
+            val th = if (dark) "dark" else "light"
+            val theme = theme(dark, area)
+            val ctx = RuntimeEnvironment.getApplication()
+            fun stack(panelShown: Boolean): Bitmap {
+                val strip = Strip(ctx, theme, S)
+                val keys = KeyboardView(ctx, theme, L)
+                keys.layout = Layouts.letters(FieldKind.TEXT, false)
+                val flood = object : View(ctx) {
+                    override fun onDraw(canvas: Canvas) = canvas.drawColor(0xFFFF0000.toInt())
+                }
+                flood.visibility = if (panelShown) View.VISIBLE else View.GONE
+                if (panelShown) keys.visibility = View.INVISIBLE
+                val wrap = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                val match = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                val body = android.widget.FrameLayout(ctx).apply {
+                    addView(keys, android.widget.FrameLayout.LayoutParams(match, wrap))
+                    addView(flood, android.widget.FrameLayout.LayoutParams(match, 300))
+                }
+                val column = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    addView(strip, android.widget.LinearLayout.LayoutParams(match, wrap))
+                    addView(body, android.widget.LinearLayout.LayoutParams(match, wrap))
+                }
+                allowKeysToPaintAbove(column, body, keys)
+                column.measure(View.MeasureSpec.makeMeasureSpec(area.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                column.layout(0, 0, area.width, column.measuredHeight)
+                val bmp = Bitmap.createBitmap(area.width, column.measuredHeight, Bitmap.Config.ARGB_8888)
+                column.draw(Canvas(bmp))
+                check(strip.height > 0 && body.top == strip.height) { "strip ${strip.height}, body at ${body.top}" }
+                return bmp
+            }
+            val alone = Strip(ctx, theme, S).run {
+                measure(View.MeasureSpec.makeMeasureSpec(area.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                layout(0, 0, area.width, measuredHeight)
+                Bitmap.createBitmap(area.width, measuredHeight, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
+            }
+            val stripH = alone.height
+            val bmp = stack(panelShown = false)
+            FileOutputStream(File(out, "stack_${area.name.lowercase()}__$th.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            fun luma(c: Int) = ((c shr 16) and 255) * 0.299 + ((c shr 8) and 255) * 0.587 + (c and 255) * 0.114
+            // Row 1's first key, a quarter in: clear of the corner's rounding and of the hint.
+            val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, false), area.width, theme.metrics, oneHanded = area == Area.ONE_HANDED)
+            val fill = grid.rows[0][0].fill
+            val x = (fill.left + fill.width / 4f).toInt()
+            val bg = luma(alone.getPixel(x, stripH - 1))
+            val key = luma(bmp.getPixel(x, stripH + 3))
+            val cover = (luma(bmp.getPixel(x, stripH - 1)) - bg) / (key - bg)
+            log.append("%s %s: strip row %d at x %d covered %.3f (fill top %.3f)%n".format(area, th, stripH - 1, x, cover, fill.top))
+            for (y in 0 until stripH - 1) for (xx in 0 until area.width) {
+                check(bmp.getPixel(xx, y) == alone.getPixel(xx, y)) { "$area $th: the strip's row $y changed at x $xx" }
+            }
+            when (area) {
+                Area.DOCKED -> check(cover == 0.0) { "docked $th: the strip's last row must stay the strip's ($cover)" }
+                Area.FLOATING -> check(cover in 0.5..0.8) { "floating $th: row 1's top must cover about 0.65 of the strip's last row ($cover)" }
+                Area.ONE_HANDED -> check(cover in 0.08..0.35) { "one-handed $th: row 1's top must cover about 0.18 of the strip's last row ($cover)" }
+            }
+            val open = stack(panelShown = true)
+            for (y in 0 until stripH) for (xx in 0 until area.width) {
+                check(open.getPixel(xx, y) == alone.getPixel(xx, y)) { "$area $th: an open panel flooded the strip's row $y at x $xx" }
+            }
+        }
+        File(out, "row1_top.txt").writeText(log.toString())
     }
 
     /**

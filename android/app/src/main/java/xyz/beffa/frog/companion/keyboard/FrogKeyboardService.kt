@@ -468,6 +468,8 @@ class FrogKeyboardService :
             addView(stripBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+        // Row 1's anti-aliased top, floating and one-handed, paints over the strip's last pixel row.
+        allowKeysToPaintAbove(column, body, keyboard)
         // One-handed mode narrows the whole column (bar, keys, panels) and adds Gboard's control rail.
         // It never combines with the floating keyboard.
         val frame = OneHandedFrame(this, theme, column, body, this).apply {

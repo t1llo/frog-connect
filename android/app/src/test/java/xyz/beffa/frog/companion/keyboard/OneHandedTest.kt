@@ -174,11 +174,13 @@ class OneHandedTest {
             assertEquals("row ${r + 1} face top", top.toFloat(), keysTop + grid.rows[r][0].face.top, 0f)
             assertEquals("row ${r + 1} face bottom", bottom.toFloat(), keysTop + grid.rows[r][0].face.bottom, 0f)
         }
-        // r21 (R21-09): row 1's painted top within 0.05 px of Gboard's, above the view's top; the parents clip it there today.
+        // r21 (R21-09): row 1's painted top within 0.05 px of Gboard's, above the view's top: the key view
+        // paints the pixel row above it, over the strip's last ([KeyGrid.paintTop], allowKeysToPaintAbove).
         for (box in grid.rows[0]) {
             near(1750.82f, keysTop + box.fill.top, "row 1 fill top", 0.05f)
             assertTrue(box.fill.top < 0f && box.fill.top >= -OneHandedFill.MAX_SHIFT)
         }
+        assertEquals(-1, grid.paintTop)
         val row1Faces = listOf(138 to 220, 232 to 313, 325 to 407, 419 to 500, 512 to 594, 606 to 688, 700 to 781, 793 to 875, 887 to 968, 980 to 1062)
         assertEquals(row1Faces, grid.rows[0].map { (right.keysLeft + it.face.left).toInt() to (right.keysLeft + it.face.right).toInt() })
         for (row in grid.rows) for (box in row) assertEquals(box.face, box.fill.rounded().copy(top = box.face.top, bottom = box.face.bottom))
@@ -200,6 +202,7 @@ class OneHandedTest {
             val pages = listOf(letters, Layouts.letters(FieldKind.TEXT, numberRow = true), Layouts.symbols(FieldKind.TEXT), Layouts.numbers(phone = false), Layouts.numbers(phone = true))
             for (page in pages) {
                 val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, letters), oneHanded = true)
+                assertTrue("$screenDp dp at $density ${preset.name} ${page.name} paint top", grid.paintTop in -1..0)
                 var above = Float.NEGATIVE_INFINITY
                 for (row in grid.rows) {
                     val f = row[0].fill

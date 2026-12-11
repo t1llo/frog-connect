@@ -52,6 +52,12 @@ python3 tools/render_probe/text_edges.py /tmp/render-head
 
 The run also fails if a one-handed key's edge column is not anti-aliased, or a docked one is
 (`checkFillEdges`, C130 r20: one-handed faces are painted at fractional edges, docked ones on whole pixels).
+It also fails if a floating corner hint's ink is more than 6 % off Gboard's r20c panel_floating, or its
+box off Gboard's rows 1594-1608/1609 (`checkFloatingHints`, R21-05b), and `rowOneTopOverTheStrip`
+draws the service's stack (the strip over a body holding the key view and a panel, with
+`allowKeysToPaintAbove`): floating and one-handed, row 1's anti-aliased top must cover part of the
+strip's last pixel row, docked none, no other strip row may change and an open panel must not reach
+the strip (C130 r21, `stack_*` PNGs and `row1_top.txt`).
 
 The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
 bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if

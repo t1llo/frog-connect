@@ -23,7 +23,19 @@ data class PxRect(val left: Float, val top: Float, val right: Float, val bottom:
 data class KeyBox(val face: PxRect, val hit: PxRect, val fill: PxRect = face)
 
 /** All key rects of one layout plus the height the key view must have to show them. */
-data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int)
+data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int) {
+    /**
+     * The topmost pixel row the faces paint, in view pixels: 0, or -1 when a fill's anti-aliased top
+     * reaches above the view (row 1 floating and one-handed, [FloatingFill], [OneHandedFill]). The key
+     * view clips its drawing to it, over the strip's last pixel row.
+     */
+    val paintTop: Int
+        get() {
+            var top = 0f
+            for (row in rows) for (box in row) if (box.fill.top < top) top = box.fill.top
+            return floor(top).toInt()
+        }
+}
 
 /**
  * Gboard's key-area geometry, measured on Gboard at 360 dp (1080 x 2412 px at 480 dpi) and expressed
