@@ -116,4 +116,127 @@ class FloatingGeometryTest {
         assertEquals(KeyboardGeometry.MAX_BODY_FRACTION_LANDSCAPE, tablet.maxBodyFraction, 0f)
         assertTrue(!FloatingGeometry.metrics(2f, 768f, 1024f).landscape)
     }
+
+    /**
+     * r21 (R21-05a): Gboard paints its floating faces anti-aliased at fractional edges (r20c panel_floating,
+     * light; dark within 0.05 px). Frog paints [KeyBox.fill] there ([FloatingFill]), while the faces its
+     * labels and hit areas follow stay on r20's whole pixels.
+     */
+    private val gboardFills = listOf(
+        listOf(
+            356.82f to 417.35f, 428.18f to 488.82f, 499.65f to 560.18f, 571.00f to 631.65f, 642.35f to 703.00f,
+            713.82f to 774.35f, 785.18f to 845.82f, 856.65f to 917.18f, 928.00f to 988.65f, 999.35f to 1060.65f,
+        ),
+        listOf(
+            392.82f to 452.82f, 463.65f to 524.18f, 535.00f to 595.65f, 606.35f to 667.00f, 677.82f to 738.35f,
+            749.18f to 809.82f, 820.65f to 881.18f, 892.00f to 952.65f, 963.35f to 1024.65f,
+        ),
+        listOf(
+            356.82f to 452.82f, 463.65f to 524.18f, 535.00f to 595.65f, 606.35f to 667.00f, 677.82f to 738.35f,
+            749.18f to 809.82f, 820.65f to 881.18f, 892.00f to 952.65f, 963.36f to 1060.64f,
+        ),
+        listOf(356.82f to 452.82f, 463.64f to 524.18f, 535.00f to 595.65f, 606.35f to 881.82f, 892.64f to 953.18f, 964.00f to 1060.62f),
+    )
+    private val gboardFillBands = listOf(1586.35f to 1675.18f, 1696.82f to 1785.65f, 1807.18f to 1896.64f, 1918.17f to 2007.62f)
+
+    @Test
+    fun fillsLandOnGboardsFractionalEdges() {
+        val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 717, m)
+        val tol = 0.15f
+        gboardFills.forEachIndexed { r, row ->
+            assertEquals("row ${r + 1} key count", row.size, grid.rows[r].size)
+            row.forEachIndexed { i, (l, rt) ->
+                val f = grid.rows[r][i].fill
+                assertEquals("row ${r + 1} key ${i + 1} fill left", l, keysLeft + f.left, tol)
+                assertEquals("row ${r + 1} key ${i + 1} fill right", rt, keysLeft + f.right, tol)
+            }
+            val (top, bottom) = gboardFillBands[r]
+            for (box in grid.rows[r]) {
+                assertEquals("row ${r + 1} fill top", top, keysTop + box.fill.top, tol)
+                assertEquals("row ${r + 1} fill bottom", bottom, keysTop + box.fill.bottom, tol)
+            }
+        }
+    }
+
+    /** The faces (labels, previews, glide) and hit areas stay r20's: whole-pixel faces, hits on the unrounded cells. */
+    @Test
+    fun facesAndHitsStayOnR20sPixels() {
+        val grid = KeyboardGeometry.layout(Layouts.letters(FieldKind.TEXT, numberRow = false), 717, m)
+        val faces = listOf(
+            listOf(357 to 417, 428 to 488, 499 to 559, 571 to 631, 642 to 702, 714 to 774, 785 to 845, 857 to 917, 928 to 988, 999 to 1060),
+            listOf(392 to 452, 464 to 524, 535 to 595, 607 to 667, 678 to 738, 749 to 809, 821 to 881, 892 to 952, 964 to 1024),
+            listOf(357 to 452, 464 to 524, 535 to 595, 607 to 667, 678 to 738, 749 to 809, 821 to 881, 892 to 952, 964 to 1060),
+            listOf(357 to 452, 464 to 524, 535 to 595, 607 to 881, 892 to 952, 964 to 1060),
+        )
+        faces.forEachIndexed { r, row ->
+            assertEquals(row, grid.rows[r].map { (keysLeft + it.face.left).toInt() to (keysLeft + it.face.right).toInt() })
+        }
+        val bands = listOf(1587 to 1675, 1697 to 1785, 1808 to 1896, 1919 to 2007)
+        bands.forEachIndexed { r, (top, bottom) ->
+            for (box in grid.rows[r]) {
+                assertEquals(top.toFloat(), keysTop + box.face.top, 0f)
+                assertEquals(bottom.toFloat(), keysTop + box.face.bottom, 0f)
+            }
+        }
+        // Hits: the unrounded cells, 1.28 px in and 71.444 px a unit, reaching the key area's sides.
+        val unitPx = (717f - 2f * FloatingGeometry.SIDE_PAD_REF) / 10f
+        val row1 = grid.rows[0]
+        assertEquals(0f, row1[0].hit.left, 0f)
+        for (i in 1 until row1.size) assertEquals(FloatingGeometry.SIDE_PAD_REF + i * unitPx, row1[i].hit.left, 1e-3f)
+        assertEquals(717f, row1.last().hit.right, 0f)
+        assertEquals(0f, row1[0].hit.top, 0f)
+        assertEquals((88.15f + 110.6667f) / 2f, row1[0].hit.bottom, 0.01f)
+    }
+
+    /**
+     * Wherever the card goes (screens, Resize widths and heights, pages) the painted faces stay ordered,
+     * within a pixel and a half of the faces (which are floored onto whole pixels) and inside the key area
+     * across; stand-alone pads keep their faces.
+     */
+    @Test
+    fun fillsStayCloseToTheFacesEverywhere() {
+        val letters = Layouts.letters(FieldKind.TEXT, numberRow = false)
+        val pages = listOf(
+            letters,
+            Layouts.letters(FieldKind.TEXT, numberRow = true),
+            Layouts.letters(FieldKind.EMAIL, numberRow = false),
+            Layouts.letters(FieldKind.URL, numberRow = false),
+            Layouts.symbols(FieldKind.TEXT),
+            Layouts.numbers(phone = false),
+            Layouts.numbers(phone = true),
+        )
+        val screens = listOf(360f to 3f, 320f to 3f, 411f to 2.625f, 480f to 3f, 392f to 2.75f)
+        for ((dp, density) in screens) for (fraction in listOf(FloatingState.MIN_WIDTH, FloatingState.DEFAULT_WIDTH, 0.85f, FloatingState.MAX_WIDTH)) {
+            for (height in listOf(0.8f, 1f, 1.3f)) {
+                val metrics = FloatingGeometry.metrics(density, dp, 2.2f * dp, height)
+                val u = FloatingGeometry.unit(density, dp)
+                val card = Math.round(dp * density * fraction)
+                val width = FloatingGeometry.contentWidth(card, u)
+                for (page in pages) {
+                    val grid = KeyboardGeometry.layout(page, width, metrics, KeyboardGeometry.referenceWeights(page, letters))
+                    val what = "$dp dp at $density, $fraction x $height, ${page.name}"
+                    var above = Float.NEGATIVE_INFINITY
+                    for (row in grid.rows) {
+                        var left = 0f
+                        for (box in row) {
+                            val f = box.fill
+                            if (page.standalonePad) {
+                                assertEquals(what, box.face, f)
+                                continue
+                            }
+                            assertTrue("$what ordered", f.left >= left && f.right > f.left && f.bottom > f.top && f.top > above)
+                            left = f.right
+                            for ((a, b, edge) in listOf(Triple(box.face.left, f.left, "left"), Triple(box.face.right, f.right, "right"), Triple(box.face.top, f.top, "top"), Triple(box.face.bottom, f.bottom, "bottom"))) {
+                                assertTrue("$what fill $edge $b vs face $a", abs(a - b) <= 1.5f)
+                            }
+                        }
+                        if (!page.standalonePad) {
+                            above = row[0].fill.bottom
+                            assertTrue(what, row.last().fill.right <= width)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
