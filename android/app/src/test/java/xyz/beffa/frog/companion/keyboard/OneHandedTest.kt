@@ -118,6 +118,100 @@ class OneHandedTest {
         assertEquals(278 to 357, cols(floored.rows[2][1]))
     }
 
+    /**
+     * r20: Gboard paints its one-handed faces at fractional edges, anti-aliased (r19c panel_onehanded,
+     * dark; light agrees within 0.05 px). Frog paints [KeyBox.fill] there, while the faces the labels,
+     * previews and glide centres use stay on r19's whole pixels. Shift and Delete were read against
+     * their own (function key) colour: against a letter key's they misread as 138.0-266.57 and
+     * 933.43-1062.0. Vertically the fills are Gboard's docked whole-pixel rows shrunk by 13/15
+     * ([OneHandedFill]); Frog's own unrounded rows are up to 0.38 px off (1751.0-1855.99, 1881.95-1986.95,
+     * 2012.91-2117.90, 2143.86-2252.32).
+     */
+    @Test fun faceFillsLandOnGboardsFractionalEdgesAt360dp() {
+        val m = KeyboardMetrics(
+            density = 3f,
+            widthDp = OneHandedGeometry.layoutWidthDp(360),
+            heightDp = 804f,
+            heightFactor = OneHandedGeometry.ROW_SCALE,
+        )
+        val letters = Layouts.letters(FieldKind.TEXT, numberRow = false)
+        val right = OneHandedGeometry.compute(1080, OneHandedSide.RIGHT, minRailPx = 90)
+        val grid = KeyboardGeometry.layout(letters, right.keysWidth, m, oneHanded = true)
+        val keysTop = 2268f - grid.height
+        val tol = 0.15f
+        fun xs(row: Int, col: Int, l: Float, r: Float) {
+            val f = grid.rows[row][col].fill
+            near(l, right.keysLeft + f.left, "row ${row + 1} key ${col + 1} fill left", tol)
+            near(r, right.keysLeft + f.right, "row ${row + 1} key ${col + 1} fill right", tol)
+        }
+        val row1 = listOf(
+            138.0f to 219.57f, 231.67f to 313.14f, 325.24f to 406.76f, 418.86f to 500.33f, 512.43f to 594.0f,
+            606.0f to 687.57f, 699.67f to 781.14f, 793.24f to 874.76f, 886.86f to 968.33f, 980.43f to 1062.0f,
+        )
+        val row2 = listOf(
+            184.86f to 266.33f, 278.43f to 360.0f, 372.0f to 453.57f, 465.67f to 547.14f, 559.24f to 640.76f,
+            652.86f to 734.33f, 746.43f to 828.0f, 840.0f to 921.57f, 933.67f to 1015.14f,
+        )
+        row1.forEachIndexed { i, (l, r) -> xs(0, i, l, r) }
+        row2.forEachIndexed { i, (l, r) -> xs(1, i, l, r) }
+        xs(2, 0, 138.06f, 266.31f)
+        row2.subList(1, 8).forEachIndexed { i, (l, r) -> xs(2, i + 1, l, r) }
+        xs(2, 8, 933.69f, 1061.94f)
+        val space = letters.rows[3].indexOfFirst { it.type == KeyType.SPACE }
+        xs(3, space - 1, 372.0f, 453.57f)
+        xs(3, space, 465.67f, 828.0f)
+        // Gboard's row 1 top is 1750.81, 0.19 px above the key view, which clips it: the fill paints it at the view's top.
+        val bands = listOf(1751.0f to 1855.67f, 1881.67f to 1986.57f, 2012.57f to 2118.24f, 2144.24f to 2252.62f)
+        bands.forEachIndexed { r, (top, bottom) ->
+            grid.rows[r].forEach {
+                near(top, keysTop + it.fill.top, "row ${r + 1} fill top", tol)
+                near(bottom, keysTop + it.fill.bottom, "row ${r + 1} fill bottom", tol)
+            }
+        }
+        // The faces stay r19's: whole pixels, rows 1751-1856, 1882-1987, 2013-2118, 2144-2252.
+        val faceBands = listOf(1751 to 1856, 1882 to 1987, 2013 to 2118, 2144 to 2252)
+        faceBands.forEachIndexed { r, (top, bottom) ->
+            assertEquals("row ${r + 1} face top", top.toFloat(), keysTop + grid.rows[r][0].face.top, 0f)
+            assertEquals("row ${r + 1} face bottom", bottom.toFloat(), keysTop + grid.rows[r][0].face.bottom, 0f)
+        }
+        val row1Faces = listOf(138 to 220, 232 to 313, 325 to 407, 419 to 500, 512 to 594, 606 to 688, 700 to 781, 793 to 875, 887 to 968, 980 to 1062)
+        assertEquals(row1Faces, grid.rows[0].map { (right.keysLeft + it.face.left).toInt() to (right.keysLeft + it.face.right).toInt() })
+        for (row in grid.rows) for (box in row) assertEquals(box.face, box.fill.rounded().copy(top = box.face.top, bottom = box.face.bottom))
+    }
+
+    /**
+     * On other screens, densities, heights and pages the fills stay ordered, inside the key view and
+     * within a pixel of the faces vertically: half a pixel from Frog's unrounded edge
+     * ([OneHandedFill.MAX_SHIFT]) plus the face's rounding. Unbounded, the model put row 2 1.77 px above
+     * its face at 411 dp and density 2.625.
+     */
+    @Test fun faceFillsStayCloseToTheFacesEverywhere() {
+        val screens = listOf(320 to 3f, 360 to 3f, 411 to 3f, 480 to 3f, 360 to 2.625f, 411 to 2.625f, 392 to 2.75f, 411 to 3.5f)
+        for ((screenDp, density) in screens) for (preset in KeyboardHeight.entries) {
+            val m = KeyboardMetrics.forScreen(density, screenDp.toFloat(), 2.2f * screenDp, screenDp.toFloat(), KeyboardGeometry.presetFactor(preset), OneHandedGeometry.layoutWidthDp(screenDp))
+            val width = OneHandedGeometry.compute(Math.round(screenDp * density), OneHandedSide.RIGHT, minRailPx = 90).keysWidth
+            val letters = Layouts.letters(FieldKind.TEXT, numberRow = false)
+            val pages = listOf(letters, Layouts.letters(FieldKind.TEXT, numberRow = true), Layouts.symbols(FieldKind.TEXT), Layouts.numbers(phone = false), Layouts.numbers(phone = true))
+            for (page in pages) {
+                val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, letters), oneHanded = true)
+                var above = Float.NEGATIVE_INFINITY
+                for (row in grid.rows) {
+                    val f = row[0].fill
+                    val what = "$screenDp dp at $density ${preset.name} ${page.name}"
+                    assertTrue("$what rows ordered", f.top >= 0f && f.top > above && f.bottom > f.top)
+                    above = f.bottom
+                    for (box in row) {
+                        near(box.face.top, box.fill.top, "$what fill top", 1f)
+                        near(box.face.bottom, box.fill.bottom, "$what fill bottom", 1f)
+                        near(box.face.left, box.fill.left, "$what fill left", 0.5f)
+                        near(box.face.right, box.fill.right, "$what fill right", 0.5f)
+                    }
+                }
+                assertTrue(grid.rows.last()[0].fill.bottom <= grid.height)
+            }
+        }
+    }
+
     /** The side margin is the full keyboard's on any width, including where the 320-440 dp clamp bites one width only. */
     @Test fun sidePadIsTheFullKeyboardsOnEveryWidth() {
         for (screenDp in listOf(320, 340, 360, 411, 480, 600)) {

@@ -155,9 +155,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     /**
      * A laid-out key. [label]/[upper] are the face texts precomputed for Shift off/on, [hintDx] moves
      * the corner hint so its glyph (not its advance) sits flush right. Press state lives on the slot
-     * too, so touches and frames never box, hash or look up keys.
+     * too, so touches and frames never box, hash or look up keys. [fill] is the face's painted shape
+     * ([KeyBox.fill]): one-handed it has fractional edges, while labels and glyphs keep to [face].
      */
-    private class Slot(val key: Key, val hit: RectF, val face: RectF, val row: Int, val col: Int, val lastCol: Boolean) {
+    private class Slot(val key: Key, val hit: RectF, val face: RectF, val fill: RectF, val row: Int, val col: Int, val lastCol: Boolean) {
         var label: String = ""
         var upper: String = ""
         var lowercaseLetter = false
@@ -255,7 +256,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             row.mapIndexed { i, box ->
                 val f = box.face
                 val h = box.hit
-                Slot(layout.rows[r][i], RectF(h.left, h.top, h.right, h.bottom), RectF(f.left, f.top, f.right, f.bottom), r, i, i == row.lastIndex)
+                val face = RectF(f.left, f.top, f.right, f.bottom)
+                val fill = if (box.fill == f) face else box.fill.let { RectF(it.left, it.top, it.right, it.bottom) }
+                Slot(layout.rows[r][i], RectF(h.left, h.top, h.right, h.bottom), face, fill, r, i, i == row.lastIndex)
             }
         }
         computeTextMetrics()
@@ -743,7 +746,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             // The preview bubble shows the letter; the key underneath is just a faint label.
             keyPaint.color = restColor
             keyPaint.alpha = ((1f - press) * 255f).toInt()
-            if (keyPaint.alpha > 0) canvas.drawRoundRect(face, radius, radius, keyPaint)
+            if (keyPaint.alpha > 0) canvas.drawRoundRect(slot.fill, radius, radius, keyPaint)
             keyPaint.alpha = 255
         } else {
             val pressColor = when {
@@ -755,7 +758,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 else -> theme.pressedKey
             }
             keyPaint.color = if (press > 0f) ColorUtils.blendARGB(restColor, pressColor, press) else restColor
-            canvas.drawRoundRect(face, radius, radius, keyPaint)
+            canvas.drawRoundRect(slot.fill, radius, radius, keyPaint)
         }
 
         val cx = face.centerX()
