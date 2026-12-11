@@ -96,6 +96,16 @@ class TouchConfig(
          * quick flick that drifts sideways still types its space (Gboard 15.1, measured by Hex).
          */
         const val TRACKPAD_MIN_MS = 180L
+        /**
+         * A letter going down while an older finger keeps its bubble (rollover, [KeyTouchMachine]) shows
+         * its own bubble this much later, so it is drawn about a 60 Hz frame after the down. r20c
+         * rec_rollover: Gboard showed two bubbles in 9 / 8 recorded frames (light / dark, 30 fps) over 16
+         * letter pairs that overlap 30 ms, about 17-19 ms a pair (30 - 12), and on the first bubble's
+         * clock its later rollover bubbles came -3 / -7 ms against Frog's -26 / -20 when both drew at the
+         * down (rec_typing, no overlap: about +20 on both), so Gboard draws the newer bubble about a frame
+         * after a rollover down. Plain typing shows at once.
+         */
+        const val ROLLOVER_PREVIEW_DELAY_MS = 12L
         /** A second Shift press this soon after the first tap's release locks caps (ViewConfiguration double-tap timeout). */
         const val DOUBLE_TAP_SHIFT_MS = 300L
         /**
@@ -374,7 +384,10 @@ object PreviewTiming {
      *  - a key lifted while a newer touch's bubble is held goes at once ([release]): in rollover the
      *    two held keys show together, a lifted one never stays beside them.
      * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
-     * still held here, so a new touch's bubble leaves it alone; it is released when that finger lifts.
+     * still held here, so a new touch's bubble leaves it alone; it is released when that finger lifts
+     * (at once while the newer touch's bubble is still up, held or lingering: [KeyTouchMachine] decides),
+     * and the newer touch's own bubble is drawn a frame after its down meanwhile
+     * ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS]), so two show for about a frame a pair.
      * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
      * neighbour moves its own bubble and removes nothing else.
      */
