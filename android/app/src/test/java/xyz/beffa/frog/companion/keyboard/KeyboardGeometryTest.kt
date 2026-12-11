@@ -31,6 +31,31 @@ class KeyboardGeometryTest {
     private val gboardRow4 = listOf(13 to 159, 173 to 265, 279 to 371, 385 to 799, 813 to 906, 920 to 1067)
     private val gboardBands = listOf(0 to 121, 151 to 272, 302 to 424, 454 to 579)
 
+    /** Only one-handed faces are painted off their pixel edges ([KeyBox.fill]): docked and floating keys paint the face itself. */
+    @Test
+    fun dockedAndFloatingFillsAreTheFaces() {
+        val letters = Layouts.letters(FieldKind.TEXT, numberRow = false)
+        val pages = listOf(
+            letters,
+            Layouts.letters(FieldKind.TEXT, numberRow = true),
+            Layouts.symbols(FieldKind.TEXT),
+            Layouts.numbers(phone = false),
+            Layouts.numbers(phone = true),
+        )
+        val floating = FloatingGeometry.metrics(3f, 360f, 804f)
+        for (page in pages) {
+            val weights = KeyboardGeometry.referenceWeights(page, letters)
+            val grids = listOf(
+                "docked" to KeyboardGeometry.layout(page, 1080, ref, weights),
+                "docked 411 dp" to KeyboardGeometry.layout(page, 1079, KeyboardMetrics.forScreen(2.625f, 411f, 914f, 411f), weights),
+                "floating" to KeyboardGeometry.layout(page, 717, floating, weights),
+            )
+            for ((what, grid) in grids) for (row in grid.rows) for (box in row) {
+                assertEquals("$what ${page.name}", box.face, box.fill)
+            }
+        }
+    }
+
     @Test
     fun stripMatchesGboard() {
         assertEquals(156f, ref.stripHeight, 0.5f)

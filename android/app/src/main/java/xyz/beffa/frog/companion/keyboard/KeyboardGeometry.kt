@@ -10,10 +10,17 @@ data class PxRect(val left: Float, val top: Float, val right: Float, val bottom:
     val height: Float get() = bottom - top
     val centerX: Float get() = (left + right) / 2f
     val centerY: Float get() = (top + bottom) / 2f
+
+    /** Every edge rounded to the nearest whole pixel. */
+    fun rounded(): PxRect = PxRect(round(left), round(top), round(right), round(bottom))
 }
 
-/** One laid-out key: [face] is what gets drawn (pixel-snapped), [hit] the touch area (gap-free). */
-data class KeyBox(val face: PxRect, val hit: PxRect)
+/**
+ * One laid-out key: [face] is where its label, glyph and preview sit (pixel-snapped), [hit] the touch
+ * area (gap-free), [fill] the face's painted shape. [fill] equals [face] except one-handed, where Gboard
+ * paints the faces at their unrounded, anti-aliased edges while the labels stay on the rounded face.
+ */
+data class KeyBox(val face: PxRect, val hit: PxRect, val fill: PxRect = face)
 
 /** All key rects of one layout plus the height the key view must have to show them. */
 data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int)
@@ -111,6 +118,7 @@ object KeyboardGeometry {
      * [oneHanded]: [m] is the narrowed one-handed layout ([OneHandedGeometry]). Gboard keeps the full
      * keyboard's side margin there, narrows the gaps between keys like the rows ([OneHandedGeometry.ROW_SCALE])
      * and draws the edges where they fall instead of flooring them, so they are rounded to the nearest pixel.
+     * Its painted faces ([KeyBox.fill]) keep the fractional edges ([OneHandedFill] vertically).
      */
     fun layout(
         layout: KeyboardLayout,
@@ -136,6 +144,9 @@ object KeyboardGeometry {
         // The stand-alone number and phone pads' Delete and Enter faces take Gboard's sub-pixel edges
         // ([PadFaceEdges]), docked only; not the phone pad's second page, which was never measured.
         val padEdges = layout.standalonePad && layout.name == KeyLabels.PAD_PAGE && !oneHanded && m.keyArea == null
+        val dockedHeight = OneHandedFill.dockedHeight(target ?: spec.heightFor(weights))
+        fun fillTop(r: Int) = OneHandedFill.y(bands[r].first, height, dockedHeight)
+        fun fillBottom(r: Int) = OneHandedFill.y(bands[r].second, height, dockedHeight)
         val rows = layout.rows.mapIndexed { r, row ->
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
@@ -150,7 +161,7 @@ object KeyboardGeometry {
                 val left = edges?.get(i) ?: x
                 val right = edges?.get(i + 1) ?: (x + key.width * unit)
                 val face = if (oneHanded) {
-                    PxRect(round(left + halfGap), round(faceTop), round(right - halfGap), round(faceBottom))
+                    PxRect(left + halfGap, faceTop, right - halfGap, faceBottom).rounded()
                 } else {
                     PxRect(snap(left + halfGap), snap(faceTop), snap(right - halfGap), snap(faceBottom))
                 }.let { if (padEdges) PadFaceEdges.adjust(it, key.type, m.density / 3f) else it }
@@ -162,7 +173,13 @@ object KeyboardGeometry {
                     hitBottom,
                 )
                 x = right
-                KeyBox(face, hit)
+                // One-handed, Gboard paints its faces at fractional edges, anti-aliased, while labels stay on the rounded face.
+                val fill = if (oneHanded) {
+                    PxRect(left + halfGap, fillTop(r), right - halfGap, fillBottom(r))
+                } else {
+                    face
+                }
+                KeyBox(face, hit, fill)
             }
         }
         return KeyGrid(rows, height)
@@ -219,6 +236,35 @@ object PadFaceEdges {
         KeyType.ENTER -> face.copy(top = face.top + ENTER_TOP * unit, bottom = face.bottom + ENTER_BOTTOM * unit)
         else -> face
     }
+}
+
+/**
+ * Where Gboard paints its one-handed key faces vertically ([KeyBox.fill]). Gboard's one-handed rows are
+ * its docked keyboard's whole-pixel rows shrunk by [SCALE] (13/15) about the middle of the key area:
+ * docked (r19c rest_text) the faces are 121, 121, 122 and 125 px tall at y 1671, 1822, 1973 and 2125,
+ * 30 px apart, in a 597 px key area; one-handed (r19c panel_onehanded, a 517 px key area from y 1751)
+ * they are painted at 1750.81-1855.67, 1881.67-1986.57, 2012.57-2118.24 and 2144.24-2252.62, 26 px
+ * apart, which this model puts at 1750.80-1855.67, 1881.67-1986.53, 2012.53-2118.27, 2144.27-2252.60.
+ * Frog's one-handed rows, and the labels on them, are the docked rows' unrounded lengths times
+ * [OneHandedGeometry.LAYOUT_WIDTH_FRACTION] and [OneHandedGeometry.ROW_SCALE] (0.8653): within 0.4 px of
+ * these, so the rounded faces are Gboard's but the fractional edges are not.
+ */
+object OneHandedFill {
+    const val SCALE = 13f / 15f
+
+    /** Frog's one-handed rows against the docked keyboard's. */
+    private const val FROG_SCALE = OneHandedGeometry.LAYOUT_WIDTH_FRACTION * OneHandedGeometry.ROW_SCALE
+
+    /** The docked key area's whole-pixel height for a one-handed key area of [unroundedHeight] px. */
+    fun dockedHeight(unroundedHeight: Float): Float = floor(unroundedHeight / FROG_SCALE + 0.5f)
+
+    /**
+     * Gboard's painted edge for a one-handed row edge at [y] px in a key area [height] px tall
+     * ([dockedHeight] docked): the docked whole-pixel edge (floored as docked faces are) shrunk by
+     * [SCALE] about the middle. The first row's top lands a fifth of a pixel above the key area.
+     */
+    fun y(y: Float, height: Int, dockedHeight: Float): Float =
+        height / 2f + (floor(y / FROG_SCALE + 1e-3f) - dockedHeight / 2f) * SCALE
 }
 
 /**
