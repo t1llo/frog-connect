@@ -175,6 +175,16 @@ class TypingTest(unittest.TestCase):
         self.assertAlmostEqual(sp['stray'][0]['t'], 1.3, delta=1 / 60)
         self.assertEqual(sp['stray'][0]['rgb'], SPACE_DOWN)
 
+    def test_space_pressed_ms_per_tap(self):
+        sp = self.r['space']
+        self.assertEqual(len(sp['span_ms']), 1)
+        self.assertAlmostEqual(sp['span_ms'][0], 40, delta=M.FRAME_MS)  # pressed for the 40 ms tap
+        self.assertAlmostEqual(sp['mean_span_ms'], sp['span_ms'][0])
+
+    def test_field_changes_and_the_first_bubble_clock(self):
+        self.assertAlmostEqual(self.r['first_offset_ms'], OFFSET_MS + LATENCY_MS, delta=M.FRAME_MS)
+        self.assertEqual(self.r['field_changes'], [])  # no text drawn
+
     def test_delete_frames_per_tap(self):
         # the first Delete shows pressed in two frames, the second in one; 120 ms apart, so the taps
         # share the frames at the midpoint of their DOWNs
@@ -301,7 +311,8 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(any(l.startswith('SPACE PRESS (dark): Gboard 1.5 frames/tap, Frog 1.5') and 'pass' in l for l in v))
         self.assertTrue(any(l.startswith('DELETE PRESS (dark): Gboard 2.0 frames/tap, Frog 1.8') and 'pass' in l for l in v))
         self.assertTrue(any(l.startswith('STACKING rollover (dark)') and l.endswith('pass') for l in v))
-        self.assertTrue(any(l.startswith('STROKE (dark)') and l.endswith('pass') for l in v))
+        # STROKE is report only: Gboard itself misses 700 +- 17 ms
+        self.assertIn('STROKE (dark): Gboard 690 717, Frog 700 683 ms first trail -> last growth (script 700 ms; report only)', v)
         self.assertIn('ACCENT CLOSE (dark): panel-last-frame Gboard words, Frog words: same', v)
 
     def test_rollover_runs_longer_than_a_frame_or_three_bubbles_fail(self):
@@ -324,12 +335,27 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("ONSET (light): stroke 1 Gboard 2 previews 87 ms, Frog 2 previews 78 ms; stroke 2 Gboard 2 previews "
                       "86 ms, Frog 0 previews 52 ms (touch from the script) touch -> trail (gate: Frog >= 2 preview frames, "
                       "touch -> trail within 17 ms of Gboard's): FAIL", v)
-        self.assertIn('LIVE HOLD (light): longest hold Gboard 178/161, Frog 245/338 ms; shortest gap Gboard 121/89, '
-                      'Frog 133/276 ms (gate: Frog hold <= 250, gap >= 79): FAIL', v)
+        self.assertIn("LIVE HOLD (light): longest hold Gboard 178/161, Frog 245/338 ms; shortest gap Gboard 121/89, "
+                      "Frog 133/276 ms (gate: Frog's longest <= Gboard's longest + 17 = 195, shortest gap >= min(79, "
+                      "Gboard's shortest) = 79): FAIL", v)
         self.assertIn('DETACHED DOT (light): frames per stroke Gboard 0/0, Frog 8/16 (gate: Frog 0): FAIL', v)
-        F = {'strokes': [self.stroke(2, 80, 200, 100, 0), self.stroke(3, 90, 250, 79, 0)]}
+        F = {'strokes': [self.stroke(2, 80, 195, 100, 0), self.stroke(3, 90, 150, 79, 0)]}
         v = M.verdicts({'rec_glide': {('gboard', 'light'): G, ('frog', 'light'): F}})
         self.assertTrue(all(l.endswith('pass') for l in v if l.split(' (')[0] in ('ONSET', 'LIVE HOLD', 'DETACHED DOT')), v)
+
+    def test_live_hold_is_relative_to_gboard(self):
+        def line(g_hold, g_gap, f_hold, f_gap):
+            G = {'strokes': [self.stroke(2, 87, h, p, 0) for h, p in zip(g_hold, g_gap)]}
+            F = {'strokes': [self.stroke(2, 87, h, p, 0) for h, p in zip(f_hold, f_gap)]}
+            v = M.verdicts({'rec_glide': {('gboard', 'dark'): G, ('frog', 'dark'): F}})
+            return next(l for l in v if l.startswith('LIVE HOLD'))
+        # r19c light: Gboard holds up to 292, so Frog's 239 passes; Gboard's 72 ms gap lowers the floor to 72
+        self.assertTrue(line((292, 140), (74, 72), (239, 222), (72, 111)).endswith('pass'))
+        self.assertIn('= 309, shortest gap >= min(79, Gboard\'s shortest) = 72', line((292, 140), (74, 72), (239, 222), (72, 111)))
+        self.assertTrue(line((292, 140), (74, 72), (239, 222), (66, 111)).endswith('FAIL'))  # 66 < 72
+        # r19c dark: Frog's 289 against Gboard's 237 + 17
+        self.assertTrue(line((237, 161), (113, 82), (289, 248), (135, 122)).endswith('FAIL'))
+        self.assertTrue(line((237, 161), (113, 82), (254, 248), (79, 122)).endswith('pass'))  # the floor is 79
 
     def test_undo_lines(self):
         G = {'drag_states': ['chip'], 'drag_chip': True, 'react_ms': 246.0, 'after_state': 'text', 'after_ms': 3.0,
@@ -728,7 +754,8 @@ class UndoTest(unittest.TestCase):
         res = {'rec_undo_chip': {('gboard', 'light'): M.analyse_undo(vfr(undo_state, grid(6.0, 1 / 60))),
                                  ('frog', 'light'): r}}
         text = M.report(res)
-        self.assertRegex(text, r'UNDO DRAG \(undo_chip light\): Gboard chip from \+\d+ ms, Frog toolbar from \+\d+ ms')
+        self.assertRegex(text, r'UNDO DRAG \(undo_chip light\): Gboard chip from \+\d+ ms \(\d+ px of travel\), '
+                               r'Frog toolbar from \+\d+ ms \(\d+ px of travel\)')
         self.assertIn('487-569 / 1571-1611', text)
 
     def undo_lines(self, frog_state):
@@ -805,6 +832,323 @@ class FramesTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):  # it runs ffmpeg again
                 M.extract(video, d, ffmpeg='/nonexistent/ffmpeg')
             self.assertFalse(os.path.exists(os.path.join(d, 'times.txt')))  # the old take is gone
+
+
+# the text field: COMMIT LAG, DELETE HOLD ------------------------------------------------------------------
+
+CHAR_PX, CHAR_W, FIELD_X0 = 14, 10, 16  # a synthetic glyph every 14 px, 10 px wide: words split at a space
+
+
+def field_lines_rects(lines, cursor=True):
+    """Text lines as rectangles: one block per glyph (a space draws nothing), line k at y 406 + 63 k, and
+    the cursor (6 x 65 px) right after the last line's last glyph."""
+    r = []
+    for k, text in enumerate(lines):
+        for i, c in enumerate(text):
+            if c != ' ':
+                x = FIELD_X0 + CHAR_PX * i
+                r.append(((x, 406 + 63 * k, x + CHAR_W - 1, 446 + 63 * k), INK))
+    if cursor:
+        k = max(0, len(lines) - 1)
+        x = FIELD_X0 + CHAR_PX * len(lines[k] if lines else '') + 2
+        r.append(((x, 397 + 63 * k, x + 5, 461 + 63 * k), INK))
+    return r
+
+
+def edge_of(lines):
+    """field_text's (line, edge) of synthetic lines (no trailing glyph is a space)."""
+    k = len(lines) - 1
+    n = len(lines[k].rstrip())
+    return (k, FIELD_X0 + CHAR_PX * (n - 1) + CHAR_W - 1)
+
+
+@needs_imaging
+class FieldTextTest(unittest.TestCase):
+    def test_last_line_and_its_edge_without_the_cursor(self):
+        for lines in (['ab cd'], ['aaaa bbbb ', 'cccc dd ', 'eee'], ['aaaa ', 'b']):
+            luma = luma_of(field_lines_rects(lines))
+            self.assertEqual(M.field_text(luma), edge_of(lines), lines)
+            self.assertEqual(M.field_text(luma_of(field_lines_rects(lines, cursor=False))), edge_of(lines), lines)
+        self.assertIsNone(M.field_text(luma_of(field_lines_rects([]))))  # the cursor alone is no text
+        ink = M._field_ink(luma_of(field_lines_rects(['aaaa bbbb ', 'cccc dd ', 'eee'])))
+        self.assertEqual(M.field_word_count(ink), 5)
+
+    def test_changes_skip_the_cursor_fringe_and_the_first_frame(self):
+        states = [(0, 100), (0, 101), (0, 120), (0, 120), None, None, (1, 30), (1, 32)]
+        ch = M.text_changes([0.1 * k for k in range(len(states))], states, offset_ms=50)
+        self.assertEqual([(round(c['ms']), c['frame'], c['line'], c['edge']) for c in ch],
+                         [(150, 2, 0, 120), (350, 4, None, None), (550, 6, 1, 30)])
+
+    def test_commit_lags_pair_the_same_text(self):
+        gb = [{'ms': 1000.0, 'line': 0, 'edge': 40}, {'ms': 1100.0, 'line': 0, 'edge': 70},
+              {'ms': 1500.0, 'line': 0, 'edge': 40}, {'ms': 1600.0, 'line': 1, 'edge': 20}]
+        fg = [{'ms': 1030.0, 'line': 0, 'edge': 41}, {'ms': 1160.0, 'line': 0, 'edge': 70},
+              {'ms': 1480.0, 'line': 0, 'edge': 40},  # deleted back to 'h': Gboard's nearest change of that text
+              {'ms': 1650.0, 'line': 0, 'edge': 20},  # another line: no pair
+              {'ms': 1700.0, 'line': None, 'edge': None}]
+        lags = M.commit_lags(gb, fg)
+        self.assertEqual([round(p['lag_ms']) for p in lags], [30, 60, -20])
+        self.assertEqual(M.commit_lags(gb, [{'ms': 1400.0, 'line': 0, 'edge': 70}]), [])  # 300 ms away
+
+    def test_commit_lag_verdicts(self):
+        def rec(ms, off=900.0):
+            return {'first_offset_ms': off, 'field_changes': [{'ms': v, 'line': 0, 'edge': 20 + 30 * k} for k, v in enumerate(ms)],
+                    'bubbles': [], 'first_words_ms': None, 'space': {'per_tap': [], 'stray': []},
+                    'stacking': {'ge2': 0, 'ge3': 0, 'longest_frames': 0}}
+        res = {'rec_rollover': {('gboard', 'light'): rec([1050, 1120, 1190]), ('frog', 'light'): rec([1100, 1180, 1230])},
+               'rec_typing': {('gboard', 'dark'): rec([1050, 1150, 1250]), ('frog', 'dark'): rec([1040, 1170, 1250])}}
+        v = M.verdicts(res)
+        self.assertIn("COMMIT LAG (rollover light): Frog - Gboard median +50 ms [+40..+60], 3 of 3 Frog changes paired "
+                      "(gate: median within 17 ms of Gboard's): FAIL", v)
+        self.assertIn('COMMIT LAG (typing dark): Frog - Gboard median +0 ms [-10..+20], 3 of 3 Frog changes paired '
+                      '(gate: median <= +17 ms): pass', v)
+        res['rec_rollover'][('frog', 'light')] = rec([1040, 1130, 1205])
+        self.assertTrue(next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (rollover')).endswith('pass'))
+        res['rec_typing'][('frog', 'dark')] = rec([1080, 1180, 1270])
+        self.assertTrue(next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')).endswith('FAIL'))
+        self.assertEqual(M.commit_lag_summary(res)['rec_typing']['dark']['median'], 30)
+
+
+ROLL_TAPS = [{'down_ms': 1000, 'up_ms': 1100, 'key': 'h'}, {'down_ms': 1070, 'up_ms': 1170, 'key': 'e'},
+             {'down_ms': 1140, 'up_ms': 1240, 'key': 'space'}, {'down_ms': 1210, 'up_ms': 1310, 'key': 'w'}]
+ROLL_OFFSET = -483  # recording ms minus script ms, the preview latency included
+ROLL_COMMIT_MS = 30  # each letter reaches the field this long after its DOWN
+
+
+def rollover_state(t):
+    ms = t * 1000 - ROLL_OFFSET
+    st = {'bubbles': sorted(tp['key'] for tp in ROLL_TAPS if len(tp['key']) == 1 and tp['down_ms'] <= ms < tp['up_ms'] + 40),
+          'space': 1140 <= ms < 1240}
+    typed = ''.join(' ' if tp['key'] == 'space' else tp['key'] for tp in ROLL_TAPS if ms >= tp['down_ms'] + ROLL_COMMIT_MS)
+    st['rects'] = tuple(field_lines_rects([typed] if typed else []))
+    return st
+
+
+@needs_imaging
+class RolloverTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = M.analyse_rollover(vfr(rollover_state, grid(1.2, 1 / 60)), taps=ROLL_TAPS)
+
+    def test_clock_from_the_first_bubble(self):
+        self.assertEqual(self.r['align'], 'time')
+        self.assertAlmostEqual(self.r['first_offset_ms'], ROLL_OFFSET, delta=M.FRAME_MS)
+
+    def test_field_changes_on_that_clock(self):
+        ch = self.r['field_changes']
+        self.assertEqual([(c['line'], c['edge']) for c in ch], [edge_of(['h']), edge_of(['he']), edge_of(['he w'])])
+        for c, tap in zip(ch, (1000, 1070, 1210)):
+            self.assertAlmostEqual(c['ms'], tap + ROLL_COMMIT_MS, delta=M.FRAME_MS + 1)
+
+    def test_space_press_and_the_word_final_bubble(self):
+        sp = self.r['space']
+        self.assertEqual(len(sp['per_tap']), 1)
+        self.assertAlmostEqual(sp['span_ms'][0], 100, delta=M.FRAME_MS + 1)
+        self.assertGreaterEqual(sp['per_tap'][0], 2)  # variable frame rate: a frame per change only
+        (wf,) = self.r['word_final_after_space']
+        self.assertEqual(wf['key'], 'e')
+        self.assertAlmostEqual(wf['ms'], 1170 + 40 - 1140, delta=M.FRAME_MS + 1)  # e's bubble ends 70 ms after it
+
+    def test_rollover_space_verdict(self):
+        def rec(per_tap, spans, wf):
+            return {'stacking': {'ge2': 0, 'ge3': 0, 'longest_frames': 0},
+                    'space': {'per_tap': per_tap, 'mean_per_tap': sum(per_tap) / len(per_tap), 'span_ms': spans},
+                    'word_final_after_space': [{'key': k, 'ms': v} for k, v in wf]}
+        G = rec([2, 2, 2, 2], [48, 66, 72, 58], [('e', 26), ('k', -16)])
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): rec([7, 5, 6, 6], [185, 131, 138, 156], [('e', 76)])}})
+        self.assertIn("ROLLOVER SPACE (light): pressed frames per space tap Gboard 2 2 2 2 (mean 2.0; 48 66 72 58 ms), "
+                      "Frog 7 5 6 6 (mean 6.0; 185 131 138 156 ms) (gate: Frog's mean within 1 frame of Gboard's): FAIL; "
+                      "word-final bubble after the space's DOWN Gboard e +26 k -16, Frog e +76 ms", v)
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): rec([3, 3, 2, 3], [60] * 4, [])}})
+        self.assertIn('(gate: Frog\'s mean within 1 frame of Gboard\'s): pass', next(l for l in v if l.startswith('ROLLOVER SPACE')))
+
+
+class PressSpanTest(unittest.TestCase):
+    def test_spans_sum_each_run_to_the_frame_after_it(self):
+        times = [0.0, 0.02, 0.05, 0.1, 0.2, 0.3]
+        self.assertEqual([round(v) for v in M.press_spans(times, [[0, 1], [3], [], [5], [0, 2]])], [50, 100, 0, 0, 70])
+
+    def test_space_press_ms_line(self):
+        def rec(spans):
+            return {'space': {'per_tap': [1] * len(spans), 'stray': [], 'span_ms': spans, 'mean_span_ms': sum(spans) / len(spans)},
+                    'bubbles': [], 'first_words_ms': None}
+        v = M.verdicts({'rec_typing': {('gboard', 'light'): rec([66, 0, 44, 25, 20]), ('frog', 'light'): rec([57, 65, 62, 70, 46])}})
+        self.assertIn('SPACE PRESS MS (light): pressed span per space tap Gboard 66 0 44 25 20 (mean 31), Frog 57 65 62 70 46 '
+                      '(mean 60) ms (report only; SPACE PRESS gates the frames)', v)
+
+
+DH_LINES = ['aaaa bbbb ', 'cccc dd ', 'eee']  # wrapped: a line's trailing space shows no ink
+DH_PRESS, DH_FIRST, DH_LIFT = 1.0, 1.4, 2.18  # s
+
+
+def delete_hold_state(t, cadence=0.05, lift=DH_LIFT):
+    """Delete pressed from DH_PRESS to lift; the first character goes at DH_FIRST, then one every cadence
+    s; the cursor blinks every 0.5 s before the press."""
+    text = ''.join(DH_LINES)
+    n = 0 if t < DH_FIRST else 1 + int((min(t, lift - 1e-9) - DH_FIRST) / cadence + 1e-9)
+    left, lines = len(text) - min(n, len(text)), []
+    for line in DH_LINES:
+        lines.append(line[:max(0, left)])
+        left -= len(line)
+    while len(lines) > 1 and not lines[-1]:
+        lines.pop()
+    cursor = t >= DH_PRESS or int(t / 0.5) % 2 == 0
+    return {'del': DH_PRESS <= t < lift, 'rects': tuple(field_lines_rects(lines, cursor))}
+
+
+@needs_imaging
+class DeleteHoldTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = M.analyse_delete_hold(vfr(delete_hold_state, grid(3.0, 0.01)))
+
+    def test_press_changes_cadence_and_final_text(self):
+        r = self.r
+        self.assertAlmostEqual(r['press_s'], DH_PRESS, places=6)
+        self.assertEqual(r['initial'], edge_of(DH_LINES))
+        # 16 characters go (1.4 s, then one every 50 ms until 2.18 s): eee, ' ', dd, ' ', cccc, ' ', bbbb
+        self.assertEqual(r['final'], edge_of(['aaaa bbbb '[:5]]))
+        self.assertEqual(r['changes'], 13)  # the 3 spaces move no ink
+        self.assertEqual(r['chars'], 16)
+        self.assertEqual(r['words'], (5, 1))
+        self.assertAlmostEqual(r['cadence_ms'], 50, delta=1)
+        self.assertAlmostEqual(r['first_change_ms'], 400, delta=10)
+
+    def test_delete_hold_verdict(self):
+        F = M.analyse_delete_hold(vfr(lambda t: delete_hold_state(t, lift=DH_LIFT - 0.05), grid(3.0, 0.01)))
+        self.assertEqual(F['chars'], 15)
+        v = M.verdicts({'rec_delete_hold': {('gboard', 'light'): self.r, ('frog', 'light'): F}})
+        self.assertEqual(v, ['DELETE HOLD (light): final text Gboard line 1 x67, Frog line 1 x95; changes 13 / 12, 16 / 15 '
+                             'characters deleted; cadence Gboard 50.0, Frog 50.0 ms; first change +400 / +400 ms after the '
+                             'press (gate: the same final text, edge within 2 px on the same line, cadence within 1 ms): FAIL'])
+        v = M.verdicts({'rec_delete_hold': {('gboard', 'dark'): self.r, ('frog', 'dark'): self.r}})
+        self.assertTrue(v[0].endswith('pass'), v)
+        slow = dict(self.r, cadence_ms=51.5)
+        self.assertTrue(M.verdicts({'rec_delete_hold': {('gboard', 'dark'): self.r, ('frog', 'dark'): slow}})[0].endswith('FAIL'))
+
+
+# post-lift strip, undo travel ------------------------------------------------------------------------------
+
+EMOJI = (240, 180, 40)
+
+
+@needs_imaging
+class PostLiftStripTest(unittest.TestCase):
+    def slots(self, rects):
+        im = frame({'rects': tuple(rects)})
+        np = M._np()
+        return M.strip_slots(np.asarray(im, dtype='int16'), np.asarray(im.convert('L'), dtype='int16'))
+
+    def test_slots_between_the_dividers_and_the_emoji(self):
+        for theme in PALETTES:
+            rects = strip_rects('words', theme)
+            sl = self.slots(rects)
+            self.assertEqual([s['w'] for s in sl], [131, 121, 121], theme)
+            self.assertEqual([s['box'] for s in sl], [(200, 1565, 330, 1595), (480, 1565, 600, 1595), (760, 1565, 880, 1595)])
+            self.assertFalse(any(s['emoji'] for s in sl))
+            sl = self.slots(rects + [((480, 1565, 600, 1595), PALETTES[theme][0]), ((515, 1560, 565, 1600), EMOJI)])
+            self.assertEqual([s['emoji'] for s in sl], [False, True, False], theme)
+            self.assertEqual(M.slots_str(sl), '131 | emoji 51 | 121')
+            sl = self.slots(rects[:5])  # the right slot empty
+            self.assertEqual(M.slots_str(sl), '131 | 121 | -')
+        self.assertEqual(len(self.slots(strip_rects('text', 'dark'))), 1)  # no divider: one slot
+
+    def test_post_lift_line(self):
+        def gl(*slots):
+            return {'strokes': [{'duration_ms': 700, 'touch_to_last_ms': 780,
+                                 'post_lift': {'slots': [{'box': (0, 0, w - 1, 0), 'w': w, 'emoji': e} for w, e in sl]}}
+                                for sl in slots]}
+        res = {'rec_glide': {('gboard', 'light'): gl([(99, False), (59, True), (99, False)]),
+                             ('frog', 'light'): gl([(98, False), (60, True), (104, False)])},
+               'glide_hello_world': {('gboard', 'light'): {'slots': []}}}
+        v = [l for l in M.verdicts(res) if l.startswith('POST-LIFT')]
+        self.assertEqual(v, ['POST-LIFT STRIP (light): stroke 1 Gboard 99 | emoji 59 | 99, Frog 98 | emoji 60 | 104; '
+                             'still Gboard -, Frog - (ink width px per slot, left to right; report only)'])
+
+
+@needs_imaging
+class GlidePostLiftTest(unittest.TestCase):
+    def test_the_strip_just_after_the_lift(self):
+        s = M.analyse_glide(vfr(glide_state, grid(2.1, STEP)))['strokes'][0]
+        pl = s['post_lift']
+        self.assertGreaterEqual(pl['s'], T_LIFT + 0.1 - STEP)
+        self.assertLessEqual(pl['s'], T_LIFT + 0.1 + 1e-6)
+        self.assertEqual(len(pl['slots']), 1)  # synthetic slots without dividers: one slot
+        self.assertGreater(pl['slots'][0]['w'], 600)
+
+
+class SwipeTravelTest(unittest.TestCase):
+    def test_travel_of_the_scripted_swipes(self):
+        # 100 ms dwell, then 230 px over 500 ms: 0.46 px/ms
+        self.assertEqual(M.swipe_travel('rec_undo_chip', {}, 50), 0.0)
+        self.assertEqual(M.swipe_travel('rec_undo_chip', {}, 99), 0.0)
+        self.assertAlmostEqual(M.swipe_travel('rec_undo_chip', {}, 252), 0.46 * 152, delta=4)  # a sample every ~8 ms
+        self.assertAlmostEqual(M.swipe_travel('rec_undo_chip', {}, 700), 230, delta=0.5)
+        self.assertAlmostEqual(M.swipe_travel('rec_undo_chip', {'swipe_px': 380}, 350), 0.76 * 250, delta=7)
+
+    @needs_imaging
+    def test_undo_reports_the_travel_at_the_first_change(self):
+        r = M.analyse_undo(vfr(undo_state, grid(6.0, 1 / 60)))
+        self.assertAlmostEqual(r['react_px'], 0.46 * (r['react_ms'] - 100), delta=4)
+        line = next(l for l in M.verdicts({'rec_undo_chip': {(kb, 'light'): r for kb in M.KBS}}) if l.startswith('UNDO DRAG'))
+        self.assertIn('Gboard chip from %+.0f ms (%.0f px of travel)' % (r['react_ms'], r['react_px']), line)
+
+
+# one-handed key faces -------------------------------------------------------------------------------------
+
+def faces_luma(rows, bg=31.0, face=52.0, glyph=227.0, dx=0.0):
+    """A keyboard still as luma: per row (top, bottom) faces [(left, right)] in fractional px (dx added to
+    every x), the edge pixels partly covered, a bright glyph in each face's middle (more glyph than face
+    along the centre column, as Frog's dark 'k')."""
+    np = M._np()
+    im = np.full((H, W), bg)
+
+    def cover(lo, hi, n):  # coverage of each pixel k in [k, k + 1) by [lo, hi)
+        k = np.arange(n)
+        return np.clip(np.minimum(k + 1, hi) - np.maximum(k, lo), 0, 1)
+    for (t, b), faces in rows:
+        cy = cover(t, b, H)
+        for l, r in faces:
+            cx = cover(l + dx, r + dx, W)
+            im += np.outer(cy, cx) * (face - bg)
+            m = int((l + r) / 2 + dx)
+            im[int(t) + 10:int(b) - 10, m - 3:m + 4] = glyph
+    return im
+
+
+# Gboard's dark one-handed rows 1 and 2 (r19c): faces 81.5 px wide every 93.6 px (more than 30 % of the
+# width, so the rows are found)
+OH_ROWS = [((1750.81, 1855.67), [(138.0, 219.57), (231.67, 313.14), (325.24, 406.76), (418.86, 500.33), (512.43, 594.0)]),
+           ((1881.67, 1986.57), [(184.86, 266.33), (278.43, 360.0), (372.0, 453.57), (465.67, 547.14), (559.24, 640.76)])]
+
+
+@needs_imaging
+class OneHandedEdgesTest(unittest.TestCase):
+    def test_fractional_edges_of_each_face(self):
+        r = M.onehanded_faces(faces_luma(OH_ROWS))
+        self.assertEqual(r['bg'], 31.0)
+        self.assertEqual(len(r['rows']), 2)
+        for row, ((t, b), faces) in zip(r['rows'], OH_ROWS):
+            self.assertEqual(len(row['faces']), len(faces))
+            for f, (l, rr) in zip(row['faces'], faces):
+                self.assertAlmostEqual(f['x'][0], l, delta=0.02)
+                self.assertAlmostEqual(f['x'][1], rr, delta=0.02)
+                self.assertAlmostEqual(f['y'][0], t, delta=0.02)
+                self.assertAlmostEqual(f['y'][1], b, delta=0.02)
+
+    def test_edges_verdict(self):
+        G = M.onehanded_faces(faces_luma(OH_ROWS))
+        near = M.onehanded_faces(faces_luma(OH_ROWS, dx=0.1))
+        whole = M.onehanded_faces(faces_luma([(tuple(round(v) for v in tb), [(round(l), round(r)) for l, r in f]) for tb, f in OH_ROWS]))
+        line = M.verdicts({'panel_onehanded': {('gboard', 'dark'): G, ('frog', 'dark'): near}})[0]
+        self.assertTrue(line.startswith('ONE-HANDED EDGES (dark): 40 edges of 10 faces compared, 0 over 0.15 px'), line)
+        self.assertTrue(line.endswith('pass'), line)
+        self.assertIn('Gboard rows y 1750.81-1855.67, 1881.67-1986.57', line)
+        line = M.verdicts({'panel_onehanded': {('gboard', 'dark'): G, ('frog', 'dark'): whole}})[0]
+        self.assertTrue(line.endswith('FAIL'), line)  # whole-pixel faces: up to 0.43 px off
+        ds, unpaired = M.face_deltas(G, whole)
+        self.assertEqual((len(ds), unpaired), (10, 0))
+        self.assertAlmostEqual(max(abs(v) for d in ds for v in d['d']), 0.43, delta=0.03)
 
 
 # strip_trace ---------------------------------------------------------------------------------------------
