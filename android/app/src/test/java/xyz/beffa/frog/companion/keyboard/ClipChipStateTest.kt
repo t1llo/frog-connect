@@ -495,6 +495,29 @@ class ClipChipStateTest {
         assertEquals(ClipChipState.Tap.Restore("you "), s.tap(up + 2_000, selStart = 14, selEnd = 14))
     }
 
+    @Test fun aTapBeforeTheEditorReportsTheDeletePutsTheTextBack() {
+        // 'hello how are you |': the swipe selected 14-18 and lifted at `up`; the editor has not yet
+        // reported the delete, so the keyboard still holds 14-18 when the restore line is tapped.
+        val s = ClipChipState()
+        val up = t0 + 900
+        s.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(up + 16, password = false, selStart = 14, selEnd = 18)?.kind)
+        assertEquals(ClipChipState.Tap.Restore("you "), s.tap(up + 30, selStart = 14, selEnd = 18))
+        assertFalse(s.deleteUndo.active)
+        // Once the echoes are due, that selection is a real one: the text never goes over it.
+        val t = ClipChipState()
+        t.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        assertNull(t.tap(up + settle, selStart = 14, selEnd = 18))
+        assertFalse(t.deleteUndo.active)
+        // Nor does a selection elsewhere, or longer than what was taken, count as the swipe's own.
+        val u = ClipChipState()
+        u.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        assertNull(u.tap(up + 30, selStart = 14, selEnd = 19))
+        val v = ClipChipState()
+        v.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        assertNull(v.tap(up + 30, selStart = 10, selEnd = 14))
+    }
+
     @Test fun aCursorMovedRightAfterTheSwipeEndsItOnceTheEchoesAreIn() {
         val s = ClipChipState()
         s.onLocalCopy("Call Anna back", historyOn = true, now = t0)

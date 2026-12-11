@@ -394,7 +394,9 @@ class ClipChipState {
     fun tap(now: Long, selStart: Int = DeleteUndo.UNCHECKED, selEnd: Int = DeleteUndo.UNCHECKED): Tap? {
         if (deleteUndo.text(now) != null) {
             // Put back only where the deletes left the cursor, never at another spot or over a selection.
-            if (!deleteUndo.stillAt(selStart, selEnd)) {
+            // Right after the lift the swipe's own selection of its words may still be all the keyboard
+            // has heard: that is where the cursor is ([DeleteUndo.swipeEcho]).
+            if (!deleteUndo.stillAt(selStart, selEnd) && !deleteUndo.swipeEcho(selStart, selEnd, now)) {
                 deleteUndo.end()
                 return null
             }
@@ -905,6 +907,14 @@ class DeleteUndo {
         end()
         return true
     }
+
+    /**
+     * Whether [selStart]..[selEnd] at [now] is the swipe's own selection of the words it took (from
+     * [cursor], at most the run's text long), not yet replaced by the editor's report of the delete
+     * ([echoing]). The delete went in before anything the caller sends now, so the cursor is at [cursor].
+     */
+    fun swipeEcho(selStart: Int, selEnd: Int, now: Long): Boolean =
+        echoing(now) && cursor >= 0 && selStart == cursor && selEnd > selStart && selEnd - selStart <= removed.length
 
     /**
      * Whether the editor may still be echoing the run's deletes at [now]: [SETTLE_MS] from the last one
