@@ -186,6 +186,19 @@ class FrogSpellCheckerTest {
         assertTrue("$perWordMs ms a word", perWordMs < 5)
     }
 
+    @Test fun correctsQuicklyAfterWarmUp() {
+        // Misspelled words alone, each with up to five corrections: the costly case.
+        val history = UserHistory().apply { for (i in 0 until 3000) learn("wort$i", null) }
+        val c = checker(SpellSettings(languages = listOf("de", "en", "fr")), history = history)
+        val typos = listOf("shcöner", "Fereinn", "Hauss", "Spielpaltz", "Frühlingsfrien", "recieve", "helo", "Kindre", "gehne", "Sonen")
+        for (t in typos) assertTrue(t, c.checkWord(t, 5, false).misspelled)
+        repeat(5) { for (t in typos) c.checkWord(t, 5, false) }
+        val started = System.nanoTime()
+        repeat(5) { for (t in typos) c.checkWord(t, 5, false) }
+        val perTypoMs = (System.nanoTime() - started) / 1e6 / (5 * typos.size)
+        assertTrue("$perTypoMs ms a misspelled word", perTypoMs < 20)
+    }
+
     @Test fun safeFromManyThreadsAtOnce() {
         val c = checker(SpellSettings(languages = listOf("de", "en")))
         val text = "Das ist ein Tset mit vile Fehlern und helo world"

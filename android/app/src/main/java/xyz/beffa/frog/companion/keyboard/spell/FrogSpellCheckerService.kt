@@ -98,34 +98,19 @@ internal class FrogSpellSession(private val checker: FrogSpellChecker) : SpellCh
         return Array(infos.size) { sentence(infos[it], limit(suggestionsLimit)) }
     }
 
-    /**
-     * Each word of [textInfo]'s text with its verdict, at its offset and length in the text. A text with no
-     * word to check gets one "spelled right" answer for all of it, so the app still hears back.
-     */
+    /** Each word of [textInfo]'s text with its verdict, at its offset and length in the text ([SentenceAnswer]). */
     private fun sentence(textInfo: TextInfo?, limit: Int): SentenceSuggestionsInfo {
         val text = textInfo?.text.orEmpty()
-        val cookie = textInfo?.cookie ?: 0
-        val sequence = textInfo?.sequence ?: 0
         val checked = guard(emptyList()) { checker.checkSentence(text, limit, swissSpelling) }
-        if (checked.isEmpty()) {
-            val all = info(FrogSpellChecker.Verdict.RIGHT, cookie, sequence)
-            return SentenceSuggestionsInfo(arrayOf(all), intArrayOf(0), intArrayOf(text.length))
-        }
-        return SentenceSuggestionsInfo(
-            Array(checked.size) { info(checked[it].verdict, cookie, sequence) },
-            IntArray(checked.size) { checked[it].start },
-            IntArray(checked.size) { checked[it].length },
-        )
+        val answer = SentenceAnswer.of(checked, text.length, textInfo?.cookie ?: 0, textInfo?.sequence ?: 0)
+        return SentenceSuggestionsInfo(answer.answers.map(::info).toTypedArray(), answer.offsets, answer.lengths)
     }
 
-    private fun info(verdict: FrogSpellChecker.Verdict, cookie: Int, sequence: Int): SuggestionsInfo {
-        val attributes = if (verdict.misspelled) {
-            SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO
-        } else {
-            SuggestionsInfo.RESULT_ATTR_IN_THE_DICTIONARY
-        }
-        return SuggestionsInfo(attributes, verdict.suggestions.toTypedArray(), cookie, sequence)
-    }
+    private fun info(verdict: FrogSpellChecker.Verdict, cookie: Int, sequence: Int): SuggestionsInfo =
+        info(SpellAnswer.of(verdict, cookie, sequence))
+
+    private fun info(answer: SpellAnswer): SuggestionsInfo =
+        SuggestionsInfo(answer.attributes, answer.suggestions.toTypedArray(), answer.cookie, answer.sequence)
 
     private fun limit(asked: Int): Int = asked.coerceIn(0, FrogSpellChecker.MAX_SUGGESTIONS)
 
