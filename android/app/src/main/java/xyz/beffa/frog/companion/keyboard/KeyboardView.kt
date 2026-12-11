@@ -162,7 +162,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         var upperLetter = false
         var hintDx = 0f
         var pressed = false
-        /** When the key was let go, for its fade back; 0 = not fading. */
+        /** When the key was let go, for its pressed hold ([PreviewTiming.PRESS_HOLD_MS]); 0 = idle. */
         var releasedAt = 0L
     }
 
@@ -693,16 +693,21 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(theme.background)
         val now = SystemClock.uptimeMillis()
-        var animating = false
+        // A key without a preview keeps its pressed colour PRESS_HOLD_MS after release: one redraw when
+        // the earliest such hold ends, not a frame per vsync until then.
+        var redrawAt = Long.MAX_VALUE
         for (row in slots) {
             for (slot in row) {
-                if (drawKey(canvas, slot, now)) animating = true
+                if (drawKey(canvas, slot, now)) {
+                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot))
+                    if (at in 1 until redrawAt) redrawAt = at
+                }
             }
         }
-        if (animating) postInvalidateOnAnimation()
+        if (redrawAt != Long.MAX_VALUE) postInvalidateDelayed((redrawAt - now).coerceAtLeast(0L))
     }
 
-    /** 1 while pressed; after release see [PreviewTiming.pressAmount]; -1 when idle. */
+    /** 1 while pressed; after release see [PreviewTiming.pressAmount] (held [PreviewTiming.PRESS_HOLD_MS]); -1 when idle. */
     private fun pressAmount(slot: Slot, now: Long): Float {
         val amount = PreviewTiming.pressAmount(slot.pressed, slot.releasedAt, now, hidesUnderPreview(slot))
         if (amount < 0f) slot.releasedAt = 0L

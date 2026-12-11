@@ -208,7 +208,8 @@ object TouchRules {
  * held, one recorded frame at a time, never three; Frog showed three in 4 frames. So [LINGER_MS] is 48,
  * within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a released bubble the moment
  * a newer touch's bubble shows or a newer touch is held when it lifts. Every key is drawn normally
- * again the moment it is let go ([pressAmount]).
+ * again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed colour
+ * [PRESS_HOLD_MS] longer ([pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -227,11 +228,13 @@ object PreviewTiming {
     const val DISMISS_MS = 0L
 
     /**
-     * How long a key without a preview bubble fades its pressed colour back after release: none.
-     * Gboard shows the pressed fill only while the finger is down (r03: space pressed for the two
-     * frames it was touched, at rest in the next; a tapped Delete never tinted), so it goes in one frame.
+     * How long a key without a preview bubble (space, Delete, Enter, Shift, ?123, emoji, globe, the
+     * number pads' keys) keeps its full pressed colour after release, then idle in one step: Gboard
+     * shows no fade, but its pressed fill outlasts the touch. r18c rec_typing, recorded frames pressed
+     * per 40 ms tap: space 1.4 on Gboard (1 0 1 2 2 light, 1 2 2 1 2 dark) against Frog's 1.0 with no
+     * hold, Delete 1.9 against 1.1. 20 ms is about half a recorded frame (33 ms).
      */
-    const val PRESS_FADE_MS = 0L
+    const val PRESS_HOLD_MS = 20L
 
     /** A key held under its preview bubble keeps 30% of its label contrast (Gboard). */
     const val PRESSED_LABEL_FADE = 0.7f
@@ -239,17 +242,23 @@ object PreviewTiming {
     private const val SHOW_FROM_SCALE = 0.98f
 
     /**
-     * How pressed a key looks at [now]: 1 while [pressed], then for a key without a preview a fade
-     * to 0 over [PRESS_FADE_MS] after [releasedAt]; -1 once idle. A key that showed a preview
-     * ([previewed]) is idle the moment it is released: its face and label come back at full strength.
-     * With [PRESS_FADE_MS] 0 every key is idle the moment it is released.
+     * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for
+     * [PRESS_HOLD_MS] after [releasedAt] and is idle (-1) from then on, in one step. A key that showed
+     * a preview ([previewed]) is idle the moment it is released: its face and label come back at full
+     * strength under the lingering bubble.
      */
     fun pressAmount(pressed: Boolean, releasedAt: Long, now: Long, previewed: Boolean): Float {
         if (pressed) return 1f
-        if (releasedAt == 0L || previewed || PRESS_FADE_MS <= 0L) return -1f
-        val elapsed = now - releasedAt
-        return if (elapsed in 0 until PRESS_FADE_MS) 1f - elapsed.toFloat() / PRESS_FADE_MS else -1f
+        if (releasedAt == 0L || previewed) return -1f
+        return if (now - releasedAt in 0 until PRESS_HOLD_MS) 1f else -1f
     }
+
+    /**
+     * When a key released at [releasedAt] with [previewed] as for [pressAmount] next changes its look
+     * (its hold ends), or 0 when it already is idle at release. The view redraws then.
+     */
+    fun pressChangesAt(releasedAt: Long, previewed: Boolean): Long =
+        if (releasedAt == 0L || previewed) 0L else releasedAt + PRESS_HOLD_MS
 
     /**
      * Label alpha (0..255) of a key at [press] ([pressAmount]). Only a key held under its own preview
