@@ -9,7 +9,7 @@ import org.junit.Test
  * Key preview bookkeeping and the pressed look of keys, as Gboard shows them on r18c (both keyboards
  * driven by the same uinput timeline): a released bubble lingers opaque [PreviewTiming.LINGER_MS] and
  * goes in one frame, but never stays beside a newer touch's bubble; a key with a preview is back the
- * moment it is let go, one without keeps its pressed colour [PreviewTiming.PRESS_HOLD_MS] longer.
+ * moment it is let go, one without keeps its pressed colour its [PreviewTiming.pressHoldMs] longer.
  * [PreviewReplayTest] replays the recorded scenes' timelines.
  */
 class PreviewTimingTest {
@@ -23,6 +23,7 @@ class PreviewTimingTest {
         assertEquals(17L, PreviewTiming.SHOW_MS)
         assertEquals(0L, PreviewTiming.DISMISS_MS)
         assertEquals(20L, PreviewTiming.PRESS_HOLD_MS)
+        assertEquals(8L, PreviewTiming.SPACE_PRESS_HOLD_MS)
     }
 
     @Test fun releasedBubblesStayOpaqueUntilTheyGoInOneFrame() {
@@ -281,36 +282,63 @@ class PreviewTimingTest {
     @Test fun aPreviewedKeyIsBackAtFullStrengthTheMomentItIsReleased() {
         val releasedAt = 1_000L
         // Held under its bubble: faded label.
-        val held = PreviewTiming.pressAmount(pressed = true, releasedAt = 0L, now = 990L, previewed = true)
+        val hold = PreviewTiming.pressHoldMs(KeyType.CHAR, pad = false)
+        val held = PreviewTiming.pressAmount(pressed = true, releasedAt = 0L, now = 990L, previewed = true, holdMs = hold)
         assertTrue(PreviewTiming.labelAlpha(held, underPreview = true) < 255)
         for (dt in listOf(0L, 1L, 16L, 19L, 20L)) {
-            val after = PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = true)
+            val after = PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = true, holdMs = hold)
             assertEquals("at +$dt ms", -1f, after, 0f)
             assertEquals(255, PreviewTiming.labelAlpha(after, underPreview = after > 0f))
         }
-        assertEquals(0L, PreviewTiming.pressChangesAt(releasedAt, previewed = true))
+        assertEquals(0L, PreviewTiming.pressChangesAt(releasedAt, previewed = true, holdMs = hold))
     }
 
     @Test fun aKeyWithoutAPreviewHoldsItsPressedColourThenGoesInOneStep() {
-        // r18c rec_typing, recorded frames pressed per 40 ms tap: space 1.4 on Gboard against Frog's
-        // 1.0, Delete 1.9 against 1.1; Gboard shows no fade, so a hold, then idle at once.
+        // r18c rec_typing, recorded frames pressed per 40 ms tap: Delete 1.9 on Gboard against Frog's
+        // 1.1 with no hold; at 20 ms r19c reads 1.9 against Gboard's 2.0. Gboard shows no fade, so a
+        // hold, then idle at once.
         val releasedAt = 1_000L
-        for (dt in 0L until PreviewTiming.PRESS_HOLD_MS) {
-            assertEquals("at +$dt ms", 1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false), 0f)
+        val delete = PreviewTiming.pressHoldMs(KeyType.DELETE, pad = false)
+        assertEquals(20L, delete)
+        for (dt in 0L until delete) {
+            assertEquals("at +$dt ms", 1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = delete), 0f)
         }
-        assertEquals(1f, PreviewTiming.pressAmount(false, releasedAt, releasedAt + 19L, previewed = false), 0f)
+        assertEquals(1f, PreviewTiming.pressAmount(false, releasedAt, releasedAt + 19L, previewed = false, holdMs = delete), 0f)
         for (dt in listOf(20L, 21L, 33L, 100L)) {
-            assertEquals("at +$dt ms", -1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false), 0f)
+            assertEquals("at +$dt ms", -1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = delete), 0f)
         }
-        // The view redraws once, when the hold ends.
-        assertEquals(releasedAt + 20L, PreviewTiming.pressChangesAt(releasedAt, previewed = false))
-        assertEquals(0L, PreviewTiming.pressChangesAt(0L, previewed = false))
+        // The space bar holds 8 ms: Gboard's visible span per space tap is about 36 ms (1.2-1.4
+        // recorded frames) in r18c and r19c rec_typing, where Frog spanned about 20 ms with no hold
+        // and 57-74 ms (2.6-3.0 frames) with 20.
+        val space = PreviewTiming.pressHoldMs(KeyType.SPACE, pad = false)
+        assertEquals(8L, space)
+        for (dt in 0L..7L) {
+            assertEquals("space at +$dt ms", 1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = space), 0f)
+        }
+        for (dt in listOf(8L, 9L, 19L, 20L, 33L)) {
+            assertEquals("space at +$dt ms", -1f, PreviewTiming.pressAmount(pressed = false, releasedAt = releasedAt, now = releasedAt + dt, previewed = false, holdMs = space), 0f)
+        }
+        // Every other key without a preview keeps the measured Delete's 20 ms (unmeasured on Gboard),
+        // the number and phone pads' space key too: only the letter and symbol space bar is measured.
+        for (type in KeyType.entries.filter { it != KeyType.SPACE }) {
+            assertEquals(type.name, PreviewTiming.PRESS_HOLD_MS, PreviewTiming.pressHoldMs(type, pad = false))
+        }
+        for (type in KeyType.entries) {
+            assertEquals("pad ${type.name}", PreviewTiming.PRESS_HOLD_MS, PreviewTiming.pressHoldMs(type, pad = true))
+        }
+        // The view redraws once, when the key's hold ends.
+        assertEquals(releasedAt + 20L, PreviewTiming.pressChangesAt(releasedAt, previewed = false, holdMs = delete))
+        assertEquals(releasedAt + 8L, PreviewTiming.pressChangesAt(releasedAt, previewed = false, holdMs = space))
+        assertEquals(0L, PreviewTiming.pressChangesAt(0L, previewed = false, holdMs = delete))
+        assertEquals(0L, PreviewTiming.pressChangesAt(0L, previewed = false, holdMs = space))
         // While held it is fully pressed, and its label never dims; a resting key is idle.
-        assertEquals(1f, PreviewTiming.pressAmount(pressed = true, releasedAt = 0L, now = 1_000L, previewed = false), 0f)
+        for (hold in listOf(delete, space)) {
+            assertEquals(1f, PreviewTiming.pressAmount(pressed = true, releasedAt = 0L, now = 1_000L, previewed = false, holdMs = hold), 0f)
+            assertEquals(-1f, PreviewTiming.pressAmount(pressed = false, releasedAt = 0L, now = 1_000L, previewed = false, holdMs = hold), 0f)
+        }
         assertEquals(255, PreviewTiming.labelAlpha(1f, underPreview = false))
-        assertEquals(-1f, PreviewTiming.pressAmount(pressed = false, releasedAt = 0L, now = 1_000L, previewed = false), 0f)
         // A release in the future (clock skew) reads idle, never a NaN.
-        val early = PreviewTiming.pressAmount(pressed = false, releasedAt = 1_000L, now = 999L, previewed = false)
+        val early = PreviewTiming.pressAmount(pressed = false, releasedAt = 1_000L, now = 999L, previewed = false, holdMs = delete)
         assertEquals(-1f, early, 0f)
         assertFalse(early.isNaN())
     }

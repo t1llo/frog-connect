@@ -421,7 +421,8 @@ class TextEditPanel(context: Context, private val theme: KeyboardTheme, private 
             (theme.style == KeyboardThemeStyle.DYNAMIC || theme.style == KeyboardThemeStyle.CLEAN)
         val tonal = if (materialDark) theme.separator else theme.specialKey
         val onTonal = if (materialDark) theme.ink else theme.onSpecialKey
-        val tonalPressed = if (materialDark) KeyboardPalettes.mix(tonal, theme.ink, 0.14f) else theme.pressedSpecialKey
+        // The panels' pressed tonal, not the keyboard's pressed function key (no panel evidence for that).
+        val tonalPressed = if (materialDark) KeyboardPalettes.mix(tonal, theme.ink, 0.14f) else theme.pressedPanelTonal
         val keyPressed = theme.pressedKey
         val selected = theme.panelTonal
         val onSelected = theme.onPanelTonal

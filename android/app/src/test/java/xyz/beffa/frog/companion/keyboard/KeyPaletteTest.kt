@@ -42,6 +42,11 @@ class KeyPaletteTest {
         assertEquals(sys(android.R.color.system_neutral1_900), p.ink)
         assertEquals(sys(android.R.color.system_surface_container_light), p.background)
         assertEquals(sys(android.R.color.system_surface_container_highest_light), p.pressedKey)
+        // r19c rec_delete_hold light: Gboard's held Delete reads (188,196,217), exactly its ?123 key
+        // (accent2 200) in the same frames, so a pressed function key takes that fill.
+        assertEquals(sys(android.R.color.system_accent2_200), p.pressedSpecialKey)
+        assertEquals(p.modeKey, p.pressedSpecialKey)
+        assertEquals(android.R.color.system_accent2_200, KeyboardPalettes.LIGHT_PRESSED_FUNCTION)
     }
 
     @Test
@@ -113,8 +118,13 @@ class KeyPaletteTest {
         // Gboard's held Delete in the dark r04b recording reads #8C8D97-#8F9099 (video-derived).
         assertEquals("#8F9099", hex(dark.pressedSpecialKey))
         assertEquals(KeyboardPalettes.CLEAN_DARK_PRESSED_FUNCTION, dark.pressedSpecialKey)
-        // Light keeps its mix: Gboard's light pressed Delete reads #BCC4D9 against Frog's #C0C8DA.
-        assertEquals("#C5CEE8", hex(light.pressedSpecialKey))
+        // r19c rec_delete_hold light: Gboard's held Delete reads (188,196,217) in the video, the same as
+        // its ?123 key (#C0C6DC) in those frames; Frog's former mix read (192,200,218).
+        assertEquals("#C0C6DC", hex(light.pressedSpecialKey))
+        assertEquals(light.modeKey, light.pressedSpecialKey)
+        assertEquals(KeyboardPalettes.CLEAN_LIGHT_PRESSED_FUNCTION, light.pressedSpecialKey)
+        // The panels have no such evidence and keep the former colour.
+        assertEquals("#C5CEE8", hex(light.pressedPanelTonal))
         // Without Material You, Dynamic Color draws Clean.
         assertEquals(dark, KeyboardPalettes.fixedPalette(KeyboardThemeStyle.DYNAMIC, dark = true))
     }
@@ -150,7 +160,9 @@ class KeyPaletteTest {
         val light = dynamic(dark = false)
         assertEquals(light.specialKey, light.panelTonal)
         assertEquals(light.onSpecialKey, light.onPanelTonal)
-        assertEquals(light.pressedSpecialKey, light.pressedPanelTonal)
+        // The panels have no pressed evidence and keep the 12% mix towards the ink.
+        assertEquals(KeyboardPalettes.blendArgb(light.specialKey, light.ink, 0.12f), light.pressedPanelTonal)
+        assertNotEquals(light.pressedSpecialKey, light.pressedPanelTonal)
 
         val cleanDark = KeyboardPalettes.fixedPalette(KeyboardThemeStyle.CLEAN, dark = true)
         assertEquals(

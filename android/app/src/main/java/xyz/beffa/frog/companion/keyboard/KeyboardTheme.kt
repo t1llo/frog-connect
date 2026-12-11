@@ -373,6 +373,15 @@ internal object KeyboardPalettes {
      */
     const val DARK_PRESSED_FUNCTION = android.R.color.system_neutral2_400
 
+    /**
+     * A pressed function key in Material You light: accent2 200, the ?123 / ABC key's own fill. In the
+     * r19c rec_delete_hold light recording Gboard's held Delete reads (188,196,217), exactly what its
+     * ?123 key reads in the same frames (true #C0C6DC on the baseline wallpaper, measured on stills).
+     * The former 12% mix towards the ink (#C4CADE on the baseline) read (192,200,218) on Frog there.
+     * [CLEAN_LIGHT_PRESSED_FUNCTION] is the same tone on the baseline wallpaper.
+     */
+    const val LIGHT_PRESSED_FUNCTION = android.R.color.system_accent2_200
+
     fun buildPalette(context: Context, style: KeyboardThemeStyle, dark: Boolean): Palette {
         if (style == KeyboardThemeStyle.DYNAMIC && Build.VERSION.SDK_INT >= 31) {
             return dynamicPalette(context, dark)
@@ -561,7 +570,8 @@ internal object KeyboardPalettes {
                 onEnterKey = onEnter,
                 // Gboard's pressed letter key is the highest surface container tone (#E2E2E9 on the baseline palette).
                 pressedKey = if (sdk >= 34) sys(android.R.color.system_surface_container_highest_light) else sys(android.R.color.system_neutral1_100),
-                pressedSpecialKey = blendArgb(special, inkColor, 0.12f),
+                // Gboard's held light function key takes the ?123 key's fill.
+                pressedSpecialKey = sys(LIGHT_PRESSED_FUNCTION),
                 card = keyColor,
                 cardBorder = 0x14000000,
                 ink = inkColor,
@@ -579,6 +589,8 @@ internal object KeyboardPalettes {
                 padDeleteKey = padDelete,
                 onPadDeleteKey = onPadDelete,
                 pressedPadDeleteKey = blendArgb(padDelete, onPadDelete, PRESSED_TONAL_MIX),
+                // No panel evidence: the panels keep the former 12% mix towards the ink.
+                pressedPanelTonal = blendArgb(special, inkColor, 0.12f),
             )
         }
     }
@@ -685,7 +697,7 @@ internal object KeyboardPalettes {
             enterKey = 0xFFB0C6FF.toInt(),
             onEnterKey = 0xFF001945.toInt(),
             pressedKey = 0xFFE2E2E9.toInt(),
-            pressedSpecialKey = 0xFFC5CEE8.toInt(),
+            pressedSpecialKey = CLEAN_LIGHT_PRESSED_FUNCTION,
             card = 0xFFFFFFFF.toInt(),
             cardBorder = 0x14000000,
             ink = 0xFF1A1B20.toInt(),
@@ -703,6 +715,8 @@ internal object KeyboardPalettes {
             padDeleteKey = CLEAN_PAD_DELETE,
             onPadDeleteKey = CLEAN_ON_PAD_DELETE,
             pressedPadDeleteKey = CLEAN_PRESSED_PAD_DELETE,
+            // No panel evidence: the panels keep the former pressed function-key colour.
+            pressedPanelTonal = CLEAN_LIGHT_PRESSED_PANEL_TONAL,
         )
     }
 
@@ -718,6 +732,17 @@ internal object KeyboardPalettes {
 
     /** [DARK_PRESSED_FUNCTION] on the baseline wallpaper (neutral2 400). */
     val CLEAN_DARK_PRESSED_FUNCTION = 0xFF8F9099.toInt()
+
+    /**
+     * Clean light's pressed function key (Shift, Delete and the other #DCE2F9 keys): [LIGHT_PRESSED_FUNCTION]
+     * (accent2 200) on the baseline wallpaper, the ?123 key's #C0C6DC. Gboard's held Delete reads
+     * (188,196,217) in r19c rec_delete_hold light, the same as its ?123 key in those frames. Dark
+     * already matches: (140,141,151) on both.
+     */
+    val CLEAN_LIGHT_PRESSED_FUNCTION = 0xFFC0C6DC.toInt()
+
+    /** Clean light's pressed panel tonal: the former pressed function-key colour, kept (no panel evidence). */
+    private val CLEAN_LIGHT_PRESSED_PANEL_TONAL = 0xFFC5CEE8.toInt()
 
     private fun frogPalette(dark: Boolean) = if (dark) {
         Palette(
