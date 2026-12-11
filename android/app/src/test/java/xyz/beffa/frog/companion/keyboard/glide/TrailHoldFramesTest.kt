@@ -14,7 +14,7 @@ import org.junit.Test
  * the animation clock, run by the first frame due at its time or later).
  */
 class TrailHoldFramesTest {
-    private class Drawn(val time: Long, val pieces: Int, val newestX: Float, val dot: Boolean, val widths: List<Float>)
+    private class Drawn(val time: Long, val pieces: Int, val newestX: Float, val widths: List<Float>)
 
     /** The overlay and its trail on a [periodUs] vsync clock; [canAsk] false is a trail with no view to post on. */
     private class Rig(private val periodUs: Long = 16_667L, private val canAsk: Boolean = true) {
@@ -79,18 +79,13 @@ class TrailHoldFramesTest {
             }
             var pieces = 0
             var newestX = Float.NaN
-            var dot = false
             val widths = ArrayList<Float>()
-            points.drawFrame(
-                v, HEAD, 1f,
-                piece = { _, _, x1, _, width, _ ->
-                    pieces++
-                    newestX = x1
-                    widths.add(width)
-                },
-                dot = { _, _, _, _ -> dot = true },
-            )
-            drawn.add(Drawn(v, pieces, newestX, dot, widths))
+            points.drawFrame(v, HEAD, 1f) { _, _, x1, _, width, _ ->
+                pieces++
+                newestX = x1
+                widths.add(width)
+            }
+            drawn.add(Drawn(v, pieces, newestX, widths))
             if (holdFrames.drawAsksNextFrame(points.holdEnd)) frameAsked = true
         }
 
@@ -133,7 +128,6 @@ class TrailHoldFramesTest {
         val recognition = rig.drawn.first { it.time >= v0 }
         assertEquals(v0, recognition.time)
         assertEquals(0, recognition.pieces)
-        assertFalse(recognition.dot)
         // A second stroke asks again, once.
         val rig2 = Rig()
         recognised(rig2, moves = false)
@@ -157,11 +151,13 @@ class TrailHoldFramesTest {
         // Samples came every 8 ms through the hold: no frame between the frame of recognition and the hold's end.
         assertTrue(rig.drawn.none { it.time in v0 + 1 until holdEnd })
         // The frame at the hold's end, the first vsync from then on (the second after recognition at 60 Hz),
-        // shows the ribbon through the samples the frame of recognition had, and the fingertip dot.
+        // shows the ribbon through the samples the vsync before it (not drawn) had: a frame behind the finger,
+        // as every later frame, not the whole hold. The frame of recognition had up to 24 px; the samples
+        // at 1 003 and 1 011 ms (30, 36 px) came by vsync 61 (1 016), the one at 1 019 (42 px) after it.
         val first = rig.drawn.first { it.time > v0 }
         assertEquals(rig.vsync(62), first.time)
         assertTrue(first.pieces > 0)
-        assertTrue(first.dot)
+        assertEquals(36f, first.newestX, 1e-3f)
         // From then on every vsync is drawn, as before.
         val after = rig.drawn.filter { it.time > first.time && it.time < rig.vsync(70) }.map { it.time }
         assertEquals((63 until 70).map { rig.vsync(it) }, after)
@@ -182,12 +178,13 @@ class TrailHoldFramesTest {
     @Test fun aLiftOrCancelInTheHoldDrawsAtOnce() {
         val rig = Rig()
         val v0 = rig.vsync(60)
-        // Lifted 10 ms into the hold: the next vsync draws the whole stroke, no dot.
+        // Lifted 10 ms into the hold: the next vsync draws the whole stroke, to the sample 3 ms after
+        // recognition (30 px along).
         recognised(rig, moves = true, liftAt = v0 + 10L)
         val next = rig.drawn.first { it.time > v0 }
         assertEquals(rig.vsync(61), next.time)
         assertTrue(next.pieces > 0)
-        assertFalse(next.dot)
+        assertEquals(30f, next.newestX, 1e-3f)
         // The posted hold-end callback, when it comes, draws an ordinary frame.
         assertTrue(rig.drawn.any { it.time == rig.vsync(62) })
 
@@ -206,6 +203,38 @@ class TrailHoldFramesTest {
         assertEquals(c.vsync(61), afterCancel.time)
         assertTrue(afterCancel.pieces > 0)
         assertTrue(afterCancel.newestX < 400f)
+    }
+
+    /**
+     * With no fingertip dot the ribbon shows a sample only in the frame after the one that had it, so the
+     * frames must go on while the finger moves and once it stops: every vsync from the hold's end on is
+     * drawn, each frame's ribbon ends on the newest sample the frame before had, and the frame after the
+     * finger stopped has the last sample in it. After the lift the next frame has every sample.
+     */
+    @Test fun movesAndAStopAskTheFramesThatCatchTheRibbonUp() {
+        val rig = Rig()
+        val v0 = rig.vsync(60)
+        // Samples every 8 ms, 6 px apart, until 1 200 ms; the finger then rests (no events) until it lifts at 1 400.
+        val moves = samples(v0 + 3L, 1_200L, x0 = 30f)
+        val events = ArrayList<Pair<Long, Rig.() -> Unit>>()
+        events.add(v0 - 1L to { start(v0 - 1L, samples(v0 - 40L, v0 - 1L)) })
+        for ((x, t) in moves) events.add(t to { add(x, t) })
+        events.add(1_400L to { lift(1_400L) })
+        rig.run(59, 100, events)
+        val all = samples(v0 - 40L, v0 - 1L) + moves
+        fun newestBy(t: Long): Float = all.last { it.second <= t }.first
+        val shown = rig.drawn.filter { it.time >= rig.vsync(62) && it.time <= rig.vsync(100) }
+        assertEquals((62..100).map { rig.vsync(it) }, shown.map { it.time })
+        for (i in 1 until shown.size) {
+            val f = shown[i]
+            assertEquals("frame at ${f.time}", newestBy(shown[i - 1].time), f.newestX, 1e-3f)
+        }
+        // The first frame after the last sample's own frame reaches it.
+        val last = moves.last()
+        val caughtUp = shown.first { it.time > last.second && shown.any { b -> b.time in last.second until it.time } }
+        assertEquals(last.first, caughtUp.newestX, 1e-3f)
+        // The lift: the next frame has every sample (the rest changed nothing).
+        assertEquals(last.first, rig.drawn.first { it.time >= 1_400L }.newestX, 1e-3f)
     }
 
     @Test fun anOlderTrailWaitsForTheHoldEndFrameAndIsDrawnAsOldAsItIsThen() {
@@ -256,6 +285,12 @@ class TrailHoldFramesTest {
         // The first vsync at or after the hold's end: three frames after recognition.
         assertEquals((60..90).map { rig.vsync(it) }.first { it >= v0 + TrailPoints.RECOGNITION_EMPTY_MS }, first.time)
         assertTrue(first.pieces > 0)
+        // Its ribbon ends on the newest sample a 60 Hz frame before it (HOLD_END_LAG_MS), past the
+        // samples the frame of recognition had (to 24 px).
+        val all = samples(v0 - 40L, v0 - 1L) + samples(v0 + 3L, v0 + 100L, x0 = 40f)
+        val want = all.last { it.second <= first.time - TrailPoints.HOLD_END_LAG_MS }.first
+        assertTrue(want > 24f)
+        assertEquals(want, first.newestX, 1e-3f)
     }
 
     @Test fun moveAsksFrameAndTheCallbacksDelay() {

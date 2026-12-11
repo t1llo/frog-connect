@@ -240,8 +240,7 @@ class GlideOnsetTest {
                     points.markShown()
                 } else {
                     points.forEachPiece { _, _, _, _, time -> if (time >= strokeFrom && TrailPoints.widthAt(f - time, 36f) > 0f) ribbon = true }
-                    if (points.hasDot) ribbon = true
-                    points.drawFrame(f, 36f, 1f, piece = { _, _, _, _, _, _ -> }, dot = { _, _, _, _ -> })
+                    points.drawFrame(f, 36f, 1f) { _, _, _, _, _, _ -> }
                     if (points.takeFirstDrawn()) input.onTrailFirstFrame()
                 }
             }
@@ -322,12 +321,14 @@ class GlideOnsetTest {
         val i = r.firstRibbon(from)
         assertTrue("no ribbon", i > 0)
         val ribbon = r.frames[i]
-        // The trail's hold: nothing of the stroke in the frame of recognition and those within 25 ms of it.
-        val recognition = r.frames.first { it.time >= r.startedAt }
+        // The trail's hold: nothing of the stroke in the frame of recognition (the first after the glide
+        // shows, GlideInput.ONSET_MIN_MS after the touch-down at the soonest) and those within 25 ms of it.
+        assertTrue(r.shownAt >= r.startedAt && r.shownAt >= from + GlideInput.ONSET_MIN_MS)
+        val recognition = r.frames.first { it.time >= r.shownAt }
         assertEquals(r.frames.first { it.time >= recognition.time + TrailPoints.RECOGNITION_EMPTY_MS }, ribbon)
-        // The first decode was back long before (5 ms after recognition), held for the ribbon.
+        // The first decode was back long before (5 ms after the show), held for the ribbon.
         val firstDecode = r.decoded.first { it.first >= r.startedAt }
-        assertEquals(r.startedAt + r.decodeMs, firstDecode.first)
+        assertEquals(r.shownAt + r.decodeMs, firstDecode.first)
         assertTrue(firstDecode.first < ribbon.time)
         // The old strip through the hold and the ribbon's first frame...
         for (f in r.frames.filter { it.time >= from && it.time <= ribbon.time }) assertEquals("at ${f.time}", before, f.strip)
@@ -497,7 +498,7 @@ class GlideOnsetTest {
             r.advanceTo(lift + 300, inclusive = true)
             val label = "frame $frameMs blank $blank"
             // The ribbon first draws [blank] frames after the hold's end...
-            val recognition = r.frames.first { it.time >= r.startedAt }
+            val recognition = r.frames.first { it.time >= r.shownAt }
             val holdEnd = r.frames.indexOfFirst { it.time >= recognition.time + TrailPoints.RECOGNITION_EMPTY_MS }
             val i = r.firstRibbon(1_000L)
             assertEquals(label, holdEnd + blank, i)
@@ -513,15 +514,15 @@ class GlideOnsetTest {
         for (frameMs in listOf(1000.0 / 60, 1000.0 / 120)) {
             val r = Rig(frameMs)
             r.down('h', 1_000L)
-            // A fast flick: recognised, then lifted 10 ms later, long before the trail's hold is over.
+            // A fast flick: shown, then lifted 10 ms later, long before the trail's hold is over.
             var t = 1_000L
             val x0 = cx('h')
-            while (r.startedAt == NONE) {
+            while (r.shownAt == NONE) {
                 t += 4
                 r.move(x0 + (t - 1_000L) * 8f, cy('h'), t)
             }
             assertEquals(GlideLiveOnset.Phase.HELD, r.onset.phase)
-            val lift = r.startedAt + 10
+            val lift = r.shownAt + 10
             assertTrue(r.up(x0 + (t - 1_000L) * 8f, cy('h'), lift))
             r.advanceTo(lift + 300, inclusive = true)
             // The decode came back before the lift, waited, and never showed.

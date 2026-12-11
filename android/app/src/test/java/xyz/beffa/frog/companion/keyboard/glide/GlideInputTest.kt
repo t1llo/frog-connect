@@ -276,12 +276,13 @@ class GlideInputTest {
     }
 
     /**
-     * Recognised and shown at once, as on Gboard: at the move where [GestureStartDetector] starts the
-     * glide its preview goes, its trail appears with the whole path since the touch-down, and its first
-     * live word comes with it. No time floor: the faster the finger, the sooner.
+     * Recognised at the move where [GestureStartDetector] starts the glide (the touch is the glide's from
+     * then on), shown then or [GlideInput.ONSET_MIN_MS] after the touch-down when that is later: its
+     * preview goes, its trail appears with the whole path since the touch-down, and its first live word
+     * comes with it. Past the floor no wait: the slower the finger, the later it is recognised and shown.
      */
-    @Test fun aGlideShowsTheMomentItIsRecognised() {
-        // h to f in 96 ms, 8 ms a sample, until it is recognised.
+    @Test fun aGlideShowsWhenRecognisedButNoSoonerThanTheOnsetFloor() {
+        // h to f in 96 ms, 8 ms a sample, until it is recognised: 32 ms in, before the floor.
         glide.down(1, cx('h'), cy('h'), 0L, letterKey = true)
         var t = 0L
         var x = cx('h')
@@ -291,8 +292,23 @@ class GlideInputTest {
             moveTo(1, x, cy('h'), t)
         }
         assertTrue(glide.isGliding)
+        assertTrue(t < GlideInput.ONSET_MIN_MS)
+        // The touch is the glide's (no tap, no long-press), its preview still up: nothing shows yet.
+        assertEquals(listOf(1), host.started)
+        assertEquals(1, listener.starts)
+        assertFalse(glide.isShown)
+        assertTrue(host.shownAt.isEmpty())
+        assertEquals(0, host.trails)
+        assertTrue(listener.updates.isEmpty())
+        assertEquals(GlideInput.ONSET_MIN_MS, host.timer.at)
+        // A move before the floor shows nothing either; the timer shows it at the floor.
+        t += 1
+        x = cx('h') - (cx('h') - cx('f')) * t / 96f
+        assertTrue(moveTo(1, x, cy('h'), t))
+        assertFalse(glide.isShown)
+        clock(GlideInput.ONSET_MIN_MS)
         assertTrue(glide.isShown)
-        assertEquals(listOf(t), host.shownAt)
+        assertEquals(listOf(GlideInput.ONSET_MIN_MS), host.shownAt)
         assertEquals(1, host.trails)
         assertEquals(1, listener.shows)
         assertTrue(host.followed.isEmpty())
@@ -303,6 +319,51 @@ class GlideInputTest {
         t = slide(1, x, cy('h'), cx('f'), cy('f'), t, 64)
         assertTrue(glide.up(1, cx('f'), cy('f'), t + 8))
         assertFalse(glide.isShown)
+
+        // h to f in 240 ms: recognised past the floor, and shown at that very move.
+        val h2 = FakeHost()
+        var begun = -1L
+        val g2 = GlideInput(h2).also {
+            it.listener = object : GlideInput.Listener {
+                override fun onGlideStart() { begun = h2.now }
+                override fun onGlideUpdate(stroke: GlideStroke) = Unit
+                override fun onGlideEnd(stroke: GlideStroke) = true
+                override fun onGlideCancel() = Unit
+            }
+            it.enabled = true
+        }
+        g2.down(1, cx('h'), cy('h'), 0L, letterKey = true)
+        t = 0L
+        while (!g2.isGliding && t < 240L) {
+            t += 8
+            h2.timer.runUntil(g2, t)
+            h2.now = t
+            if (g2.startMove(1, blocked = false)) {
+                g2.sample(cx('h') - (cx('h') - cx('f')) * t / 240f, cy('h'), t)
+                g2.finishMove(t)
+            }
+        }
+        assertTrue(begun > GlideInput.ONSET_MIN_MS)
+        assertEquals(listOf(begun), h2.shownAt)
+    }
+
+    /** A glide lifted after it was recognised but before its show was due shows then, so its lift ends a glide that showed, as always. */
+    @Test fun aGlideLiftedBeforeItsShowWasDueShowsAtTheLift() {
+        glide.down(1, cx('h'), cy('h'), 0L, letterKey = true)
+        var t = 0L
+        while (!glide.isGliding) {
+            t += 4
+            moveTo(1, cx('h') - kb.keyWidth * t / 12f, cy('h'), t)
+        }
+        assertTrue(t < GlideInput.ONSET_MIN_MS)
+        assertFalse(glide.isShown)
+        val x = cx('h') - kb.keyWidth * (t + 4) / 12f
+        clock(t + 4)
+        assertTrue(glide.up(1, x, cy('h'), t + 4))
+        assertEquals(listOf(t + 4), host.shownAt)
+        assertEquals(1, listener.shows)
+        assertEquals(1, listener.ended.size)
+        assertEquals(GlideInput.NO_TIMER, host.timer.at)
     }
 
     /**
@@ -425,8 +486,9 @@ class GlideInputTest {
 
     /**
      * Over the eval's strokes, glided in 0.4, 0.7 and 1.2 s at 60 Hz, every glide shows at the very move
-     * it is recognised: r8's wait for the finger to leave its first key (LEAVE_KEYS) held 46 of 120
-     * back at 0.7 s, by 16 to 233 ms.
+     * it is recognised, or at [GlideInput.ONSET_MIN_MS] when that is later (only some 0.4 s words,
+     * recognised at their second move, 33 ms in): r8's wait for the finger to leave its first key
+     * (LEAVE_KEYS) held 46 of 120 back at 0.7 s, by 16 to 233 ms.
      */
     @Test fun everyEvalGlideShowsAtTheMoveItIsRecognised() {
         val paths = GlideTestKit.evalPaths()
@@ -450,7 +512,7 @@ class GlideInputTest {
             var seg = 1
             var frame = 1
             while (frame * 1000L / 60 <= strokeMs) {
-                h.now = frame * 1000L / 60
+                runTimer(h, g, frame * 1000L / 60)
                 val d = h.now.toFloat() / strokeMs * cum.last()
                 while (seg < path.size - 1 && cum[seg] < d) seg++
                 val f = ((d - cum[seg - 1]) / (cum[seg] - cum[seg - 1]).coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
@@ -462,10 +524,161 @@ class GlideInputTest {
             }
             if (recognisedAt < 0) continue
             glided++
-            if (h.shownAt != listOf(recognisedAt)) late.add("${path.set} ${path.word} in $strokeMs ms: recognised $recognisedAt, shown ${h.shownAt}")
+            if (h.shownAt != listOf(maxOf(recognisedAt, GlideInput.ONSET_MIN_MS))) late.add("${path.set} ${path.word} in $strokeMs ms: recognised $recognisedAt, shown ${h.shownAt}")
         }
         assertTrue("$glided", glided >= 300)
         assertTrue("$late", late.isEmpty())
+    }
+
+    /** One stroke of a replay: its touch-down, recognition ([GlideInput.Listener.onGlideStart]) and show times. */
+    private class Onset(val word: String, val down: Long, val begin: Long, val show: Long)
+
+    /**
+     * Replays strokes through [GlideInput] (and so [GestureStartDetector]) as KeyboardView feeds it with
+     * unbuffered dispatch: one move event per sample at its own time, the glide's timer run before each
+     * event as the view's handler would, and the lift. Returns each stroke's onset.
+     */
+    private fun replay(strokes: List<Pair<String, GlideTestKit.UinputStroke>>, board: GlideKeyboard = GlideTestKit.captureKeyboard()): List<Onset> {
+        val h = FakeHost(board)
+        var begin = -1L
+        val g = GlideInput(h)
+        g.listener = object : GlideInput.Listener {
+            override fun onGlideStart() { begin = h.now }
+            override fun onGlideUpdate(stroke: GlideStroke) = Unit
+            override fun onGlideEnd(stroke: GlideStroke) = true
+            override fun onGlideCancel() = Unit
+        }
+        g.enabled = true
+        val out = ArrayList<Onset>()
+        for ((word, stroke) in strokes) {
+            val s = stroke.samples
+            runTimer(h, g, s.ts[0])
+            begin = -1L
+            val shows = h.shownAt.size
+            g.down(1, s.xs[0], s.ys[0], s.ts[0], letterKey = true)
+            for (i in 1 until s.size) {
+                runTimer(h, g, s.ts[i])
+                if (g.startMove(1, blocked = false)) {
+                    g.sample(s.xs[i], s.ys[i], s.ts[i])
+                    g.finishMove(s.ts[i])
+                }
+            }
+            runTimer(h, g, stroke.liftAt)
+            assertTrue("$word typed", g.up(1, s.xs.last(), s.ys.last(), stroke.liftAt))
+            out.add(Onset(word, s.ts[0], begin, h.shownAt.getOrElse(shows) { -1L }))
+        }
+        return out
+    }
+
+    /** Runs the glide's timer up to [t] on [h]'s clock, as the view's handler would before an event at [t]. */
+    private fun runTimer(h: FakeHost, g: GlideInput, t: Long) {
+        while (h.timer.at != GlideInput.NO_TIMER && h.timer.at <= t) {
+            h.now = h.timer.at
+            h.timer.runUntil(g, h.now)
+        }
+        h.now = t
+    }
+
+    /** rec_glide as the r18c capture's uinput script plays it (ts_rec_glide.json): 'hello' down at 1 000 ms, 'world' at 2 407. */
+    private fun recGlideUinput() = listOf(
+        "hello" to GlideTestKit.uinputGlide("hello", t0 = 1_000L),
+        "world" to GlideTestKit.uinputGlide("world", t0 = 2_407L),
+    )
+
+    /**
+     * r18c's rec_glide replayed sample for sample: both strokes are recognised 29 ms after their touch-down
+     * ('world' moves 31 px a sample against 'hello's 16, yet [GestureStartDetector]'s fast rule needs its
+     * 20 ms after the first fast move on both), so the second stroke's short onset on the device was not
+     * an earlier recognition. Until round 19 both showed at recognition, their key preview drawn in one
+     * or two 60 Hz frames by phase; now both show [GlideInput.ONSET_MIN_MS] after the touch-down, the
+     * preview in at least two at every phase, and the touch is the glide's from recognition on.
+     */
+    @Test fun theUinputRecGlideOnsets() {
+        val onsets = replay(recGlideUinput())
+        for (o in onsets) println("rec_glide uinput ${o.word}: down ${o.down}, recognised ${o.begin} (+${o.begin - o.down}), shown ${o.show} (+${o.show - o.down})")
+        assertEquals(listOf(1_000L, 2_407L), onsets.map { it.down })
+        assertEquals(listOf(1_029L, 2_436L), onsets.map { it.begin })
+        for (o in onsets) {
+            assertEquals(o.word, o.down + GlideInput.ONSET_MIN_MS, o.show)
+            // The key preview, up from the touch-down until the show, in two 60 Hz frames or more at every phase.
+            for (phase in 0 until 17) {
+                val frames = (0 until 20).map { o.down - 10L + phase + (it * 1000L + 30L) / 60L }.count { it >= o.down && it < o.show }
+                assertTrue("${o.word} phase $phase: the preview in $frames frames", frames >= 2)
+            }
+        }
+    }
+
+    /** Decoding has every sample from the touch-down, whenever the glide shows: the stroke typed is the whole path. */
+    @Test fun theUinputStrokesDecodeEveryPointFromTheTouchDown() {
+        val board = GlideTestKit.captureKeyboard()
+        for ((word, stroke) in recGlideUinput()) {
+            val h = FakeHost(board)
+            val l = FakeListener()
+            val g = GlideInput(h).also {
+                it.listener = l
+                it.enabled = true
+            }
+            val s = stroke.samples
+            g.down(1, s.xs[0], s.ys[0], s.ts[0], letterKey = true)
+            for (i in 1 until s.size) {
+                runTimer(h, g, s.ts[i])
+                if (g.startMove(1, blocked = false)) {
+                    g.sample(s.xs[i], s.ys[i], s.ts[i])
+                    g.finishMove(s.ts[i])
+                }
+            }
+            runTimer(h, g, stroke.liftAt)
+            assertTrue(g.up(1, s.xs.last(), s.ys.last(), stroke.liftAt))
+            val typed = l.ended.single()
+            // Every sample from the touch-down on (but those within a twelfth of a key of the last kept, as
+            // always), then the lift.
+            val kept = ArrayList<Int>()
+            for (i in 0 until s.size) {
+                val k = kept.lastOrNull()
+                if (k == null || hypot(s.xs[i] - s.xs[k], s.ys[i] - s.ys[k]) >= board.keyWidth / 12f) kept.add(i)
+            }
+            assertEquals(word, kept.size + 1, typed.size)
+            for ((j, i) in kept.withIndex()) {
+                assertEquals(s.xs[i], typed.xs[j], 0f)
+                assertEquals(s.ys[i], typed.ys[j], 0f)
+            }
+            // The first live word, at the show, already has every one up to it.
+            val shown = h.shownAt.single()
+            assertEquals(word, kept.count { s.ts[it] <= shown }, l.updates.first())
+        }
+    }
+
+    /**
+     * Slower paces show exactly as before: at 17 to 60 ms per event (the r08 and r09 recordings' 40
+     * among them) no stroke is recognised sooner than [GlideInput.ONSET_MIN_MS] after its touch-down, so
+     * each shows at the very move it is recognised.
+     */
+    @Test fun slowerEventsShowAtTheMoveTheyAreRecognised() {
+        val board = GlideTestKit.captureKeyboard()
+        val wrong = ArrayList<String>()
+        for (pace in 17L..60L) for (word in listOf("hello", "world")) {
+            val path = GlideTestKit.recGlidePath(word)
+            val h = FakeHost(board)
+            var begun = -1L
+            val g = GlideInput(h)
+            g.listener = object : GlideInput.Listener {
+                override fun onGlideStart() { begun = h.now }
+                override fun onGlideUpdate(stroke: GlideStroke) = Unit
+                override fun onGlideEnd(stroke: GlideStroke) = true
+                override fun onGlideCancel() = Unit
+            }
+            g.enabled = true
+            g.down(1, path.xs[0], path.ys[0], 0L, letterKey = true)
+            for (i in 1 until path.size) {
+                runTimer(h, g, i * pace)
+                if (g.startMove(1, blocked = false)) {
+                    g.sample(path.xs[i], path.ys[i], i * pace)
+                    g.finishMove(i * pace)
+                }
+            }
+            if (begun < 0 || h.shownAt != listOf(begun)) wrong.add("$word @$pace: recognised $begun, shown ${h.shownAt}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
     }
 
     /** A tap, and a slide to the neighbour, never show a trail. */
