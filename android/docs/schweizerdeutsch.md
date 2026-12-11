@@ -32,7 +32,7 @@ If you turn Schweizerdeutsch's switch on, it only fixes slips into words you hav
 - once the keyboard has loaded its history in this process, the answer is live (`UserHistory.knows` and `uses`, backed by a concurrent map of counts): a word counts as soon as it is learned and stops counting when it is removed;
 - before that, it reads the history the keyboard last saved (the `learned_words` and `kept_words` prefs) and parses it once per saved version.
 
-Every language learns each word it commits, so a typo auto-correction did not fix is known after one use. The keyboard itself trusts a word no dictionary has only from two uses (`UserHistory.EXPLICIT`); a spell checker that wants the same bar outside Schweizerdeutsch asks `knows(context, word, UserHistory.EXPLICIT)`. A word you kept as typed where auto-correction would have changed it is known at any bar.
+Every language learns each word it commits, so a typo auto-correction did not fix is known after one use. The keyboard itself trusts a word no dictionary has only from two uses (`UserHistory.EXPLICIT`); the Frog spell checker asks for the same bar (`TypedWords` in `keyboard/spell`, see `spell-checker.md`). A word you kept as typed where auto-correction would have changed it is known at any bar.
 
 ## Code and tests
 

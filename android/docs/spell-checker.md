@@ -10,14 +10,14 @@ nobody wants. Frog ships its own spell checker, which Android can use instead.
   the manifest with `res/xml/spellchecker.xml` (English, German, German (Switzerland), French, Italian,
   Spanish, Portuguese, Dutch). Choose it on Android's spell checker page, which the Settings row below
   opens.
-- It runs in the app's one process, beside the keyboard, so it reads the keyboard's settings and saved words
+- It runs in the app's one process, beside the keyboard, so it reads the keyboard's settings and learned words
   directly. A word is underlined only when none of these says it is fine (`SpellRules.isMisspelled`):
   - the switch **Underline misspelled words** is off (Settings > Frog Keyboard, on by default);
   - **Schweizerdeutsch** (`gsw`) is one of the keyboard's languages: then nothing is ever underlined;
   - it is a number or has a digit, a URL, a domain or file name, an email address, an @mention or a #tag,
     has a capital inside (`iPhone`), is in capitals and at most five letters long (`SBB`), or is shorter
     than two letters;
-  - the person typed it before (`KnownWords`): the keyboard's saved words used at least twice, picked from
+  - the person typed it before (`TypedWords`, which asks `LearnedWords`): their words used at least twice, picked from
     the strip, or kept by undoing an autocorrection (`UserHistory.EXPLICIT`, the rule by which autocorrect
     leaves a word alone). The keyboard learns every word it commits at once, so a word used only once may
     be the very typo being checked, and stays underlined. Their words also count for a word's parts and
@@ -43,9 +43,11 @@ nobody wants. Frog ships its own spell checker, which Android can use instead.
   dictionary that fails to load (other than not existing) underlines nothing for that question and is
   tried again on the next. Any failure answers "spelled right": the spell checker never crashes the
   process the keyboard runs in.
-- Learned words are read from the keyboard's last save (it saves every few words and when a field
-  closes). When the live list (`LearnedWords`) replaces it, it must apply the same "used twice or kept"
-  rule.
+- Learned words are live: `TypedWords` asks `LearnedWords.knows(prefs, word, UserHistory.EXPLICIT)`, so
+  once the keyboard has loaded its history in this process, a word stops being underlined at its second
+  use, without waiting for the keyboard's next save, and is underlined again once removed from the strip.
+  Before the keyboard has run, `LearnedWords` reads its last save. Corrections still come from the saved
+  history (`SavedKnownWords.history`), which also carries the removed suggestions.
 
 ## Limits
 
