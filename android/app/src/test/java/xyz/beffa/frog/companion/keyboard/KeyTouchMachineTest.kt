@@ -94,6 +94,8 @@ class KeyTouchMachineTest {
     /** Each preview hidden: "now" or "linger". */
     private val previewHides = ArrayList<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
+    /** Space on the symbols page returns to the letters, as the service does after a symbol. */
+    private var spaceLeavesSymbols = false
 
     /** The overlay's bubble bookkeeping, driven as the view drives it, at the test's [clock]. */
     private val bubbles = PreviewTiming.Pool(4)
@@ -137,7 +139,11 @@ class KeyTouchMachineTest {
         override fun deleteSwipe(words: Int) { events += "swipe:$words" }
         override fun deleteSwipeEnd(commit: Boolean) { events += "swipeEnd:$commit" }
         override fun deleteRelease() { events += "deleteRelease" }
-        override fun space() = type(" ")
+        override fun space() {
+            type(" ")
+            // The service: a space after a symbol returns to the letters (the view then ends the old touches).
+            if (spaceLeavesSymbols && board.rows.first().first().key.text == "1") board.rows = place(letters)
+        }
         override fun enter() = type("\n")
         override fun shift(state: ShiftState, held: Boolean) {
             events += "shift:$state" + if (held) ":held" else ""
@@ -569,6 +575,55 @@ class KeyTouchMachineTest {
         assertEquals("12", typed.toString())
         lift(0, 2_200)
         assertEquals(1, events.count { it == "symbolChordEnd" })
+    }
+
+    @Test fun aLetterTypedEarlyFirstLetsAnOlderEnterAct() {
+        // Enter stays live when b goes down; c's down types b, but Enter went down first and acts first.
+        down(0, "ENTER", 0)
+        down(1, "b", 40)
+        down(2, "c", 80)
+        assertEquals("\nb", typed.toString())
+        up(0, "ENTER", 100)
+        up(1, "b", 110)
+        up(2, "c", 150)
+        assertEquals("\nbc", typed.toString())
+    }
+
+    @Test fun aLetterTypedEarlyFirstEndsAnOlderShiftSlide() {
+        // Shift slid onto z, then k and l: l's down types k, and z (older, slid from Shift) before it,
+        // so only z is a capital.
+        down(0, "SHIFT", 0)
+        val (zx, zy) = center("z")
+        move(0, zx, zy, 40)
+        down(1, "k", 60)
+        down(2, "l", 100)
+        assertEquals("Zk", typed.toString())
+        assertEquals(ShiftState.OFF, board.shiftState)
+        up(1, "k", 120)
+        machine.up(0, zx, zy, 130)
+        up(2, "l", 160)
+        assertEquals("Zkl", typed.toString())
+    }
+
+    @Test fun aKeyAnOlderSpaceReplacedNeitherShowsNorClicks() {
+        // "5", then space held and a rolled-over letter: the space returns to the letters at the letter's
+        // down, so the key under the new finger is gone. The view ends that touch; it never shows pressed.
+        spaceLeavesSymbols = true
+        board.rows = place(symbols)
+        tap("5", 0)
+        down(0, "SPACE", 100)
+        val (x, y) = center("4")
+        val feedbackBefore = events.count { it.startsWith("feedback:") }
+        clock = 170
+        machine.down(1, x, y, 170)
+        assertEquals("5 ", typed.toString())
+        assertEquals(feedbackBefore, events.count { it.startsWith("feedback:") })
+        assertTrue(pressed.isEmpty())
+        assertEquals("", bubblesAt(170))
+        machine.up(1, x, y, 220)
+        lift(0, 230)
+        assertEquals("5 ", typed.toString())
+        assertEquals(0, machine.pointerCount)
     }
 
     @Test fun aNewDeleteLeavesAnOlderLetterToItsOwnRule() {

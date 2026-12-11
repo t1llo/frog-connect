@@ -95,7 +95,8 @@ interface TouchOutput<S : Any> {
  *   "brown" the o bubble shows at 1827 ms while r is held until 1870, r's already gone; a held space
  *   is drawn pressed in two frames and let go at q's down, 50 ms before its lift. A finger in a
  *   gesture (glide, trackpad, Delete swipe), long-pressed, slid on from Shift or ?123, or holding a
- *   modifier stays live. A modifier (Shift, ?123, ABC, =\<) going down types every older finger
+ *   modifier stays live; a finger typed this way first types the older fingers its own lift would, so
+ *   the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types every older finger
  *   first. Delete, Enter, emoji and the globe leave older fingers live: they are typed when a newer
  *   finger lifts (older ones first, LatinIME's releaseAllPointersOlderThan, so the order is exact) or
  *   just before Delete first acts (its first repeat or a swipe), whose repeat may start while they are
@@ -243,14 +244,29 @@ class KeyTouchMachine<S : Any>(
         when {
             isModifier(type) -> releaseAll(except = null, time = time)
             // A letter or space landing types the older letters and spaces still down, oldest first,
-            // before it shows (Gboard); every other older finger only settles.
+            // before it shows (Gboard); every other older finger only settles. A finger typed early first
+            // releases every finger older than itself (an Enter, a slid Shift letter), as its own lift
+            // would, so the text keeps the order the fingers went down in.
             type == KeyType.CHAR || type == KeyType.SPACE -> for (i in 0 until active.size) {
                 val o = active[i]
-                if (typesAtNewerDown(o)) release(o, time, linger = false) else settleForNewKey(o)
+                if (typesAtNewerDown(o)) {
+                    releaseOlderThan(o, time)
+                    release(o, time, linger = false)
+                } else {
+                    settleForNewKey(o)
+                }
             }
             // Delete, Enter, emoji and globe: older fingers stay live and type on their own release, or
             // just before Delete first acts on the text (its first repeat or a swipe).
             else -> for (i in 0 until active.size) settleForNewKey(active[i])
+        }
+        if (active.isNotEmpty() && board.slotAt(x, y) != slot) {
+            // An older finger typed just now replaced the layout (a space or apostrophe that returns from
+            // symbols to letters): the key under this finger is gone, and the view ends the old layout's
+            // touches after this event. It types nothing, so it neither shows pressed nor clicks.
+            p.ignored = true
+            active.add(p)
+            return
         }
         if (type != KeyType.SHIFT) clearShiftTap()
         active.add(p)
