@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicReference
  * ([saveWhenIdle]).
  *
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
- * person's [UserHistory]; learning calls are queued to it as well. [StripTrace] logs each question's way
+ * person's [UserHistory]; learning calls are queued to it as well. A question's languages are
+ * [SuggestionLanguage] ids: each reads its dictionary ([SuggestionLanguage.dictionariesFor], Schweizerdeutsch
+ * German's). [StripTrace] logs each question's way
  * through the queue, the worker and back to [deliver], and every other worker task, when it is on.
  *
  * [worker] is the engine's own thread unless one is given (tests). That thread runs at
@@ -326,8 +328,9 @@ class SuggestionEngine(
 
     /**
      * Glide typing's words: loads [languages] like [prepare], then hands [onReady] (on [deliver]) each
-     * loaded language's dictionary as a [GlideLexicon] (immutable, safe to read on any thread) and the
-     * person's words typed at least [minLearned] times, as written, with their counts.
+     * loaded dictionary as a [GlideLexicon] (immutable, safe to read on any thread), keyed by its name
+     * ([SuggestionLanguage.dictionariesFor]: "de" for Schweizerdeutsch), and the person's words typed at
+     * least [minLearned] times, as written, with their counts.
      *
      * [unlessUnchanged]: the caller still has the words the last call handed it (glide is prepared), so
      * nothing is queued when [languages], [keyLayout], [minLearned] and the person's words are what that
@@ -347,7 +350,7 @@ class SuggestionEngine(
         val queued = enqueue("glideWords") {
             predictorFor(languages, keyLayout)
             val glide = HashMap<String, GlideLexicon>()
-            for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
+            for (dictionary in SuggestionLanguage.dictionariesFor(languages)) lexicons[dictionary]?.let { glide[dictionary] = it.glideLexicon() }
             val learned = ArrayList<Pair<String, Int>>()
             history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
             deliver.execute { onReady(glide, learned) }
@@ -409,10 +412,15 @@ class SuggestionEngine(
     private fun suggest(p: Predictor, typed: String, context: TypingContext, autoCorrect: Boolean, taps: TapOffsets?): WordPredictor.Result =
         if (taps == null) p.suggest(typed, context, autoCorrect) else p.suggest(typed, context, autoCorrect, taps)
 
+    /**
+     * The predictor for [languages] (ids, primary first) on [keyLayout], built when they change, over their
+     * dictionaries, each opened once ([SuggestionLanguage.dictionariesFor]).
+     */
     private fun predictorFor(languages: List<String>, keyLayout: KeyLayout): Predictor? {
         if (predictor != null && languages == predictorLanguages && keyLayout == predictorLayout) return predictor
-        lexicons.keys.retainAll(languages.toSet())
-        val opened = languages.mapNotNull { lang -> lexicons[lang] ?: openLexicon(lang)?.also { lexicons[lang] = it } }
+        val dictionaries = SuggestionLanguage.dictionariesFor(languages)
+        lexicons.keys.retainAll(dictionaries.toSet())
+        val opened = dictionaries.mapNotNull { dict -> lexicons[dict] ?: openLexicon(dict)?.also { lexicons[dict] = it } }
         predictorLanguages = languages
         predictorLayout = keyLayout
         predictor = if (opened.isEmpty()) null else newPredictor(opened, history(), keyLayout)

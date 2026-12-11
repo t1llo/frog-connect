@@ -173,6 +173,21 @@ enum class SuggestionLanguage(
     val shortCode: String,
     val locale: Locale,
     val accentOverrides: Map<String, String> = emptyMap(),
+    /**
+     * A language no dictionary spells (Schweizerdeutsch, a dialect written as it is spoken): the person's
+     * own words are its words. While it is the primary language every word typed is a word from its first
+     * use, the person's words come before any dictionary word, next words come from what they wrote, and no
+     * dictionary word ever replaces what they typed ([WordPredictor]'s own-words mode). Its auto-correction
+     * is off by default ([autocorrectByDefault]); turned on, it fixes slips into their words only.
+     */
+    val ownWordsFirst: Boolean = false,
+    /**
+     * The bundled dictionary (assets/dict/<dictionary>.dict) it reads: its own, named by its [id], or for a
+     * language of [ownWordsFirst] the closest one, which only backs up the person's words.
+     */
+    val dictionary: String = id,
+    /** Whether Space, punctuation and Enter correct words in it until the person says otherwise ([KeyboardPrefs.autocorrectFor]). */
+    val autocorrectByDefault: Boolean = !ownWordsFirst,
 ) {
     EN(
         id = "en",
@@ -191,6 +206,25 @@ enum class SuggestionLanguage(
             "u" to "ü ù ú û ū",
             "s" to "ß ś š",
         ),
+    ),
+    /**
+     * Schweizerdeutsch (Swiss German, gsw), written in Switzerland (de-CH) on QWERTZ. It has no dictionary:
+     * the person's own words lead, German's back them up, and auto-correction is off by default.
+     */
+    GSW(
+        id = "gsw",
+        label = "Schweizerdeutsch",
+        shortCode = "GSW",
+        locale = Locale.forLanguageTag("de-CH"),
+        // German's letters without ß, which Swiss spelling does not use.
+        accentOverrides = mapOf(
+            "a" to "ä à á â æ ã å ā",
+            "o" to "ö ò ó ô õ ø œ ō",
+            "u" to "ü ù ú û ū",
+            "s" to "ś š",
+        ),
+        ownWordsFirst = true,
+        dictionary = "de",
     ),
     FR(
         id = "fr",
@@ -261,8 +295,24 @@ enum class SuggestionLanguage(
         ),
     );
 
+    /**
+     * Whether a finished word typed in this language, as the primary one, is learned: always, except a word
+     * glued to the text before it ("gmail" of "me@gmail", "com" of "example.com") in a language of
+     * [ownWordsFirst], where a word learned once is offered from then on, and a piece of an address is no word.
+     */
+    fun learnsWord(glued: Boolean): Boolean = !(ownWordsFirst && glued)
+
     companion object {
         fun byId(id: String): SuggestionLanguage? = entries.firstOrNull { it.id == id }
+
+        /**
+         * The dictionaries the languages [ids] (primary first) read, in the same order, each once:
+         * Schweizerdeutsch reads German's ("gsw", "de", "en" read "de", "en"). An unknown id names its own.
+         */
+        fun dictionariesFor(ids: List<String>): List<String> = ids.map { byId(it)?.dictionary ?: it }.distinct()
+
+        /** Whether the languages [ids] put the person's own words first: their primary one is [ownWordsFirst]. */
+        fun ownWordsFirst(ids: List<String>): Boolean = ids.firstOrNull()?.let(::byId)?.ownWordsFirst == true
 
         fun defaultsFor(locale: Locale = Locale.getDefault()): List<SuggestionLanguage> {
             val primary = byId(locale.language.lowercase(Locale.ROOT)) ?: EN

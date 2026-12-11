@@ -36,7 +36,7 @@ class LanguageSubtypesTest {
     /** Ids are saved by the system (enabled subtypes, the last one used): they must never change. */
     @Test fun idsAreStable() {
         val ids = LanguageSubtypes.all.map { it.id }
-        assertEquals(8 * KeyLayout.entries.size, ids.size)
+        assertEquals(9 * KeyLayout.entries.size, ids.size)
         assertEquals(ids.size, ids.toSet().size)
         assertTrue(ids.all { it != 0 })
         fun id(language: SuggestionLanguage, layout: KeyLayout, country: String) = LanguageSubtypes.specFor(language, layout, country).id
@@ -45,6 +45,7 @@ class LanguageSubtypesTest {
         assertEquals(1179779845, id(es, KeyLayout.QWERTY_ES, "ES"))
         assertEquals(1179780098, id(SuggestionLanguage.DE, KeyLayout.QWERTZ, "DE"))
         assertEquals(1179780356, id(SuggestionLanguage.FR, KeyLayout.AZERTY, "FR"))
+        assertEquals(1179781378, id(SuggestionLanguage.GSW, KeyLayout.QWERTZ, "CH"))
     }
 
     @Test fun spanishShowsAsUsSpanishOnlyInTheUnitedStates() {

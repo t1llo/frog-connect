@@ -3512,12 +3512,12 @@ class FrogKeyboardService :
         k.glide.enabled = engine.ready
         val letters = keyLayout.row1 + keyLayout.row2 + keyLayout.row3
         val languages = suggestionLanguages.map { it.id }
-        // The words come from the dictionaries the suggestion worker loads (glide waits for them) and
-        // from the words the person typed often enough. Prepared already, a field start with the same
-        // languages, layout and learned words asks for nothing: the worker is free for the first letter.
+        // The words come from the dictionaries the suggestion worker loads (glide waits for them; German's for
+        // Schweizerdeutsch) and from the words the person typed often enough. Prepared already, a field start
+        // with the same languages, layout and learned words asks for nothing: the worker is free for the first letter.
         suggestionEngine.glideWords(languages, keyLayout, GLIDE_LEARNED_MIN, unlessUnchanged = engine.ready) { lexicons, learned ->
             val current = glideEngine ?: return@glideWords
-            current.prepare(letters, languages, { lexicons[it] }, learned) {
+            current.prepare(letters, SuggestionLanguage.dictionariesFor(languages), { lexicons[it] }, learned) {
                 keys?.glide?.enabled = glideAllowed() && glideEngine?.ready == true
             }
         }

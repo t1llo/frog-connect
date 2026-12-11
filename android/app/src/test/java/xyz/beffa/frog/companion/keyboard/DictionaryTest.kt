@@ -12,7 +12,8 @@ import java.io.IOException
 /** The bundled dictionaries (built by tools/build_dictionaries.py) and their reader. */
 class DictionaryTest {
     @Test fun everyLanguageLoadsWithAHundredThousandWords() {
-        for (lang in SuggestionLanguage.entries.map { it.id }) {
+        // Schweizerdeutsch has none of its own: it reads German's.
+        for (lang in SuggestionLanguage.entries.map { it.dictionary }.distinct()) {
             val lex = Dictionaries.lexicon(lang)
             assertEquals(lang, lex.language)
             assertTrue("$lang has ${lex.size} words", lex.size >= 90_000)

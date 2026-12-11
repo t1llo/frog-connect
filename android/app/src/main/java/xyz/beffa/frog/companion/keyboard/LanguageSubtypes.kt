@@ -43,6 +43,9 @@ object LanguageSubtypes {
         DeclaredLocale(SuggestionLanguage.IT, "it_IT", 6, "Italiano (Italia)"),
         DeclaredLocale(SuggestionLanguage.PT, "pt_BR", 7, "Português (Brasil)"),
         DeclaredLocale(SuggestionLanguage.NL, "nl_NL", 8, "Nederlands (Nederland)"),
+        // Schweizerdeutsch: Swiss German as written in Switzerland. Its own name, not "Deutsch (Schweiz)",
+        // which is Switzerland's standard German.
+        DeclaredLocale(SuggestionLanguage.GSW, "de_CH", 9, "Schweizerdeutsch"),
     )
 
     /** The name a "Change keyboard" dialog gives [locale] ("es_US" is "Español (EE.UU.)"), as its subtype's label does. */

@@ -18,6 +18,7 @@
     <string name="subtype_it_it" translatable="false">Italiano (Italia)</string>
     <string name="subtype_pt_br" translatable="false">Português (Brasil)</string>
     <string name="subtype_nl_nl" translatable="false">Nederlands (Nederland)</string>
+    <string name="subtype_de_ch" translatable="false">Schweizerdeutsch</string>
     <string name="subtype_layout_qwerty" translatable="false">QWERTY</string>
     <string name="subtype_layout_qwertz" translatable="false">QWERTZ</string>
     <string name="subtype_layout_qwertz_umlaut" translatable="false">QWERTZ (ÄÖÜ)</string>
