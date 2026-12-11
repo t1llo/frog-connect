@@ -353,12 +353,15 @@ object ThemeScrollbar {
      * thumb is mid-fade at the capture in nearly every round (its red channel at x 1072 over (30,31,37),
      * r07c, r08-r12, r13c-r16c: 89, 94, 111, 83, none, 94, 87, 116, 104, 48; about 0.64 of the whole
      * thumb's 116-118 on average), because in the dark run its page comes up sooner than in the light one, which starts
-     * cold and is still whole. With the shot about 1.75 s after Frog's page gains focus, 1650 ms puts it
-     * 100 ms into the 250 ms fade, the thumb at 0.6. The lead gates it on device (dark thumb 48-116 in
-     * at least 2 of 3 captures) and may tune this one constant; the whole dark thumb's colour
-     * ([DARK_MIX]) is untouched, so scrolling still shows (112,113,121).
+     * cold and is still whole. Gboard r14c-r20c read 116, 104, 48, 54, 59, 89 and 83 (median 83) at
+     * x 1066-1080, y 585-1540. Frog's capture lands later than the 1.75 s once planned: at 1650 ms its
+     * r17c-r20c thumb read 35, 46, 41 and 41, about 0.13 of the whole thumb's 112, so the shot comes
+     * about 1.87 s after the page gains focus, 217 ms into the 250 ms linear fade. 1770 ms puts it about
+     * 97 ms in, the thumb at 0.61, red about 80. The lead gates it on device (dark red 48-116) and may
+     * tune this one constant; the whole dark thumb's colour ([DARK_MIX]) is untouched, so scrolling
+     * still shows (112,113,121).
      */
-    const val INITIAL_MS_DARK = 1650L
+    const val INITIAL_MS_DARK = 1770L
     /**
      * The longest the open waits for the page's window to show (gain focus) before starting the hold
      * anyway, so a window that never gets focus (another app focused in split screen) still fades.

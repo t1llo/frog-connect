@@ -23,7 +23,19 @@ data class PxRect(val left: Float, val top: Float, val right: Float, val bottom:
 data class KeyBox(val face: PxRect, val hit: PxRect, val fill: PxRect = face)
 
 /** All key rects of one layout plus the height the key view must have to show them. */
-data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int)
+data class KeyGrid(val rows: List<List<KeyBox>>, val height: Int) {
+    /**
+     * The topmost pixel row the faces paint, in view pixels: 0, or -1 when a fill's anti-aliased top
+     * reaches above the view (row 1 floating and one-handed, [FloatingFill], [OneHandedFill]). The key
+     * view clips its drawing to it, over the strip's last pixel row.
+     */
+    val paintTop: Int
+        get() {
+            var top = 0f
+            for (row in rows) for (box in row) if (box.fill.top < top) top = box.fill.top
+            return floor(top).toInt()
+        }
+}
 
 /**
  * Gboard's key-area geometry, measured on Gboard at 360 dp (1080 x 2412 px at 480 dpi) and expressed
@@ -118,7 +130,9 @@ object KeyboardGeometry {
      * [oneHanded]: [m] is the narrowed one-handed layout ([OneHandedGeometry]). Gboard keeps the full
      * keyboard's side margin there, narrows the gaps between keys like the rows ([OneHandedGeometry.ROW_SCALE])
      * and draws the edges where they fall instead of flooring them, so they are rounded to the nearest pixel.
-     * Its painted faces ([KeyBox.fill]) keep the fractional edges ([OneHandedFill] vertically).
+     * Its painted faces ([KeyBox.fill]) keep the fractional edges ([OneHandedFill] vertically). The floating
+     * card's letter and symbol pages ([KeyboardMetrics.keyArea]) paint theirs at Gboard's fractional edges
+     * too ([FloatingFill]); its faces, which the labels and hit areas follow, stay on whole pixels.
      */
     fun layout(
         layout: KeyboardLayout,
@@ -147,7 +161,11 @@ object KeyboardGeometry {
         val dockedHeight = OneHandedFill.dockedHeight(target ?: spec.heightFor(weights))
         fun fillTop(r: Int) = OneHandedFill.edge(bands[r].first, height, dockedHeight)
         fun fillBottom(r: Int) = OneHandedFill.edge(bands[r].second, height, dockedHeight)
+        val floatingFill = m.keyArea?.takeIf { !oneHanded && !layout.standalonePad }
+        val fillUnit = floatingFill?.unit ?: 1f
         val rows = layout.rows.mapIndexed { r, row ->
+            // The floating card's painted edges across: [left, right] per key, px from the key area's left.
+            val fillXs = floatingFill?.let { FloatingFill.rowEdges(row, layout.indent[r], layout.units, widthPx.toFloat(), it.unit, halfGap / m.halfGap) }
             val (faceTop, faceBottom) = bands[r]
             val hitTop = if (r == 0) 0f else (bands[r - 1].second + faceTop) / 2f
             val hitBottom = if (r == layout.rows.lastIndex) height.toFloat() else (faceBottom + bands[r + 1].first) / 2f
@@ -173,11 +191,16 @@ object KeyboardGeometry {
                     hitBottom,
                 )
                 x = right
-                // One-handed, Gboard paints its faces at fractional edges, anti-aliased, while labels stay on the rounded face.
-                val fill = if (oneHanded) {
-                    PxRect(left + halfGap, fillTop(r), right - halfGap, fillBottom(r))
-                } else {
-                    face
+                // One-handed and floating, Gboard paints its faces at fractional edges, anti-aliased, while labels stay on the whole-pixel face.
+                val fill = when {
+                    oneHanded -> PxRect(left + halfGap, fillTop(r), right - halfGap, fillBottom(r))
+                    fillXs != null -> PxRect(
+                        fillXs[2 * i],
+                        FloatingFill.top(faceTop, r, layout.rows.size, fillUnit),
+                        fillXs[2 * i + 1],
+                        FloatingFill.bottom(faceBottom, r, layout.rows.size, fillUnit),
+                    )
+                    else -> face
                 }
                 KeyBox(face, hit, fill)
             }
@@ -277,12 +300,97 @@ object OneHandedFill {
     /**
      * The painted edge for Frog's unrounded one-handed row edge [y]: the modelled edge
      * ([OneHandedFill.y]) kept within [MAX_SHIFT] of [y], so a painted key stays within a pixel of the
-     * face its label is centred on, and inside the key view (0 to [height]), which clips anything
-     * beyond. Row 1's top therefore paints at 0 where Gboard's sits 0.19 px higher (1750.81 on the
-     * r19c capture, the view's top being 1751).
+     * face its label is centred on, and no lower than the key view's bottom ([height]). Row 1's top may
+     * sit above the view's top (r21: Gboard's is at 1750.82 light, 1750.81 dark on r20c
+     * panel_onehanded, the view's top being 1751; this puts it at 1750.80). The parents clip the key
+     * view to its bounds today, so that row paints from the view's top as before until they stop clipping.
      */
     fun edge(y: Float, height: Int, dockedHeight: Float): Float =
-        y(y, height, dockedHeight).coerceIn(y - MAX_SHIFT, y + MAX_SHIFT).coerceIn(0f, height.toFloat())
+        y(y, height, dockedHeight).coerceIn(y - MAX_SHIFT, y + MAX_SHIFT).coerceAtMost(height.toFloat())
+}
+
+/**
+ * Where Gboard paints its floating card's key faces ([KeyBox.fill]), anti-aliased at fractional edges,
+ * measured on r20c panel_floating (1080 px, the card's 717 px key area from x 350, y 1587; light and
+ * dark agree within 0.05 px), in reference px ([KeyAreaSpec.unit]) from the key area's left:
+ *
+ * - q-p 6.82-67.35, 78.18-138.82, ... 649.35-710.65; a-l 42.82-102.82, 113.65-174.18, ... 613.35-674.65;
+ * - Shift 6.82-102.82, z 113.65 ..., Delete 613.36-710.64; ?123 6.82-102.82, comma 113.64-174.18,
+ *   emoji 185.00-245.65, space 256.35-531.82, period 542.64-603.18, Enter 614.00-710.62;
+ * - rows y -0.64-88.18, 109.82-198.65, 220.18-309.64, 331.17-420.62 from the key area's top.
+ *
+ * Frog's faces, which the labels and hit areas follow, are its whole-pixel cells ([KeyboardGeometry.layout]):
+ * 7-67, 78-138, ... 649-710, up to 0.82 px off these. Gboard's keys stand on a grid of whole-unit
+ * boundaries from [SIDE_LEFT_REF] in from the key area's left to [SIDE_RIGHT_REF] in from its right (a
+ * 71.40 px unit on the 717 px area, against Frog's cells' 71.44), each face [INSET_LEFT_REF] and
+ * [INSET_RIGHT_REF] inside its boundaries, a row's last key reaching [LAST_INSET_RIGHT_REF] from the
+ * row's end (0.64 px wider). A boundary between whole units (the a-l row's indent, the 1.5-unit Shift,
+ * Delete, ?123 and Enter) is [HALF_SHIFT_REF] off the grid's halfway point: inward at a row's two ends,
+ * leftward inside it, and rightward to the right of the space bar. This puts every edge above within
+ * 0.06 px of Gboard's. Down, the rows are Frog's unrounded rows moved by [TOP_REF] and [BOTTOM_REF]
+ * (row 1's top sits above the key view, which clips it). Fitted for the four-row pages; with a number
+ * row the middle rows take the second row's moves. Stand-alone pads keep their faces.
+ */
+object FloatingFill {
+    const val SIDE_LEFT_REF = FloatingGeometry.SIDE_PAD_REF
+    const val SIDE_RIGHT_REF = 1.73f
+    const val HALF_SHIFT_REF = 0.30f
+    const val INSET_LEFT_REF = 5.53f
+    const val INSET_RIGHT_REF = 5.27f
+    const val LAST_INSET_RIGHT_REF = 4.63f
+
+    /** Each row's painted top and bottom from Frog's unrounded ones, reference px: first, middle, second-last and last row. */
+    private val TOP_REF = floatArrayOf(-0.64f, -0.85f, -1.15f, -0.83f)
+    private val BOTTOM_REF = floatArrayOf(0.03f, -0.18f, 0.16f, 0.47f)
+
+    /**
+     * The painted left and right edges of every key of [row] (pairs, px from the key area's left) in a
+     * key area [widthPx] wide laid out in [units] units, [indent] units in on each side, [unit] px per
+     * reference px. [gapScale] widens the gaps of a dense layout as its faces' ([KeyboardMetrics.halfGapDense]).
+     */
+    fun rowEdges(row: List<Key>, indent: Float, units: Float, widthPx: Float, unit: Float, gapScale: Float = 1f): FloatArray {
+        val n = row.size
+        val origin = SIDE_LEFT_REF * unit
+        val pitch = (widthPx - (SIDE_LEFT_REF + SIDE_RIGHT_REF) * unit) / units.coerceAtLeast(1e-3f)
+        val shift = HALF_SHIFT_REF * unit
+        val space = row.indexOfFirst { it.type == KeyType.SPACE }
+        val bounds = FloatArray(n + 1)
+        bounds[0] = indent
+        for (i in 0 until n) bounds[i + 1] = bounds[i] + row[i].width
+        val spaceEnd = if (space >= 0) bounds[space + 1] else Float.POSITIVE_INFINITY
+        fun x(k: Int): Float {
+            val u = bounds[k]
+            val grid = origin + u * pitch
+            if (kotlin.math.abs(u - round(u)) < 1e-3f) return grid
+            val inward = when {
+                k == 0 -> 1f
+                k == n -> -1f
+                u >= spaceEnd - 1e-3f -> 1f
+                else -> -1f
+            }
+            return grid + inward * shift
+        }
+        val out = FloatArray(2 * n)
+        for (i in 0 until n) {
+            out[2 * i] = x(i) + INSET_LEFT_REF * unit * gapScale
+            out[2 * i + 1] = x(i + 1) - (if (i == n - 1) LAST_INSET_RIGHT_REF else INSET_RIGHT_REF) * unit * gapScale
+        }
+        return out
+    }
+
+    /** Which row's moves row [r] of [rows] takes: the first, a middle one, the second-last or the last. */
+    private fun band(r: Int, rows: Int): Int = when {
+        r == 0 -> 0
+        r == rows - 1 -> 3
+        r == rows - 2 -> 2
+        else -> 1
+    }
+
+    /** The painted top of row [r] of [rows] whose unrounded face top is [y] px. */
+    fun top(y: Float, r: Int, rows: Int, unit: Float): Float = y + TOP_REF[band(r, rows)] * unit
+
+    /** The painted bottom of row [r] of [rows] whose unrounded face bottom is [y] px. */
+    fun bottom(y: Float, r: Int, rows: Int, unit: Float): Float = y + BOTTOM_REF[band(r, rows)] * unit
 }
 
 /**
@@ -500,25 +608,68 @@ object KeyLabels {
     const val FLOATING_HINT_DY = -1f
 
     /**
-     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] in the card's
-     * reference px with the bundled face ([fittedFace]), 0 elsewhere.
+     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] (plus
+     * [floatingHintDy]) in the card's reference px with the bundled face ([fittedFace]), 0 elsewhere.
      */
     fun hintAreaDx(hint: String, area: KeyArea, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DX + floatingHintDx(hint)) * FLOATING_PX else 0f
 
-    fun hintAreaDy(area: KeyArea, fittedFace: Boolean): Float =
-        if (fittedFace && area == KeyArea.FLOATING) FLOATING_HINT_DY * FLOATING_PX else 0f
+    fun hintAreaDy(hint: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DY + floatingHintDy(hint)) * FLOATING_PX else 0f
 
     /**
-     * Card pixels further right than [FLOATING_HINT_DX] for the hints still left of Gboard's after it
-     * (r10 panel_floating, both themes, each 39-76% closer): the 2, 4 and 7 a pixel, the 5 two. The 9
-     * would gain under 30% and stays.
+     * Card pixels further right than [FLOATING_HINT_DX] for the hints still off Gboard's after it. r10
+     * (panel_floating, both themes, each 39-76% closer): the 2 and 7 a pixel, the 5 two; the 9 would gain
+     * under 30% and stays. r21, re-derived after the shrink ([FLOATING_HINT_SCALE]), which lands the
+     * text hints (drawn at whole pixels) on other pixels: ink centroids against Gboard's on Robolectric
+     * renders of r20c's scene (which match the device's within 0.1 px) were 1 -0.67, 4 +0.63, 8 +0.76 px
+     * light (dark -0.70, +0.58, +0.74), so the 1 a pixel right, the 4 back to the common offset and the
+     * 8 a pixel left (+0.33, -0.37, -0.24). The 0 (+0.50) would only trade sides.
      */
     fun floatingHintDx(hint: String): Float = when (hint) {
-        "2", "4", "7" -> 1f
+        "1", "2", "7" -> 1f
         "5" -> 2f
+        "8" -> -1f
         else -> 0f
     }
+
+    /**
+     * Card pixels lower than [FLOATING_HINT_DY]: the vector 2, 6, 7 and 9 ([VectorDigits.hintGlyphFor])
+     * a pixel higher. r20 left them 0.4 px low on average (one offset for all ten), and the shrink about
+     * the baseline takes them 0.5 px further (ink centroids +1.12, +0.86, +0.87, +0.99 px light, +1.14,
+     * +0.95, +0.68, +0.92 dark, then +0.12, -0.14, -0.13, -0.01 and +0.14, -0.05, -0.32, -0.08). The text
+     * hints land within 0.4 px of Gboard's (+0.06 to +0.39).
+     */
+    fun floatingHintDy(hint: String): Float = when (hint) {
+        "2", "6", "7", "9" -> -1f
+        else -> 0f
+    }
+
+    /**
+     * r21: the floating card's corner hints drawn at this share of the card's label scale, about 0.65 of
+     * the docked hints (Gboard's floating digits are 15-16 rows tall against 23-24 docked; Frog's drew at
+     * [FloatingGeometry.LABEL_SCALE] 0.7, the docked hints matching Gboard's exactly). r20c panel_floating,
+     * ink summed per digit 1-0, Gboard against Frog: light 29/33 48/54 48/56 47/54 51/60 49/56 35/41
+     * 59/68 49/57 57/65, dark 25/28 40/46 42/48 40/46 44/51 42/48 31/35 50/57 42/49 49/55, 0.867 in
+     * both, so 0.93 across (ink goes with its square); each digit's ink then lands within 3% of Gboard's.
+     */
+    const val FLOATING_HINT_SCALE = 0.93f
+
+    /**
+     * How far left of a hint's right anchor (reference px) the shrink is centred: about the middle of a
+     * digit's ink. Frog's floating hints were 1 px wider than Gboard's on each side and 1 px taller at the
+     * top ('2' x 475-485 against 476-484, rows 1593-1609 against 1594-1608), their centres across and
+     * the text hints' bottoms on Gboard's, so the shrink keeps the ink's middle across and its baseline.
+     * The text hints still draw at whole pixels, and the vectors sat low: [floatingHintDx] and
+     * [floatingHintDy] put them back.
+     */
+    const val HINT_INK_HALF_WIDTH = 7.5f
+
+    /** The corner hints' scale in [area]: [FLOATING_HINT_SCALE] on the floating card, 1 elsewhere. */
+    fun hintScale(area: KeyArea): Float = if (area == KeyArea.FLOATING) FLOATING_HINT_SCALE else 1f
+
+    /** The x the hint whose right anchor is at [anchorX] shrinks about, [unit] px per reference px. */
+    fun hintPivotX(anchorX: Float, unit: Float): Float = anchorX - HINT_INK_HALF_WIDTH * unit
 
     /**
      * The bottom row's comma and period moved from the [bottomSymbolDy] rule (reference px): on the

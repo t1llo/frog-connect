@@ -52,4 +52,23 @@ class ThemeTitleTest {
             assertTrue("rendered dark $k", abs(rendered[k] - dark[k]) <= 1)
         }
     }
+
+    /**
+     * r21 (R21-06a): the title's ink centroid, r20c theme_panel, sat at x 201.05 light and 201.16 dark
+     * against Gboard's 202.81 and 202.80. The bundled title is drawn 1.7 px further right, sub-pixel
+     * (a translation, so the layout's whole-pixel start of 71 px stays): within 0.3 px of Gboard's.
+     */
+    @Test fun bundledTitleCentroidMovesOntoGboards() {
+        val dx = ThemeTitleFit.subpixelDxDp(bundled = true) * px
+        assertEquals(1.7f, dx, 1e-4f)
+        assertEquals(0f, ThemeTitleFit.subpixelDxDp(bundled = false), 0f)
+        assertEquals(71f, ThemeTitleFit.startDp(bundled = true) * px, 1e-4f)
+        val frog = mapOf("light" to 201.05f, "dark" to 201.16f)
+        val gboard = mapOf("light" to 202.81f, "dark" to 202.80f)
+        for ((theme, x) in frog) {
+            assertEquals("$theme centroid", gboard.getValue(theme), x + dx, 0.3f)
+        }
+        // The start the title's ink begins from: T at 73 becomes 74.7, Gboard's T at 74 (light) and 73 (dark).
+        assertTrue(abs(73f + dx - 74f) <= 1f)
+    }
 }

@@ -100,7 +100,7 @@ class LabelMetricsTest {
         // Cut between the dot (ending 1705.7 once moved) and the stem (from 1714): 4 px above the x-height.
         assertEquals(4f, KeyLabels.TITTLE_CUT, 0f)
         for (hint in (0..9).map { it.toString() }) {
-            assertEquals(hint, 0f, KeyLabels.hintAreaDy(KeyArea.DOCKED, fittedFace = true), 0f)
+            assertEquals(hint, 0f, KeyLabels.hintAreaDy(hint, KeyArea.DOCKED, fittedFace = true), 0f)
             assertEquals(hint, 0f, KeyLabels.hintAreaDx(hint, KeyArea.DOCKED, fittedFace = true), 0f)
         }
         assertEquals(0f, KeyLabels.hintDx("8"), 0f)
@@ -524,18 +524,23 @@ class LabelMetricsTest {
         assertEquals(2f * px, KeyLabels.bottomPunctuationDy(".", fl, fitted), 1e-6f)
         assertEquals(0f, KeyLabels.bottomPunctuationDx(",", fl, fitted), 0f)
         assertEquals(px, KeyLabels.bottomPunctuationDx(".", fl, fitted), 1e-6f)
-        assertEquals(px, KeyLabels.hintAreaDx("1", fl, fitted), 1e-6f)
+        // r21: re-derived after the floating hints' shrink, the 1 a pixel right, the 4 back and the 8 a pixel left.
+        assertEquals(2f * px, KeyLabels.hintAreaDx("1", fl, fitted), 1e-6f)
+        assertEquals(px, KeyLabels.hintAreaDx("4", fl, fitted), 1e-6f)
+        assertEquals(0f, KeyLabels.hintAreaDx("8", fl, fitted), 1e-6f)
         assertEquals(2f * px, KeyLabels.hintAreaDx("7", fl, fitted), 1e-6f)
         assertEquals(3f * px, KeyLabels.hintAreaDx("5", fl, fitted), 1e-6f)
         assertEquals(px, KeyLabels.hintAreaDx("9", fl, fitted), 1e-6f)
-        assertEquals(-px, KeyLabels.hintAreaDy(fl, fitted), 1e-6f)
+        assertEquals(-px, KeyLabels.hintAreaDy("1", fl, fitted), 1e-6f)
+        // The vector 2, 6, 7 and 9 a pixel higher still.
+        for (hint in listOf("2", "6", "7", "9")) assertEquals(hint, -2f * px, KeyLabels.hintAreaDy(hint, fl, fitted), 1e-6f)
         // None of it docked or one-handed.
         for (area in listOf(KeyArea.DOCKED, KeyArea.ONE_HANDED)) {
             assertEquals(0f, KeyLabels.charRowDy(area, "letters", row = 2, rows = 4, fittedFace = true), 0f)
             assertEquals(0f, KeyLabels.bottomPunctuationDy(".", area, fitted), 0f)
             assertEquals(0f, KeyLabels.bottomPunctuationDx(".", area, fitted), 0f)
             assertEquals(0f, KeyLabels.hintAreaDx("5", area, fitted), 0f)
-            assertEquals(0f, KeyLabels.hintAreaDy(area, fitted), 0f)
+            assertEquals(0f, KeyLabels.hintAreaDy("2", area, fitted), 0f)
         }
         for (l in listOf("r", "i", "a", "x", "b", "m")) assertEquals(l, 0f, KeyLabels.charLetterDx(l, KeyArea.DOCKED, fitted), 0f)
         // Measured with the bundled face: Gboard's own face takes none of it.
@@ -544,7 +549,7 @@ class LabelMetricsTest {
         assertEquals(0f, KeyLabels.bottomPunctuationDy(".", fl, fittedFace = false), 0f)
         assertEquals(0f, KeyLabels.bottomPunctuationDx(".", fl, fittedFace = false), 0f)
         assertEquals(0f, KeyLabels.hintAreaDx("5", fl, fittedFace = false), 0f)
-        assertEquals(0f, KeyLabels.hintAreaDy(fl, fittedFace = false), 0f)
+        assertEquals(0f, KeyLabels.hintAreaDy("2", fl, fittedFace = false), 0f)
     }
 
     /** A key area's units at 1080 px and 480 dpi, as the captures were taken: px per reference px of the label tables. */

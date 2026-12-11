@@ -160,8 +160,8 @@ class OneHandedTest {
         val space = letters.rows[3].indexOfFirst { it.type == KeyType.SPACE }
         xs(3, space - 1, 372.0f, 453.57f)
         xs(3, space, 465.67f, 828.0f)
-        // Gboard's row 1 top is 1750.81, 0.19 px above the key view, which clips it: the fill paints it at the view's top.
-        val bands = listOf(1751.0f to 1855.67f, 1881.67f to 1986.57f, 2012.57f to 2118.24f, 2144.24f to 2252.62f)
+        // Gboard's row 1 top is 1750.81, 0.19 px above the key view (r21: r20c 1750.82 light, 1750.81 dark).
+        val bands = listOf(1750.81f to 1855.67f, 1881.67f to 1986.57f, 2012.57f to 2118.24f, 2144.24f to 2252.62f)
         bands.forEachIndexed { r, (top, bottom) ->
             grid.rows[r].forEach {
                 near(top, keysTop + it.fill.top, "row ${r + 1} fill top", tol)
@@ -174,14 +174,22 @@ class OneHandedTest {
             assertEquals("row ${r + 1} face top", top.toFloat(), keysTop + grid.rows[r][0].face.top, 0f)
             assertEquals("row ${r + 1} face bottom", bottom.toFloat(), keysTop + grid.rows[r][0].face.bottom, 0f)
         }
+        // r21 (R21-09): row 1's painted top within 0.05 px of Gboard's, above the view's top: the key view
+        // paints the pixel row above it, over the strip's last ([KeyGrid.paintTop], allowKeysToPaintAbove).
+        for (box in grid.rows[0]) {
+            near(1750.82f, keysTop + box.fill.top, "row 1 fill top", 0.05f)
+            assertTrue(box.fill.top < 0f && box.fill.top >= -OneHandedFill.MAX_SHIFT)
+        }
+        assertEquals(-1, grid.paintTop)
         val row1Faces = listOf(138 to 220, 232 to 313, 325 to 407, 419 to 500, 512 to 594, 606 to 688, 700 to 781, 793 to 875, 887 to 968, 980 to 1062)
         assertEquals(row1Faces, grid.rows[0].map { (right.keysLeft + it.face.left).toInt() to (right.keysLeft + it.face.right).toInt() })
         for (row in grid.rows) for (box in row) assertEquals(box.face, box.fill.rounded().copy(top = box.face.top, bottom = box.face.bottom))
     }
 
     /**
-     * On other screens, densities, heights and pages the fills stay ordered, inside the key view and
-     * within a pixel of the faces vertically: half a pixel from Frog's unrounded edge
+     * On other screens, densities, heights and pages the fills stay ordered, inside the key view (row 1's
+     * top at most [OneHandedFill.MAX_SHIFT] above it) and within a pixel of the faces vertically: half a
+     * pixel from Frog's unrounded edge
      * ([OneHandedFill.MAX_SHIFT]) plus the face's rounding. Unbounded, the model put row 2 1.77 px above
      * its face at 411 dp and density 2.625.
      */
@@ -194,11 +202,12 @@ class OneHandedTest {
             val pages = listOf(letters, Layouts.letters(FieldKind.TEXT, numberRow = true), Layouts.symbols(FieldKind.TEXT), Layouts.numbers(phone = false), Layouts.numbers(phone = true))
             for (page in pages) {
                 val grid = KeyboardGeometry.layout(page, width, m, KeyboardGeometry.referenceWeights(page, letters), oneHanded = true)
+                assertTrue("$screenDp dp at $density ${preset.name} ${page.name} paint top", grid.paintTop in -1..0)
                 var above = Float.NEGATIVE_INFINITY
                 for (row in grid.rows) {
                     val f = row[0].fill
                     val what = "$screenDp dp at $density ${preset.name} ${page.name}"
-                    assertTrue("$what rows ordered", f.top >= 0f && f.top > above && f.bottom > f.top)
+                    assertTrue("$what rows ordered", f.top >= -OneHandedFill.MAX_SHIFT && f.top > above && f.bottom > f.top)
                     above = f.bottom
                     for (box in row) {
                         near(box.face.top, box.fill.top, "$what fill top", 1f)

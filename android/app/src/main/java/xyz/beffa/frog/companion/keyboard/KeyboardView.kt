@@ -261,9 +261,19 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
                 Slot(layout.rows[r][i], RectF(h.left, h.top, h.right, h.bottom), face, fill, r, i, i == row.lastIndex)
             }
         }
+        // Row 1's anti-aliased top may lie a pixel above the view: the parents leave that to this view
+        // ([allowKeysToPaintAbove]), which clips itself to its own box plus that row.
+        paintClip.set(0, grid.paintTop, width, height)
+        clipBounds = paintClip
         computeTextMetrics()
         computeSlotLabels()
     }
+
+    /** What [computeRects] clips the drawing to ([KeyGrid.paintTop]); the view copies it. */
+    private val paintClip = Rect()
+
+    /** The view's own background, painted over its box only: the row above is the strip's. */
+    private val backgroundPaint = Paint().apply { color = theme.background }
 
     /** Which keyboard this view draws: its function glyphs and page labels have sizes of their own. */
     private val keyArea: KeyArea
@@ -696,7 +706,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         overlay != null && slot.key.type == KeyType.CHAR && !layout.padStyle
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
         val now = SystemClock.uptimeMillis()
         // A key without a preview keeps its pressed colour its hold (PreviewTiming.pressHoldMs) after
         // release: one redraw when the earliest such hold ends, not a frame per vsync until then.
@@ -1038,14 +1048,19 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         key.hint?.let { hint ->
             hintPaint.color = theme.hintInk
             hintPaint.alpha = alpha
+            // Floating, smaller about the ink's middle and its baseline ([KeyLabels.hintScale]).
+            val hintScale = KeyLabels.hintScale(text.area)
             // 2, 6, 7 and 9 as Frog's fitted vectors: the bundled face's run their stems straight.
             val digit = VectorDigits.hintGlyphFor(hint, theme.keyLabelsFitted)
             if (digit != null) {
-                KeyGlyphs.draw(
-                    canvas, digit, VectorDigits.hintAnchorX(slot.face.right, unit) + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit,
-                    VectorDigits.hintAnchorY(slot.face.top, unit) + KeyLabels.hintAreaDy(text.area, theme.keyLabelsFitted) * unit,
-                    unit, hintPaint.color, iconPaint, KeyLabels.hintDigitWeight(digit, theme.dark),
-                )
+                val ax = VectorDigits.hintAnchorX(slot.face.right, unit) + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit
+                val ay = VectorDigits.hintAnchorY(slot.face.top, unit) + KeyLabels.hintAreaDy(hint, text.area, theme.keyLabelsFitted) * unit
+                if (hintScale != 1f) {
+                    canvas.save()
+                    canvas.scale(hintScale, hintScale, KeyLabels.hintPivotX(ax, unit), ay)
+                }
+                KeyGlyphs.draw(canvas, digit, ax, ay, unit, hintPaint.color, iconPaint, KeyLabels.hintDigitWeight(digit, theme.dark))
+                if (hintScale != 1f) canvas.restore()
                 return@let
             }
             hintPaint.typeface = theme.keyLabelMediumFace
@@ -1054,8 +1069,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             val stroke = KeyLabels.hintStroke(hint, theme.keyLabelsFitted, text.area) * unit
             hintPaint.style = if (stroke > 0f) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
             hintPaint.strokeWidth = stroke
-            val hintY = slot.face.top + (11f * text.glyphUnit + text.hintCap) * text.areaScale + KeyLabels.hintAreaDy(text.area, theme.keyLabelsFitted) * unit
-            canvas.drawText(hint, slot.face.right - 6.5f * unit + slot.hintDx * text.areaScale + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit, hintY, hintPaint)
+            val hintY = slot.face.top + (11f * text.glyphUnit + text.hintCap) * text.areaScale + KeyLabels.hintAreaDy(hint, text.area, theme.keyLabelsFitted) * unit
+            val hintX = slot.face.right - 6.5f * unit + slot.hintDx * text.areaScale + KeyLabels.hintAreaDx(hint, text.area, theme.keyLabelsFitted) * unit
+            if (hintScale != 1f) {
+                canvas.save()
+                canvas.scale(hintScale, hintScale, KeyLabels.hintPivotX(hintX, unit), hintY)
+            }
+            canvas.drawText(hint, hintX, hintY, hintPaint)
+            if (hintScale != 1f) canvas.restore()
         }
     }
 

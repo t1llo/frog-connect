@@ -143,9 +143,10 @@ class FloatingState(
 /**
  * A key area laid out unlike the docked keyboard's, as on Gboard's floating card ([FloatingGeometry]):
  * [sidePad] and [halfGap] in px, the gap between rows [rowGapFactor] times the docked one at the same
- * row scale, and a bottom row as tall as the others unless [bottomRowExtra].
+ * row scale, and a bottom row as tall as the others unless [bottomRowExtra]. [unit] is px per
+ * reference px ([FloatingGeometry.unit]), for the painted faces ([FloatingFill]).
  */
-class KeyAreaSpec(val sidePad: Float, val halfGap: Float, val rowGapFactor: Float, val bottomRowExtra: Boolean)
+class KeyAreaSpec(val sidePad: Float, val halfGap: Float, val rowGapFactor: Float, val bottomRowExtra: Boolean, val unit: Float = 1f)
 
 /**
  * Gboard's floating card, measured at 1080 x 2412 px, 480 dpi (panel_floating): reference px at 1080 px
@@ -223,7 +224,7 @@ object FloatingGeometry {
             widthDp = screenWidthDp,
             heightDp = screenHeightDp / LABEL_SCALE,
             heightFactor = heightFactor * rowFactor,
-            keyArea = KeyAreaSpec(SIDE_PAD_REF * u, HALF_GAP_REF * u, gapFactor, bottomRowExtra = false),
+            keyArea = KeyAreaSpec(SIDE_PAD_REF * u, HALF_GAP_REF * u, gapFactor, bottomRowExtra = false, unit = u),
             // The scaled height only moves the window cap; landscape is the real screen's.
             landscape = screenWidthDp > screenHeightDp,
         )

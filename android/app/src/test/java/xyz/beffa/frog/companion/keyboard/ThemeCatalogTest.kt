@@ -433,7 +433,7 @@ class ThemeCatalogTest {
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false))
         assertEquals(300L, ThemeScrollbar.holdMs(opening = false, dark = true))
         assertEquals(2200L, ThemeScrollbar.holdMs(opening = true, dark = false))
-        assertEquals(1650L, ThemeScrollbar.holdMs(opening = true, dark = true))
+        assertEquals(1770L, ThemeScrollbar.holdMs(opening = true, dark = true))
         assertEquals(250, ThemeScrollbar.FADE_MS)
     }
 
@@ -508,16 +508,20 @@ class ThemeCatalogTest {
 
     @Test
     fun darkPageThumbIsMidFadeAtTheCaptureLikeGboards() {
-        // Gboard's dark thumb is caught mid-fade, about 0.64 of whole on average; the shot lands about
-        // 1.75 s after Frog's page gains focus. Dark: whole until 1.65 s, 0.6 at 1.75 s, gone by 1.95 s.
+        // Gboard's dark thumb is caught mid-fade (r14c-r20c red median 83 over (30,31,37)). Frog's shot
+        // lands about 1.87 s after its page gains focus: r17c-r20c read alpha 0.13 there with a 1650 ms hold
+        // (217 ms into the fade). Dark: whole until 1.77 s, about 0.61 at 1.867 s (red about 80), gone by 2.02 s.
         val dark = ThemeScrollbar.Fade()
         dark.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = true))
         dark.update(1016L, 0, moving = false)
-        assertEquals(1f, dark.alpha(1000L + 1600L), 0f)
-        assertEquals(1650L, dark.next(1000L))
-        assertEquals(0.6f, dark.alpha(1000L + 1750L), 0.05f)
-        assertEquals(0f, dark.alpha(1000L + 1950L), 0f)
-        assertEquals(ThemeScrollbar.Fade.SETTLED, dark.next(1000L + 1950L))
+        assertEquals(1f, dark.alpha(1000L + 1750L), 0f)
+        assertEquals(1770L, dark.next(1000L))
+        val atShot = dark.alpha(1000L + 1867L)
+        assertEquals(0.61f, atShot, 0.02f)
+        val red = 30f + atShot * (112f - 30f)
+        assertTrue("red $red", red in 48f..116f)
+        assertEquals(0f, dark.alpha(1000L + 2020L), 0f)
+        assertEquals(ThemeScrollbar.Fade.SETTLED, dark.next(1000L + 2020L))
         // Light keeps the 2.2 s hold: whole at the capture.
         val light = ThemeScrollbar.Fade()
         light.open(1000L, 0, ThemeScrollbar.holdMs(opening = true, dark = false))
