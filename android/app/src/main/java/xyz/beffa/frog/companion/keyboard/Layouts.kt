@@ -307,15 +307,31 @@ enum class SuggestionLanguage(
 
         /**
          * The dictionaries the languages [ids] (primary first) read, in the same order, each once:
-         * Schweizerdeutsch reads German's ("gsw", "de", "en" read "de", "en"). An unknown id names its own.
+         * Schweizerdeutsch reads German's ("gsw", "de", "en" read "de", "en"). A language of [ownWordsFirst]
+         * reads its backup dictionary only as the primary language: behind another one it adds none, so
+         * English typing with Schweizerdeutsch second gets no German ("en", "gsw" read "en"). An unknown id
+         * names its own.
          */
-        fun dictionariesFor(ids: List<String>): List<String> = ids.map { byId(it)?.dictionary ?: it }.distinct()
+        fun dictionariesFor(ids: List<String>): List<String> = ids.mapIndexedNotNull { i, id ->
+            val language = byId(id)
+            when {
+                language == null -> id
+                i > 0 && language.ownWordsFirst -> null
+                else -> language.dictionary
+            }
+        }.distinct()
 
         /** Whether the languages [ids] put the person's own words first: their primary one is [ownWordsFirst]. */
         fun ownWordsFirst(ids: List<String>): Boolean = ids.firstOrNull()?.let(::byId)?.ownWordsFirst == true
 
+        /**
+         * The languages of a phone in [locale] until the person picks theirs: its language and English, or
+         * English alone. Never a language of [ownWordsFirst]: a phone set to Swiss German ("gsw") gets English
+         * as before it existed, since the default is read anew each time and is not saved, and a language
+         * without corrections is the person's own choice.
+         */
         fun defaultsFor(locale: Locale = Locale.getDefault()): List<SuggestionLanguage> {
-            val primary = byId(locale.language.lowercase(Locale.ROOT)) ?: EN
+            val primary = byId(locale.language.lowercase(Locale.ROOT))?.takeUnless { it.ownWordsFirst } ?: EN
             return if (primary == EN) listOf(EN) else listOf(primary, EN)
         }
 

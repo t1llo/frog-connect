@@ -80,12 +80,28 @@ class SchweizerdeutschTest {
 
     @Test fun readsOneDictionaryPerLanguageGermanForSchweizerdeutsch() {
         assertEquals(listOf("de", "en"), SuggestionLanguage.dictionariesFor(listOf("gsw", "de", "en")))
-        assertEquals(listOf("en", "de"), SuggestionLanguage.dictionariesFor(listOf("en", "gsw")))
+        assertEquals(listOf("de"), SuggestionLanguage.dictionariesFor(listOf("gsw")))
+        assertEquals(listOf("de", "en"), SuggestionLanguage.dictionariesFor(listOf("gsw", "en")))
+        assertEquals(listOf("de"), SuggestionLanguage.dictionariesFor(listOf("de", "gsw")))
+        // Behind another language Schweizerdeutsch brings no German of its own: German only if it is on itself.
+        assertEquals(listOf("en"), SuggestionLanguage.dictionariesFor(listOf("en", "gsw")))
+        assertEquals(listOf("en", "de"), SuggestionLanguage.dictionariesFor(listOf("en", "gsw", "de")))
         assertEquals(listOf("en", "de", "fr"), SuggestionLanguage.dictionariesFor(listOf("en", "de", "fr")))
         assertTrue(SuggestionLanguage.ownWordsFirst(listOf("gsw", "en")))
         assertFalse(SuggestionLanguage.ownWordsFirst(listOf("en", "gsw")))
         assertFalse(SuggestionLanguage.ownWordsFirst(listOf("de")))
         assertFalse(SuggestionLanguage.ownWordsFirst(emptyList()))
+    }
+
+    /**
+     * A phone set to Swiss German keeps the English it had before Schweizerdeutsch existed (the default is
+     * read anew each time, never saved): a language without corrections is the person's own choice.
+     */
+    @Test fun neverTheDefaultForAPhoneInSwissGerman() {
+        assertEquals(listOf(en), SuggestionLanguage.defaultsFor(Locale.forLanguageTag("gsw-CH")))
+        assertEquals(listOf(en), SuggestionLanguage.defaultsFor(Locale.forLanguageTag("gsw")))
+        assertEquals(listOf(de, en), SuggestionLanguage.defaultsFor(Locale.forLanguageTag("de-CH")))
+        assertEquals(listOf(de, en), SuggestionLanguage.defaultsFor(Locale.GERMANY))
     }
 
     /** A piece of an address ("gmail" of "me@gmail") is no word of Schweizerdeutsch; elsewhere it is learned as before. */

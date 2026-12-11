@@ -186,6 +186,16 @@ class OwnWordsTest {
         assertEquals(listOf("de"), opened)
     }
 
+    /** Behind English, Schweizerdeutsch opens no German: English typing gets no German words and no German corrections. */
+    @Test fun behindEnglishItBringsNoGerman() {
+        val opened = ArrayList<String>()
+        val e = engine(Store(), opened)
+        val answer = ask(e, "nacht", listOf("en", "gsw"))
+        assertEquals(listOf("en"), opened)
+        assertFalse("Nacht" in answer.result.suggestions)
+        assertNotEquals("Nacht", answer.result.autoCorrection)
+    }
+
     /** Only a primary Schweizerdeutsch gets the own-words predictor; every other mix gets the one it always had. */
     @Test fun otherLanguagesKeepTheirPredictor() {
         val built = ArrayList<String>()
