@@ -2,14 +2,16 @@ package xyz.beffa.frog.companion.keyboard
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * Gboard clips each grid glyph to a box as wide as its bounds, centred on the cell
- * ([EmojiFont.cellClipHalfWidth]). Bounds below are getTextBounds' left and right of the system
+ * Gboard clips the measured grid glyphs ([EmojiClip]) to a box as wide as their bounds, centred on
+ * the cell ([EmojiFont.cellClipHalfWidth]). Bounds below are getTextBounds' left and right of the system
  * Noto Color Emoji at the grid's text size (89.72 px, 9600/107), from the font's clip boxes; the
  * advance is 1275/1024 em (111.71 px). The expected edges are skin_tone__gboard's (r17c, r18c, both
  * themes): cell centres 73.33, 190, 656.67 and 773.33 (columns 0, 1, 5 and 6 of nine 116.67 px cells
@@ -18,6 +20,27 @@ import java.io.File
 class EmojiClipTest {
     private val size = 9600f / 107f
     private val advance = 1275f / 1024f * size
+
+    /** The placements are the [EmojiFont] singleton's: none may outlive the test that installs it. */
+    @After fun clearPlacements() {
+        EmojiFont.clearPlacements()
+    }
+
+    private val catalog by lazy { EmojiCatalog.parse(File("src/main/assets/emoji/emoji.txt").readText()) }
+
+    @Test fun onlyTheMeasuredCellsAndTheirVariantsAreClipped() {
+        val members = EmojiClip.members(catalog)
+        for (e in EmojiClip.CELLS) {
+            val cell = catalog.cellOf(e)!!
+            assertTrue(e, cell.emoji in members)
+            assertTrue(e, members.containsAll(cell.variants))
+        }
+        // 🧗, 🙋, 🧏 and 🧜 with five tones and two genders in each (18 each), 🏃 also facing right (36).
+        assertEquals(4 * 18 + 36, members.size)
+        // Glyphs whose bounds also sit off their advance's centre but that no Gboard capture shows cut
+        // (speakers, cup with straw, pushing hand, boomerang, vulcan salute) and the reference face.
+        for (e in listOf("🔈", "🔉", "🥤", "🫷", "🪃", "🖖", "🤚", "🧎", "🥳", "😀")) assertFalse(e, e in members)
+    }
 
     private fun half(left: Int, right: Int) = EmojiFont.cellClipHalfWidth(advance, left, right)
 
@@ -82,7 +105,6 @@ class EmojiClipTest {
     }
 
     @Test fun drawInCellClipsTheClimberAtGboardsEdgeAndNothingElse() {
-        val catalog = EmojiCatalog.parse(File("src/main/assets/emoji/emoji.txt").readText())
         EmojiFont.measure(catalog) // installs the nudge set; no size is registered in a JVM test
         val climbers = catalog.cellOf("🧗")!!.let { (listOf(it.emoji) + it.variants).distinct() }
         val womanMedium = climbers.single { "\uD83C\uDFFD" in it && "\u2640" in it }
@@ -113,7 +135,6 @@ class EmojiClipTest {
     }
 
     @Test fun aShrunkPopupScalesTheClip() {
-        val catalog = EmojiCatalog.parse(File("src/main/assets/emoji/emoji.txt").readText())
         EmojiFont.install(size, emptyMap(), mapOf("🧗" to 37f))
         val canvas = RecordingCanvas()
         val paint = FakePaint(9600f / 107f / 2f)
