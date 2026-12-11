@@ -382,4 +382,49 @@
         android:imeSubtypeMode="keyboard"
         android:imeSubtypeExtraValue="KeyboardLayoutSet=qwerty_es,AsciiCapable"
         android:isAsciiCapable="true" />
+    <subtype
+        android:subtypeId="1179781377"
+        android:label="@string/subtype_de_ch"
+        android:layoutLabel="@string/subtype_layout_qwerty"
+        android:imeSubtypeLocale="de_CH"
+        android:languageTag="de-CH"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=qwerty,AsciiCapable"
+        android:isAsciiCapable="true" />
+    <subtype
+        android:subtypeId="1179781378"
+        android:label="@string/subtype_de_ch"
+        android:layoutLabel="@string/subtype_layout_qwertz"
+        android:imeSubtypeLocale="de_CH"
+        android:languageTag="de-CH"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=qwertz,AsciiCapable"
+        android:isAsciiCapable="true" />
+    <subtype
+        android:subtypeId="1179781379"
+        android:label="@string/subtype_de_ch"
+        android:layoutLabel="@string/subtype_layout_qwertz_umlaut"
+        android:imeSubtypeLocale="de_CH"
+        android:languageTag="de-CH"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=qwertz_umlaut,AsciiCapable"
+        android:isAsciiCapable="true" />
+    <subtype
+        android:subtypeId="1179781380"
+        android:label="@string/subtype_de_ch"
+        android:layoutLabel="@string/subtype_layout_azerty"
+        android:imeSubtypeLocale="de_CH"
+        android:languageTag="de-CH"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=azerty,AsciiCapable"
+        android:isAsciiCapable="true" />
+    <subtype
+        android:subtypeId="1179781381"
+        android:label="@string/subtype_de_ch"
+        android:layoutLabel="@string/subtype_layout_qwerty_es"
+        android:imeSubtypeLocale="de_CH"
+        android:languageTag="de-CH"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=qwerty_es,AsciiCapable"
+        android:isAsciiCapable="true" />
 </input-method>

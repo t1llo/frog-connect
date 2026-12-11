@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What this person typed, kept on the phone only: words with how often and how they write them
@@ -11,7 +12,7 @@ import java.util.Locale
  * Continuations are counted per context: one word ("you") or two ("are you", or [SENTENCE_START] and a
  * word for a sentence's first word). A word picked from the strip counts [PICK], a word typed 1.
  *
- * Not thread-safe: the suggestion worker owns it. [encodeWords], [encodePairs], [encodeBlocked] and
+ * Not thread-safe: the suggestion worker owns it; only [knows] and [uses] may be asked from any thread. [encodeWords], [encodePairs], [encodeBlocked] and
  * [encodeKept] are the storage format (a two-word context is stored as its words joined by a space, which no word holds);
  * [decode] also reads the older "word<TAB>count" lines.
  */
@@ -22,9 +23,16 @@ class UserHistory(
     private val maxBlocked: Int = 1_000,
     private val maxKept: Int = 1_000,
 ) {
-    class Word(var display: String, var count: Int)
+    /** A word as the person writes it, how often, and when it was last learned ([lastUse]: a tick, larger is later). */
+    class Word(var display: String, var count: Int, var lastUse: Long = 0L)
 
     private val words = HashMap<String, Word>()
+    /** The counts of [words], kept in step with it for [knows] and [uses], which other threads read. */
+    private val known = ConcurrentHashMap<String, Int>()
+    /** [kept]'s keys, kept in step with it for [knows], which other threads read. */
+    private val keptShared: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** The last [Word.lastUse] handed out. */
+    private var tick = 0L
     private val pairs = HashMap<String, HashMap<String, Int>>()
     private var pairCount = 0
     private val blocked = LinkedHashSet<String>()
@@ -40,6 +48,20 @@ class UserHistory(
     fun count(word: String): Int = words[keyOf(word)]?.count ?: 0
 
     fun word(key: String): Word? = words[key]
+
+    /**
+     * Whether the person has typed [word] (any case) at least [minUses] times, or kept it as typed where
+     * autocorrect would have changed it ([keep]), and it is still one of their words: not removed, not
+     * forgotten as one of the rarest. Thread-safe, unlike the rest: the spell checker asks it ([LearnedWords]).
+     */
+    fun knows(word: String, minUses: Int = 1): Boolean {
+        val key = keyOf(word)
+        val uses = known[key] ?: return false
+        return uses >= minUses || key in keptShared
+    }
+
+    /** How many times the person has typed [word] (any case) as far as it is still one of their words; 0 if not. Thread-safe like [knows]. */
+    fun uses(word: String): Int = known[keyOf(word)] ?: 0
 
     fun forEachWord(action: (key: String, word: Word) -> Unit) = words.forEach { (k, w) -> action(k, w) }
 
@@ -71,7 +93,8 @@ class UserHistory(
         val key = keyOf(word)
         kept.remove(key)
         kept.add(key)
-        if (kept.size > maxKept) kept.remove(kept.first())
+        keptShared.add(key)
+        if (kept.size > maxKept) kept.first().let { kept.remove(it); keptShared.remove(it) }
     }
 
     /**
@@ -100,13 +123,16 @@ class UserHistory(
         val capitalOnlyForSentence = sentenceStart && word.length > 1 && word[0].isUpperCase() &&
             word.substring(1) == word.substring(1).lowercase(Locale.ROOT)
         if (entry == null) {
-            words[key] = Word(if (capitalOnlyForSentence) key else word, weight)
+            words[key] = Word(if (capitalOnlyForSentence) key else word, weight, ++tick)
+            known[key] = weight
         } else {
             entry.count += weight
+            entry.lastUse = ++tick
+            known[key] = entry.count
             if (!capitalOnlyForSentence) entry.display = word
         }
         total += weight
-        if (words.size > maxWords) evictWords()
+        if (words.size > maxWords) evictWords(keep = key)
         if (previous != null && previous.isNotEmpty()) {
             val uses = if (picked || weight >= EXPLICIT) PICK else 1
             count(keyOf(previous), key, uses)
@@ -127,7 +153,12 @@ class UserHistory(
         val entry = words[key] ?: return
         entry.count--
         total--
-        if (entry.count <= 0) words.remove(key)
+        if (entry.count <= 0) {
+            words.remove(key)
+            known.remove(key)
+        } else {
+            known[key] = entry.count
+        }
         if (previous != null) {
             uncount(keyOf(previous), key)
             if (beforePrevious != null) uncount(contextOf(beforePrevious, previous), key)
@@ -150,26 +181,38 @@ class UserHistory(
     fun block(word: String) {
         val key = keyOf(word)
         words.remove(key)?.let { total -= it.count }
+        known.remove(key)
         pairs.values.forEach { if (it.remove(key) != null) pairCount-- }
         blocked.add(key)
         if (blocked.size > maxBlocked) blocked.remove(blocked.first())
         kept.remove(key)
+        keptShared.remove(key)
     }
 
     fun clear() {
         words.clear()
+        known.clear()
         pairs.clear()
         blocked.clear()
         kept.clear()
+        keptShared.clear()
         pairCount = 0
         total = 0
     }
 
-    private fun evictWords() {
-        // Drop the rarest tenth so a long-lived keyboard doesn't grow forever.
-        words.entries.sortedBy { it.value.count }.take(maxWords / 10).forEach {
-            words.remove(it.key)
-            total -= it.value.count
+    /**
+     * Drops the rarest tenth so a long-lived keyboard doesn't grow forever: the least used words, of those
+     * the ones learned longest ago, and never [keep], the word just learned (in Schweizerdeutsch a word
+     * used once is a word, and the one just typed must stay to be offered next time).
+     */
+    private fun evictWords(keep: String) {
+        val rarest = words.entries.filter { it.key != keep }
+            .sortedWith(compareBy<Map.Entry<String, Word>> { it.value.count }.thenBy { it.value.lastUse })
+            .take(maxWords / 10)
+        for ((key, word) in rarest) {
+            words.remove(key)
+            known.remove(key)
+            total -= word.count
         }
     }
 
@@ -184,7 +227,8 @@ class UserHistory(
         }
     }
 
-    fun encodeWords(): String = words.entries.joinToString("\n") { (k, w) ->
+    /** The words, the longest unused first, so [decode] gives them back their order of use for [evictWords]. */
+    fun encodeWords(): String = words.entries.sortedBy { it.value.lastUse }.joinToString("\n") { (k, w) ->
         if (w.display == k) "$k\t${w.count}" else "$k\t${w.count}\t${w.display}"
     }
 
@@ -228,7 +272,9 @@ class UserHistory(
                     val key = keyOf(parts[0])
                     if (key.isEmpty() || count <= 0) return@forEach
                     val display = parts.getOrNull(2)?.takeIf { keyOf(it) == key } ?: key
-                    this.words[key] = Word(display, count)
+                    // Saved oldest first ([encodeWords]): the line order is the order of use.
+                    this.words[key] = Word(display, count, ++tick)
+                    known[key] = count
                     total += count
                 }
                 pairs?.lineSequence()?.forEach { line ->
@@ -240,7 +286,12 @@ class UserHistory(
                     if (m.put(parts[1], count) == null) pairCount++
                 }
                 blocked?.lineSequence()?.forEach { if (it.isNotBlank()) this.blocked.add(it) }
-                kept?.lineSequence()?.forEach { if (it.isNotBlank()) this.kept.add(keyOf(it)) }
+                kept?.lineSequence()?.forEach {
+                    if (it.isNotBlank()) {
+                        this.kept.add(keyOf(it))
+                        keptShared.add(keyOf(it))
+                    }
+                }
             }
     }
 }

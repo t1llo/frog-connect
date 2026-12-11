@@ -21,9 +21,34 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
     var sendCopies: Boolean
         get() = prefs.getBoolean("send_copies", true)
         set(v) = prefs.edit().putBoolean("send_copies", v).apply()
+    /**
+     * Settings > Auto-correction, for every language: the master switch, kept under its old key. Each
+     * language has its own switch as well ([autocorrectFor]); words are corrected only where both are on
+     * ([correctsIn]).
+     */
     var autocorrect: Boolean
         get() = prefs.getBoolean("autocorrect", true)
         set(v) = prefs.edit().putBoolean("autocorrect", v).apply()
+
+    /**
+     * [language]'s own auto-correction switch: what the person picked for it, else its default
+     * ([SuggestionLanguage.autocorrectByDefault]: on, but off for Schweizerdeutsch). Versions before
+     * it had the master switch only, so nothing needs moving: every language they knew corrects by default.
+     */
+    fun autocorrectFor(language: SuggestionLanguage): Boolean =
+        prefs.getBoolean(autocorrectKey(language), language.autocorrectByDefault)
+
+    /** Sets [language]'s own switch; its default is stored as no choice, so it keeps following it. */
+    fun setAutocorrectFor(language: SuggestionLanguage, on: Boolean) {
+        val edit = prefs.edit()
+        if (on == language.autocorrectByDefault) edit.remove(autocorrectKey(language)) else edit.putBoolean(autocorrectKey(language), on)
+        edit.apply()
+    }
+
+    /** Whether Space, punctuation and Enter may correct a word while [language] is the primary one: both switches on. */
+    fun correctsIn(language: SuggestionLanguage): Boolean = autocorrect && autocorrectFor(language)
+
+    private fun autocorrectKey(language: SuggestionLanguage) = "autocorrect_${language.id}"
     var autoCapitalize: Boolean
         get() = prefs.getBoolean("auto_capitalize", false)
         set(v) = prefs.edit().putBoolean("auto_capitalize", v).apply()
@@ -198,10 +223,14 @@ class KeyboardPrefs internal constructor(private val prefs: SharedPreferences) {
     }
 }
 
-/** Keeps the keyboard's [UserHistory] in [KeyboardPrefs]; called on the suggestion thread. */
+/**
+ * Keeps the keyboard's [UserHistory] in [KeyboardPrefs]; called on the suggestion thread. The history it
+ * loads is the live one [LearnedWords] answers from.
+ */
 class PrefsHistoryStore(private val prefs: KeyboardPrefs) : SuggestionEngine.HistoryStore {
     override fun load(): UserHistory =
         UserHistory.decode(prefs.learnedWords, prefs.learnedPairs, prefs.blockedWords, kept = prefs.keptWords)
+            .also(LearnedWords::attach)
 
     override fun save(history: UserHistory) {
         prefs.learnedWords = history.encodeWords()

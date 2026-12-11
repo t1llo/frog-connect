@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import java.util.Locale
+import java.util.PriorityQueue
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -54,12 +55,19 @@ data class TypingContext(
  * bounded edit-distance walk over each language's trie, which also yields completions, plus the
  * context's likely next words and the person's own words.
  *
+ * With [ownWordsFirst] (the primary language is Schweizerdeutsch, which no dictionary spells) the person's
+ * words are the language: a word they typed once is a word, offered and completed before any dictionary
+ * word ([putOwnWordsFirst]), which [lexicons] only back up; next words are theirs first ([predictOwnFirst]);
+ * and no dictionary word ever replaces what they typed ([ownCorrection]; the language's auto-correction is
+ * off by default, and then the keyboard asks for none).
+ *
  * Not thread-safe (it reuses its search buffers): [SuggestionEngine] runs it on one worker thread.
  */
 class WordPredictor(
     private val lexicons: List<Lexicon>,
     private val history: UserHistory,
     keyLayout: KeyLayout,
+    private val ownWordsFirst: Boolean = false,
 ) : SuggestionEngine.Predictor {
     /** What the strip shows for a word being typed. */
     class Result(
@@ -169,13 +177,19 @@ class WordPredictor(
             }
             offerHistory(candidates, searchKey)
         }
+        if (ownWordsFirst) putOwnWordsFirst(candidates)
         // A rare capitalised entry ("Hel" for "hel") is offered only to someone typing a capital.
         if (typed[0].isLowerCase()) {
             for (c in candidates.values) if (c.rareCapital) c.hidden = true
         }
 
         val ranked = candidates.values.filter { !it.hidden }.sortedByDescending { it.score }
-        val auto = if (allowAutoCorrect && !folded) autoCorrection(typed, key, valid, ranked, context) else null
+        val auto = when {
+            !allowAutoCorrect || folded -> null
+            // Where the person's words are the language, no dictionary word is ever put in for theirs.
+            ownWordsFirst -> ownCorrection(typed, key, valid, ranked)
+            else -> autoCorrection(typed, key, valid, ranked, context)
+        }
         val shown = ArrayList<Pair<String, Float>>(ranked.size + 1)
         for (c in ranked) {
             // A word typed right is mostly being completed: other words it might be a slip for come later, and
@@ -333,7 +347,9 @@ class WordPredictor(
             }
         }
         val mine = history.word(key)
-        val mineValid = mine != null && mine.count >= UserHistory.EXPLICIT && acceptsCase(mine.display, typed, mine.display == key)
+        // A word of the person's own is one from its first use where their words are the language.
+        val mineValid = mine != null && mine.count >= (if (ownWordsFirst) 1 else UserHistory.EXPLICIT) &&
+            acceptsCase(mine.display, typed, mine.display == key)
         val asTyped = mineValid || validIn.any { it }
         if (!asTyped && mine != null && mine.count >= UserHistory.EXPLICIT) caseFix = mine.display
         return Validity(asTyped, validIn, if (asTyped) null else caseFix)
@@ -391,6 +407,28 @@ class WordPredictor(
             best
         }
         val word = best?.display?.takeUnless(::isAllCaps) ?: return null
+        return TextRules.matchCase(word, typed, locale).takeIf { it != typed }
+    }
+
+    /**
+     * [ownWordsFirst] with auto-correction on for the language (it is off by default): a non-word of at least
+     * [OWN_CORRECTION_MIN] letters, neither the person's nor a dictionary's, becomes the word of theirs,
+     * used at least [UserHistory.EXPLICIT] times, it is most likely a slip for, picked as [autoCorrection]
+     * picks one. Never a dictionary word, and never for a shorter word: in a dialect written as it is spoken
+     * a short unknown word is more often a new spelling than a slip.
+     */
+    private fun ownCorrection(typed: String, key: String, valid: Validity, ranked: List<Candidate>): String? {
+        if (valid.asTyped || typed.length !in OWN_CORRECTION_MIN..MAX_TYPED) return null
+        if (typed.any { it.isDigit() } || typed.count { it.isUpperCase() } >= 2 || history.isKept(key)) return null
+        val limit = autoChannelLimit(typed.length)
+        val floor = OOV_BASE - OOV_PER_CHAR * typed.length
+        var best: Candidate? = null
+        for (c in ranked) {
+            if (!c.own || c.autoChannel > limit || history.count(c.key) < UserHistory.EXPLICIT) continue
+            val s = c.lm - c.autoChannel
+            if (s >= floor && (best == null || s > best.lm - best.autoChannel)) best = c
+        }
+        val word = best?.display ?: return null
         return TextRules.matchCase(word, typed, locale).takeIf { it != typed }
     }
 
@@ -756,8 +794,9 @@ class WordPredictor(
             if (wordKey[0] != first && !model.isNeighbour(model.indexOf(wordKey[0]), model.indexOf(first))) return@forEachWord
             if (candidates.containsKey(wordKey)) return@forEachWord
             // A word kept as typed once ("helo" left in a field) is offered typed in full, never as the
-            // completion of a shorter word ("hel"), until it is typed in full again.
-            if (oneUse(word) && wordKey.length > key.length && history.isKept(wordKey)) return@forEachWord
+            // completion of a shorter word ("hel"), until it is typed in full again; where the person's words
+            // are the language, it is one of them from its first use.
+            if (!ownWordsFirst && oneUse(word) && wordKey.length > key.length && history.isKept(wordKey)) return@forEachWord
             val (channel, auto) = channelTo(wordKey)
             if (channel > maxChannel) return@forEachWord
             // Words a dictionary knows are scored through it; this adds only the person's own words.
@@ -790,6 +829,28 @@ class WordPredictor(
 
     /** A word of the person's no dictionary knows that they used fewer than [UserHistory.EXPLICIT] times. */
     private fun oneUse(word: UserHistory.Word): Boolean = word.count < UserHistory.EXPLICIT
+
+    /**
+     * [ownWordsFirst]: every candidate the person has typed, once is enough, becomes theirs: shown as they
+     * write it, ranked by how often they wrote it and wrote it after the word before ([ownLanguageModel]),
+     * and ahead of every dictionary word ([OWN_WORDS_FIRST]), which only fills the slots their words leave.
+     * Its slip from what was typed still counts, so among their words those that continue the letters lead.
+     */
+    private fun putOwnWordsFirst(candidates: Map<String, Candidate>) {
+        for (c in candidates.values) {
+            val mine = history.word(c.key) ?: continue
+            c.own = true
+            c.common = true
+            c.rareCapital = false
+            c.display = mine.display
+            c.lm = ownLanguageModel(c.key, mine)
+            c.score = c.lm - c.channel + OWN_WORDS_FIRST
+        }
+    }
+
+    /** ln P(the person's word [key] | the word before), from their own counts alone ([withPair]). */
+    private fun ownLanguageModel(key: String, mine: UserHistory.Word): Float =
+        ln(withPair(mine.count / (history.total + 1f), key))
 
     /** Channel cost of typing the current word for [key], as a whole word and as a completion. */
     private fun channelTo(key: String): Pair<Float, Float> {
@@ -966,14 +1027,41 @@ class WordPredictor(
      */
     override fun predict(context: TypingContext, limit: Int): List<String> {
         resolveContext(context)
+        if (ownWordsFirst) return predictOwnFirst(context, limit)
         val scores = HashMap<String, Float>()
         val shown = HashMap<String, String>()
-        fun add(display: String, p: Float) {
-            val key = UserHistory.keyOf(display)
-            if (history.isBlocked(key)) return
-            scores[key] = (scores[key] ?: 0f) + p
-            shown.putIfAbsent(key, display)
+        dictionaryPredictions(scores, shown)
+        historyMix(context, scores, shown)
+        // Like Gboard, never "the the": the word just written is not offered again.
+        val previousKey = context.previous?.let(UserHistory::keyOf)
+        if (previousKey != null) scores.remove(previousKey)
+        // Back off to the most common words so the strip keeps three predictions.
+        val primary = lexicons.firstOrNull()
+        var rank = 0
+        while (primary != null && scores.size < limit && rank < primary.size) {
+            val w = primary.wordByRank(rank++)
+            if (predictable(primary, w) && UserHistory.keyOf(primary.display(w)) != previousKey) {
+                addPrediction(scores, shown, primary.display(w), 1e-9f * exp(-primary.cost(w)))
+            }
         }
+        return byScore(scores).take(limit).map { shown.getValue(it) }
+    }
+
+    /** The keys of [scores], best first, ties in key order. */
+    private fun byScore(scores: Map<String, Float>): List<String> =
+        scores.entries.sortedWith(compareByDescending<Map.Entry<String, Float>> { it.value }.thenBy { it.key }).map { it.key }
+
+    /** Adds [p] to [display]'s prediction score, unless the person removed the word. */
+    private fun addPrediction(scores: HashMap<String, Float>, shown: HashMap<String, String>, display: String, p: Float) {
+        val key = UserHistory.keyOf(display)
+        if (history.isBlocked(key)) return
+        scores[key] = (scores[key] ?: 0f) + p
+        shown.putIfAbsent(key, display)
+    }
+
+    /** The dictionaries' next words for the context [resolveContext] resolved, into [scores] and [shown]. */
+    private fun dictionaryPredictions(scores: HashMap<String, Float>, shown: HashMap<String, String>) {
+        fun add(display: String, p: Float) = addPrediction(scores, shown, display, p)
         for (lx in lexicons.indices) {
             val lex = lexicons[lx]
             val share = languageShare[lx]
@@ -1002,19 +1090,79 @@ class WordPredictor(
                 bi?.let { for (i in 0 until it.count) if (predictable(lex, it.word(i))) add(lex.display(it.word(i)), share * biWeight * exp(-it.cost(i))) }
             }
         }
-        historyMix(context, scores, shown)
-        // Like Gboard, never "the the": the word just written is not offered again.
+    }
+
+    /**
+     * [predict] where the person's words are the language ([ownWordsFirst]), [limit] words in this order:
+     * what they wrote after the last two words and after the last word ([ownContinuations]), from its first
+     * use; then what the dictionaries list after a last word they know ("ich" in German); then the words
+     * the person writes most; then the dictionary's commonest, so the strip keeps its words. Never the word
+     * just written, nor a removed or offensive word.
+     */
+    private fun predictOwnFirst(context: TypingContext, limit: Int): List<String> {
         val previousKey = context.previous?.let(UserHistory::keyOf)
-        if (previousKey != null) scores.remove(previousKey)
-        // Back off to the most common words so the strip keeps three predictions.
+        val out = LinkedHashMap<String, String>()
+        fun take(key: String, display: String) {
+            if (out.size >= limit || key == previousKey || key in out || history.isBlocked(key) || isOffensive(key)) return
+            out[key] = display
+        }
+        for (key in ownContinuations(context)) take(key, history.word(key)?.display ?: key)
+        if (out.size < limit && dictionariesListAfterContext()) {
+            val scores = HashMap<String, Float>()
+            val shown = HashMap<String, String>()
+            dictionaryPredictions(scores, shown)
+            for (key in byScore(scores)) take(key, shown.getValue(key))
+        }
+        // The person's commonest words, as many as it takes past those already shown, removed or offensive.
+        var n = limit + out.size + 1
+        while (out.size < limit) {
+            for ((key, word) in ownCommonest(n)) take(key, word.display)
+            if (n >= history.wordCount) break
+            n *= 4
+        }
         val primary = lexicons.firstOrNull()
         var rank = 0
-        while (primary != null && scores.size < limit && rank < primary.size) {
+        while (primary != null && out.size < limit && rank < primary.size) {
             val w = primary.wordByRank(rank++)
-            if (predictable(primary, w) && UserHistory.keyOf(primary.display(w)) != previousKey) add(primary.display(w), 1e-9f * exp(-primary.cost(w)))
+            if (predictable(primary, w)) take(UserHistory.keyOf(primary.display(w)), primary.display(w))
         }
-        return scores.entries.sortedWith(compareByDescending<Map.Entry<String, Float>> { it.value }.thenBy { it.key })
-            .take(limit).map { shown.getValue(it.key) }
+        return out.values.toList()
+    }
+
+    /**
+     * What the person wrote after the context's last word, best first: what followed its last two words
+     * weighs [OWN_TRIPLE_SHARE], what followed the last word alone the rest; each by its share of the
+     * continuations of those words.
+     */
+    private fun ownContinuations(context: TypingContext): List<String> {
+        val prev = context.previous ?: return emptyList()
+        val pairs = history.followers(prev)
+        val triples = context.secondWord?.let { history.followers(it, prev) }.orEmpty()
+        val n2 = pairs.values.sum()
+        val n3 = triples.values.sum()
+        if (n2 == 0 && n3 == 0) return emptyList()
+        val w3 = if (n3 > 0) OWN_TRIPLE_SHARE else 0f
+        val scores = HashMap<String, Float>()
+        triples.forEach { (key, count) -> scores[key] = w3 * count / n3 }
+        if (n2 > 0) pairs.forEach { (key, count) -> scores[key] = (scores[key] ?: 0f) + (1f - w3) * count / n2 }
+        return byScore(scores)
+    }
+
+    /**
+     * The person's [n] most used words with their entries, most used first (ties in key order), picked in
+     * one pass over their words without sorting them all.
+     */
+    private fun ownCommonest(n: Int): List<Pair<String, UserHistory.Word>> {
+        if (n <= 0) return emptyList()
+        // The worst of the best n so far at the head.
+        val heap = PriorityQueue<Pair<String, UserHistory.Word>>(n + 1, OWN_COMMONEST.reversed())
+        history.forEachWord { key, word ->
+            val worst = heap.peek()
+            if (heap.size >= n && worst != null && word.count < worst.second.count) return@forEachWord
+            heap.add(key to word)
+            if (heap.size > n) heap.poll()
+        }
+        return heap.sortedWith(OWN_COMMONEST)
     }
 
     private fun Lexicon.Followers?.lacks(w: Int): Boolean = this == null || costOf(w).isNaN()
@@ -1398,5 +1546,21 @@ class WordPredictor(
         private const val HISTORY_BIGRAM_SHARE = 0.5f
         /** How many of the dictionaries' best words for a known context the person's last-word continuations may re-rank. */
         private const val PAIR_RERANK_TOP = 8
+
+        /**
+         * What a word of the person's own adds to its score (ln) where their words are the language
+         * ([putOwnWordsFirst]): more than any dictionary word's odds and slip can make up, so each of their
+         * words that fits what was typed ranks before every dictionary word.
+         */
+        private const val OWN_WORDS_FIRST = 50f
+
+        /** [ownContinuations]: the weight of what followed the last two words against the last word alone. */
+        private const val OWN_TRIPLE_SHARE = 0.6f
+
+        /** The shortest typed word [ownCorrection] may correct. */
+        private const val OWN_CORRECTION_MIN = 4
+
+        /** [ownCommonest]'s order: most used first, ties in key order. */
+        private val OWN_COMMONEST = compareByDescending<Pair<String, UserHistory.Word>> { it.second.count }.thenBy { it.first }
     }
 }

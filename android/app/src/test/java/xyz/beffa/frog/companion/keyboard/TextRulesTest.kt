@@ -71,6 +71,9 @@ class TextRulesTest {
         assertEquals(TextRules.StripSlots(listOf("th", "the", "thanks")), th)
         // Nothing to offer: the typed word sits alone in the centre.
         assertEquals(TextRules.StripSlots(listOf("", "xq", "")), TextRules.arrangeStrip("xq", emptyList(), null))
+        // Schweizerdeutsch keeps the typed word on the left, never bold, also with nothing beside it.
+        assertEquals(TextRules.StripSlots(listOf("chuchichäschtli", "", "")), TextRules.arrangeStrip("chuchichäschtli", emptyList(), null, typedLeft = true))
+        assertEquals(TextRules.StripSlots(listOf("chu", "chunsch", "")), TextRules.arrangeStrip("chu", listOf("chu", "chunsch"), null, typedLeft = true))
         assertEquals(TextRules.StripSlots.EMPTY, TextRules.arrangeStrip("", listOf("a"), null, "🍕"))
     }
 

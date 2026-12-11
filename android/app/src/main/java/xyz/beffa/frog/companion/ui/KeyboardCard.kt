@@ -159,6 +159,18 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 private fun languagesCaption(languages: List<SuggestionLanguage>, layoutFor: (SuggestionLanguage) -> KeyLayout): String =
     languages.joinToString(", ") { "${it.label} · ${layoutFor(it).label}" }
 
+/**
+ * The caption of [language]'s own auto-correction switch, whose state is [on], under the master switch
+ * [master] (Settings > Auto-correction); null when the switch says it all.
+ */
+internal fun autocorrectCaption(language: SuggestionLanguage, on: Boolean, master: Boolean): String? = when {
+    !master -> "Auto-correction is off for every language."
+    language.ownWordsFirst && !on -> "Space keeps what you type. Your own words come first."
+    language.ownWordsFirst -> "Fixes slips in words you have typed before, never into German."
+    !on -> "Space keeps what you type."
+    else -> null
+}
+
 /** The Keyboard section of Settings: languages (each with its key layout), theme, and switches. */
 @Composable
 fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: () -> Unit) {
@@ -166,6 +178,8 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
     val prefs = remember { KeyboardPrefs(context) }
     var sendCopies by remember { mutableStateOf(prefs.sendCopies) }
     var autocorrect by remember { mutableStateOf(prefs.autocorrect) }
+    // Each language's own auto-correction switch, read again whenever one is flipped.
+    var autocorrects by remember { mutableStateOf(SuggestionLanguage.entries.associateWith(prefs::autocorrectFor)) }
     var autoCapitalize by remember { mutableStateOf(prefs.autoCapitalize) }
     var doubleSpace by remember { mutableStateOf(prefs.doubleSpacePeriod) }
     var vibrate by remember { mutableStateOf(prefs.vibrate) }
@@ -237,6 +251,18 @@ fun KeyboardSection(state: KeyboardState, onOpenTheme: () -> Unit = {}, onNext: 
                     )
                 }
                 if (enabled) {
+                    val corrects = autocorrects.getValue(lang)
+                    row {
+                        FrogSwitchRow(
+                            "${lang.label} auto-correction",
+                            checked = corrects,
+                            caption = autocorrectCaption(lang, corrects, autocorrect),
+                            onToggle = {
+                                prefs.setAutocorrectFor(lang, !corrects)
+                                autocorrects = SuggestionLanguage.entries.associateWith(prefs::autocorrectFor)
+                            },
+                        )
+                    }
                     row {
                         FrogRow("${lang.label} key layout", caption = layout.caption) {
                             FrogButton(

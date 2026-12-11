@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicReference
  * ([saveWhenIdle]).
  *
  * The worker owns the dictionaries (loaded on first use per language), the predictor and the
- * person's [UserHistory]; learning calls are queued to it as well. [StripTrace] logs each question's way
+ * person's [UserHistory]; learning calls are queued to it as well. A question's languages are
+ * [SuggestionLanguage] ids: each reads its dictionary ([SuggestionLanguage.dictionariesFor], Schweizerdeutsch
+ * German's), and a primary language of the person's own words gets [newOwnWordsPredictor]'s predictor. [StripTrace] logs each question's way
  * through the queue, the worker and back to [deliver], and every other worker task, when it is on.
  *
  * [worker] is the engine's own thread unless one is given (tests). That thread runs at
@@ -37,6 +39,9 @@ class SuggestionEngine(
     private val newPredictor: (lexicons: List<Lexicon>, history: UserHistory, keyLayout: KeyLayout) -> Predictor = ::WordPredictor,
     /** Raises the calling thread's priority; the engine's own worker thread calls it once as it starts. A no-op on the JVM. */
     raisePriority: () -> Unit = { Process.setThreadPriority(Process.THREAD_PRIORITY_FOREGROUND) },
+    /** The predictor while the primary language is one of the person's own words ([SuggestionLanguage.ownWordsFirst]). */
+    private val newOwnWordsPredictor: (lexicons: List<Lexicon>, history: UserHistory, keyLayout: KeyLayout) -> Predictor =
+        { lexicons, history, keyLayout -> WordPredictor(lexicons, history, keyLayout, ownWordsFirst = true) },
 ) {
     private val worker: ExecutorService = worker ?: Executors.newSingleThreadExecutor { r ->
         Thread({
@@ -326,8 +331,10 @@ class SuggestionEngine(
 
     /**
      * Glide typing's words: loads [languages] like [prepare], then hands [onReady] (on [deliver]) each
-     * loaded language's dictionary as a [GlideLexicon] (immutable, safe to read on any thread) and the
-     * person's words typed at least [minLearned] times, as written, with their counts.
+     * loaded dictionary as a [GlideLexicon] (immutable, safe to read on any thread), keyed by its name
+     * ([SuggestionLanguage.dictionariesFor]: "de" for Schweizerdeutsch), and the person's words typed at
+     * least [minLearned] times, as written, with their counts. With a primary language of the person's own
+     * words every word they typed glides from its first use, its count weighed [OWN_GLIDE_WEIGHT] times.
      *
      * [unlessUnchanged]: the caller still has the words the last call handed it (glide is prepared), so
      * nothing is queued when [languages], [keyLayout], [minLearned] and the person's words are what that
@@ -347,9 +354,12 @@ class SuggestionEngine(
         val queued = enqueue("glideWords") {
             predictorFor(languages, keyLayout)
             val glide = HashMap<String, GlideLexicon>()
-            for (lang in languages) lexicons[lang]?.let { glide[lang] = it.glideLexicon() }
+            for (dictionary in SuggestionLanguage.dictionariesFor(languages)) lexicons[dictionary]?.let { glide[dictionary] = it.glideLexicon() }
+            val own = SuggestionLanguage.ownWordsFirst(languages)
+            val min = if (own) 1 else minLearned
+            val weight = if (own) OWN_GLIDE_WEIGHT else 1
             val learned = ArrayList<Pair<String, Int>>()
-            history().forEachWord { _, w -> if (w.count >= minLearned && !history().isBlocked(w.display)) learned.add(w.display to w.count) }
+            history().forEachWord { _, w -> if (w.count >= min && !history().isBlocked(w.display)) learned.add(w.display to w.count * weight) }
             deliver.execute { onReady(glide, learned) }
         }
         glideAsked = ask.takeIf { queued }
@@ -409,13 +419,20 @@ class SuggestionEngine(
     private fun suggest(p: Predictor, typed: String, context: TypingContext, autoCorrect: Boolean, taps: TapOffsets?): WordPredictor.Result =
         if (taps == null) p.suggest(typed, context, autoCorrect) else p.suggest(typed, context, autoCorrect, taps)
 
+    /**
+     * The predictor for [languages] (ids, primary first) on [keyLayout], built when they change: their
+     * dictionaries, each opened once ([SuggestionLanguage.dictionariesFor]), and the own-words predictor
+     * when the primary language is one of the person's own words.
+     */
     private fun predictorFor(languages: List<String>, keyLayout: KeyLayout): Predictor? {
         if (predictor != null && languages == predictorLanguages && keyLayout == predictorLayout) return predictor
-        lexicons.keys.retainAll(languages.toSet())
-        val opened = languages.mapNotNull { lang -> lexicons[lang] ?: openLexicon(lang)?.also { lexicons[lang] = it } }
+        val dictionaries = SuggestionLanguage.dictionariesFor(languages)
+        lexicons.keys.retainAll(dictionaries.toSet())
+        val opened = dictionaries.mapNotNull { dict -> lexicons[dict] ?: openLexicon(dict)?.also { lexicons[dict] = it } }
         predictorLanguages = languages
         predictorLayout = keyLayout
-        predictor = if (opened.isEmpty()) null else newPredictor(opened, history(), keyLayout)
+        val build = if (SuggestionLanguage.ownWordsFirst(languages)) newOwnWordsPredictor else newPredictor
+        predictor = if (opened.isEmpty()) null else build(opened, history(), keyLayout)
         return predictor
     }
 
@@ -524,6 +541,13 @@ class SuggestionEngine(
          * or still loading.
          */
         const val AWAIT_MS = 200L
+
+        /**
+         * How many uses each use of a word counts for glide in a language of the person's own words
+         * ([glideWords]): once is then as many as the glide index wants of a word no dictionary has
+         * ([GlideEngine.LEARNED_MIN_COUNT]), and a word they write ranks as a common one.
+         */
+        const val OWN_GLIDE_WEIGHT = 3
         private const val NANOS_PER_MS = 1_000_000L
         private const val SAVE_EVERY = 20
         private const val PREDICTIONS = 3
