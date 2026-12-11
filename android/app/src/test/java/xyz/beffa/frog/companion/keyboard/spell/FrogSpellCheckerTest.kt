@@ -1,0 +1,182 @@
+package xyz.beffa.frog.companion.keyboard.spell
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import xyz.beffa.frog.companion.keyboard.Dictionaries
+import xyz.beffa.frog.companion.keyboard.KeyLayout
+import xyz.beffa.frog.companion.keyboard.KeyboardPrefs
+import xyz.beffa.frog.companion.keyboard.Lexicon
+import xyz.beffa.frog.companion.keyboard.MemoryPrefs
+import xyz.beffa.frog.companion.keyboard.UserHistory
+import java.util.Collections
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** The Frog spell checker without Android around it: verdicts, offsets, switches, learned words, loading. */
+class FrogSpellCheckerTest {
+    private val runNow = Executor { it.run() }
+    private val opened = Collections.synchronizedList(ArrayList<String>())
+
+    private fun open(language: String): Lexicon? {
+        opened.add(language)
+        return if (language in setOf("en", "de", "fr")) Dictionaries.lexicon(language) else null
+    }
+
+    private fun checker(
+        settings: SpellSettings = SpellSettings(languages = listOf("de")),
+        known: KnownWords = KnownWords { false },
+        history: UserHistory = UserHistory(),
+        loader: Executor = runNow,
+        waitMs: Long = SpellModels.WAIT_MS,
+    ): FrogSpellChecker {
+        val models = SpellModels(::open, { KeyLayout.QWERTZ }, { history }, loader, waitMs)
+        return FrogSpellChecker({ settings }, known, models)
+    }
+
+    private fun flagged(results: List<FrogSpellChecker.Checked>, text: String): List<String> =
+        results.filter { it.verdict.misspelled }.map { text.substring(it.start, it.start + it.length) }
+
+    @Test fun flagsOnlyTheUnknownWordAtItsOffset() {
+        val text = "Das ist ein Hauss, oder?"
+        val results = checker().checkSentence(text, 5, swissSpelling = false)
+        assertEquals(listOf("Das", "ist", "ein", "Hauss", "oder"), results.map { text.substring(it.start, it.start + it.length) })
+        val typo = results.single { it.verdict.misspelled }
+        assertEquals(12, typo.start)
+        assertEquals(5, typo.length)
+        // The keyboard's own corrections, its best first.
+        assertEquals("Haus", typo.verdict.suggestions.first())
+        assertTrue(typo.verdict.suggestions.size <= 5)
+    }
+
+    @Test fun suggestionsKeepToTheLimitAsked() {
+        val results = checker().checkSentence("Tset", 2, swissSpelling = false)
+        assertTrue(results.single().verdict.suggestions.size <= 2)
+        assertTrue(checker().checkSentence("Tset", 0, swissSpelling = false).single().verdict.suggestions.isEmpty())
+    }
+
+    @Test fun swissGermanNeverFlagsAndLoadsNoDictionary() {
+        val gsw = SpellSettings(underline = true, swissGerman = true, languages = emptyList())
+        val text = "Grüezi mitenand, chunsch hüt zum Znacht?"
+        val results = checker(gsw).checkSentence(text, 5, swissSpelling = true)
+        assertEquals(6, results.size)
+        assertTrue(results.none { it.verdict.misspelled })
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun theSwitchOffNeverFlags() {
+        val off = SpellSettings(underline = false, swissGerman = false, languages = emptyList())
+        val results = checker(off).checkSentence("Das ist ein Tset qzxv", 5, swissSpelling = false)
+        assertTrue(results.none { it.verdict.misspelled })
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun learnedWordsNeverFlag() {
+        val text = "Grüezi mitenand"
+        assertEquals(listOf("Grüezi", "mitenand"), flagged(checker().checkSentence(text, 5, false), text))
+        val known = KnownWords { UserHistory.keyOf(it) == "grüezi" }
+        assertEquals(listOf("mitenand"), flagged(checker(known = known).checkSentence(text, 5, false), text))
+    }
+
+    @Test fun theKeyboardsSavedWordsAreKnown() {
+        val prefs = MemoryPrefs("learned_words" to "grüezi\t3\tGrüezi\nfrog\t1", "kept_words" to "helo")
+        val known = SavedKnownWords(KeyboardPrefs(prefs))
+        assertTrue(known.knows("Grüezi"))
+        assertTrue(known.knows("grüezi"))
+        assertTrue(known.knows("Frog"))
+        assertTrue(known.knows("helo"))
+        assertFalse(known.knows("mitenand"))
+        // The keyboard saves again: read from then on.
+        val before = known.history()
+        assertSame(before, known.history())
+        prefs.edit().putString("learned_words", "grüezi\t3\tGrüezi\nmitenand\t1").apply()
+        assertTrue(known.knows("mitenand"))
+        assertFalse(known.knows("frog"))
+        assertTrue(known.history() !== before)
+    }
+
+    @Test fun suggestsThePersonsOwnWords() {
+        val history = UserHistory().apply { repeat(5) { learn("Chuchichäschtli", null) } }
+        val results = checker(history = history).checkSentence("Chuchichäschtlu", 5, false)
+        assertTrue(results.single().verdict.suggestions.toString(), "Chuchichäschtli" in results.single().verdict.suggestions)
+    }
+
+    @Test fun nothingIsUnderlinedWhileTheDictionariesLoad() {
+        val never = Executor { }
+        val results = checker(loader = never, waitMs = 20).checkSentence("Das ist ein Tset", 5, false)
+        assertEquals(4, results.size)
+        assertTrue(results.none { it.verdict.misspelled })
+    }
+
+    @Test fun nothingIsUnderlinedWithoutAnyDictionary() {
+        val results = checker(SpellSettings(languages = listOf("xx"))).checkSentence("qzxv tset", 5, false)
+        assertTrue(results.none { it.verdict.misspelled })
+        assertEquals(listOf("xx"), opened)
+    }
+
+    @Test fun wordQuestions() {
+        val c = checker(SpellSettings(languages = listOf("en")))
+        assertFalse(c.checkWord("hello,", 5, false).misspelled)
+        val helo = c.checkWord("helo", 5, false)
+        assertTrue(helo.misspelled)
+        assertTrue(helo.suggestions.toString(), "hello" in helo.suggestions)
+        val two = c.checkWord("hello,wrold", 5, false)
+        assertTrue(two.misspelled)
+        assertTrue(two.suggestions.isEmpty())
+        assertFalse(c.checkWord("https://example.com", 5, false).misspelled)
+        assertFalse(c.checkWord("", 5, false).misspelled)
+    }
+
+    @Test fun onlyTheFirstTyposOfAQuestionGetCorrections() {
+        val text = (1..20).joinToString(" ") { "Tset" }
+        val results = checker().checkSentence(text, 3, false)
+        assertEquals(20, results.count { it.verdict.misspelled })
+        assertEquals(FrogSpellChecker.MAX_CORRECTED, results.count { it.verdict.suggestions.isNotEmpty() })
+    }
+
+    @Test fun answersQuicklyAfterWarmUp() {
+        val c = checker(SpellSettings(languages = listOf("de", "en")))
+        val text = "Morgen gehen wir mit den Kindern auf den Spielplatz, danach essen wir Frühlingsrollen. Das wird ein shcöner Tag mit vile Sonne"
+        repeat(20) { c.checkSentence(text, 5, false) }
+        val words = SpellRules.words(text).size
+        val started = System.nanoTime()
+        repeat(20) { c.checkSentence(text, 5, false) }
+        val perWordMs = (System.nanoTime() - started) / 1e6 / (20 * words)
+        assertTrue("$perWordMs ms a word", perWordMs < 5)
+    }
+
+    @Test fun safeFromManyThreadsAtOnce() {
+        val c = checker(SpellSettings(languages = listOf("de", "en")))
+        val text = "Das ist ein Tset mit vile Fehlern und helo world"
+        val expected = flagged(c.checkSentence(text, 5, false), text)
+        val pool = Executors.newFixedThreadPool(4)
+        val answers = (1..40).map { pool.submit<List<String>> { flagged(c.checkSentence(text, 5, false), text) } }
+        for (a in answers) assertEquals(expected, a.get(30, TimeUnit.SECONDS))
+        pool.shutdown()
+    }
+
+    @Test fun modelsLoadOncePerLanguagesAndLayout() {
+        var layout = KeyLayout.QWERTZ
+        val models = SpellModels(::open, { layout }, { UserHistory() }, runNow)
+        val de = models.get(listOf("de"))
+        assertSame(de, models.get(listOf("de")))
+        assertEquals(listOf("de"), opened)
+        val deEn = models.get(listOf("de", "en"))
+        assertEquals(listOf("de", "en"), deEn!!.dictionary.languages)
+        layout = KeyLayout.QWERTY
+        assertTrue(models.get(listOf("de", "en")) !== deEn)
+        models.release()
+        assertTrue(models.get(listOf("de", "en")) !== deEn)
+        assertNull(models.get(emptyList()))
+    }
+
+    @Test fun aFailingLoadUnderlinesNothing() {
+        val models = SpellModels({ throw IllegalStateException("broken") }, { KeyLayout.QWERTY }, { UserHistory() }, runNow)
+        val c = FrogSpellChecker({ SpellSettings(languages = listOf("de")) }, { false }, models)
+        assertTrue(c.checkSentence("qzxv", 5, false).none { it.verdict.misspelled })
+    }
+}
