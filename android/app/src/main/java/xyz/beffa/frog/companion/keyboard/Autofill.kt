@@ -669,6 +669,10 @@ object AutofillLayout {
      * own insets this gives the clip chip's insets beside it (extras_autofill, 3 px per dp: 21 px from
      * the chip's edge to the icon's ink, 26 px from the icon to the text, 40 px from the text to the
      * edge), where 12 dp each side and a 6 dp icon margin gave 41, 38 and 49 (r18c, both themes).
+     * Sized for a chip that leads with an icon, as password managers' logins do: a title-only chip's
+     * text sits off centre (28 px before, 39 after at 3 px per dp; parity ledger C53). The style is
+     * one for every chip, and the title's start margin cannot take the icon's 2 dp (androidx's
+     * renderer resolves the title's XML start margin over a margin set in the style).
      */
     const val CHIP_START_DP = 16f / 3f
 
