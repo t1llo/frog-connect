@@ -8,12 +8,15 @@ import org.junit.Test
 /**
  * Replays the uinput touch timelines of the r18c captures (`tools/touchscript.py`) through
  * [PreviewTiming.Pool] at 1 ms steps, drawing at 60 Hz frame boundaries as the overlay does. A
- * key's bubble reaches the pool [PreviewTiming.SHOW_MS] after its down and is first drawn in the
- * next frame; its lift reaches the pool at its up. What the screen shows between two frames is what
- * the last frame drew.
+ * key's bubble reaches the pool at its down, as in the app (KeyTouchMachine's down -> `downPreview`
+ * -> `KeyOverlay.showPreview` -> [PreviewTiming.Pool.show] and an invalidate; nothing waits), and is
+ * first drawn in the next frame; its lift reaches the pool at its up. What the screen shows between
+ * two frames is what the last frame drew.
  *
  * On r18c Gboard showed no rec_typing frame with two bubbles (0 of 158 light, 0 of 151 dark) and in
- * rec_rollover two only while two keys were held, one recorded frame at a time, never three.
+ * rec_rollover two only while two keys were held, one recorded frame at a time, never three. Frog
+ * shows two for the whole 30 ms overlap of two held keys, one or two 60 Hz frames (at most 34 ms),
+ * which a 30 fps recording sees in about one frame per overlap.
  */
 class PreviewReplayTest {
 
@@ -55,7 +58,7 @@ class PreviewReplayTest {
                     val up = s.touch.up ?: continue
                     if (up != t || s.slot < 0) continue
                     val newerHeld = seen.any { o ->
-                        o !== s && o.touch.down > s.touch.down && o.slot >= 0 && o.touch.down + PreviewTiming.SHOW_MS <= t &&
+                        o !== s && o.touch.down > s.touch.down && o.slot >= 0 && o.touch.down <= t &&
                             (o.touch.up ?: Long.MAX_VALUE) > t
                     }
                     pool.release(s.touch.pointer, t, linger = true)
@@ -68,7 +71,7 @@ class PreviewReplayTest {
                     }
                 }
                 for (s in seen) {
-                    if (s.touch.down + PreviewTiming.SHOW_MS != t) continue
+                    if (s.touch.down != t) continue
                     val slot = pool.show(s.touch.pointer, t, keyId = s.touch.key.code, newTouch = true)
                     owner[slot] = s
                     s.slot = slot
@@ -173,12 +176,14 @@ class PreviewReplayTest {
         }
     }
 
-    @Test fun rolloverNeverShowsThreeAndTwoOnlyForAFrame() {
+    @Test fun rolloverNeverShowsThreeAndTwoOnlyWhileTwoKeysAreHeld() {
         val replay = Replay(recRollover(1_000L), 5_000L)
         assertTrue(replay.runsOf(3).isEmpty())
+        // Two bubbles once per pair of letters held together (16), each for that pair's 30 ms overlap
+        // as the 60 Hz frames round it: one or two vsyncs, never more (at 30 fps about one recorded frame).
         val pairs = replay.runsOf(2)
-        assertTrue("two bubbles at once, at least once", pairs.isNotEmpty())
-        for (run in pairs) assertTrue("two bubbles for $run ms", run <= 17)
+        assertEquals(16, pairs.size)
+        for (run in pairs) assertTrue("two bubbles for $run ms", run <= 34)
         for (s in replay.seen) assertTrue("'${s.touch.key}' at ${s.touch.down} never drawn", s.firstFrame >= 0)
     }
 
@@ -241,10 +246,12 @@ class PreviewReplayTest {
         val s = replay.seen.single()
         assertTrue(s.firstFrame > 1_040 + PreviewTiming.LINGER_MS)
         assertTrue(s.gone - s.firstFrame in PreviewTiming.MIN_ON_SCREEN_MS..PreviewTiming.MIN_ON_SCREEN_MS + 16)
-        // A newer key's bubble overrides the minimum: it replaces "o" in its own first frame.
-        val r = Touch('r', 0, 1_105, 1_145)
+        // A newer key's bubble overrides the minimum: it goes down after "o"'s late first frame
+        // (1117) and replaces "o" in its own first frame, before MIN_ON_SCREEN_MS has run.
+        val r = Touch('r', 0, 1_120, 1_160)
         val again = Replay(listOf(o, r), 1_400L, busy)
         val (so, sr) = again.seen
+        assertTrue("'o' drawn before 'r' goes down", so.firstFrame in 0L until r.down)
         assertTrue(sr.firstFrame - so.firstFrame < PreviewTiming.MIN_ON_SCREEN_MS)
         assertEquals(sr.firstFrame, so.gone)
     }
