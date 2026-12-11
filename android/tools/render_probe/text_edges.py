@@ -16,7 +16,8 @@ import numpy as np
 from PIL import Image
 
 # name, png, ink band (x0, x1, y0, y1) in the render, background pixel, Gboard light, Gboard dark, allowed
-# error, Gboard's right ink edge (or None)
+# error, Gboard's right ink edge (or None), and optionally the render's own left edges, which must then match
+# exactly (a fit that moves edges further than a pixel on purpose pins what it accepted)
 CHECKS = [
     ('section label "SMILEYS AND EMOTIONS" (C42)', 'emoji_panel', (30, 540, 150, 192), (600, 145),
      [37, 65, 99, 113, 136, 159, 184, 221, 252, 281, 324, 348, 382, 411, 438, 450, 483, 510], None, 2, 529),
@@ -28,9 +29,10 @@ CHECKS = [
     ('"Search emoji" title (C26a)', 'emoji_search', (150, 530, 50, 100), (600, 20),  # above j's tail
      [158, 195, 230, 265, 285, 320, 369, 405, 455, 492, 507], None, 2, 515),
     # r21 (C84): the title drawn 1.7 px right for its ink centroid (Frog Sans's letters end short of
-    # Gboard's), which takes its left edges up to 2 px past Gboard's.
+    # Gboard's; 202.85 light, 202.96 dark against 202.81 and 202.80), which takes its left edges 1-2 px past
+    # Gboard's. Those edges are pinned, both themes.
     ('page title "Theme" (C84)', 'theme_page', (60, 340, 340, 416), (600, 320), [74, 122, 167, 216, 287],
-     [73, 122, 167, 216, 287], 2, None),
+     [73, 122, 167, 216, 287], 2, None, [75, 123, 169, 218, 288]),
 ]
 
 
@@ -47,7 +49,8 @@ def ink_runs(path, box, bg):
 
 def main(run):
     ok = True
-    for name, scene, box, bg, light, dark, allowed, right in CHECKS:
+    for name, scene, box, bg, light, dark, allowed, right, *pin in CHECKS:
+        pinned = pin[0] if pin else None
         for theme, gboard in (('light', light), ('dark', dark or light)):
             path = os.path.join(run, f'{scene}__{theme}.png')
             if not os.path.exists(path):
@@ -66,6 +69,9 @@ def main(run):
             verdict = 'ok' if worst <= allowed else f'OFF (allowed {allowed})'
             print(f'{name} {theme}: {" ".join(map(str, frog))}')
             print(f'    errors {" ".join(f"{e:+d}" for e in errors)}  max {worst} sum {sum(map(abs, errors))}  {verdict}')
+            if pinned is not None:
+                ok &= frog == pinned
+                print(f'    pinned {" ".join(map(str, pinned))}  ' + ('ok' if frog == pinned else 'MOVED'))
             if right is not None:
                 end = runs[-1][1] - right
                 ok &= abs(end) <= allowed

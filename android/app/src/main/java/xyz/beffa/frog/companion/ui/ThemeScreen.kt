@@ -470,7 +470,10 @@ internal object ThemeTitleFit {
      * r21: the bundled face's title drawn this much further right, a translation the layout's whole
      * pixels cannot place. r20c theme_panel: the ink's centroid at x 201.05 light, 201.16 dark against
      * Gboard's 202.81 and 202.80 (boxes 73-325 against 74-327), so 1.7 px at 3 px per dp. Its size and
-     * face stay: the ink is 2% lighter for the letterforms, not the size.
+     * face stay: the ink is 2% lighter for the letterforms, not the size. The glyphs still land on whole
+     * pixels, each 1 or 2 px further right (rendered: left edges T 75, h 123, e 169, m 218, e 288 in both
+     * themes, against Gboard's 74/73, 122, 167, 216, 287), which puts the centroid at 202.85 light and
+     * 202.96 dark; text_edges.py pins those edges.
      */
     const val FLEX_SUBPIXEL_DX_DP = 1.7f / 3f
 
