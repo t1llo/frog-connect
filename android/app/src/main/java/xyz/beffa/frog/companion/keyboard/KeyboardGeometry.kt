@@ -288,12 +288,13 @@ object OneHandedFill {
     /**
      * The painted edge for Frog's unrounded one-handed row edge [y]: the modelled edge
      * ([OneHandedFill.y]) kept within [MAX_SHIFT] of [y], so a painted key stays within a pixel of the
-     * face its label is centred on, and inside the key view (0 to [height]), which clips anything
-     * beyond. Row 1's top therefore paints at 0 where Gboard's sits 0.19 px higher (1750.81 on the
-     * r19c capture, the view's top being 1751).
+     * face its label is centred on, and no lower than the key view's bottom ([height]). Row 1's top may
+     * sit above the view's top (r21: Gboard's is at 1750.82 light, 1750.81 dark on r20c
+     * panel_onehanded, the view's top being 1751; this puts it at 1750.80). The parents clip the key
+     * view to its bounds today, so that row paints from the view's top as before until they stop clipping.
      */
     fun edge(y: Float, height: Int, dockedHeight: Float): Float =
-        y(y, height, dockedHeight).coerceIn(y - MAX_SHIFT, y + MAX_SHIFT).coerceIn(0f, height.toFloat())
+        y(y, height, dockedHeight).coerceIn(y - MAX_SHIFT, y + MAX_SHIFT).coerceAtMost(height.toFloat())
 }
 
 /**
