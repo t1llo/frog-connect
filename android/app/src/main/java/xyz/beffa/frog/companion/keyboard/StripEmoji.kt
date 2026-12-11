@@ -51,17 +51,18 @@ object StripEmoji {
         if (emoji.isNotEmpty() && (curated || strict.isNotEmpty())) emoji else emptyList()
 
     /**
-     * The emoji for a glided [word] from the glide [sources] of [languages], from the first source that has
-     * some it may show ([forTypedWord]), as typing the word gives them. A source does not say its language,
-     * so a word curated in any of [languages] counts as curated.
+     * The emoji for a glided [word] from the glide [sources], whose languages [sourceLanguages] gives in the
+     * same order: from the first source that has some it may show ([forTypedWord], curated in that source's
+     * own language), as typing the word gives them (WordPredictor checks each dictionary the same way).
      */
-    fun forGlidedWord(word: String, sources: List<GlideLexicon>, languages: List<String>): List<String> {
+    fun forGlidedWord(word: String, sources: List<GlideLexicon>, sourceLanguages: List<String>): List<String> {
+        require(sources.size == sourceLanguages.size) { "a language for each glide source" }
         val key = UserHistory.keyOf(word)
-        val curated = languages.any { CuratedEmojiWords.contains(it, key) }
-        for (source in sources) {
+        for (i in sources.indices) {
+            val source = sources[i]
             val all = source.emojiFor(word)
             if (all.isEmpty()) continue
-            val emoji = forTypedWord(all, source.emojiFor(word, strict = true), curated)
+            val emoji = forTypedWord(all, source.emojiFor(word, strict = true), CuratedEmojiWords.contains(sourceLanguages[i], key))
             if (emoji.isNotEmpty()) return emoji
         }
         return emptyList()

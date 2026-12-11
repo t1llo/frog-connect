@@ -27,6 +27,8 @@ class GlideEngine {
         val base: GlideIndex,
         val learned: GlideIndex?,
         val sources: List<GlideLexicon>,
+        /** The language of each of [sources], in the same order ([StripEmoji.forGlidedWord]). */
+        val sourceLanguages: List<String>,
         /** For the debug stroke log only: the languages and the learned words this index was built from. */
         val languages: List<String>,
         val learnedWords: List<Pair<String, Int>>,
@@ -76,7 +78,9 @@ class GlideEngine {
         worker.post {
             // Tasks run in order, so a repeated request finds the index the previous one built.
             val reused = indexes?.takeIf { it.baseKey == baseKey }
-            val sources = reused?.sources ?: languages.mapNotNull { lang -> CoreWords.withCoreWords(lang, lexiconFor(lang)) }
+            val withLanguage = if (reused != null) null else languages.mapNotNull { lang -> CoreWords.withCoreWords(lang, lexiconFor(lang))?.let { lang to it } }
+            val sources = reused?.sources ?: withLanguage.orEmpty().map { it.second }
+            val sourceLanguages = reused?.sourceLanguages ?: withLanguage.orEmpty().map { it.first }
             val base = reused?.base ?: sources.takeIf { it.isNotEmpty() }?.let { GlideIndex.build(keyChars, it) }
             if (base == null || base.wordCount == 0) {
                 // A dictionary this layout can't spell (or a format the adapter no longer reads): glide
@@ -88,7 +92,7 @@ class GlideEngine {
                 val learnedIndex = if (learned.isEmpty()) null else GlideIndex.build(keyChars, listOf(LearnedLexicon(learned, minCount = LEARNED_MIN_COUNT)), commonFrom = Float.NEGATIVE_INFINITY)
                 val learnedWords = learned.filter { it.second >= LEARNED_MIN_COUNT }
                 val beginnings = reused?.beginnings ?: GlideIndex.beginnings(base)
-                indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, languages, learnedWords, beginnings)
+                indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, sourceLanguages, languages, learnedWords, beginnings)
             }
             main.post {
                 // The main thread's decoders now, not in the first frame that needs one ([decodeLiveNow]).
@@ -126,7 +130,7 @@ class GlideEngine {
      */
     fun emojiFor(word: String): List<String> {
         val current = indexes ?: return emptyList()
-        return StripEmoji.forGlidedWord(word, current.sources, current.languages)
+        return StripEmoji.forGlidedWord(word, current.sources, current.sourceLanguages)
     }
 
     /**

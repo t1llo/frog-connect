@@ -54,6 +54,35 @@ class StripEmojiTest {
         }
     }
 
+    /**
+     * The gate's wider reach, pinned so the choice is explicit. "quick" 🏃 (no emoji on Gboard, r18c) and "run"
+     * 🏃 have the same CLDR tie (a few-keyword match on the person running, People & Body), as do look 👀, walk
+     * 🚶, nice 😀 and maybe 🤷 (mood and gesture keywords), so no rule over the dictionary's ties keeps them and
+     * drops "quick": they lose theirs too (about 930 of en's 3,350 emoji words, among them work 💦, tell 🫴 and
+     * father 🎅). No Gboard capture shows these words either way; the lead captures a sample (C210).
+     */
+    @Test fun everydayWordsTiedOnlyByAMoodOrGestureHaveNone() {
+        for (word in listOf("run", "look", "walk", "nice", "maybe", "work", "tell")) {
+            assertTrue(word, lexicon.emojiFor(word).isNotEmpty())
+            assertNull(word, strip(word))
+        }
+        // Things and words CLDR names keep theirs; curated chat words keep the chosen ones.
+        for (word in listOf("coffee", "beer", "dog", "sun", "fox", "love", "happy")) assertTrue(word, strip(word) != null)
+    }
+
+    /** A glided word is curated only in the language of the glide source whose emoji it shows, as typed. */
+    @Test fun aGlidedWordIsCuratedInItsSourcesLanguage() {
+        val en = xyz.beffa.frog.companion.keyboard.glide.GlideLexicon { _ -> }
+        val loose = object : xyz.beffa.frog.companion.keyboard.glide.GlideLexicon {
+            override fun forEachWord(action: (word: String, frequency: Int) -> Unit) {}
+            override fun emojiFor(word: String): List<String> = if (word.lowercase() == "tschüss") listOf("👋") else emptyList()
+        }
+        // "tschüss" is curated in de only: from an en source its loose emoji are not shown, from a de one they are.
+        assertTrue(StripEmoji.forGlidedWord("tschüss", listOf(loose, en), listOf("en", "de")).isEmpty())
+        assertEquals(listOf("👋"), StripEmoji.forGlidedWord("tschüss", listOf(en, loose), listOf("en", "de")))
+        assertEquals(listOf("👋"), StripEmoji.forGlidedWord("Tschüss", listOf(loose), listOf("de")))
+    }
+
     @Test fun theGateKeepsStrictOrCuratedWords() {
         val all = listOf("👋", "🤗")
         assertEquals(all, StripEmoji.forTypedWord(all, emptyList(), curated = true))
