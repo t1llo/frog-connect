@@ -502,9 +502,12 @@ class WordPredictor(
      * there, and that completion, scored as [contextCompletion] scores one, beats every other completion and
      * the typed word itself by [SHORT_MARGIN]: "i am so", "he is", "the cat" stay. Nor for a common word
      * ([isCommon]): the corpus misses "sell you", "is no", "ever eat", which Hex's clean sentences hold, so
-     * only a rare word ("yo", slang or a fragment) is taken for the start of another. Never at a field start,
-     * for a word typed with a capital, a name or a word the blocklist or the person blocks, nor for a word
-     * the person typed before ([UserHistory.EXPLICIT]; one kept as typed never gets here).
+     * only a rare word ("yo", slang or a fragment) is taken for the start of another. The completion adds one
+     * letter and is the word the context predicts first ([isTopFollower]): "how are" -> you, but "my sis",
+     * "a lit", "hey yo", "how are bot", "what kin" stay, as a person typing those words means them (a sweep
+     * of every rare 2-3 letter word over everyday contexts found those without the two rules). Never at a
+     * field start, for a word typed with a capital, a name or a word the blocklist or the person blocks, nor
+     * for a word the person typed before ([UserHistory.EXPLICIT]; one kept as typed never gets here).
      */
     private fun completionInContext(typed: String, key: String, ranked: List<Candidate>, context: TypingContext): String? {
         if (context.previous == null || key.length !in 2..SHORT_WORD || typed.any { !it.isLowerCase() }) return null
@@ -530,8 +533,35 @@ class WordPredictor(
         }
         val target = best ?: return null
         if (typedLm == Float.NEGATIVE_INFINITY || bestScore - maxOf(second, typedLm) < SHORT_MARGIN) return null
-        if (!followsContext(target.key) || isNameOrBlocked(target.key)) return null
+        if (letterCount(target.key) != key.length + 1 || !isTopFollower(target.key) || isNameOrBlocked(target.key)) return null
         return TextRules.matchCase(target.display, typed, locale)
+    }
+
+    /**
+     * Word [key] is the one the context predicts first: in the longest list of words after the word before
+     * (with the one before it, else alone) that has it, of the first dictionary that lists it after them, no
+     * other word a prediction may show ([predictable]) costs less ("how are" -> you; "are" -> not both).
+     */
+    private fun isTopFollower(key: String): Boolean {
+        for (lx in lexicons.indices) {
+            if (contextPrev[lx] < 0) continue
+            val lex = lexicons[lx]
+            val first = lex.find(key)
+            if (first < 0) continue
+            val end = lex.sameKeyEnd(first)
+            for (list in arrayOf(contextTrigrams[lx], contextBigrams[lx])) {
+                if (list == null) continue
+                var cost = Float.POSITIVE_INFINITY
+                for (w in first until end) list.costOf(w).let { if (!it.isNaN() && it < cost) cost = it }
+                if (cost == Float.POSITIVE_INFINITY) continue
+                for (i in 0 until list.count) {
+                    val w = list.word(i)
+                    if (list.cost(i) < cost && w !in first until end && predictable(lex, w)) return false
+                }
+                return true
+            }
+        }
+        return false
     }
 
     /** Some dictionary finds [key] a common word ([COMMON_COST]: "you", "any", "no", "eat"; not "yo"). */

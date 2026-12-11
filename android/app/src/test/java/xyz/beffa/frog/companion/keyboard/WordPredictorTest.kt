@@ -858,6 +858,18 @@ class WordPredictorTest {
         assertNull(auto("is", TextRules.typingContext("he ")))
         assertNull(auto("cat", TextRules.typingContext("the ")))
         assertNull(auto("its", TextRules.typingContext("the dog wagged ")))
+        // Valid words a person means stay: the completion must add one letter and be the context's first
+        // prediction ("my sis" sister, "a lit" little, "what kin" kind add more or are not first; nothing
+        // shows Gboard turning "hey yo" into you). Found by a sweep of rare 2-3 letter words over chat contexts.
+        val meant = listOf(
+            "my " to "sis", "a " to "lit", "hey " to "yo", "how are " to "bot", "we are " to "bot",
+            "what " to "kin", "what " to "doe", "can you " to "pic", "to " to "tel", "it was " to "jus", "thanks " to "aga",
+        )
+        for ((before, typed) in meant) assertNull("$before$typed", auto(typed, TextRules.typingContext(before)))
+        assertNull(auto("sis", TextRules.typingContext("hey ")))
+        assertNull(auto("yo", TextRules.typingContext("thanks ")))
+        // Where the context's first prediction is one letter on, it completes, as "how are yo".
+        assertEquals("you", auto("yo", TextRules.typingContext("i love ")))
         // The eval's words typed right stay as typed.
         for (typed in listOf("the", "cat", "quaint", "zephyr", "its")) assertNull(typed, auto(typed))
         // Never at a field start or a sentence start without a word before, nor typed with a capital.
