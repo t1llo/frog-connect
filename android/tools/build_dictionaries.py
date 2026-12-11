@@ -251,6 +251,8 @@ CHAT_WORDS = {
 CHAT_BOOST = 1.5  # nats (x4.5)
 
 # Keyword -> emoji the CLDR annotations rank poorly for chat, written for Frog. Checked first.
+# The keys are copied in app/.../keyboard/CuratedEmojiWords.kt (the strip shows a word's emoji only when it is
+# curated here or CLDR ties one to it strictly); CuratedEmojiWordsTest fails when the two differ.
 CURATED_EMOJI = {
     'en': {
         'hello': '👋 🤗', 'hi': '👋 😊', 'hey': '👋 😊', 'bye': '👋 😘', 'love': '❤️ 😍', 'lol': '😂 🤣',
