@@ -264,6 +264,9 @@ class FrogKeyboardService :
     /** The words before the glided word, for learning it (and unlearning it, deleted or swapped). */
     private var glideWordContext: TypingContext = TypingContext.NONE
 
+    /** Whether the glided word was learned as it went in ([CommitRules.learnsCommitted]), so it is the one to take back. */
+    private var glideWordLearned = false
+
     // Clip state -----------------------------------------------------------------------------------
     private var status = CompanionStatus(false, null, Link.OFFLINE)
     private var history: List<HistoryItem> = emptyList()
@@ -839,11 +842,15 @@ class FrogKeyboardService :
         // learned from this one keep, and autocorrect leaves it alone from now on where Space would have
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
         // A word taken up again after it was committed (Delete back into it) was learned then, and a part
-        // of one left half deleted was never typed: neither is learned again.
-        if (composing.isNotEmpty() && learning() && !composingResumed && primaryLanguage.learnsWord(composingGlued)) {
+        // of one left half deleted was never typed: neither is learned again. In Schweizerdeutsch nothing
+        // is: a word learned once is offered from then on, and one nobody ended is no first use.
+        val onClose = CommitRules.onFieldClose(
+            prefs, primaryLanguage, composing, learning(), composingResumed, composingGlued, autocorrectOff,
+        )
+        if (onClose != CommitRules.OnClose.NOTHING) {
             val kept = composing.toString()
             val context = composingContext ?: TypingContext.NONE
-            if (autocorrecting() && !autocorrectOff && !composingGlued) {
+            if (onClose == CommitRules.OnClose.KEEP) {
                 suggestionEngine.keep(kept, context, taps = ComposingTaps.of(kept))
             } else {
                 learn(kept, context)
@@ -1100,7 +1107,10 @@ class FrogKeyboardService :
             }
             return
         }
-        val fix = if (autocorrect && autocorrecting() && !suggestionsOff && !autocorrectOff) {
+        // In Schweizerdeutsch, whether the word is glued to the text before it decides whether it is learned:
+        // a word ended before its context was read (punctuation on the key path) reads it now.
+        if (composingContext == null && primaryLanguage.ownWordsFirst && learning()) readComposingContext(typed)
+        val fix = if (CommitRules.correctsOnCommit(prefs, primaryLanguage, autocorrect, suggestionsOff, autocorrectOff)) {
             computeAutoCorrection(typed, readContext, waitMs)
         } else {
             null
@@ -1115,7 +1125,7 @@ class FrogKeyboardService :
         // Committed as typed for want of an answer: corrected in place when it comes.
         spaceCorrector.committed(typed, separator, context)
         // In Schweizerdeutsch a piece of an address glued to the text before it is no word to learn.
-        if (primaryLanguage.learnsWord(composingGlued)) learn(final, context)
+        if (CommitRules.learnsCommitted(primaryLanguage, composingGlued)) learn(final, context)
     }
 
     override fun onDelete(repeat: Int) {
@@ -1973,8 +1983,10 @@ class FrogKeyboardService :
                 return SuggestionEngine.Query(typed, TypingContext.NONE, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false, ComposingTaps.of(typed))
             }
         }
-        val autoCorrect = typed.isNotEmpty() && autocorrecting() && !autocorrectOff && !composingGlued && !composingResumed &&
-            UserHistory.keyOf(typed) !in rejectedCorrections
+        val autoCorrect = CommitRules.asksCorrection(
+            prefs, primaryLanguage, typed, autocorrectOff, composingGlued, composingResumed,
+            rejected = UserHistory.keyOf(typed) in rejectedCorrections,
+        )
         return SuggestionEngine.Query(typed, context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect, ComposingTaps.of(typed))
     }
 
@@ -2100,7 +2112,10 @@ class FrogKeyboardService :
         // Tapping the word as typed keeps it: autocorrect leaves it alone from now on. A next-word
         // prediction picked counts more than a word typed.
         val completed = behindPickTyped ?: typed
-        learn(word, context, StripModeRules.pickWeight(completed, word), picked = StripModeRules.pickIsPrediction(completed))
+        // A completion picked for a piece of an address ("me@gm" -> "gmail") is no word in Schweizerdeutsch.
+        if (CommitRules.learnsCommitted(primaryLanguage, glued = typed.isNotEmpty() && composingGlued)) {
+            learn(word, context, StripModeRules.pickWeight(completed, word), picked = StripModeRules.pickIsPrediction(completed))
+        }
         lastCommittedWord = context.then(word)
         correction = null
         doubleSpaceUndo = false
@@ -2147,12 +2162,6 @@ class FrogKeyboardService :
 
     /** False in fields that must leave no trace: passwords and other fields without words, URL and incognito fields. */
     private fun learning(): Boolean = !suggestionsOff && !exactField && !noLearning
-
-    /**
-     * Whether Space, punctuation and Enter may correct words: Auto-correction is on, and on for the primary
-     * language ([KeyboardPrefs.correctsIn]; off by default in Schweizerdeutsch, which then commits what was typed).
-     */
-    private fun autocorrecting(): Boolean = prefs.correctsIn(primaryLanguage)
 
     private fun learn(word: String, context: TypingContext, weight: Int = 1, picked: Boolean = false) {
         if (learning()) suggestionEngine.learn(word, context, weight, picked)
@@ -3670,8 +3679,10 @@ class FrogKeyboardService :
         // emoji, however often the person wrote it there.
         glideSession.commit(glideEditor(ic), word, candidates)
         // Learned now, as a word committed with Space is (taken back if one backspace deletes it, swapped
-        // for a strip pick), so the last word glided in a field counts too.
-        learn(word, glideWordContext)
+        // for a strip pick), so the last word glided in a field counts too; in Schweizerdeutsch not when it
+        // is glued to the text before it (after "@"), as a typed word.
+        glideWordLearned = learning() && CommitRules.learnsCommitted(primaryLanguage, glued = !space && TextRules.inhibitsAutocorrect(before))
+        if (glideWordLearned) learn(word, glideWordContext)
         ic.endBatchEdit()
         correction = null
         doubleSpaceUndo = false
@@ -3876,7 +3887,7 @@ class FrogKeyboardService :
         val word = glideSession.word
         if (!glideSession.deleteWord(glideEditor(ic), repeat)) return false
         // It was learned as it was typed: deleted at once, it was a wrong guess.
-        if (word != null && learning()) suggestionEngine.unlearn(word, glideWordContext)
+        if (word != null && glideWordLearned && learning()) suggestionEngine.unlearn(word, glideWordContext)
         correction = null
         autoSpace = false
         lastCommittedWord = null
@@ -3899,7 +3910,7 @@ class FrogKeyboardService :
         val swapped = glideSession.pick(glideEditor(ic), word)
         ic.endBatchEdit()
         // The glided word was learned as it was typed: the pick is what the person meant.
-        if (swapped && glided != null && glided != word && learning()) {
+        if (swapped && glided != null && glided != word && glideWordLearned && learning()) {
             suggestionEngine.unlearn(glided, glideWordContext)
             learn(word, glideWordContext)
         }
