@@ -635,37 +635,31 @@ object AutofillLayout {
     val PASSWORD_REQUEST = RequestSizing(passwordField = true, masked = true)
 
     /**
-     * What to size a login request for. [fresh]: the request runs inside a field's start, after the
-     * service took the field's EditorInfo but before onStartInput saw it (the IME's EditorInfo is not the
-     * one onStartInput last got), so [started] (its input type) is the field the request is for, sized
-     * as [requestField] says; masked as in the strip ([shownMasked]) when that is still the field
-     * [shown], else when [started] is a password field.
+     * What to size a login request for. [known]: the field the request is for is the one input is
+     * starting in or has just started in ([AutofillRequestField.Timing.known]: the request runs inside
+     * that field's start, or is the started field's own, shortly after), so [started] (its input type)
+     * is sized as [requestField] says; masked as in the strip ([shownMasked]) when that is still the
+     * field [shown], else when [started] is a password field.
      *
-     * Otherwise (the EditorInfo is the one input last started with) the request ran at once, which the
-     * framework does when the new field has the started one's view id: the next field of one WebView or
-     * Compose host. The field it is for has not started yet and cannot be told, so it is sized for a
-     * password field ([PASSWORD_REQUEST]: the 4 dp insets, the masked chip leading), where the demo
-     * login keeps its 584 px. In a text field such a login is wider than its row, which then scrolls
-     * (AutofillRow is a HorizontalScrollView). C53: r20c's login was sized for the email field before
-     * (391 px, 'demo@fro...').
+     * Otherwise ([AutofillRequestField.Timing.STALE]) the request ran under a start it may not be for:
+     * the framework runs it at once when the new field has the started one's autofill view id (the
+     * playground relaunched, as android.R.id.edit again, or the next field of one WebView or Compose
+     * host), and a second or late request under one start cannot be told either. It is sized for a
+     * password field ([PASSWORD_REQUEST]: the 4 dp insets, the masked chip leading), where the demo login
+     * keeps its 544 px from x 70 (r19c). In a text field such a login can be wider than its row, which
+     * then scrolls (AutofillRow is a HorizontalScrollView). C53: r20c's login was sized for the text
+     * field before (391 px, 'demo@fro...').
      */
     fun requestSizing(
-        fresh: Boolean,
+        known: Boolean,
         started: Int?,
         shown: StripModeRules.FieldInfo,
         shownMasked: Boolean = shown.password,
     ): RequestSizing {
-        if (!fresh) return PASSWORD_REQUEST
+        if (!known) return PASSWORD_REQUEST
         val f = requestField(started, shown)
         return RequestSizing(f.password, if (f == shown) shownMasked else f.password)
     }
-
-    /**
-     * The widest login a request [sizing] asks for in a strip [stripWidth] px wide, the chip leading the
-     * logins [leadPx] wide ([maxChipWidth]).
-     */
-    fun requestBudget(sizing: RequestSizing, stripWidth: Int, density: Float, scale: Float, leadPx: Int): Int =
-        maxChipWidth(stripWidth, density, scale, sizing.passwordField, leadPx)
 
     /** Top of a [chipHeight] chip centred on a row centre [rowCenter] px below the strip top. */
     fun chipTop(rowCenter: Float, chipHeight: Int): Int = Math.round(rowCenter - chipHeight / 2f)

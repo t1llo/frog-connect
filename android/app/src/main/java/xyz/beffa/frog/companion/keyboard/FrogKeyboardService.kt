@@ -704,16 +704,12 @@ class FrogKeyboardService :
 
     // region editor lifecycle
 
-    /**
-     * The EditorInfo input last started with. A login request ([onCreateInlineSuggestionsRequest]) run
-     * while the IME's EditorInfo is another one runs inside a field's start, between the two: sized for
-     * that field ([AutofillLayout.requestSizing]).
-     */
-    private var startedInfo: EditorInfo? = null
+    /** Which field a login request ([onCreateInlineSuggestionsRequest]) is for, from input's starts. */
+    private val autofillRequestField = AutofillRequestField()
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        startedInfo = attribute
+        autofillRequestField.onStartInput(attribute, SystemClock.uptimeMillis())
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -3955,11 +3951,12 @@ class FrogKeyboardService :
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
         if (Build.VERSION.SDK_INT >= 30) {
             runCatching {
-                // Sized for the field input is starting in, which the strip may not be set up for yet; a
-                // request run before that field starts (the next field of one WebView or Compose host)
-                // cannot tell it, and is sized for a password field.
+                // Sized for the field input is starting in (or has just started in), which the strip may
+                // not be set up for yet; a request that cannot tell its field (one run under a field that
+                // only shares its view id, a late or second one) is sized for a password field.
                 val info = currentInputEditorInfo
-                val sizing = AutofillLayout.requestSizing(info !== startedInfo, info?.inputType, stripField, field == FieldKind.PASSWORD)
+                val timing = autofillRequestField.onRequest(info, info?.inputType, SystemClock.uptimeMillis())
+                val sizing = AutofillLayout.requestSizing(timing.known, info?.inputType, stripField, field == FieldKind.PASSWORD)
                 // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
                 val lead = strip?.let { s -> stripChip(password = sizing.masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
                 AutofillRow.request(this, theme, strip?.width ?: 0, sizing.passwordField, lead)
