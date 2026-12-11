@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * Timings and distances of touch typing, matched to Gboard (and AOSP LatinIME's config values where
@@ -60,12 +61,20 @@ class TouchConfig(
     /** One more character of cursor movement per this much further travel (Gboard: about 33 px at 2.625). */
     val cursorStep = 12.6f * density
 
-    /** A leftward drag this long from Delete starts selecting words to delete. */
+    /**
+     * A leftward drag this long from Delete is a swipe: the key no longer repeats or deletes on its lift,
+     * and the strip shows its idle state until the lift ([KeyTouchMachine]'s deleteSwipeStart).
+     */
     val deleteSwipeStart = 18f * density
-    /** Further travel per selected word, the start offset, and jitter hysteresis at word boundaries. */
-    val deleteSwipeStep = 24f * density
-    val deleteSwipeBase = 12f * density
-    val deleteSwipeZero = 14f * density
+    /**
+     * Words a swipe across Delete selects ([TouchRules.swipeWords]): the first at [deleteSwipeBase], one
+     * more per [deleteSwipeStep] (165, 270, 375, 480, 585 px at 3 px per dp). Gboard 15.1, measured by
+     * the lead with 500 ms swipes from Delete: word 1 comes in at 141-170 px, word 2 at 261-300, word 3
+     * at 361-380, word 4 at 461-500, word 5 at 501-600, the same for long and one-letter words. A word
+     * goes again only [deleteSwipeHysteresis] short of its threshold, so jitter never flickers.
+     */
+    val deleteSwipeBase = 55f * density
+    val deleteSwipeStep = 35f * density
     val deleteSwipeHysteresis = 4f * density
 
     val moreKeys = MoreKeysMetrics.forDensity(density)
@@ -160,19 +169,20 @@ object TouchRules {
     }
 
     /**
-     * Words a swipe [dx] pixels left from Delete selects, given [current]: the first word as soon as the
-     * swipe starts, one more per [TouchConfig.deleteSwipeStep], with hysteresis so jitter never flickers.
+     * Words a swipe [dx] pixels left from Delete selects, given the [current] count: none before
+     * [TouchConfig.deleteSwipeBase], then one more per [TouchConfig.deleteSwipeStep], each exactly at its
+     * threshold on the way out. Moving back, a word goes only [TouchConfig.deleteSwipeHysteresis] short
+     * of its threshold, so jitter at a boundary never flickers.
      */
     fun swipeWords(dx: Float, current: Int, cfg: TouchConfig): Int {
-        if (dx <= cfg.deleteSwipeZero) return 0
-        val step = cfg.deleteSwipeStep
-        val raw = ((dx - cfg.deleteSwipeBase) / step).toInt() + 1
-        return when {
-            raw > current -> if (dx >= cfg.deleteSwipeBase + current * step + cfg.deleteSwipeHysteresis) raw else current
-            raw < current -> if (dx <= cfg.deleteSwipeBase + (current - 1) * step - cfg.deleteSwipeHysteresis) raw else current
-            else -> current
-        }
+        val exact = swipeWordsAt(dx, cfg)
+        if (exact >= current) return exact
+        return minOf(current, swipeWordsAt(dx + cfg.deleteSwipeHysteresis, cfg))
     }
+
+    /** Words at [dx] without hysteresis: 0 before the base, then 1 + whole steps past it. */
+    private fun swipeWordsAt(dx: Float, cfg: TouchConfig): Int =
+        if (dx < cfg.deleteSwipeBase) 0 else floor((dx - cfg.deleteSwipeBase) / cfg.deleteSwipeStep).toInt() + 1
 
     /**
      * Characters the cursor moves for a trackpad drag [dx] px from where the finger went down (negative

@@ -18,16 +18,49 @@ class TouchRulesTest {
         assertEquals(0, TouchRules.spanForWordsFromEnd("", 3))
     }
 
+    /** Gboard's phone: 3 px per dp, as the lead's swipe lengths are measured. */
+    private val phone = TouchConfig(density = 3f)
+
     @Test fun swipeWordsStepWithHysteresis() {
-        assertEquals(0, TouchRules.swipeWords(10f, 0, cfg))
-        assertEquals(1, TouchRules.swipeWords(18f, 0, cfg))
-        // The second word needs 12 + 24 + 4 dp.
-        assertEquals(1, TouchRules.swipeWords(39f, 1, cfg))
-        assertEquals(2, TouchRules.swipeWords(40f, 1, cfg))
-        // Coming back, it drops a word only 4 dp past the boundary.
-        assertEquals(2, TouchRules.swipeWords(34f, 2, cfg))
-        assertEquals(1, TouchRules.swipeWords(32f, 2, cfg))
-        assertEquals(0, TouchRules.swipeWords(14f, 1, cfg))
+        // Rising from nothing, each word exactly at its threshold: 165, 270, 375, 480, 585 px.
+        val rising = listOf(164 to 0, 165 to 1, 269 to 1, 270 to 2, 374 to 2, 375 to 3, 479 to 3, 480 to 4, 584 to 4, 585 to 5)
+        for ((dx, words) in rising) assertEquals("$dx px from 0", words, TouchRules.swipeWords(dx.toFloat(), 0, phone))
+        // The same rising one word at a time, as a swipe moves.
+        var current = 0
+        for ((dx, words) in rising) {
+            current = TouchRules.swipeWords(dx.toFloat(), current, phone)
+            assertEquals("$dx px rising", words, current)
+        }
+        // Moving back, a word goes only 4 dp (12 px) short of its threshold.
+        assertEquals(2, TouchRules.swipeWords(259f, 2, phone))
+        assertEquals(1, TouchRules.swipeWords(257f, 2, phone))
+        assertEquals(1, TouchRules.swipeWords(153f, 1, phone))
+        assertEquals(0, TouchRules.swipeWords(152f, 1, phone))
+        // Back from three words in one move: straight to what the hysteresis leaves.
+        assertEquals(1, TouchRules.swipeWords(200f, 3, phone))
+        assertEquals(0, TouchRules.swipeWords(10f, 3, phone))
+    }
+
+    @Test fun swipeWordsFollowGboardsMeasuredSwipes() {
+        // The lead's 500 ms swipes from Delete over 'hello how are you ' (Gboard 15.1): words deleted per length.
+        val gboard = listOf(120 to 0, 170 to 1, 230 to 1, 300 to 2, 380 to 3, 460 to 3, 560 to 4, 680 to 5)
+        for ((px, words) in gboard) {
+            var current = 0
+            // Rising in 8 px steps as the finger moves, as a swipe does, then the end.
+            var dx = 0
+            while (dx < px) {
+                current = TouchRules.swipeWords(dx.toFloat(), current, phone)
+                dx += 8
+            }
+            current = TouchRules.swipeWords(px.toFloat(), current, phone)
+            assertEquals("$px px", words, current)
+        }
+        // Word-based, not character-based: 'internationalization is hard ' and one-letter words alike.
+        val long = "internationalization is hard "
+        assertEquals("hard ".length, TouchRules.spanForWordsFromEnd(long, TouchRules.swipeWords(220f, 0, phone)))
+        assertEquals(long.length, TouchRules.spanForWordsFromEnd(long, TouchRules.swipeWords(420f, 0, phone)))
+        assertEquals("j k ".length, TouchRules.spanForWordsFromEnd("a b c d e f g h i j k ", TouchRules.swipeWords(300f, 0, phone)))
+        assertEquals("g h i j k ".length, TouchRules.spanForWordsFromEnd("a b c d e f g h i j k ", TouchRules.swipeWords(600f, 0, phone)))
     }
 
     @Test fun aHeldDeleteNeverSpeedsUpToWords() {
