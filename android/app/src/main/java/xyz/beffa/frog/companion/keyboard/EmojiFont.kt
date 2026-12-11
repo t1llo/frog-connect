@@ -18,6 +18,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * How the keyboard draws an emoji glyph, in two parts.
@@ -34,7 +35,9 @@ import kotlin.math.abs
  * does not wait on it; drawing then costs a hash lookup. The offsets are whole pixels, rounded as
  * Gboard rounds them ([cellDrop]). They are measured with the system font, so they only move glyphs
  * the system font draws. Some glyphs also sit one pixel further left in Gboard than their bounds
- * put them; [EmojiNudge] lists them, as measured data rather than a rule.
+ * put them; [EmojiNudge] lists them, as measured data rather than a rule. Gboard also cuts a few
+ * glyphs to a box as wide as their bounds, centred on the cell ([cellClipHalfWidth]); [EmojiClip]
+ * lists the ones measured, again as data, and [place] records that box for them.
  *
  * Artwork ([start], [ENABLED]): the newest Noto Color Emoji from the phone's font provider (Google
  * Play services) through androidx.emoji2's default config, so nothing is bundled. EmojiCompat loads
@@ -49,8 +52,8 @@ internal object EmojiFont {
     /**
      * Off switch for the downloaded artwork: false draws every emoji with the system font (parity
      * ledger C49a). Off because Gboard 15.1 draws the system font's artwork: on the Android 16 test
-     * phone its grid, search and popup cells match the system font once placed by their bounds (all
-     * but the person climbing), while the downloaded font (loaded in about 0.5 s, 3796 of 3796 emoji
+     * phone its grid, search and popup cells match the system font once placed by their bounds and
+     * clipped where Gboard clips them ([EmojiClip], the person climbing included), while the downloaded font (loaded in about 0.5 s, 3796 of 3796 emoji
      * matched in about 0.2 s on the worker) draws a newer melting face, loudly crying face and many
      * people than Gboard does.
      *
@@ -70,8 +73,12 @@ internal object EmojiFont {
     /** The emoji every other emoji is placed against (the cells were fitted to it). */
     private const val REFERENCE = "\uD83D\uDE00"
 
-    /** How the emoji of one text size are placed: whole pixels down from the shared baseline. */
-    private class Placement(val size: Float, val drops: Map<String, Int>)
+    /**
+     * How the emoji of one text size are placed: whole pixels down from the shared baseline, and the
+     * half-width of the clip ([cellClipHalfWidth]) of the [EmojiClip] members whose bounds are off
+     * their advance's centre.
+     */
+    private class Placement(val size: Float, val drops: Map<String, Int>, val clips: Map<String, Float>)
 
     /** One [Placement] per registered text size. Replaced whole, never changed in place. */
     @Volatile private var placements: Array<Placement> = emptyArray()
@@ -245,11 +252,27 @@ internal object EmojiFont {
 
     private fun placeLater(catalog: EmojiCatalog, size: Float) {
         placer.execute {
-            val placement = place(catalog, size, SystemClock.elapsedRealtime())
-            // Only [placer]'s one thread writes it; the draws read the volatile snapshot.
-            placements += placement
+            install(place(catalog, size, SystemClock.elapsedRealtime()))
             main.post { listeners.toList().forEach { it() } }
         }
+    }
+
+    /**
+     * Sets how emoji drawn at [size] are placed: [drops] in whole pixels, [clips] as clip half-widths
+     * in pixels ([cellClipHalfWidth]), replacing an earlier placement of that size. [placer]'s thread
+     * (and JVM tests, which cannot measure glyphs) only; the draws read the volatile snapshot.
+     */
+    internal fun install(size: Float, drops: Map<String, Int>, clips: Map<String, Float>) {
+        install(Placement(size, drops, clips))
+    }
+
+    private fun install(placement: Placement) {
+        placements = placements.filter { it.size != placement.size }.toTypedArray() + placement
+    }
+
+    /** Drops every placement ([install]): JVM tests, so one test's placement never reaches another. */
+    internal fun clearPlacements() {
+        placements = emptyArray()
     }
 
     private fun place(catalog: EmojiCatalog, size: Float, t0: Long): Placement {
@@ -260,21 +283,52 @@ internal object EmojiFont {
         val refBottom = r.bottom
         val all = catalog.allEmoji()
         val out = HashMap<String, Int>()
+        val clips = HashMap<String, Float>()
+        val clipped = EmojiClip.members(catalog)
         if (refBottom > refTop) {
             for (e in all) {
                 r.setEmpty()
-                try {
+                val clip = e in clipped
+                val advance = try {
                     paint.getTextBounds(e, 0, e.length, r)
+                    if (clip) paint.measureText(e) else 0f
                 } catch (_: RuntimeException) {
                     continue
                 }
                 val drop = cellDrop(refTop, refBottom, r.top, r.bottom)
                 if (drop != 0) out[e] = drop
+                if (!clip) continue
+                val half = cellClipHalfWidth(advance, r.left, r.right)
+                if (half > 0f) clips[e] = half
             }
         }
-        Log.i(TAG, "placed ${out.size} of ${all.size} emoji at ${size}px off the shared centre in ${SystemClock.elapsedRealtime() - t0} ms")
-        return Placement(size, out)
+        Log.i(
+            TAG,
+            "placed ${out.size} of ${all.size} emoji at ${size}px off the shared centre, ${clips.size} clipped, " +
+                "in ${SystemClock.elapsedRealtime() - t0} ms",
+        )
+        return Placement(size, out, clips)
     }
+
+    /**
+     * Half the width of the box Gboard clips an [EmojiClip] member to in a cell, or 0 when that box
+     * cuts nothing worth a clip. Gboard clips such a glyph to a box as wide as its bounds ([left] to
+     * [right], whole pixels from getTextBounds, relative to the glyph's origin) but centred on the cell, where the
+     * glyph's advance ([advance], measureText) is centred, so a glyph whose bounds sit off its
+     * advance's centre loses that much on one side: the person climbing's rock 13 px on the left,
+     * the merperson's tail 7 px on the right (skin_tone__gboard r17c and r18c, both themes, whose cut
+     * edges this puts on Gboard's pixel for all five clipped cells there, and on no other cell). 0
+     * when the bounds are within a pixel of the centre ([CLIP_MIN_OFF_PX]), so the clip never trims a
+     * centred glyph's antialiased edge.
+     */
+    fun cellClipHalfWidth(advance: Float, left: Int, right: Int): Float {
+        if (right <= left || advance <= 0f) return 0f
+        val off = abs((left + right) / 2f - advance / 2f)
+        return if (off < CLIP_MIN_OFF_PX) 0f else (right - left) / 2f
+    }
+
+    /** How far off its advance's centre a glyph's bounds must sit for [drawInCell] to clip it. */
+    const val CLIP_MIN_OFF_PX = 1f
 
     /**
      * How many whole pixels down a glyph whose bounds run from [top] to [bottom] (relative to its
@@ -295,8 +349,10 @@ internal object EmojiFont {
      * Gboard's pixel (r14c and r16c, both themes), so the nudge would put them a second pixel left. A
      * glyph from the downloaded font is moved neither way: the drops and the nudge were both measured
      * on the system font's artwork (and [ENABLED] is false, so that branch does not run today).
-     * Allocation-free: one hash lookup for the nudge, one for the drop. The strip draws with
-     * [drawCentered], unmoved.
+     * An [EmojiClip] member with a clip ([cellClipHalfWidth]) is clipped to that half-width either side of [cx],
+     * the cell's centre before the nudge (as Gboard's box is), with whole-pixel edges (Gboard's cut
+     * edges are sharp). Allocation-free: one hash lookup each for the nudge, the drop and the clip.
+     * The strip draws with [drawCentered], unmoved and unclipped.
      */
     fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint, nudge: Boolean = true) {
         if (glyphs.containsKey(emoji)) {
@@ -311,7 +367,17 @@ internal object EmojiFont {
         val drop = best?.drops?.get(emoji)
         val dy = if (best == null || drop == null) 0f else if (best.size == size) drop.toFloat() else drop * size / best.size
         val x = if (nudge && emoji in nudged) cx - EmojiNudge.PX else cx
-        drawCentered(canvas, emoji, x, baseline + dy, paint)
+        val half = best?.clips?.get(emoji)
+        if (best == null || half == null) {
+            drawCentered(canvas, emoji, x, baseline + dy, paint)
+            return
+        }
+        val hw = if (best.size == size) half else half * size / best.size
+        val y = baseline + dy
+        val saved = canvas.save()
+        canvas.clipRect(floor(cx - hw + 0.5f), y - 2f * size, floor(cx + hw + 0.5f), y + size)
+        drawCentered(canvas, emoji, x, y, paint)
+        canvas.restoreToCount(saved)
     }
 
     /**
@@ -325,6 +391,42 @@ internal object EmojiFont {
         val glyph = glyphs[emoji]
         if (glyph != null) glyph.draw(canvas, cx, baseline, paint) else canvas.drawText(emoji, cx, baseline, paint)
         paint.textAlign = align
+    }
+}
+
+/**
+ * The emoji Gboard 15.1 visibly cuts in its grid: the person climbing (its rock cut at x = 153 in
+ * skin_tone, where Frog drew it from 140), the person raising hand, the deaf person, the person
+ * running and the merperson. Each is clipped to a box as wide as its bounds about the cell centre
+ * ([EmojiFont.cellClipHalfWidth]), which puts all five cut edges on Gboard's pixel (skin_tone r17c
+ * and r18c, light and dark).
+ *
+ * This is measured data, not a rule (parity ledger C49a). The same box applied to every glyph
+ * would cut about 200 others of the system font (the speakers, cup with straw, pushing hands and
+ * more), mostly in tabs no Gboard capture covers yet (Objects, Food, Animals, Activities), so they
+ * stay whole until a capture shows Gboard cutting them. Each listed cell brings its tone and gender
+ * forms (the popup draws them), but only those whose bounds the device measures off centre are
+ * clipped ([EmojiFont.CLIP_MIN_OFF_PX]). Add to the list from new captures only.
+ */
+internal object EmojiClip {
+    /** The measured cells, as the catalog spells them. */
+    val CELLS: List<String> = listOf(
+        "🧗", // 🧗 person climbing
+        "🙋", // 🙋 person raising hand
+        "🧏", // 🧏 deaf person
+        "🏃", // 🏃 person running
+        "🧜", // 🧜 merperson
+    )
+
+    /** [CELLS] in [catalog], each with all its variants. Off the main thread; about a hundred strings. */
+    fun members(catalog: EmojiCatalog): Set<String> {
+        val out = HashSet<String>()
+        for (e in CELLS) {
+            val cell = catalog.cellOf(e) ?: continue
+            out.add(cell.emoji)
+            out.addAll(cell.variants)
+        }
+        return out
     }
 }
 

@@ -47,14 +47,31 @@ class AutofillLayoutTest {
         assertEquals(804, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = false))
     }
 
+    @Test fun loginChipInsetsMatchTheClipChips() {
+        // 3 px per dp: 16 px before the key icon (was 36), 6 px after it (was 18), 27 px after the text
+        // (was 36). With the icon's and the text's own insets: 21, 26 and 40 px, the clip chip's.
+        assertEquals(16, AutofillLayout.px(AutofillLayout.CHIP_START_DP, 3f, 1f))
+        assertEquals(6, AutofillLayout.px(AutofillLayout.ICON_END_DP, 3f, 1f))
+        assertEquals(27, AutofillLayout.px(AutofillLayout.CHIP_END_DP, 3f, 1f))
+        val before = 36 + 18 + 36
+        val after = AutofillLayout.px(AutofillLayout.CHIP_START_DP, 3f, 1f) +
+            AutofillLayout.px(AutofillLayout.ICON_END_DP, 3f, 1f) + AutofillLayout.px(AutofillLayout.CHIP_END_DP, 3f, 1f)
+        // The r18c demo login was 585 px wide (x 445 to 1029): now 544.
+        assertEquals(41, before - after)
+        // Scaled like the chip one-handed and floating.
+        val k = FloatingGeometry.BAR_CONTROL_SCALE
+        assertEquals((16f / 3f * 3f * k).let { Math.round(it) }, AutofillLayout.px(AutofillLayout.CHIP_START_DP, 3f, k))
+        assertTrue(AutofillLayout.px(AutofillLayout.CHIP_END_DP, 3f, k) < 27)
+    }
+
     @Test fun theLeadingChipAndTheLoginsAreCentredAsAGroup() {
-        // extras_autofill: the masked clip chip, the 24 px gap, then the 584 px login, centred on 1080 px.
-        assertEquals(51, AutofillLayout.rowStart(1080, intArrayOf(370, 584), 24, 12))
-        // Frog's 14-dot chip is 372 px (Gboard's x 354 to 725): the group starts at x 50.
-        assertEquals(50, AutofillLayout.rowStart(1080, intArrayOf(372, 584), 24, 12))
-        assertEquals(50, AutofillLayout.rowStart(1080, 372 + 24 + 584, 12))
+        // extras_autofill: the masked clip chip, the 24 px gap, then the 544 px login, centred on 1080 px.
+        assertEquals(71, AutofillLayout.rowStart(1080, intArrayOf(370, 544), 24, 12))
+        // Frog's 14-dot chip is 372 px (Gboard's x 354 to 725): the group starts at x 70.
+        assertEquals(70, AutofillLayout.rowStart(1080, intArrayOf(372, 544), 24, 12))
+        assertEquals(70, AutofillLayout.rowStart(1080, 372 + 24 + 544, 12))
         // A login alone stays where it was: centred.
-        assertEquals((1080 - 584) / 2, AutofillLayout.rowStart(1080, intArrayOf(584), 24, 12))
+        assertEquals((1080 - 544) / 2, AutofillLayout.rowStart(1080, intArrayOf(544), 24, 12))
         // Too wide for the strip: from the row's inset, scrolling from there.
         assertEquals(12, AutofillLayout.rowStart(1080, intArrayOf(370, 700), 24, 12))
         assertEquals(138, AutofillLayout.rowStart(1080, intArrayOf(389, 584), 24, 138))
@@ -73,7 +90,7 @@ class AutofillLayoutTest {
         assertTrue(start + 389 + 24 + login <= 1080 - side)
         // No chip: the whole row, as before.
         assertEquals(804, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = false, leadPx = 0))
-        // A password field's masked chip leaves the 584 px demo login its size (1056 - 372 - 24 = 660).
+        // A password field's masked chip leaves the 544 px demo login its size (1056 - 372 - 24 = 660).
         assertEquals(660, AutofillLayout.maxChipWidth(1080, 3f, 1f, passwordField = true, leadPx = 372))
         // Never under 48 dp, however wide the chip (it then scrolls).
         assertEquals(144, AutofillLayout.maxChipWidth(743, 3f, 1f, passwordField = false, leadPx = 389))

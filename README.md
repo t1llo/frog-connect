@@ -211,7 +211,7 @@ licence texts ship in the app (Settings → Open-source licences):
   LatinIME (Apache License 2.0). Notice:
   [`aosp-latinime.txt`](android/app/src/main/assets/licenses/aosp-latinime.txt).
 - **Icons**: Material Icons (Copyright Google LLC, Apache License 2.0) on the app's screens, from
-  `material-icons-core` and in four drawables. Notice:
+  `material-icons-core` and in four drawables, and the keyboard's palette glyph from Material Symbols. Notice:
   [`material-icons.txt`](android/app/src/main/assets/licenses/material-icons.txt).
 - **Libraries**: AndroidX and Jetpack Compose (The Android Open Source Project), Kotlin, kotlinx.coroutines
   and kotlinx.serialization (JetBrains), ZXing and ZXing Android Embedded, JSpecify and Guava
