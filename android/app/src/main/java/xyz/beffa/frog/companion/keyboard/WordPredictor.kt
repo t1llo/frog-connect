@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard
 
 import java.util.Locale
+import java.util.PriorityQueue
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -1112,7 +1113,13 @@ class WordPredictor(
             dictionaryPredictions(scores, shown)
             for (key in byScore(scores)) take(key, shown.getValue(key))
         }
-        if (out.size < limit) for ((key, word) in ownCommonest(limit + out.size + 1)) take(key, word.display)
+        // The person's commonest words, as many as it takes past those already shown, removed or offensive.
+        var n = limit + out.size + 1
+        while (out.size < limit) {
+            for ((key, word) in ownCommonest(n)) take(key, word.display)
+            if (n >= history.wordCount) break
+            n *= 4
+        }
         val primary = lexicons.firstOrNull()
         var rank = 0
         while (primary != null && out.size < limit && rank < primary.size) {
@@ -1141,11 +1148,21 @@ class WordPredictor(
         return byScore(scores)
     }
 
-    /** The person's [n] most used words, with their entries. */
+    /**
+     * The person's [n] most used words with their entries, most used first (ties in key order), picked in
+     * one pass over their words without sorting them all.
+     */
     private fun ownCommonest(n: Int): List<Pair<String, UserHistory.Word>> {
-        val all = ArrayList<Pair<String, UserHistory.Word>>(history.wordCount)
-        history.forEachWord { key, word -> all.add(key to word) }
-        return all.sortedWith(compareByDescending<Pair<String, UserHistory.Word>> { it.second.count }.thenBy { it.first }).take(n)
+        if (n <= 0) return emptyList()
+        // The worst of the best n so far at the head.
+        val heap = PriorityQueue<Pair<String, UserHistory.Word>>(n + 1, OWN_COMMONEST.reversed())
+        history.forEachWord { key, word ->
+            val worst = heap.peek()
+            if (heap.size >= n && worst != null && word.count < worst.second.count) return@forEachWord
+            heap.add(key to word)
+            if (heap.size > n) heap.poll()
+        }
+        return heap.sortedWith(OWN_COMMONEST)
     }
 
     private fun Lexicon.Followers?.lacks(w: Int): Boolean = this == null || costOf(w).isNaN()
@@ -1542,5 +1559,8 @@ class WordPredictor(
 
         /** The shortest typed word [ownCorrection] may correct. */
         private const val OWN_CORRECTION_MIN = 4
+
+        /** [ownCommonest]'s order: most used first, ties in key order. */
+        private val OWN_COMMONEST = compareByDescending<Pair<String, UserHistory.Word>> { it.second.count }.thenBy { it.first }
     }
 }

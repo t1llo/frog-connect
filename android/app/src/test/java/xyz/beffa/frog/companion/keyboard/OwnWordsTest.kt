@@ -145,6 +145,19 @@ class OwnWordsTest {
         assertEquals(listOf("merci", "gäll"), own(history).predict(TypingContext("chunsch"), 3).take(2))
     }
 
+    /** The words written most fill the strip in order of use, however many words the person has. */
+    @Test fun theWordsWrittenMostAreFoundAmongMany() {
+        val history = UserHistory()
+        fun word(i: Int) = "wort" + ('a' + i / 26) + ('a' + i % 26)
+        for (i in 0 until 400) history.learn(word(i), null, weight = 1 + i % 7)
+        history.learn("chunsch", null, weight = 50)
+        history.learn("grüezi", null, weight = 40)
+        history.learn("merci", null, weight = 30)
+        history.learn("gäll", null, weight = 30)
+        // Never the word just written; ties in key order ("gäll" before "merci", then the first of the 7s).
+        assertEquals(listOf("grüezi", "gäll", "merci", "wortag"), own(history).predict(TypingContext("chunsch"), 4))
+    }
+
     @Test fun aNewPersonStillGetsWords() {
         assertEquals(3, own(UserHistory()).predict(TypingContext("chunsch"), 3).size)
     }
