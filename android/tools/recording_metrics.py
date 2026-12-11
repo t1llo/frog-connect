@@ -393,16 +393,20 @@ def patch_diff(rgb, ref, xy, half):
 
 def press_per_tap(times, pressed, key_taps, mode, offset, window, between=None):
     """Pressed frames (indices) shared out to the taps of one key. On the scripted clock ('time') a tap
-    owns the pressed frames from DOWN + offset - before to DOWN + offset + after, cut half a frame before
-    the next tap of the key's DOWN + offset; in the in-order fallback ('order') `between` gives each tap's (lo, hi) ms.
+    owns the pressed frames from DOWN + offset - before to DOWN + offset + after, cut at the midpoint of
+    its DOWN and the neighbouring taps' of the same key (the offset comes from the preview bubbles, so it
+    carries their latency, and a press without a preview may show a little earlier or later than that);
+    in the in-order fallback ('order') `between` gives each tap's (lo, hi) ms.
     A frame belongs to one tap at most. Returns (frames per tap, the stray pressed frames)."""
     before, after = window
     per_tap, owned = [], set()
     for k, t in enumerate(key_taps if mode != 'none' else ()):
         if mode == 'time':
             lo, hi = t['down_ms'] + offset - before, t['down_ms'] + offset + after
-            if k + 1 < len(key_taps):  # half a frame early: the offset comes from frame times
-                hi = min(hi, key_taps[k + 1]['down_ms'] + offset - FRAME_MS / 2)
+            if k > 0:
+                lo = max(lo, (key_taps[k - 1]['down_ms'] + t['down_ms']) / 2 + offset)
+            if k + 1 < len(key_taps):
+                hi = min(hi, (t['down_ms'] + key_taps[k + 1]['down_ms']) / 2 + offset)
         else:
             lo, hi = between(t)
         n = 0
@@ -1121,6 +1125,8 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
     # shows until the keyboard reacts), or every drag frame when it never changes
     changed = [i for i in drag if st[i]['state'] != st[pre]['state']]
     react = [i for i in drag if i >= changed[0]] if changed else drag
+    # the lift's state: the first frame after it that differs from the drag's last state; after_ms
+    # is its delay, gated against Gboard's so a late reaction fails even when the state is right
     first_after = next((i for i in after if st[i]['state'] != last_drag), None)
     one_s = max((i for i in range(len(fr)) if ms[i] <= up + 1000), default=len(fr) - 1)
     before_w, after_w = field_words(fr.luma(pre), g), field_words(fr.luma(one_s), g)
@@ -1131,6 +1137,7 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
         'drag_runs': _runs_of([st[i]['state'] for i in drag], [times[i] for i in drag], down / 1000),
         'drag_states': sorted({st[i]['state'] for i in react}),
         'drag_chip': bool(react) and all(st[i]['state'] == 'chip' for i in react),
+        'react_ms': ms[changed[0]] - down if changed else None,
         'after_runs': _runs_of([st[i]['state'] for i in after], [times[i] for i in after], up / 1000),
         'after_extents': sorted({st[i]['extent'] for i in after if st[i]['state'] == 'text'}),
         'after_state': fa['state'] if fa else None,
@@ -1362,8 +1369,15 @@ def _undo_verdicts(results):
             if not G or not F or 'drag_states' not in G or 'drag_states' not in F:
                 continue
             tag = '%s %s' % (scene[len('rec_'):], th)
-            lines.append('UNDO DRAG (%s): Gboard %s, Frog %s (gate: chip in every drag frame from the strip\'s first change): %s'
-                         % (tag, '+'.join(G['drag_states']) or '-', '+'.join(F['drag_states']) or '-', 'pass' if F['drag_chip'] else 'FAIL'))
+
+            def drag(r):
+                return '%s from %s' % ('+'.join(r['drag_states']) or '-',
+                                       'never' if r.get('react_ms') is None else '%+.0f ms' % r['react_ms'])
+            gr, frr = G.get('react_ms'), F.get('react_ms')
+            in_time = (gr is None) == (frr is None) and (gr is None or abs(frr - gr) <= FRAME_MS)
+            lines.append('UNDO DRAG (%s): Gboard %s, Frog %s (gate: chip in every drag frame from the strip\'s first change, '
+                         'that change within %d ms of Gboard\'s): %s'
+                         % (tag, drag(G), drag(F), FRAME_MS, 'pass' if F['drag_chip'] and in_time else 'FAIL'))
 
             def after(r):
                 if not r['after_state']:
@@ -1372,9 +1386,10 @@ def _undo_verdicts(results):
                 return '%s%s at %+.0f ms' % (r['after_state'], '' if not e else ' x%d-%d y%d-%d' % (e[0], e[2], e[1], e[3]), r['after_ms'])
             ge, fe = G['after_extent'], F['after_extent']
             ok = (F['after_state'] == 'text' and ge is not None and fe is not None
-                  and all(abs(a - b) <= TEXT_TOL_PX for a, b in zip(ge, fe)))
-            lines.append('UNDO AFTER LIFT (%s): Gboard %s, Frog %s (gate: text, extents within %d px of Gboard\'s): %s'
-                         % (tag, after(G), after(F), TEXT_TOL_PX, 'pass' if ok else 'FAIL'))
+                  and all(abs(a - b) <= TEXT_TOL_PX for a, b in zip(ge, fe))
+                  and G['after_ms'] is not None and abs(F['after_ms'] - G['after_ms']) <= FRAME_MS)
+            lines.append('UNDO AFTER LIFT (%s): Gboard %s, Frog %s (gate: text, extents within %d px and delay within %d ms of Gboard\'s): %s'
+                         % (tag, after(G), after(F), TEXT_TOL_PX, FRAME_MS, 'pass' if ok else 'FAIL'))
             lines.append('UNDO WORDS (%s): deleted Gboard %d, Frog %d (gate: the same): %s'
                          % (tag, G['words_deleted'], F['words_deleted'], 'pass' if G['words_deleted'] == F['words_deleted'] else 'FAIL'))
     return lines
@@ -1498,6 +1513,7 @@ def report(results):
             ('Delete down / lift s', ok(lambda r: '%.3f / %.3f' % (r['down_s'], r['up_s']))),
             ('strip before the touch', ok(lambda r: r['pre_state'])),
             ('drag runs (state frames)', ok(lambda r: _runs_str(r['drag_runs'])[:23])),
+            ('  first change ms', ok(lambda r: _f(r.get('react_ms'), '%+.0f'))),
             ('  chip from first change', ok(lambda r: 'yes' if r['drag_chip'] else 'no')),
             ('after-lift runs, 2 s', ok(lambda r: _runs_str(r['after_runs'])[:23])),
             ('first change after lift', ok(lambda r: '-' if not r['after_state'] else '%s %+.0f ms' % (r['after_state'], r['after_ms']))),

@@ -176,14 +176,24 @@ class TypingTest(unittest.TestCase):
         self.assertEqual(sp['stray'][0]['rgb'], SPACE_DOWN)
 
     def test_delete_frames_per_tap(self):
-        # the first Delete shows pressed in two frames, the second in one; 120 ms apart, so the first
-        # tap's window ends where the second's DOWN shows
+        # the first Delete shows pressed in two frames, the second in one; 120 ms apart, so the taps
+        # share the frames at the midpoint of their DOWNs
         dl = self.r['del']
         self.assertEqual(dl['rest_rgb'], DEL_REST)
         self.assertEqual(dl['per_tap'], [2, 1])
         self.assertAlmostEqual(dl['mean_per_tap'], 1.5)
         self.assertEqual(dl['stray'], [])
         self.assertAlmostEqual(self.r['space']['mean_per_tap'], 1.0)
+
+    def test_press_frames_split_at_the_midpoint_of_the_downs(self):
+        # Delete taps 120 ms apart; on the preview clock (offset 900) their DOWNs show at 1000, 1120,
+        # 1240. The second press shows 30 ms early (no preview latency): still the second tap's, as is the
+        # third tap's frame 50 ms late.
+        taps = [{'down_ms': d} for d in (100, 220, 340)]
+        times = [t / 1000 for t in (1005, 1022, 1090, 1107, 1290, 1500)]
+        per_tap, stray = M.press_per_tap(times, list(range(6)), taps, 'time', 900, (50, 200))
+        self.assertEqual(per_tap, [2, 2, 1])
+        self.assertEqual(stray, [5])
 
     def test_one_bubble_at_a_time(self):
         st = self.r['stacking']
@@ -322,20 +332,24 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(all(l.endswith('pass') for l in v if l.split(' (')[0] in ('ONSET', 'LIVE HOLD', 'DETACHED DOT')), v)
 
     def test_undo_lines(self):
-        G = {'drag_states': ['chip'], 'drag_chip': True, 'after_state': 'text', 'after_ms': 3.0,
+        G = {'drag_states': ['chip'], 'drag_chip': True, 'react_ms': 246.0, 'after_state': 'text', 'after_ms': 3.0,
              'after_extent': (487, 1571, 569, 1611), 'words_deleted': 1}
-        F = {'drag_states': ['toolbar'], 'drag_chip': False, 'after_state': 'pill', 'after_ms': 503.0,
+        F = {'drag_states': ['toolbar'], 'drag_chip': False, 'react_ms': 194.0, 'after_state': 'pill', 'after_ms': 503.0,
              'after_extent': None, 'words_deleted': 3}
         v = M.verdicts({'rec_undo_chip': {('gboard', 'light'): G, ('frog', 'light'): F}})
         self.assertEqual(v, [
-            "UNDO DRAG (undo_chip light): Gboard chip, Frog toolbar (gate: chip in every drag frame from the strip's first change): FAIL",
+            "UNDO DRAG (undo_chip light): Gboard chip from +246 ms, Frog toolbar from +194 ms (gate: chip in every drag frame "
+            "from the strip's first change, that change within 17 ms of Gboard's): FAIL",
             "UNDO AFTER LIFT (undo_chip light): Gboard text x487-569 y1571-1611 at +3 ms, Frog pill at +503 ms "
-            "(gate: text, extents within 2 px of Gboard's): FAIL",
+            "(gate: text, extents within 2 px and delay within 17 ms of Gboard's): FAIL",
             'UNDO WORDS (undo_chip light): deleted Gboard 1, Frog 3 (gate: the same): FAIL'])
-        F = dict(G, after_extent=(488, 1570, 571, 1611), after_ms=20.0)
+        F = dict(G, after_extent=(488, 1570, 571, 1611), after_ms=20.0, react_ms=260.0)
         v = M.verdicts({'rec_undo_chip_380': {('gboard', 'dark'): G, ('frog', 'dark'): F}})
         self.assertTrue(all(l.endswith('pass') for l in v), v)
         self.assertTrue(v[0].startswith('UNDO DRAG (undo_chip_380 dark)'))
+        for late in (dict(F, after_ms=500.0), dict(F, react_ms=700.0), dict(F, react_ms=None)):
+            v = M.verdicts({'rec_undo_chip': {('gboard', 'dark'): G, ('frog', 'dark'): late}})
+            self.assertEqual([l.endswith('FAIL') for l in v], [late['react_ms'] != 260.0, late['after_ms'] != 20.0, False], v)
 
 
 # rec_glide ---------------------------------------------------------------------------------------------
@@ -674,16 +688,16 @@ class StripStateTest(unittest.TestCase):
 UNDO_OFFSET = -500  # recording ms minus script ms
 
 
-def undo_state(t, drag='chip', after='text', lift_ms=17):
+def undo_state(t, drag='chip', after='text', lift_ms=17, react_ms=200):
     """rec_undo_chip on the scripted clock: the typed words' bubbles, the strip (words; for the first
-    200 ms of the drag still words, then `drag`; `after` from lift_ms after the lift), the field."""
+    react_ms of the drag still words, then `drag`; `after` from lift_ms after the lift), the field."""
     ms = t * 1000
     taps = M.scripted_taps('rec_undo_chip')
     swipe = taps[-1]
     bubbles = sorted(tp['key'] for tp in taps[:-1] if len(tp['key']) == 1
                      and tp['down_ms'] + UNDO_OFFSET + LATENCY_MS <= ms < tp['up_ms'] + UNDO_OFFSET + LATENCY_MS + 40)
     down, up = swipe['down_ms'] + UNDO_OFFSET + LATENCY_MS, swipe['up_ms'] + UNDO_OFFSET
-    kind = 'words' if ms < down + 200 else drag if ms < up + lift_ms else after
+    kind = 'words' if ms < down + react_ms else drag if ms < up + lift_ms else after
     words = FIELD_WORDS if ms < up + 100 else FIELD_WORDS[:3]
     # the finger moving on: a frame every 50 ms of the drag (Delete pressed, the selection growing)
     return {'bubbles': bubbles, 'del': 1 + int(ms - down) // 50 if down <= ms < up + LATENCY_MS else 0,
@@ -699,6 +713,7 @@ class UndoTest(unittest.TestCase):
         self.assertEqual(r['pre_state'], 'words')
         self.assertEqual([x['state'] for x in r['drag_runs']], ['words', 'chip'])
         self.assertEqual((r['drag_states'], r['drag_chip']), (['chip'], True))
+        self.assertAlmostEqual(r['react_ms'], 200, delta=M.FRAME_MS)
         self.assertEqual(r['after_state'], 'text')
         self.assertAlmostEqual(r['after_ms'], 0, delta=M.FRAME_MS)
         self.assertEqual(tuple(r['after_extent']), TEXT_BOX)
@@ -713,8 +728,33 @@ class UndoTest(unittest.TestCase):
         res = {'rec_undo_chip': {('gboard', 'light'): M.analyse_undo(vfr(undo_state, grid(6.0, 1 / 60))),
                                  ('frog', 'light'): r}}
         text = M.report(res)
-        self.assertIn('UNDO DRAG (undo_chip light): Gboard chip, Frog toolbar', text)
+        self.assertRegex(text, r'UNDO DRAG \(undo_chip light\): Gboard chip from \+\d+ ms, Frog toolbar from \+\d+ ms')
         self.assertIn('487-569 / 1571-1611', text)
+
+    def undo_lines(self, frog_state):
+        G = M.analyse_undo(vfr(undo_state, grid(6.0, 1 / 60)))
+        F = M.analyse_undo(vfr(frog_state, grid(6.0, 1 / 60)))
+        v = M.verdicts({'rec_undo_chip': {('gboard', 'light'): G, ('frog', 'light'): F}})
+        return {l.split(' (')[0]: l for l in v}, F
+
+    def test_the_same_strip_passes(self):
+        v, _ = self.undo_lines(undo_state)
+        self.assertTrue(all(l.endswith('pass') for l in v.values()), v)
+
+    def test_the_right_text_shown_late_fails(self):
+        v, F = self.undo_lines(lambda t: undo_state(t, 'chip', 'text', 500))
+        self.assertEqual(F['after_state'], 'text')
+        self.assertEqual(tuple(F['after_extent']), TEXT_BOX)
+        self.assertTrue(v['UNDO AFTER LIFT'].endswith('FAIL'), v['UNDO AFTER LIFT'])
+        self.assertTrue(v['UNDO DRAG'].endswith('pass'), v['UNDO DRAG'])
+
+    def test_a_chip_only_near_the_end_of_the_drag_fails(self):
+        v, F = self.undo_lines(lambda t: undo_state(t, react_ms=700))
+        self.assertEqual((F['drag_states'], F['drag_chip']), (['chip'], True))
+        self.assertAlmostEqual(F['react_ms'], 700, delta=M.FRAME_MS)
+        self.assertTrue(v['UNDO DRAG'].endswith('FAIL'), v['UNDO DRAG'])
+        self.assertIn('Frog chip from %+.0f ms' % F['react_ms'], v['UNDO DRAG'])
+        self.assertTrue(v['UNDO AFTER LIFT'].endswith('pass'), v['UNDO AFTER LIFT'])
 
 
 # rec_accent_cursor ---------------------------------------------------------------------------------------
