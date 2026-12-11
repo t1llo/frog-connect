@@ -26,7 +26,7 @@ class TouchConfig(
      * When the event at [eventTime] is being handled: the [clock]'s time, never before the event. The input
      * pipeline hands a touch over some ms after its event time; LatinIME (and Gboard) arm a held Delete's
      * first repeat as they handle the touch-down (Handler.sendMessageDelayed, [REPEAT_START_MS]), so Frog
-     * counts it from here too, not from the event ([nextRepeatAt] for the repeats after it).
+     * counts it from here too, not from the event ([RepeatSchedule] for the repeats after it).
      */
     fun handledAt(eventTime: Long): Long {
         val c = clock ?: return eventTime
@@ -96,47 +96,55 @@ class TouchConfig(
          * quick flick that drifts sideways still types its space (Gboard 15.1, measured by Hex).
          */
         const val TRACKPAD_MIN_MS = 180L
+        /**
+         * A letter going down while an older finger keeps its bubble (rollover, [KeyTouchMachine]) shows
+         * its own bubble this much later, so it is drawn about a 60 Hz frame after the down. r20c
+         * rec_rollover: Gboard showed two bubbles in 9 / 8 recorded frames (light / dark, 30 fps) over 16
+         * letter pairs that overlap 30 ms, about 17-19 ms a pair (30 - 12), and on the first bubble's
+         * clock its later rollover bubbles came -3 / -7 ms against Frog's -26 / -20 when both drew at the
+         * down (rec_typing, no overlap: about +20 on both), so Gboard draws the newer bubble about a frame
+         * after a rollover down. Plain typing shows at once.
+         */
+        const val ROLLOVER_PREVIEW_DELAY_MS = 12L
         /** A second Shift press this soon after the first tap's release locks caps (ViewConfiguration double-tap timeout). */
         const val DOUBLE_TAP_SHIFT_MS = 300L
         /**
-         * A held Delete deletes its first character after this hold, then one every [REPEAT_INTERVAL_MS]
-         * for as long as it is held (LatinIME 400/50). Gboard 15.1, rec_delete_hold (r04b): pressed at
-         * 1.297 s, first character gone at 1.734 s, then 71 characters by 5.279 s (49.9 ms each), never
-         * a whole word. The first is counted from when the keyboard handled the touch-down ([handledAt]), the
-         * rest as [nextRepeatAt] says.
+         * A held Delete deletes its first character after this hold, then one every 51.55 ms on average
+         * ([REPEAT_PERIOD_CENTI_MS]: LatinIME's 400/50 as Gboard runs it on a device) for as long as it is
+         * held, never a whole word.
+         * Gboard 15.1, rec_delete_hold (r04b): pressed at 1.297 s, first character gone at 1.734 s. The first
+         * is counted from when the keyboard handled the touch-down ([handledAt]), the rest as
+         * [RepeatSchedule] says.
          */
         const val REPEAT_START_MS = 400L
+        /** LatinIME's nominal repeat interval; Gboard's repeats come [REPEAT_PERIOD_CENTI_MS] apart on a device. */
         const val REPEAT_INTERVAL_MS = 50L
 
         /**
-         * What each of Gboard's repeats lags its 50 ms on a device, measured: in r07c rec_delete_hold its
-         * repeats came 51.0 ms apart (65 intervals in 3.316 s, both themes) and its 4.0 s hold stopped at
-         * "The quick brown |", 71 characters. LatinIME re-arms the repeat timer as it handles a repeat, before
-         * that repeat's delete (PointerTracker.onKeyRepeat), so its period is 50 ms plus the main looper's
-         * lateness; Gboard's was 1.0 ms there, Frog's own 0.56 ms (50.56 ms apart, 72 characters, one more).
-         * r19c: Gboard 51.2 ms apart, 71 characters again in both themes.
+         * How far apart a held Delete's repeats come on average, in hundredths of a ms: 51.55 ms
+         * ([repeatDueAt]). LatinIME re-arms the repeat timer 50 ms after it handles a repeat
+         * (PointerTracker.onKeyRepeat), so Gboard's period is 50 ms plus its main looper's lateness. Measured
+         * on r20c rec_delete_hold (a 4.0 s hold over "The quick brown fox jumps over the lazy dog and then
+         * runs back home again before dinner"), recording clock, light / dark: Gboard deleted 70 / 70
+         * characters at 51.11 / 51.29 ms each and kept "The quick brown f" (first change +398 / +384 ms after
+         * the press); Frog, on an anchored 51 ms, deleted 71 / 71 at 50.68 / 50.64 (+385 / +391). Frog's own
+         * 51 ms measuring 50.66 puts the recording clock at about 0.9934 of real time, so Gboard's true period
+         * is about 51.45 / 51.63 ms, 51.55 on average; 51 (fitted to r07c's 51.0 on the recording clock) was
+         * 0.55 ms short a repeat, 38 ms over 70, enough for a 71st delete before a 4.0 s lift. Gboard deleted
+         * 71 in r07c and r19c: its count flips with its phase, its period does not. With 51.55 the 70th
+         * delete (k = 69) is due 400 + 3557 = 3957 ms after the handled down and the 71st at 4009 (4008.5
+         * rounded up), so a 4.0 s hold deletes 70 even with its lift handled up to 8 ms late. A whole 52 ms
+         * would run 0.45 ms slow a repeat.
          */
-        const val REPEAT_LAG_MS = 1L
-
-        /** A held Delete's repeats come this far apart: Gboard's on-device cadence (51.0 ms r07c, 51.2 r19c). */
-        const val REPEAT_PERIOD_MS = REPEAT_INTERVAL_MS + REPEAT_LAG_MS
+        const val REPEAT_PERIOD_CENTI_MS = 5_155L
 
         /**
-         * When a held Delete repeats next, its repeat due at [due] handled at [handledAt]: [REPEAT_PERIOD_MS]
-         * after [due], not after the handling, so repeat n is due at the first's time + (n - 1) x 51 ms
-         * however late each timer runs or however long its delete takes. Timer lateness no longer adds up:
-         * chained from the handling (r19), Frog's light r19c hold took 51.73 ms a character against Gboard's
-         * 50.56 (recording_metrics DELETE HOLD; an earlier median of 52.9 ms counted the cursor blink), its
-         * timer about 1-3 ms late a repeat, and kept one character more than Gboard's. A 4.0 s hold
-         * now deletes 71 characters for any lift from 3.972 to 4.020 s after the down at up to 1 ms of
-         * lateness a repeat (from 3.973 s at 2 ms, 3.974 s at 3). A repeat handled a whole period late, at
-         * or after the next one's due time (a busy main thread), re-anchors the schedule [REPEAT_PERIOD_MS]
-         * after its handling instead: never two repeats back to back, never a burst to catch up.
+         * When repeat [index] (0 = the first) of a held Delete's series whose first is due at [anchor] is
+         * due: [anchor] + [index] x 51.55 ms ([REPEAT_PERIOD_CENTI_MS]), rounded to the nearest ms (halves
+         * up). The fraction is carried by the index, so it never drifts. Allocation-free.
          */
-        fun nextRepeatAt(due: Long, handledAt: Long): Long {
-            val next = due + REPEAT_PERIOD_MS
-            return if (handledAt >= next) handledAt + REPEAT_PERIOD_MS else next
-        }
+        fun repeatDueAt(anchor: Long, index: Int): Long = anchor + (index * REPEAT_PERIOD_CENTI_MS + 50L) / 100L
+
         /**
          * Two spaces this close together end the sentence. Gboard 15.1 (Hex's black-box test): a 0.87 s
          * gap gave "word. ", a 1.07 s gap did not; 1 s sits inside that bracket (LatinIME's is 1.1 s).
@@ -145,11 +153,50 @@ class TouchConfig(
     }
 }
 
+/**
+ * When a held Delete repeats: one series per Delete (each touch pointer's, the emoji bar's), reused press
+ * after press, so nothing is allocated per press or repeat.
+ *
+ * Repeat k (0 = the first, [TouchConfig.REPEAT_START_MS] after the handled touch-down) is due at
+ * [TouchConfig.repeatDueAt] of the series' anchor and k: 51.55 ms apart on average, however late each
+ * timer runs or however long its delete takes, so lateness never adds up. Chained from each handling
+ * (r19), Frog's timer ran about 1-3 ms late a repeat and its light r19c hold took 51.73 ms a character
+ * against Gboard's 50.56 (recording clock). A repeat handled at or after the next one's due time (a busy
+ * main thread) starts a new series at its handling, the next one [TouchConfig.repeatDueAt] (52 ms) after
+ * it: never two repeats back to back, never a burst to catch up.
+ */
+class RepeatSchedule {
+    /** When the series' first repeat is due (or, after a re-anchor, the repeat that started it was handled). */
+    private var anchor = 0L
+    /** The index in the series of the repeat due next. */
+    private var index = 0
+
+    /** A press whose touch-down was handled at [handledDownAt] starts a series: returns its first repeat's due time. */
+    fun start(handledDownAt: Long): Long {
+        anchor = handledDownAt + TouchConfig.REPEAT_START_MS
+        index = 0
+        return anchor
+    }
+
+    /**
+     * The repeat due now was handled at [handledAt]: returns when the next one is due. Called as the
+     * repeat is handled, before its delete runs, as LatinIME's PointerTracker.onKeyRepeat re-arms it.
+     */
+    fun next(handledAt: Long): Long {
+        index++
+        val due = TouchConfig.repeatDueAt(anchor, index)
+        if (handledAt < due) return due
+        anchor = handledAt
+        index = 1
+        return TouchConfig.repeatDueAt(anchor, index)
+    }
+}
+
 /** Pure rules behind delete, the space-bar trackpad and the double-space period, kept apart from Android for tests. */
 object TouchRules {
     /**
      * Whether Delete's [repeat] removes a whole word: never. Gboard's held Delete takes one character
-     * every 50 ms however long it is held (rec_delete_hold, over 4 s of repeats, no word jump); only a
+     * every 51.55 ms however long it is held (rec_delete_hold, over 4 s of repeats, no word jump); only a
      * swipe across Delete takes words.
      */
     @Suppress("UNUSED_PARAMETER")
@@ -230,13 +277,20 @@ object TouchRules {
  * timeline (rec_typing: 40 ms down, 60 ms up, 250 ms between words). Gboard's bubbles stay a median
  * 33 / 39 ms (light / dark) after a word-final lift and 59 / 63 ms after a mid-word one, and it never
  * shows a released bubble next to a newer one: 0 of 158 and 0 of 151 frames with two bubbles, where
- * Frog's 77 ms (fitted on older `input`-paced captures, whose lag it absorbed) showed 15 and 12. In
- * rec_rollover (a key every 70 ms, each held 100 ms) Gboard shows two bubbles only while two keys are
- * held, one recorded frame at a time, never three; Frog showed three in 4 frames. So [LINGER_MS] is 48,
- * within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a released bubble the moment
- * a newer touch's bubble shows or a newer touch is held when it lifts. Every key is drawn normally
- * again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed colour
- * a little longer ([pressHoldMs], [pressAmount]).
+ * Frog's 77 ms (fitted on older `input`-paced captures, whose lag it absorbed) showed 15 and 12. So
+ * [LINGER_MS] is 48, within 15 ms (under one 60 Hz frame) of both classes, and [Pool] removes a
+ * released bubble the moment a newer touch's bubble shows or a newer touch is held when it lifts.
+ *
+ * In rec_rollover (a key every 70 ms, each held 100 ms, so 30 ms of overlap) Gboard commits the older
+ * key and draws it at rest at the newer key's down, but keeps the older bubble beside the newer one
+ * until the older finger lifts, then removes it at once: r20c shows two bubbles in 9 / 8 recorded
+ * frames (light / dark; longest runs 2 and 1), never three (t and h at 1066 ms light, t's label
+ * unfaded and its face at rest, t's bubble gone at its lift at 1100). A word's last letter still held
+ * as space goes down keeps its bubble the same way: it goes 17-134 ms after the space's down (its own
+ * lift is 30 ms after it). The touch machine keeps that bubble held in the pool (no release) and
+ * releases it at the older finger's lift, at once while a newer finger is down. Every key is drawn
+ * normally again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed
+ * colour a little longer ([pressHoldMs], [pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -329,7 +383,13 @@ object PreviewTiming {
      *    again while its own bubble lingers ("ll" of "hello") gets that bubble back;
      *  - a key lifted while a newer touch's bubble is held goes at once ([release]): in rollover the
      *    two held keys show together, a lifted one never stays beside them.
-     * A finger sliding to a neighbour moves its own bubble and removes nothing else.
+     * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
+     * still held here, so a new touch's bubble leaves it alone; it is released when that finger lifts
+     * (at once while the newer touch's bubble is still up, held or lingering: [KeyTouchMachine] decides),
+     * and the newer touch's own bubble is drawn a frame after its down meanwhile
+     * ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS]), so two show for about a frame a pair.
+     * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
+     * neighbour moves its own bubble and removes nothing else.
      */
     class Pool(val capacity: Int) {
         private val pointer = IntArray(capacity) { -1 }

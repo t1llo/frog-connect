@@ -277,18 +277,29 @@ class KeyTouchMachineTest {
         assertEquals("r", bubblesAt(440 + linger))
     }
 
-    @Test fun aRolledOverKeysBubbleGoesWithoutLingerAtTheNewerKeysDown() {
-        // r18c and r19c rec_rollover: Gboard removes the older key's bubble as the newer key goes down,
-        // while the older is still held; the newest lingers after its own lift.
+    @Test fun aRolledOverKeysBubbleStaysUntilItsOwnLiftThenGoesAtOnce() {
+        // r20c rec_rollover: Gboard commits the older key and lets go of its press at the newer key's
+        // down, but keeps its bubble beside the newer one until the older finger lifts; with the newer
+        // finger still down it goes at once then. The newer key's bubble is drawn a frame after its down.
+        // The newest lingers after its own lift.
         val linger = PreviewTiming.LINGER_MS
+        val delay = TouchConfig.ROLLOVER_PREVIEW_DELAY_MS
         down(0, "o", 0)
         assertEquals("o", bubblesAt(0))
         down(1, "r", 30)
         assertEquals("o", typed.toString())
-        assertEquals(listOf("now"), previewHides)
-        assertEquals("r", bubblesAt(30))
+        assertFalse("o" in pressed)
+        assertTrue("r" in pressed)
+        assertEquals(emptyList<String>(), previewHides)
+        assertEquals("o", bubblesAt(30))
+        assertEquals(30 + delay, machine.nextDeadline())
+        clock = 30 + delay
+        runTimersUntil(clock)
+        assertEquals("or", bubblesAt(30 + delay))
+        assertEquals("or", bubblesAt(59))
         up(0, "o", 60)
-        // The older finger's own lift changes nothing: no second hide, no commit.
+        // The older finger's own lift types nothing more; its bubble goes at once beside the held r.
+        assertEquals("o", typed.toString())
         assertEquals(listOf("now"), previewHides)
         assertEquals("r", bubblesAt(60))
         up(1, "r", 90)
@@ -296,16 +307,245 @@ class KeyTouchMachineTest {
         assertEquals(listOf("now", "linger"), previewHides)
         assertEquals("r", bubblesAt(90 + linger - 1))
         assertEquals("", bubblesAt(90 + linger))
-        // The newer finger lifting first: the older one was already typed at its down.
+    }
+
+    @Test fun aKeptBubbleNeverOutlastsANewerOneWhoseFingerLiftedFirst() {
+        // The newer finger lifting first: the older one was already typed at its down and keeps its
+        // bubble. Lifted while the newer one's bubble still lingers, it goes at once, so it never stays
+        // alone on screen after the newer letter's (Gboard never shows an older bubble after a newer one).
+        val linger = PreviewTiming.LINGER_MS
         down(0, "a", 1_000)
         down(1, "b", 1_030)
-        assertEquals("b", bubblesAt(1_030))
+        clock = 1_042
+        runTimersUntil(clock)
+        assertEquals("a", typed.toString())
+        assertEquals("ab", bubblesAt(1_042))
         up(1, "b", 1_060)
-        assertEquals("orab", typed.toString())
+        assertEquals("ab", typed.toString())
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("ab", bubblesAt(1_060))
+        up(0, "a", 1_080)
+        assertEquals(listOf("linger", "now"), previewHides)
+        assertEquals("b", bubblesAt(1_080))
         assertEquals("b", bubblesAt(1_060 + linger - 1))
-        up(0, "a", 1_200)
         assertEquals("", bubblesAt(1_060 + linger))
-        assertEquals("orab", typed.toString())
+        assertEquals("ab", typed.toString())
+    }
+
+    @Test fun aKeptBubbleLiftedAfterTheNewerOneHasGoneLingersAsALiftedOne() {
+        // The newer finger lifted first and its bubble is gone by the older finger's lift: nothing newer
+        // is up, so the kept bubble lingers as a lifted key's does.
+        val linger = PreviewTiming.LINGER_MS
+        down(0, "a", 1_000)
+        down(1, "b", 1_030)
+        clock = 1_042
+        runTimersUntil(clock)
+        up(1, "b", 1_060)
+        up(0, "a", 1_060 + linger)
+        assertEquals(listOf("linger", "linger"), previewHides)
+        assertEquals("a", bubblesAt(1_060 + 2 * linger - 1))
+        assertEquals("", bubblesAt(1_060 + 2 * linger))
+    }
+
+    @Test fun aNewerBubbleWaitsAFrameOnlyBesideAKeptOne() {
+        val delay = TouchConfig.ROLLOVER_PREVIEW_DELAY_MS
+        // Plain typing (the older finger lifted first): the bubble shows at the down.
+        down(0, "a", 0)
+        up(0, "a", 40)
+        down(0, "s", 100)
+        assertEquals("s", bubblesAt(100))
+        up(0, "s", 140)
+        // Beside a kept bubble it shows a frame later; an older finger lifting before then shows it at
+        // once, so the screen is never blank between them.
+        down(0, "d", 1_000)
+        down(1, "f", 1_030)
+        assertEquals("d", bubblesAt(1_030))
+        up(0, "d", 1_030 + delay - 4)
+        assertEquals("f", bubblesAt(1_030 + delay - 4))
+        // Its timer has nothing left to show.
+        clock = 1_050
+        runTimersUntil(clock)
+        assertEquals(1, events.count { it == "preview:f" })
+        // A finger lifted before its bubble showed still shows it, lingering as a lifted one.
+        up(1, "f", 1_060)
+        down(0, "g", 2_000)
+        down(1, "h", 2_030)
+        up(1, "h", 2_035)
+        assertEquals("gh", typed.toString().takeLast(2))
+        assertEquals("gh", bubblesAt(2_035))
+        // A newer finger sliding on before its bubble showed: the bubble shows on the key it slid to.
+        up(0, "g", 2_060)
+        down(0, "j", 3_000)
+        down(1, "k", 3_030)
+        val (x, y) = center("l")
+        move(1, x, y, 3_035)
+        assertEquals("jl", bubblesAt(3_035))
+        clock = 3_100
+        runTimersUntil(clock)
+        assertEquals("jl", bubblesAt(3_100))
+        up(0, "j", 3_100)
+        up(1, "l", 3_150)
+        assertTrue(typed.endsWith("jl"))
+    }
+
+    @Test fun aNewerFingersGestureRemovesTheKeptBubble() {
+        // A glide showing its trail on the newer finger: the older letter's kept bubble goes at once.
+        down(0, "a", 0)
+        down(1, "s", 30)
+        clock = 42
+        runTimersUntil(clock)
+        assertEquals("as", bubblesAt(42))
+        machine.glideStarted(1)
+        machine.glideShown(1)
+        assertEquals(listOf("now", "now"), previewHides)
+        assertEquals("", bubblesAt(42))
+        up(0, "a", 60)
+        assertEquals(listOf("now", "now"), previewHides)
+        machine.cancelAll()
+
+        // A held space turning into the cursor trackpad while the older letter is still down.
+        previewHides.clear()
+        down(0, "e", 1_000)
+        down(1, "SPACE", 1_030)
+        assertEquals("e", bubblesAt(1_030))
+        val (x, y) = center("SPACE")
+        move(1, x + 30f, y, 1_230)
+        assertTrue(events.contains("trackpad:true"))
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", bubblesAt(1_230))
+        machine.cancelAll()
+
+        // The language card opening on a held space.
+        machine.config.spaceLongPressEnabled = true
+        previewHides.clear()
+        down(0, "e", 2_000)
+        down(1, "SPACE", 2_030)
+        clock = 2_600
+        runTimersUntil(clock)
+        assertTrue(events.contains("spaceLongPress"))
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", bubblesAt(2_600))
+    }
+
+    @Test fun threeOverlappingLettersNeverKeepTwoOlderBubbles() {
+        // t, h and e all down at once: e's down types h, whose bubble it keeps; t's kept one goes at once,
+        // so the screen shows two bubbles, never three.
+        down(0, "t", 0)
+        down(1, "h", 20)
+        assertEquals("t", bubblesAt(20))
+        clock = 32
+        runTimersUntil(clock)
+        assertEquals("ht", bubblesAt(32))
+        down(2, "e", 40)
+        assertEquals("th", typed.toString())
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("h", bubblesAt(40))
+        clock = 52
+        runTimersUntil(clock)
+        assertEquals("eh", bubblesAt(52))
+        // t's lift has nothing left to hide; h's goes at once beside the held e.
+        up(0, "t", 70)
+        assertEquals(listOf("now"), previewHides)
+        up(1, "h", 90)
+        assertEquals(listOf("now", "now"), previewHides)
+        assertEquals("e", bubblesAt(90))
+        up(2, "e", 110)
+        assertEquals("the", typed.toString())
+        assertEquals("e", bubblesAt(110))
+    }
+
+    @Test fun everyWayAFingerEndsRemovesItsKeptBubble() {
+        // A cancelled pointer (palm): at once.
+        down(0, "a", 0)
+        down(1, "s", 30)
+        clock = 42
+        runTimersUntil(clock)
+        machine.cancel(0)
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("s", bubblesAt(42))
+        machine.cancelAll()
+        assertEquals("", bubblesAt(42))
+
+        // Every pointer cancelled (layout replaced, keyboard hidden): at once.
+        previewHides.clear()
+        down(0, "a", 1_000)
+        down(1, "s", 1_030)
+        machine.cancelAll()
+        assertEquals(listOf("now", "now"), previewHides)
+        assertEquals("", bubblesAt(1_030))
+        assertEquals(0, machine.pointerCount)
+
+        // A new gesture while fingers were tracked (their lifts lost): released as lifted ones, oldest
+        // first, so the kept one goes beside the newer bubble still held then, which lingers.
+        previewHides.clear()
+        down(0, "a", 2_000)
+        down(1, "s", 2_030)
+        clock = 2_045
+        runTimersUntil(clock)
+        machine.cancelAll(lingerPreviews = true)
+        assertEquals(listOf("linger", "linger"), previewHides)
+        assertEquals("s", bubblesAt(2_045))
+        assertEquals("", bubblesAt(2_045 + PreviewTiming.LINGER_MS))
+
+        // A down under the kept finger's id (its lift lost): lingers as a lifted one, and goes as the
+        // new key's bubble shows.
+        previewHides.clear()
+        down(0, "a", 3_000)
+        down(1, "s", 3_030)
+        clock = 3_042
+        runTimersUntil(clock)
+        down(0, "d", 3_050)
+        assertEquals("as", typed.toString().takeLast(2))
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("s", bubblesAt(3_050))
+        clock = 3_062
+        runTimersUntil(clock)
+        assertEquals("ds", bubblesAt(3_062))
+        machine.cancelAll()
+        assertEquals(0, machine.pointerCount)
+        assertEquals("", bubblesAt(3_062))
+    }
+
+    @Test fun aLongPressPanelOpeningOnTheNewerFingerRemovesTheKeptBubble() {
+        down(0, "a", 0)
+        down(1, "e", 30)
+        clock = 42
+        runTimersUntil(clock)
+        assertEquals("ae", bubblesAt(42))
+        // Both held: e's long-press fires at 330 and the panel opens with no bubble beside it.
+        clock = 330
+        runTimersUntil(330)
+        assertTrue(machine.isMoreKeysOpen)
+        assertEquals(listOf("now", "now"), previewHides)
+        assertEquals("", bubblesAt(330))
+        up(0, "a", 400)
+        assertEquals(listOf("now", "now"), previewHides)
+        up(1, "e", 500)
+        assertEquals(2, typed.length)
+        assertEquals('a', typed[0])
+    }
+
+    @Test fun aModifierDownStillLetsAnOlderLetterLingerAsALiftedOne() {
+        down(0, "a", 0)
+        down(1, "SHIFT", 20)
+        assertEquals("a", typed.toString())
+        assertEquals(listOf("linger"), previewHides)
+        up(0, "a", 50)
+        assertEquals(listOf("linger"), previewHides)
+        up(1, "SHIFT", 80)
+        // A kept bubble goes at once as the modifier goes down; the letter its down types lingers.
+        previewHides.clear()
+        down(0, "c", 1_000)
+        down(1, "d", 1_030)
+        down(2, "SHIFT", 1_050)
+        // The first Shift tap left a one-shot capital for c.
+        assertEquals("aCd", typed.toString())
+        assertEquals(listOf("now", "linger"), previewHides)
+        assertEquals("d", bubblesAt(1_050))
+        up(0, "c", 1_060)
+        up(1, "d", 1_080)
+        assertEquals(listOf("now", "linger"), previewHides)
+        up(2, "SHIFT", 1_100)
     }
 
     @Test fun aFollowBeforeAGlideShowsMovesTheFingersOwnBubble() {
@@ -427,22 +667,28 @@ class KeyTouchMachineTest {
     }
 
     @Test fun aFingerTypedByANewerDownDoesNothingMoreOnItsLift() {
-        // Two fingers on the same key: the older one's lift must not let go of the newer one's press,
-        // nor type, buzz or touch a bubble again.
+        // Two fingers on the same key: each keeps a bubble of its own (the newer one's never takes the
+        // older one's kept bubble over). The older one's lift must not let go of the newer one's press,
+        // nor type or buzz again: it only removes its own kept bubble, the newer one's stays.
         down(0, "l", 0)
         down(1, "l", 30)
+        clock = 42
+        runTimersUntil(clock)
         assertEquals("l", typed.toString())
         assertTrue("l" in pressed)
+        assertEquals("ll", bubblesAt(42))
         val eventsBefore = events.toList()
-        val hidesBefore = previewHides.toList()
         up(0, "l", 60)
         assertTrue("l" in pressed)
         assertEquals(eventsBefore, events)
-        assertEquals(hidesBefore, previewHides)
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("l", bubblesAt(60))
         assertEquals("l", typed.toString())
         up(1, "l", 90)
         assertEquals("ll", typed.toString())
         assertFalse("l" in pressed)
+        assertEquals("l", bubblesAt(90 + PreviewTiming.LINGER_MS - 1))
+        assertEquals("", bubblesAt(90 + PreviewTiming.LINGER_MS))
     }
 
     @Test fun aHeldSpaceIsTypedAndLetGoAtTheNextLettersDown() {
@@ -463,17 +709,21 @@ class KeyTouchMachineTest {
         assertEquals("the q", typed.toString())
     }
 
-    @Test fun aWordsLastLetterIsTypedAndItsBubbleGoesAsSpaceGoesDown() {
+    @Test fun aWordsLastLetterIsTypedAtSpacesDownAndItsBubbleGoesAtItsLift() {
+        // r20c rec_rollover: e is typed and let go as space goes down, its bubble kept until e lifts
+        // 30 ms later (Gboard's went 17-134 ms after the space's down); space held, it goes at once.
         down(0, "e", 0)
         down(1, "SPACE", 70)
         assertEquals("e", typed.toString())
-        assertEquals(listOf("now"), previewHides)
-        assertEquals("", bubblesAt(70))
+        assertEquals(emptyList<String>(), previewHides)
+        assertEquals("e", bubblesAt(70))
         assertFalse("e" in pressed)
         // e's long-press (due at 300) is gone with it.
         runTimersUntil(1_000)
         assertFalse(machine.isMoreKeysOpen)
         up(0, "e", 100)
+        assertEquals(listOf("now"), previewHides)
+        assertEquals("", bubblesAt(100))
         up(1, "SPACE", 170)
         assertEquals("e ", typed.toString())
     }
@@ -1314,9 +1564,9 @@ class KeyTouchMachineTest {
     }
 
     @Test fun aHeldDeleteFollowsGboardsTimeline() {
-        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 51 ms (LatinIME's 50 plus
-        // the lag Gboard's chain showed, TouchConfig.nextRepeatAt), the key at its rest colour from the first
-        // repeat on, never a whole word, nothing more on release.
+        // rec_delete_hold (Gboard 15.1): nothing for 400 ms, then one character every 51.55 ms on average
+        // (LatinIME's 50 plus the lag Gboard's chain showed, RepeatSchedule), the key at its rest colour from
+        // the first repeat on, never a whole word, nothing more on release.
         down(0, "DELETE", 0)
         runTimersUntil(399)
         assertEquals(emptyList<String>(), deletes())
@@ -1326,19 +1576,20 @@ class KeyTouchMachineTest {
         assertEquals(listOf("delete:1"), deletes())
         assertFalse("DELETE" in pressed)
         var t = 400L
-        for (repeat in 2..71) {
-            t += TouchConfig.REPEAT_INTERVAL_MS + TouchConfig.REPEAT_LAG_MS
+        for (repeat in 2..70) {
+            t = TouchConfig.repeatDueAt(400L, repeat - 1)
             assertEquals(t, machine.nextDeadline())
             machine.onTimer(t)
             assertEquals("delete:$repeat", deletes().last())
             assertFalse(TouchRules.deletesWord(repeat))
         }
-        // Still single characters at 4 s: 71 of them, as Gboard's 4.0 s hold.
-        assertEquals(3_970L, t)
-        assertEquals(71, deletes().size)
+        // Still single characters at 4 s: 70 of them, as Gboard's 4.0 s hold (r20c); the 71st is due at 4009.
+        assertEquals(3_957L, t)
+        assertEquals(70, deletes().size)
+        assertEquals(4_009L, machine.nextDeadline())
         assertFalse("DELETE" in pressed)
-        up(0, "DELETE", 4_020)
-        assertEquals(71, deletes().size)
+        up(0, "DELETE", 4_000)
+        assertEquals(70, deletes().size)
         assertFalse(events.contains("delete:0"))
         assertEquals(1, events.count { it == "deleteRelease" })
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -1346,7 +1597,7 @@ class KeyTouchMachineTest {
 
     @Test fun releasingDeleteMidRepeatStopsIt() {
         down(0, "DELETE", 0)
-        runTimersUntil(502)
+        runTimersUntil(503)
         assertEquals(listOf("delete:1", "delete:2", "delete:3"), deletes())
         up(0, "DELETE", 520)
         assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
@@ -1364,22 +1615,24 @@ class KeyTouchMachineTest {
     }
 
     @Test fun deleteRepeatTimingIsLatinImes() {
-        // Gboard's held Delete repeats at LatinIME's 400/50 ms, each repeat 1 ms behind as Gboard's ran.
+        // Gboard's held Delete repeats at LatinIME's 400/50 ms, each repeat about 1.55 ms behind as Gboard's ran.
         assertEquals(400L, TouchConfig.REPEAT_START_MS)
         assertEquals(50L, TouchConfig.REPEAT_INTERVAL_MS)
-        assertEquals(1L, TouchConfig.REPEAT_LAG_MS)
+        assertEquals(5_155L, TouchConfig.REPEAT_PERIOD_CENTI_MS)
         down(0, "DELETE", 1_000)
         assertEquals(1_400L, machine.nextDeadline())
         machine.onTimer(1_400)
-        assertEquals(1_451L, machine.nextDeadline())
+        assertEquals(1_452L, machine.nextDeadline())
+        machine.onTimer(1_452)
+        assertEquals(1_503L, machine.nextDeadline())
     }
 
     @Test fun deleteRepeatFeedbackIsThinned() {
         down(0, "DELETE", 0)
         machine.onTimer(400)
-        machine.onTimer(451)
-        machine.onTimer(502)
-        machine.onTimer(553)
+        machine.onTimer(452)
+        machine.onTimer(503)
+        machine.onTimer(555)
         assertEquals(4, deletes().size)
         assertEquals(2, events.count { it == "deleteFeedback" })
         // The touch-down's own feedback is the only one before the first repeat.
@@ -1559,7 +1812,7 @@ class KeyTouchMachineTest {
 
     @Test fun aLetterLandingStopsTheDeleteRepeat() {
         down(0, "DELETE", 0)
-        runTimersUntil(451)
+        runTimersUntil(452)
         down(1, "a", 460)
         machine.onTimer(500)
         // Already repeating: it just stops, with no extra delete for the press.

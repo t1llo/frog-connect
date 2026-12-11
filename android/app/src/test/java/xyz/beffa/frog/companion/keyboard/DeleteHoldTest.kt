@@ -35,12 +35,13 @@ class DeleteHoldTest {
     @Test
     fun aOneSecondHoldRepeatsLikeTheKeys() {
         val sent = press(down = 1_000L, up = 2_000L)
-        // First at 400 ms after the handled down, then every 51 ms (TouchConfig.nextRepeatAt), one character each.
+        // First at 400 ms after the handled down, then 51.55 ms apart on the series anchored there
+        // (RepeatSchedule, as the keys), one character each.
         val times = sent.map { it.first }
         assertEquals(1_400L, times.first())
         assertEquals(List(sent.size) { it + 1 }, sent.map { it.second })
-        for (i in 1 until times.size) assertEquals(TouchConfig.REPEAT_INTERVAL_MS + TouchConfig.REPEAT_LAG_MS, times[i] - times[i - 1])
-        // 1.400 to 1.961 s: 12 deletes, and the release adds none.
+        for (i in times.indices) assertEquals(TouchConfig.repeatDueAt(1_400L, i), times[i])
+        // 1.400 to 1.967 s: 12 deletes, and the release adds none.
         assertEquals(12, sent.size)
         for (r in sent.map { it.second }) assertEquals(false, TouchRules.deletesWord(r))
     }
@@ -48,24 +49,31 @@ class DeleteHoldTest {
     @Test
     fun releaseMidRepeatSendsNothingMore() {
         val sent = press(down = 1_000L, up = 1_475L)
-        assertEquals(listOf(1_400L to 1, 1_451L to 2), sent)
-        // A timer running 30 ms late does not push the rest back: they stay 51 ms apart from the first's
-        // due time (1451 + 30), as on the keys.
+        assertEquals(listOf(1_400L to 1, 1_452L to 2), sent)
+        // A timer running 30 ms late does not push the rest back: they stay on the series anchored at the
+        // first's due time (1452 + 30), as on the keys.
         val late = press(down = 1_000L, up = 1_520L, lateMs = 30L)
-        assertEquals(listOf(1_430L to 1, 1_481L to 2), late)
+        assertEquals(listOf(1_430L to 1, 1_482L to 2), late)
     }
 
     @Test
     fun aFourSecondHoldStopsWhereTheKeysAndGboardDo() {
-        // rec_delete_hold: a 4.0 s hold deletes 71 (Gboard, r07c and r19c), 51 ms apart, however late the
-        // bar's timer runs (0 to 3 ms a repeat), for lifts from 3.972 s (3.971 + the lateness) to 4.020 s.
+        // rec_delete_hold: a 4.0 s hold deletes 70 (Gboard r20c, 51.55 ms apart), however late the bar's
+        // timer runs (0 to 3 ms a repeat) and its down and lift are handled (0 to 8 ms each, apart): the
+        // 70th is due 3957 ms after the handled down, the 71st 4009.
         for (lateMs in 0L..3L) {
-            for (hold in maxOf(3_972L, 3_971L + lateMs)..4_020L) {
-                val sent = press(down = 1_000L, up = 1_000L + hold, lateMs = lateMs)
-                assertEquals("late $lateMs, hold $hold", 71, sent.size)
-                val times = sent.map { it.first }
-                for (i in 1 until times.size) assertEquals(TouchConfig.REPEAT_PERIOD_MS, times[i] - times[i - 1])
+            for (downLate in 0L..8L) {
+                for (upLate in 0L..8L) {
+                    val down = 1_000L + downLate
+                    val sent = press(down = down, up = 1_000L + 4_000L + upLate, lateMs = lateMs)
+                    val what = "late $lateMs, down +$downLate, up +$upLate"
+                    assertEquals(what, 70, sent.size)
+                    val times = sent.map { it.first }
+                    for (i in times.indices) assertEquals(what, TouchConfig.repeatDueAt(down + TouchConfig.REPEAT_START_MS, i) + lateMs, times[i])
+                }
             }
+            // Any lift from 3.958 s (3.957 + the lateness) to 4.009 s after the handled down.
+            for (hold in 3_958L + lateMs..4_009L) assertEquals("late $lateMs, hold $hold", 70, press(down = 1_000L, up = 1_000L + hold, lateMs = lateMs).size)
         }
     }
 
@@ -74,10 +82,12 @@ class DeleteHoldTest {
         val hold = DeleteHold()
         hold.down(1_000L)
         assertEquals(1, hold.fire(1_400L))
-        assertEquals(1_451L, hold.nextAt)
-        // Handled 149 ms late: one repeat now, the next 51 ms after it, none in between.
+        assertEquals(1_452L, hold.nextAt)
+        // Handled 148 ms late: one repeat now, the next 52 ms (51.55 rounded) after it, none in between.
         assertEquals(2, hold.fire(1_600L))
-        assertEquals(1_651L, hold.nextAt)
+        assertEquals(1_652L, hold.nextAt)
+        assertEquals(3, hold.fire(1_652L))
+        assertEquals(1_703L, hold.nextAt)
     }
 
     @Test
