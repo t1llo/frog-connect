@@ -112,25 +112,21 @@ class TrailPointsTest {
         return out
     }
 
-    private class Dot(val x: Float, val y: Float, val width: Float, val alpha: Float)
+    /** A piece as a frame draws it: its ends, width and opacity. */
+    private class Drawn(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val width: Float, val alpha: Float)
 
-    /** One frame as GlideTrail draws it ([TrailPoints.drawFrame]): its pieces, and its fingertip dot or null. */
-    private fun frame(p: TrailPoints, now: Long): Pair<List<Piece>, Dot?> {
-        val out = ArrayList<Piece>()
-        var dot: Dot? = null
-        p.drawFrame(
-            now, head, 1f,
-            piece = { x0, y0, x1, y1, _, _ -> out.add(Piece(x0, y0, x1, y1, now)) },
-            dot = { x, y, width, alpha -> dot = Dot(x, y, width, alpha) },
-        )
-        return out to dot
+    /** One frame as GlideTrail draws it ([TrailPoints.drawFrame]): its pieces, the only things it draws. */
+    private fun frame(p: TrailPoints, now: Long): List<Drawn> {
+        val out = ArrayList<Drawn>()
+        p.drawFrame(now, head, 1f) { x0, y0, x1, y1, width, alpha -> out.add(Drawn(x0, y0, x1, y1, width, alpha)) }
+        return out
     }
 
     /**
-     * Gboard's ribbon runs a frame behind the finger (r08 and r09 rec_glide): a sample shows first as a
-     * dot at the fingertip, apart from the ribbon's end, and the next frame's ribbon reaches it. The
-     * pieces end on the newest sample the last frame had; drawn, the frame lets the next one show the
-     * rest; the lift shows every sample at once.
+     * The ribbon runs a frame behind the finger with nothing ahead of it (r18c: Gboard's ribbon is whole
+     * up to its head in every recorded frame, no fingertip dot apart from it): the pieces end on the
+     * newest sample the last frame had, and a sample that came since shows in the next frame; the lift
+     * shows every sample at once.
      */
     @Test fun theRibbonRunsAFrameBehindTheFingertip() {
         val p = TrailPoints(256)
@@ -139,7 +135,7 @@ class TrailPointsTest {
         assertFalse(p.lagging)
         // Caught up: the ribbon reaches the fingertip (the head, 120 px along).
         assertEquals(120f, shownPieces(p).last().x1, 0f)
-        // Two samples come before the next frame: it draws the ribbon to 120 only, the dot at 200.
+        // Two samples come before the next frame: it draws the ribbon to 120 and nothing past it.
         p.add(160f, 0f, 1_160L, minStep = 3f, subStep = 9f)
         p.add(200f, 0f, 1_200L, minStep = 3f, subStep = 9f)
         assertTrue(p.lagging)
@@ -148,68 +144,63 @@ class TrailPointsTest {
         assertEquals(120f, lagging.last().x1, 1e-3f)
         assertTrue(lagging.all { it.x0 <= 120f + 1e-3f && it.x1 <= 120f + 1e-3f })
         assertTrue(p.shownSize < p.drawnSize)
-        val (drawn, dot) = frame(p, 1_210L)
+        val drawn = frame(p, 1_210L)
         assertEquals(lagging.size, drawn.size)
-        assertEquals(200f, dot!!.x, 0f)
-        assertEquals(head, dot.width, 0f)
-        assertEquals(1f, dot.alpha, 0f)
-        // The next frame's ribbon reaches it; the dot is on its end.
+        assertTrue(drawn.all { it.x0 <= 120f + 1e-3f && it.x1 <= 120f + 1e-3f })
+        // The next frame's ribbon reaches the newest sample, at the head's width and colour.
         assertFalse(p.lagging)
-        val (next, onEnd) = frame(p, 1_226L)
+        val next = frame(p, 1_226L)
         assertEquals(200f, next.last().x1, 0f)
-        assertEquals(next.last().x1, onEnd!!.x, 0f)
-        // A sample after that, then the lift before the next frame: everything shows, no dot.
+        assertEquals(head, next.last().width, 0f)
+        assertEquals(1f, next.last().alpha, 0f)
+        // A sample after that, then the lift before the next frame: everything shows.
         p.add(240f, 0f, 1_240L, minStep = 3f, subStep = 9f)
         p.finish(subStep = 9f)
         assertFalse(p.lagging)
-        val (lifted, none) = frame(p, 1_250L)
+        val lifted = frame(p, 1_250L)
         assertEquals(240f, lifted.last().x1, 1e-3f)
-        assertEquals(null, none)
     }
 
     /**
      * The frame a glide is recognised in shows nothing of it, nor do those within
      * [TrailPoints.RECOGNITION_EMPTY_MS] after it (Gboard: one empty recorded frame before the first
      * ribbon in each of its four recordings); what is left of the last glide still ages out in them. The
-     * frame after them shows the ribbon through the samples there were at the last of them, and the dot
-     * from then on.
+     * frame after them shows the ribbon through the samples there were at the last of them, and nothing
+     * ahead of it.
      */
     @Test fun theFrameOfRecognitionShowsNothingOfTheNewStroke() {
         val p = TrailPoints(256)
         stroke(p, 6, 1_000L, 40L)
         p.finish(subStep = 9f)
-        val old = frame(p, 1_250L).first
+        val old = frame(p, 1_250L)
         assertTrue(old.isNotEmpty())
         // Recognised at the third sample: the stroke starts with the path so far.
         p.start()
         stroke(p, 3, 1_400L, 40L, y = 300f)
         assertTrue(p.holding)
-        val (recognised, none) = frame(p, 1_485L)
+        val recognised = frame(p, 1_485L)
         assertTrue(recognised.isNotEmpty() && recognised.all { it.y0 == 0f && it.y1 == 0f })
-        assertEquals(null, none)
-        // The next 60 Hz frame is within 25 ms of it: still none of the new stroke, nor its rest or dot.
+        // The next 60 Hz frame is within 25 ms of it: still none of the new stroke, nor its rest.
         p.add(120f, 300f, 1_490L, minStep = 3f, subStep = 9f)
-        val (held, stillNone) = frame(p, 1_501L)
+        val held = frame(p, 1_501L)
         assertTrue(held.isNotEmpty() && held.all { it.y0 == 0f && it.y1 == 0f })
-        assertEquals(null, stillNone)
         assertTrue(p.holding)
-        // A fifth sample before the third frame (33 ms on): the ribbon to the fourth (120 px along), the dot at the fifth.
+        // A fifth sample before the third frame (33 ms on): the ribbon to the fourth (120 px along), nothing at the fifth.
         p.add(160f, 300f, 1_510L, minStep = 3f, subStep = 9f)
-        val (shown, dot) = frame(p, 1_518L)
+        val shown = frame(p, 1_518L)
         assertFalse(p.holding)
         val ribbon = shown.filter { it.y1 == 300f }
         assertEquals(120f, ribbon.last().x1, 1e-3f)
-        assertEquals(160f, dot!!.x, 0f)
-        assertEquals(300f, dot.y, 0f)
-        // Dropped (it typed nothing): no dot, the old stroke as it was.
+        assertTrue(ribbon.all { it.x0 <= 120f + 1e-3f && it.x1 <= 120f + 1e-3f })
+        // Dropped (it typed nothing): the old stroke as it was, none of the new one.
         p.dropStroke()
-        assertEquals(null, frame(p, 1_534L).second)
+        assertTrue(frame(p, 1_534L).all { it.y0 == 0f && it.y1 == 0f })
     }
 
     /**
      * The hold is timed from the frame of recognition, whenever it comes, and at any refresh rate lasts
      * about one recorded frame: 33 ms at 60 Hz (two empty frames) and 90 Hz (three), 25 at 120 (three).
-     * A lift in it ends it: the next frame shows the whole stroke, with no dot.
+     * A lift in it ends it: the next frame shows the whole stroke.
      */
     @Test fun theNewStrokeIsHeldBackForAboutOneRecordedFrame() {
         for ((hz, empty) in listOf(60 to 2, 90 to 3, 120 to 3)) {
@@ -222,7 +213,7 @@ class TrailPointsTest {
                 var now: Long
                 while (true) {
                     now = 1_081L + phase + (k++ * 1000L + hz / 2) / hz
-                    val (drawn, _) = frame(p, now)
+                    val drawn = frame(p, now)
                     if (drawn.isNotEmpty()) break
                     frames++
                 }
@@ -233,20 +224,19 @@ class TrailPointsTest {
         val p = TrailPoints(256)
         p.start()
         stroke(p, 3, 1_000L, 40L)
-        assertTrue(frame(p, 1_081L).first.isEmpty())
+        assertTrue(frame(p, 1_081L).isEmpty())
         p.finish(subStep = 9f)
         assertFalse(p.holding)
-        val (lifted, dot) = frame(p, 1_090L)
+        val lifted = frame(p, 1_090L)
         assertEquals(80f, lifted.last().x1, 1e-3f)
-        assertEquals(null, dot)
     }
 
     /**
      * When the hold ends is known from the frame of recognition on ([TrailPoints.holdEnd]): that frame's
      * time plus [TrailPoints.RECOGNITION_EMPTY_MS], until the hold ends, the stroke lifts or is dropped.
      * GlideTrail draws no frame before it (nothing of the stroke would show), only the one at it: that
-     * frame shows the ribbon through the samples the frame of recognition had and the dot on the newest,
-     * as a frame drawn between would have left the same to show.
+     * frame shows the ribbon through the samples the frame of recognition had, as a frame drawn between
+     * would have left the same to show.
      */
     @Test fun theHoldEndIsKnownFromTheFrameOfRecognition() {
         val p = TrailPoints(256)
@@ -256,21 +246,21 @@ class TrailPointsTest {
         // Before the frame of recognition the hold has no end yet: that frame is asked for as usual.
         assertTrue(p.holding)
         assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
-        assertTrue(frame(p, 1_090L).first.isEmpty())
+        assertTrue(frame(p, 1_090L).isEmpty())
         assertEquals(1_090L + TrailPoints.RECOGNITION_EMPTY_MS, p.holdEnd)
         // Moves in the hold: no frame for them (60 Hz vsyncs at 1 107 and 1 123 are skipped).
         p.add(120f, 0f, 1_100L, minStep = 3f, subStep = 9f)
         p.add(160f, 0f, 1_120L, minStep = 3f, subStep = 9f)
         assertEquals(1_115L, p.holdEnd)
         // The frame at the hold's end (the first vsync from then on): the ribbon to the third sample, the
-        // newest the frame of recognition had (80 px along), and the dot at the fifth.
-        val (shown, dot) = frame(p, 1_123L)
+        // newest the frame of recognition had (80 px along), and nothing of the fourth and fifth.
+        val shown = frame(p, 1_123L)
         assertFalse(p.holding)
         assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
         assertEquals(80f, shown.last().x1, 1e-3f)
-        assertEquals(160f, dot!!.x, 0f)
+        assertTrue(shown.all { it.x1 <= 80f + 1e-3f })
         // The next frame catches up as usual.
-        assertEquals(160f, frame(p, 1_140L).first.last().x1, 1e-3f)
+        assertEquals(160f, frame(p, 1_140L).last().x1, 1e-3f)
         // A lift or a drop in the hold ends it: the next frame draws at once.
         for (end in 0 until 2) {
             p.start()
@@ -286,8 +276,8 @@ class TrailPointsTest {
         assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
     }
 
-    /** No fingertip dot after the lift, whenever the frame comes, the ribbon whole. */
-    @Test fun noDotAfterTheLift() {
+    /** After the lift the next frame shows the whole ribbon, whenever it comes, and the stroke only ages from then on. */
+    @Test fun theLiftShowsTheWholeRibbonInTheNextFrame() {
         for (framesBefore in 0..2) {
             val p = TrailPoints(256)
             p.start()
@@ -296,28 +286,33 @@ class TrailPointsTest {
                 if (i < framesBefore * 3) frame(p, 1_005L + 40L * i)
             }
             p.finish(subStep = 9f)
-            assertFalse(p.hasDot)
             for (now in 1_300L..2_300L step 16) {
-                val (drawn, dot) = frame(p, now)
-                assertEquals("frame at $now", null, dot)
+                val drawn = frame(p, now)
+                assertTrue("frame at $now", drawn.all { it.x0 <= 280f + 1e-3f && it.x1 <= 280f + 1e-3f })
                 if (now == 1_300L) assertEquals(280f, drawn.last().x1, 1e-3f)
             }
         }
     }
 
-    /** A finger resting on a key is caught up with at once: the dot on the ribbon's end, as fresh as the rest. */
-    @Test fun aRestingFingersDotSitsOnTheRibbonsEnd() {
+    /**
+     * A finger resting on a key is caught up with at once: the frame after it stopped has the ribbon on
+     * the spot, as fresh as the last event there, and nothing apart from it.
+     */
+    @Test fun aRestingFingerIsCaughtUpWithAndKeptFresh() {
         val p = TrailPoints(256)
         val last = stroke(p, 5, 1_000L, 40L)
         frame(p, last + 5L)
         for (k in 1..3) p.add(160f, 1f, last + 41L * k, minStep = 3f, subStep = 9f)
-        val (drawn, dot) = frame(p, last + 130L)
+        val drawn = frame(p, last + 130L)
         assertEquals(160f, drawn.last { it.y1 == 0f }.x1, 0f)
-        assertEquals(160f, dot!!.x, 0f)
-        assertEquals(last + 123L, p.dotTime)
-        // Aged from the last event there (7 ms): all the head's colour, not that of the sample 130 ms old.
-        assertEquals(1f, dot.alpha, 0f)
+        // The rest on the ribbon's end, aged from the last event there (7 ms): all the head's width and
+        // colour, not those of the sample 130 ms old.
+        val rest = drawn.last()
+        assertTrue(rest.x0 == 160f && rest.x1 == 160f && rest.y0 == 0f && rest.y1 == 0f)
+        assertEquals(head, rest.width, 0f)
+        assertEquals(1f, rest.alpha, 0f)
         assertTrue(TrailPoints.alphaAt(130L, 1f) < 1f)
+        assertTrue(drawn.all { it.x1 <= 160f })
     }
 
     @Test fun theRibbonReachesTheFingertip() {

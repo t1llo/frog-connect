@@ -240,8 +240,7 @@ class GlideOnsetTest {
                     points.markShown()
                 } else {
                     points.forEachPiece { _, _, _, _, time -> if (time >= strokeFrom && TrailPoints.widthAt(f - time, 36f) > 0f) ribbon = true }
-                    if (points.hasDot) ribbon = true
-                    points.drawFrame(f, 36f, 1f, piece = { _, _, _, _, _, _ -> }, dot = { _, _, _, _ -> })
+                    points.drawFrame(f, 36f, 1f) { _, _, _, _, _, _ -> }
                     if (points.takeFirstDrawn()) input.onTrailFirstFrame()
                 }
             }

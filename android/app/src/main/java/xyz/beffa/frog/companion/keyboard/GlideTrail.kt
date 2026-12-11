@@ -42,13 +42,18 @@ import kotlin.math.min
  * The newest touch sample, not yet smoothed in (that needs the sample after it), is joined to the
  * ribbon by a straight piece ([TrailPoints.forEachPiece]) once a frame has shown it.
  *
- * The ribbon runs a frame behind the finger, and a round dot the head's size marks the fingertip, as on
- * Gboard: each frame draws the ribbon through the samples the frame before had, and the dot on the
- * newest sample, so a sample that just came shows first as the dot alone, ahead of the ribbon's end, and
- * the next frame's ribbon reaches it. Gboard's r08 and r09 rec_glide show that dot apart from the
- * ribbon in 11 to 14 recorded frames per run (37 px across over excess 12, as bright as the head),
- * never after the lift; the ribbon catches up while the finger rests. The dot is drawn into the same
- * SRC layer, so where it lies on the ribbon's end the two are one ribbon, its opacity not doubled.
+ * The ribbon runs a frame behind the finger and nothing marks the fingertip ahead of it: each frame
+ * draws the ribbon through the samples the frame before had, so a sample that just came shows in the
+ * next frame, and the ribbon is whole up to its head in every frame. While the finger rests the next
+ * frame catches up with it; after the lift the next frame shows every sample. Gboard's r18c rec_glide
+ * (uinput, a sample every 7-8 ms, several per frame) shows its ribbon continuous to its head in every
+ * recorded frame of both strokes, light and dark, with no dot apart from it. Rounds 9 to 18 drew a
+ * round dot the head's size on the newest sample, fitted to r08 and r09, whose `input motionevent`s
+ * came about 40 ms apart and where Gboard did show such a dot in 11 to 14 frames per run; under uinput
+ * pacing it stood 30 to 120 px ahead of the ribbon's end in about 12 recorded frames per run (the r18
+ * judges), where Gboard's has none. Dropping it rather than running the ribbon through the newest
+ * sample also keeps the head about a frame behind the finger, nearer Gboard's measured lag (r18c: its
+ * last growth 788 and 787 ms after the touch in light, Frog's 738 and 734).
  * The frame in which a glide is recognised shows none of its trail (its key preview is gone in it), nor
  * would one within [TrailPoints.RECOGNITION_EMPTY_MS] (25 ms) after it; the first frame from then on
  * (at 60 Hz the second after recognition, 33 ms on) shows the ribbon through the samples there were at
@@ -62,9 +67,9 @@ import kotlin.math.min
  * 0.75 s after the first, drew its old tail's last fade there, and its ribbon came a composition late).
  * [TrailHoldFrames] makes these decisions (TrailHoldFramesTest).
  *
- * The ribbon's GPU programs (round-capped pieces into a layer, the dot, the layer drawn back) are
- * compiled on the trail's first draw, which comes with the keyboard's first frame, by drawing a few
- * slanted pieces and a dot invisibly ([warmUp]); else the first glide after an install compiled them in
+ * The ribbon's GPU programs (round-capped pieces into a layer, a round point for a rested spot or a
+ * stroke of one sample, the layer drawn back) are compiled on the trail's first draw, which comes with
+ * the keyboard's first frame, by drawing a few slanted pieces and a point invisibly ([warmUp]); else the first glide after an install compiled them in
  * its first ribbon frame (r14 trace: 13 ms of the RenderThread's 25 ms there), which then showed a frame
  * late. They cost the keyboard's first frame a few ms (its own programs take about 120 ms there).
  */
@@ -128,7 +133,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
         if (drawing) points.add(x, y, time, minStep, subStep)
     }
 
-    /** The finger lifted: the stroke stops growing, shows whole with no fingertip dot, and ages out like the rest. */
+    /** The finger lifted: the stroke stops growing, shows whole from the next frame, and ages out like the rest. */
     fun lift() {
         if (!drawing) return
         points.finish(subStep)
@@ -149,8 +154,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
 
     /**
      * Draws the trail as of [now] (SystemClock.uptimeMillis, the touch events' clock): the ribbon through
-     * the samples the last frame had, then the fingertip dot while the finger is down; the next frame's
-     * ribbon has every sample there is now. True while some of it is still to be seen, as it ages from
+     * the samples the last frame had and nothing ahead of it; the next frame's ribbon has every sample
+     * there is now. True while some of it is still to be seen, as it ages from
      * frame to frame (always while the ribbon lags the fingertip), except while a new stroke is held with
      * the frame at the hold's end asked for ([TrailHoldFrames]): what is left of older strokes waits for that one.
      */
@@ -178,8 +183,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
             top = min(top, points.pointY(i))
             bottom = max(bottom, points.pointY(i))
         }
-        // The rest on the head and the fingertip dot are drawn there.
-        if (points.restTime != TrailPoints.NO_REST && !points.holding || points.hasDot) {
+        // The rest on the head is drawn there.
+        if (points.restTime != TrailPoints.NO_REST && !points.holding) {
             left = min(left, points.headX)
             right = max(right, points.headX)
             top = min(top, points.headY)
@@ -195,19 +200,13 @@ class GlideTrail(private val theme: KeyboardTheme) {
         val saved = canvas.saveLayer(left - pad, top - pad, right + pad, bottom + pad, null)
         paint.color = theme.enterKey
         // Oldest first: each piece replaces whatever older part of the trail lies under it; the last one
-        // ends where the fingertip was a frame ago. Then the fingertip: ahead of the ribbon when a sample
-        // just came, else on its end, replacing it with the same colour (one ribbon, no doubled opacity).
+        // ends where the fingertip was a frame ago (on it while the finger rests).
         points.drawFrame(
             now, headWidth, headAlpha,
             piece = { x0, y0, x1, y1, width, alpha ->
                 paint.strokeWidth = width
                 paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
                 if (x0 == x1 && y0 == y1) canvas.drawPoint(x0, y0, paint) else canvas.drawLine(x0, y0, x1, y1, paint)
-            },
-            dot = { x, y, width, alpha ->
-                paint.strokeWidth = width
-                paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-                canvas.drawPoint(x, y, paint)
             },
         )
         canvas.restoreToCount(saved)
@@ -218,7 +217,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
     }
 
     /**
-     * Draws a short ribbon and a fingertip dot as [draw] does (into a layer, SRC, round caps), its pieces
+     * Draws a short ribbon and a round point as [draw] does (into a layer, SRC, round caps), its pieces
      * narrowing and fading as ageing ones do, at opacities that round to nothing in the layer (under
      * [WARM_ALPHA]), so the GPU programs a ribbon needs are compiled now rather than in the first glide's
      * first ribbon frame. Pixel-identical: the layer stays empty.
@@ -258,8 +257,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
          * Width at the fingertip in key-area dp: 36 px on a 1080 px wide phone. Gboard's head on r08's
          * rec_glide, against r08 Frog's 13 dp in the same frames: the rested 'l' (a vertical cut at
          * x = 968) 36-38 px to 38; horizontal cuts through l-o at y = 1760 and 1800 with the finger at o
-         * 38-40 px (36-38 dark) to 42. 13 dp is 0-2 px wide on the dot and 2-4 on l-o, 12 dp 1-2 narrow
-         * on the dot and even on l-o. Every cross-section GlideTrailInkTest follows, light and dark,
+         * 38-40 px (36-38 dark) to 42. 13 dp is 0-2 px wide on the rested 'l' and 2-4 on l-o, 12 dp 1-2 narrow
+         * on the rested 'l' and even on l-o. Every cross-section GlideTrailInkTest follows, light and dark,
          * within 3 px (13 dp misses l-o by 4).
          */
         const val HEAD_WIDTH_DP = 12f

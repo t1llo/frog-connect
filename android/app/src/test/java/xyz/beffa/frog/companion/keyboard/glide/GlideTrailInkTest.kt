@@ -3,6 +3,7 @@ package xyz.beffa.frog.companion.keyboard.glide
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.beffa.frog.companion.keyboard.GlideInput
 import xyz.beffa.frog.companion.keyboard.GlideTrail
 import kotlin.math.abs
 import kotlin.math.max
@@ -17,9 +18,9 @@ import kotlin.math.sqrt
  * the coordinates truncated, then the last key), one event every 41 ms from 0.737 s (light) and 0.785 s
  * (dark) into the recording, the frames' clock; the lift 41 ms after the last. The trail is drawn here as
  * [GlideTrail] draws it: [TrailPoints] at GlideTrail's steps (1 and 3 dp), one round-capped piece per
- * piece of [TrailPoints.drawFrame] at [TrailPoints.widthAt] and [TrailPoints.alphaAt] of its age and the
- * fingertip dot after them, each replacing what is under it (SRC, anti-aliased by coverage), the frame
- * before it drawn [FRAME_MS] earlier (60 Hz).
+ * piece of [TrailPoints.drawFrame] at [TrailPoints.widthAt] and [TrailPoints.alphaAt] of its age, each
+ * replacing what is under it (SRC, anti-aliased by coverage), the frame before it drawn [FRAME_MS]
+ * earlier (60 Hz).
  *
  * A cross-section is measured as on the recordings: the trail's opacity times the enter key colour's blue
  * minus red over what is under it (74 over the light keys, 71 over the dark ones), its width the pixels
@@ -108,11 +109,7 @@ class GlideTrailInkTest {
                     if (cover > 0f) layer[j] += cover * (a - layer[j])
                 }
             }
-            points(now).drawFrame(
-                now, head, theme.headAlpha,
-                piece = { x0, y0, x1, y1, w, a -> ink(x0, y0, x1, y1, w, a) },
-                dot = { x, y, w, a -> ink(x, y, x, y, w, a) },
-            )
+            points(now).drawFrame(now, head, theme.headAlpha) { x0, y0, x1, y1, w, a -> ink(x0, y0, x1, y1, w, a) }
             return layer
         }
 
@@ -202,27 +199,26 @@ class GlideTrailInkTest {
         1853, 1882, 1910, 1937, 1961, 1992,
     )
 
-    /** Those in which Gboard's fingertip dot stands apart from the ribbon (37 px across, as bright as the head). */
-    private val r08LightDotFrames = longArrayOf(913, 968, 1087, 1116, 1206)
-
     private enum class Shows { PREVIEW, EMPTY, RIBBON, DOT_APART }
 
     /**
-     * The fingertip dot and the empty frame of recognition, frame by frame, on r08 light's 'hello' (events
+     * The empty frame of recognition and the ribbon's ends, frame by frame, on r08 light's 'hello' (events
      * 41 ms apart from 0.737 s, the lift 41 ms after the last): the glide recognised as [GestureStartDetector]
      * recognises it (the second move), its trail started then with the path so far, as GlideInput does, then
      * a sample per event. Frog draws a frame every vsync (60 Hz, at any phase against the recording) while
      * the trail shows; each of Gboard's recorded frames keeps the last frame drawn by its time.
      *
-     * Gboard's dot stands apart from the ribbon's end in 5 of these frames; Frog's, averaged over the vsync
-     * phases, in as many within 2. The frame of recognition and those within
-     * [TrailPoints.RECOGNITION_EMPTY_MS] after it show none of the trail, the next the ribbon through the
-     * samples there were at the last of them (no frame is drawn in the hold after the frame of recognition,
-     * [TrailPoints.holdEnd]); no frame after the lift has a dot. (This timeline is fitted
-     * to the ribbon's ageing and is an event late at the onset: Gboard's preview is already on 'g', the
-     * first move's key, at 0.757 s. [theOnsetHasOneEmptyRecordedFrameAsGboards] replays the onset itself.)
+     * The frame of recognition and those within [TrailPoints.RECOGNITION_EMPTY_MS] after it show none of
+     * the trail, the next the ribbon through the samples there were at the last of them (no frame is drawn
+     * in the hold after the frame of recognition, [TrailPoints.holdEnd]). No frame has anything apart from
+     * the ribbon: r08's Gboard showed a fingertip dot ahead of it in 5 of these frames at this 41 ms pace,
+     * but r18c's, at uinput's 7-8 ms, in none, and the dot fitted to r08 stood apart from Frog's ribbon in
+     * about 12 recorded frames per r18c run; [theUinputRibbonIsWholeToItsHeadInEveryFrame] replays r18c.
+     * (This timeline is fitted to the ribbon's ageing and is an event late at the onset: Gboard's preview
+     * is already on 'g', the first move's key, at 0.757 s. [theOnsetHasOneEmptyRecordedFrameAsGboards]
+     * replays the onset itself.)
      */
-    @Test fun theFingertipDotShowsInAsManyFramesAsGboards() {
+    @Test fun theRibbonStandsAloneInEveryFrameOfR08Hello() {
         val hello = path("hello")
         val first = Theme.LIGHT.firstEventMs
         val lift = first + 41L * hello.size
@@ -267,23 +263,19 @@ class GlideTrailInkTest {
                 var pieces = 0
                 var endX = Float.NaN
                 var endY = Float.NaN
-                var dot: FloatArray? = null
+                var apart = false
                 if (p.dropExpired(vsync - TrailPoints.LIFETIME_MS)) {
-                    p.drawFrame(
-                        vsync, head, Theme.LIGHT.headAlpha,
-                        piece = { _, _, x1, y1, _, _ ->
-                            pieces++
-                            endX = x1
-                            endY = y1
-                        },
-                        dot = { x, y, _, _ -> dot = floatArrayOf(x, y) },
-                    )
+                    p.drawFrame(vsync, head, Theme.LIGHT.headAlpha) { x0, y0, x1, y1, _, _ ->
+                        // Each piece starts where the one before it ended (or on it: a rest), never apart from it.
+                        if (pieces > 0 && sqrt((x0 - endX) * (x0 - endX) + (y0 - endY) * (y0 - endY)) > 1e-3f) apart = true
+                        pieces++
+                        endX = x1
+                        endY = y1
+                    }
                 }
-                val d = dot
-                if (d != null && lifted) wrong.add("phase $phase: a dot at $vsync, after the lift at $lift")
                 val shows = when {
-                    pieces == 0 && d == null -> Shows.EMPTY
-                    d != null && (pieces == 0 || sqrt((d[0] - endX) * (d[0] - endX) + (d[1] - endY) * (d[1] - endY)) > head) -> Shows.DOT_APART
+                    pieces == 0 -> Shows.EMPTY
+                    apart -> Shows.DOT_APART
                     else -> Shows.RIBBON
                 }
                 if (firstDraw < 0) {
@@ -306,13 +298,132 @@ class GlideTrailInkTest {
             // What each recorded frame kept: the last frame drawn by its time.
             val recorded = r08LightFrames.map { f -> drawn.last { it.first <= f }.second }
             counts[phase] = recorded.count { it == Shows.DOT_APART }
-            println("phase $phase: ${counts[phase]} dots, " + r08LightFrames.zip(recorded).take(20).joinToString(" ") { "${it.first}:${it.second.name[0]}" })
+            println("phase $phase: ${counts[phase]} apart, " + r08LightFrames.zip(recorded).take(20).joinToString(" ") { "${it.first}:${it.second.name[0]}" })
         }
-        val mean = counts.average()
-        println("dot frames by phase ${counts.toList()}, mean $mean; Gboard ${r08LightDotFrames.size}")
+        println("frames with something apart from the ribbon, by phase ${counts.toList()}")
         assertTrue("$wrong", wrong.isEmpty())
-        assertTrue("mean $mean dot frames, Gboard ${r08LightDotFrames.size}", abs(mean - r08LightDotFrames.size) <= 2.0)
+        assertTrue("${counts.toList()}", counts.all { it == 0 })
     }
+
+    /**
+     * r18c's rec_glide as its uinput script plays it ([GlideTestKit.uinputGlide]: 'hello' down at 1 000 ms,
+     * 'world' at 2 407, a sample every 7-8 ms, 16 and 31 px apart), each stroke shown as GlideInput shows it
+     * (recognised by [GestureStartDetector], no sooner than [GlideInput.ONSET_MIN_MS] after its touch-down,
+     * the path so far added then) and drawn every 60 Hz vsync, at every phase, but in the hold after the
+     * frame of recognition. Gboard's ribbon is whole up to its head in every r18c frame; r18's Frog showed
+     * a fingertip dot ahead of its ribbon's end in about 12 recorded frames per run.
+     *
+     * In every frame the stroke's pieces run one into the next, nothing apart from them, and the ribbon
+     * ends on the newest sample the frame before had; while the finger rests on 'l' (no events for 182 ms)
+     * the frame after the first one there ends on it; after the lift the next frame ends on the last sample.
+     */
+    @Test fun theUinputRibbonIsWholeToItsHeadInEveryFrame() {
+        val kb = GlideTestKit.captureKeyboard()
+        val strokes = listOf(GlideTestKit.uinputGlide("hello", t0 = 1_000L), GlideTestKit.uinputGlide("world", t0 = 2_407L))
+        // When each stroke shows: recognised at a sample, never before ONSET_MIN_MS from its touch-down.
+        val showAt = strokes.map { st ->
+            val s = st.samples
+            val d = GestureStartDetector()
+            d.down(s.xs[0], s.ys[0], s.ts[0], kb.keyWidth)
+            val recognised = (1 until s.size).first { d.move(s.xs[it], s.ys[it], s.ts[it]) }
+            maxOf(s.ts[recognised], s.ts[0] + GlideInput.ONSET_MIN_MS)
+        }
+        val wrong = ArrayList<String>()
+        var restFrames = 0
+        var lagSum = 0.0
+        var lagFrames = 0
+        for (phase in 0 until 17) {
+            val p = TrailPoints(GlideTrail.CAPACITY)
+            var stroke = -1
+            var next = 0
+            var lifted = true
+            var prev = Long.MIN_VALUE
+            var j = 0
+            while (true) {
+                val vsync = 900L + phase + (j++ * 1000L + 30L) / 60L
+                if (vsync > 3_300L) break
+                // Touch events up to this vsync, in order: samples, the show, the lift.
+                while (true) {
+                    val k = if (lifted) stroke + 1 else stroke
+                    if (k >= strokes.size) break
+                    val st = strokes[k]
+                    val s = st.samples
+                    if (lifted) {
+                        if (showAt[k] > vsync) break
+                        stroke = k
+                        lifted = false
+                        p.start()
+                        next = 0
+                        while (next < s.size && s.ts[next] <= showAt[k]) {
+                            p.add(s.xs[next], s.ys[next], s.ts[next], minStep, subStep)
+                            next++
+                        }
+                    } else if (next < s.size && s.ts[next] <= vsync) {
+                        p.add(s.xs[next], s.ys[next], s.ts[next], minStep, subStep)
+                        next++
+                    } else if (next == s.size && st.liftAt <= vsync) {
+                        p.finish(subStep)
+                        lifted = true
+                    } else {
+                        break
+                    }
+                }
+                if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) continue
+                if (!p.dropExpired(vsync - TrailPoints.LIFETIME_MS)) {
+                    prev = vsync
+                    continue
+                }
+                val from = if (stroke >= 0) strokes[stroke].samples.ts[0] else Long.MAX_VALUE
+                // The pieces with their times (the frame's own, as drawFrame begins it), then the frame drawn:
+                // it draws exactly the visible ones of those, nothing else.
+                p.beginFrame(vsync)
+                val timed = ArrayList<FloatArray>()
+                p.forEachPiece { x0, y0, x1, y1, time ->
+                    if (TrailPoints.widthAt(vsync - time, head) > 0f) timed.add(floatArrayOf(x0, y0, x1, y1, if (time >= from) 1f else 0f))
+                }
+                val drawn = ArrayList<FloatArray>()
+                p.drawFrame(vsync, head, Theme.LIGHT.headAlpha) { x0, y0, x1, y1, _, _ -> drawn.add(floatArrayOf(x0, y0, x1, y1)) }
+                if (drawn.size != timed.size || drawn.indices.any { i -> (0 until 4).any { drawn[i][it] != timed[i][it] } }) {
+                    wrong.add("phase $phase at $vsync: drew ${drawn.size} things, the ribbon has ${timed.size} pieces")
+                }
+                // The current stroke's pieces (the last one's tail ages out beside it): one ribbon, no gap.
+                var pieces = 0
+                var endX = Float.NaN
+                var endY = Float.NaN
+                var apart = false
+                for (q in timed) {
+                    if (q[4] == 0f) continue
+                    if (pieces > 0 && hypotOf(q[0] - endX, q[1] - endY) > 1e-3f) apart = true
+                    pieces++
+                    endX = q[2]
+                    endY = q[3]
+                }
+                val s = if (stroke >= 0) strokes[stroke].samples else null
+                if (s != null && pieces > 0 && prev != Long.MIN_VALUE) {
+                    val last = (0 until s.size).last { s.ts[it] <= prev }
+                    val ended = lifted && strokes[stroke].liftAt <= vsync
+                    val want = if (ended) s.size - 1 else last
+                    if (apart) wrong.add("phase $phase stroke $stroke at $vsync: a piece apart from the ribbon")
+                    if (hypotOf(endX - s.xs[want], endY - s.ys[want]) > 1e-3f) {
+                        wrong.add("phase $phase stroke $stroke at $vsync: ends at $endX,$endY, not sample $want (${s.xs[want]},${s.ys[want]})")
+                    }
+                    if (!ended) {
+                        val newest = (0 until s.size).last { s.ts[it] <= vsync }
+                        lagSum += hypotOf(endX - s.xs[newest], endY - s.ys[newest])
+                        lagFrames++
+                        // Resting on 'l' from 1 350 to 1 532 ms: the frame after the first there ends on it.
+                        if (stroke == 0 && prev >= 1_350L && vsync < 1_532L) restFrames++
+                    }
+                }
+                prev = vsync
+            }
+        }
+        println("ribbon end behind the finger: ${"%.1f".format(lagSum / lagFrames)} px a frame on average; $restFrames frames on the rested 'l'")
+        assertTrue(wrong.take(20).joinToString("\n"), wrong.isEmpty())
+        assertTrue(restFrames > 17 * 5)
+    }
+
+    private fun hypotOf(dx: Float, dy: Float): Float = sqrt(dx * dx + dy * dy)
 
     /**
      * One of Gboard's rec_glide onsets ('hello'): its recorded frames (ms) from the last key preview, which
@@ -393,7 +504,7 @@ class GlideTrailInkTest {
                         // one at it): the recording keeps that empty frame until then.
                         if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) continue
                         var any = false
-                        p.drawFrame(vsync, head, Theme.LIGHT.headAlpha, piece = { _, _, _, _, _, _ -> any = true }, dot = { _, _, _, _ -> any = true })
+                        p.drawFrame(vsync, head, Theme.LIGHT.headAlpha) { _, _, _, _, _, _ -> any = true }
                         drawn.add(vsync to if (any) Shows.RIBBON else Shows.EMPTY)
                     }
                     val recorded = o.frames.map { f -> drawn.lastOrNull { it.first <= f }?.second ?: Shows.PREVIEW }
