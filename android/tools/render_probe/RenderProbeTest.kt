@@ -214,6 +214,7 @@ class RenderProbeTest {
             render("refit_to_fresh", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width != 0) }
             render("refit_to_normal", dark) { layout = Layouts.letters(FieldKind.TEXT, false); setFirstInputView(width == 0) }
             val theme = if (dark) "dark" else "light"
+            checkFillEdges(theme)
             for ((refit, built) in listOf("refit_to_fresh" to "fresh_rest_text", "refit_to_normal" to "rest_text")) {
                 assertArrayEquals(
                     "$refit must refit its labels as the flag changes ($theme)",
@@ -221,6 +222,30 @@ class RenderProbeTest {
                 )
             }
         }
+    }
+
+    /**
+     * r20 (C130): one-handed key faces are painted at their fractional edges (KeyBox.fill), anti-aliased;
+     * docked faces stay on whole pixels. One-handed, row 1's first key ends at 219.57 on the screen (as
+     * Gboard's, r19c panel_onehanded), so its last pixel column is part key, part background; docked, it
+     * ends at 105, so columns 104 and 105 are wholly key and wholly background. Read 30 px down, above
+     * the label, below the corner and clear of the corner hint.
+     */
+    private fun checkFillEdges(theme: String) {
+        fun img(name: String) = ImageIO.read(File(out, "${name}__$theme.png"))
+        fun luma(c: Int) = ((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114
+        val y = 30
+        val oneHanded = img("panel_onehanded")
+        val col = kotlin.math.floor(219.57f - OneHandedGeometry.compute(1080, OneHandedSide.RIGHT, minRailPx = 90).keysLeft).toInt()
+        val key = luma(oneHanded.getRGB(col - 3, y))
+        val gap = luma(oneHanded.getRGB(col + 4, y))
+        val edge = luma(oneHanded.getRGB(col, y))
+        check(edge > minOf(key, gap) && edge < maxOf(key, gap)) {
+            "one-handed row 1 key 1's edge column $col must be anti-aliased ($theme): key $key, edge $edge, background $gap"
+        }
+        val docked = img("rest_text")
+        check(docked.getRGB(104, y) == docked.getRGB(100, y)) { "docked row 1 key 1's last column must be the key colour ($theme)" }
+        check(docked.getRGB(105, y) == docked.getRGB(112, y)) { "docked column 105 must be the background ($theme)" }
     }
 
     /**

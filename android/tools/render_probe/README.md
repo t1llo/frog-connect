@@ -49,6 +49,9 @@ exits non-zero when one is further off than its fit allows:
 python3 tools/render_probe/text_edges.py /tmp/render-head
 ```
 
+The run also fails if a one-handed key's edge column is not anti-aliased, or a docked one is
+(`checkFillEdges`, C130 r20: one-handed faces are painted at fractional edges, docked ones on whole pixels).
+
 The `fresh_*` scenes draw the process's first input view (`setFirstInputView(true)`), whose docked
 bottom-row ?123 is smaller in both themes; every other area and page keeps its labels. The run fails if
 `refit_to_fresh` or `refit_to_normal` (a laid-out keyboard whose first-input-view flag changes) is not
