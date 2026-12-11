@@ -72,7 +72,10 @@ class FrogSpellChecker(
     }
 
     companion object {
-        /** Corrections Android shows at most for a misspelled word (SuggestionSpan's limit). */
+        /**
+         * The most corrections asked for a misspelled word (SuggestionSpan's limit). The keyboard's predictor
+         * gives at most four (WordPredictor), so that is what a word gets.
+         */
         const val MAX_SUGGESTIONS = 5
 
         /** Misspelled words per question that get corrections; the rest are underlined without. */

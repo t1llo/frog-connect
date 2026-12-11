@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import android.view.textservice.TextServicesManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -58,7 +59,11 @@ private fun SystemSpellCheckerRow() {
         if (!preview) state = SystemSpellChecker.read(context)
         onPauseOrDispose { }
     }
-    SpellCheckerStatus(state) { SystemSpellChecker.openSettings(context) }
+    SpellCheckerStatus(state) {
+        if (!SystemSpellChecker.openSettings(context)) {
+            Toast.makeText(context, SpellCheckerText.NO_SETTINGS, Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 @Composable
@@ -87,8 +92,9 @@ data class SpellCheckerState(val on: Boolean?, val frogInUse: Boolean, val other
 
 /** The rows' words, pure for tests. */
 object SpellCheckerText {
-    const val UNDERLINE_CAPTION = "Frog spell checker. Never in Schweizerdeutsch, never words you typed before."
+    const val UNDERLINE_CAPTION = "Frog spell checker. Never in Schweizerdeutsch, never words you use."
     const val HELP = "There, choose Frog spell checker, or turn the spell checker off."
+    const val NO_SETTINGS = "Android's settings could not be opened here. In Settings, search for \"Spell checker\"."
 
     fun status(state: SpellCheckerState): String = when {
         state.on == null -> "Apps underline words with the spell checker chosen there."
@@ -116,8 +122,11 @@ object SystemSpellChecker {
         }.getOrDefault(SpellCheckerState.UNKNOWN)
     }
 
-    /** The spell checker page, else the keyboards page (the spell checker is often next to it), else Settings. */
-    fun openSettings(context: Context) {
+    /**
+     * The spell checker page, else the keyboards page (the spell checker is often next to it), else Settings;
+     * false when this phone let none of them open.
+     */
+    fun openSettings(context: Context): Boolean {
         val tries = listOf(
             Intent().setClassName(SETTINGS_PACKAGE, SPELL_CHECKERS_PAGE),
             Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
@@ -126,13 +135,14 @@ object SystemSpellChecker {
         for (intent in tries) {
             try {
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return
+                return true
             } catch (e: ActivityNotFoundException) {
                 // Not on this phone: the next one.
             } catch (e: SecurityException) {
                 // Not exported on this phone: the next one.
             }
         }
+        return false
     }
 }
 
