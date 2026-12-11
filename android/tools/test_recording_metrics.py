@@ -258,6 +258,19 @@ class TypingTest(unittest.TestCase):
         res = {'rec_typing': {(kb, th): r for kb in M.KBS for th in M.THEMES}}
         self.assertIn('rec_typing', M.report(res))
 
+    def test_no_ll_gap_off_the_scripted_clock(self):
+        # an input-paced burst: the bubbles do not keep the script's 200 ms pitch, so the letters are matched in
+        # order and LL GAP, which needs the scripted clock, is left out
+        taps = [{'down_ms': 200 * i, 'up_ms': 200 * i + 40, 'key': c} for i, c in enumerate('hello')]
+        shown = [('h', 1000, 1050), ('e', 1060, 1110), ('l', 1120, 1200), ('o', 1210, 1260)]
+
+        def state(t):
+            ms = t * 1000
+            return {'bubbles': sorted(k for k, a, b in shown if a <= ms < b)}
+        r = M.analyse_typing(vfr(state, grid(1.6, 1 / 60)), hold_ms=40, taps=taps)
+        self.assertEqual(r['align'], 'order')
+        self.assertIsNone(r['ll_gap'])
+
     def test_in_order_fallback_for_bursts(self):
         letters = M.classify_letters([{'down_ms': 100 * i, 'up_ms': 100 * i + 40, 'key': c} for i, c in enumerate('hello')])
         bubbles = [{'key': 'e', 'start_ms': 100.0}, {'key': 'h', 'start_ms': 100.0},
@@ -921,6 +934,14 @@ class FieldTextTest(unittest.TestCase):
         res['rec_typing'][('frog', 'dark')]['commit_after_bubble'] = None  # the counts differ: no median, no pass
         self.assertIn('Frog - ms (medians; gate: within 17 ms of Gboard\'s): FAIL',
                       next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')))
+        # Gboard's own changes do not map to its taps (two letters in one frame): n/a, not a Frog gap
+        res['rec_typing'][('gboard', 'dark')]['commit_after_bubble'] = None
+        self.assertIn("Gboard -, Frog - ms (medians; gate: within 17 ms of Gboard's): n/a (Gboard's changes do not map "
+                      "to its taps);", next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')))
+        res['rec_typing'][('frog', 'dark')]['commit_after_bubble'] = [52]
+        self.assertIn("Frog +52 ms (medians; gate: within 17 ms of Gboard's): n/a",
+                      next(l for l in M.verdicts(res) if l.startswith('COMMIT LAG (typing')))
+        res['rec_typing'][('gboard', 'dark')]['commit_after_bubble'] = [30, 32, 40]
         res['rec_typing'][('frog', 'dark')] = rec([1080, 1180, 1270], [30])
         self.assertEqual(M.commit_lag_summary(res)['rec_typing']['dark']['median'], 30)
         # the drift of each keyboard's later bubbles from the first bubble rides along
@@ -1080,7 +1101,8 @@ class DeleteHoldTest(unittest.TestCase):
                              '(report only; characters deleted within 1 of Gboard\'s and time per character within 1 ms: '
                              'yes; DELETE HOLD EXACT gates)' % (self.r['rate_ms'], F['rate_ms']),
                              'DELETE HOLD EXACT (light): characters deleted Gboard 16, Frog 15; time per character Gboard '
-                             '%.2f, Frog %.2f ms (gate: the same count, time per character within 0.3 ms): FAIL'
+                             '%.2f, Frog %.2f ms (gate: the same count, time per character within 0.3 ms): FAIL (count '
+                             'only; time per character within 0.3 ms: see the Gboard-variable checks)'
                              % (self.r['rate_ms'], F['rate_ms'])])
 
         def exact(frog):
@@ -1092,14 +1114,18 @@ class DeleteHoldTest(unittest.TestCase):
         # r20c: 71 against 70 at 50.68 against 51.11 ms fails on both counts
         r20c = dict(self.r, chars=71, rate_ms=50.68)
         ex = M.verdicts({'rec_delete_hold': {('gboard', 'dark'): dict(self.r, chars=70, rate_ms=51.11), ('frog', 'dark'): r20c}})[1]
-        self.assertTrue(ex.endswith('FAIL'), ex)
+        self.assertTrue(ex.endswith('FAIL (time per character and count)'), ex)
         self.assertTrue(exact(dict(self.r, rate_ms=self.r['rate_ms'] + 0.3))[1].endswith('pass'))  # the edge
-        self.assertTrue(exact(dict(self.r, rate_ms=self.r['rate_ms'] - 0.31))[1].endswith('FAIL'))
+        self.assertTrue(exact(dict(self.r, rate_ms=self.r['rate_ms'] - 0.31))[1].endswith('FAIL (time per character)'))
         slow, ex = exact(dict(self.r, rate_ms=self.r['rate_ms'] + 1.5))
-        self.assertTrue(slow.endswith('no; DELETE HOLD EXACT gates)') and ex.endswith('FAIL'))
+        self.assertTrue(slow.endswith('no; DELETE HOLD EXACT gates)') and ex.endswith('FAIL (time per character)'))
         short, ex = exact(dict(self.r, chars=self.r['chars'] - 2))
-        self.assertTrue(short.endswith('no; DELETE HOLD EXACT gates)') and ex.endswith('FAIL'))
-        self.assertTrue(exact(dict(self.r, chars=self.r['chars'] + 1))[1].endswith('FAIL'))  # one more: no longer the same
+        self.assertTrue(short.endswith('no; DELETE HOLD EXACT gates)') and ex.endswith('FAIL (count only; time per '
+                                                                                        'character within 0.3 ms: see the '
+                                                                                        'Gboard-variable checks)'))
+        self.assertTrue(exact(dict(self.r, chars=self.r['chars'] + 1))[1].startswith('DELETE HOLD EXACT (dark)'))
+        self.assertIn('): FAIL (count only;', exact(dict(self.r, chars=self.r['chars'] + 1))[1])  # one more: no longer the same
+        self.assertTrue(exact(dict(self.r, rate_ms=None))[1].endswith('FAIL (time per character)'))  # no rate read
 
     def test_rate_per_character_not_the_median_gap(self):
         # 30 fps frames and a space every 5 characters: the visible gaps are 33, 67 and (over a hidden space)
@@ -1322,8 +1348,15 @@ class RolloverOlderTest(unittest.TestCase):
             contrasts = [rest] + [{k: 30.0 if k in fad else 100.0 for k in rest} for _, fad, _ in specs]
             keysets = [[]] + [sorted(b) for _, _, b in specs]
             return M.older_faces(times, contrasts, keysets, self.TAPS, 0.0)
-        # h faded while its own bubble shows: both keyboards dim a pressed key's label
-        self.assertEqual(frames((1050, 'h', 'h'), (1080, 'h', 'hy')), {'frames': 1, 'faded': []})
+        # h faded while its own bubble shows and before y's bubble draws: h is still the pressed key, not judged
+        self.assertEqual(frames((1050, 'h', 'h'), (1080, 'h', 'h')), {'frames': 0, 'faded': []})
+        # once y's bubble shows, Gboard shows h's label at rest under its lingering bubble: a dimmed h is a fault
+        self.assertEqual(frames((1050, 'h', 'h'), (1080, 'h', 'hy')), {'frames': 1, 'faded': [{'ms': 1080.0, 'keys': 'h'}]})
+        self.assertEqual(frames((1080, '', 'hy')), {'frames': 1, 'faded': []})  # the stacked older label at rest
+        self.assertEqual(frames((1080, '', 'h')), {'frames': 0, 'faded': []})
+        # y's bubble is the newer one only while h is older: y's own bubble does not judge y
+        self.assertEqual(frames((1150, '', 'by'))['frames'], 1)  # y judged: b (newer) shows
+        self.assertEqual(frames((1150, 'y', 'y')), {'frames': 0, 'faded': []})  # b's bubble not yet drawn
         # h faded after its bubble went, still held: a ghost press
         r = frames((1080, 'h', 'y'), (1090, 'h', ''))
         self.assertEqual(r, {'frames': 2, 'faded': [{'ms': 1080.0, 'keys': 'h'}, {'ms': 1090.0, 'keys': 'h'}]})
@@ -1380,9 +1413,9 @@ class RolloverOlderTest(unittest.TestCase):
             return next(l for l in v if l.startswith('ROLLOVER SPACE BUBBLE'))
         # r20c light: Gboard e +43 k +33, Frog e -18 k -38
         self.assertEqual(line([('e', 43), ('k', 33)], [('e', -18), ('k', -38)]),
-                         "ROLLOVER SPACE BUBBLE (dark): word-final bubble after the space's DOWN Gboard e +43 k +33 "
-                         "(median +38), Frog e -18 k -38 (median -28) ms (gate: Frog's median > 0 and within 40 ms of "
-                         "Gboard's): FAIL")
+                         "ROLLOVER SPACE BUBBLE (dark): word-final bubble after the space's DOWN (bubbles' median clock) "
+                         "Gboard e +43 k +33 (median +38), Frog e -18 k -38 (median -28) ms (gate: Frog's median > 0 and "
+                         "within 40 ms of Gboard's): FAIL")
         self.assertTrue(line([('e', 43), ('k', 33)], [('e', 10), ('k', 20)]).endswith('pass'))
         self.assertTrue(line([('e', 43), ('k', 33)], [('e', 70), ('k', 86)]).endswith('pass'))  # +78: 40 off
         self.assertTrue(line([('e', 43), ('k', 33)], [('e', 70), ('k', 88)]).endswith('FAIL'))
@@ -1400,6 +1433,20 @@ class RolloverClockTest(unittest.TestCase):
         for a in r['older_bubble_ends']:
             self.assertAlmostEqual(a['ms'], 40, delta=M.FRAME_MS + 1)
         self.assertEqual(r['older_faces']['faded'], [])  # the synthetic keys have no labels to fade
+
+    def test_word_final_bubble_on_the_median_clock(self):
+        # h's bubble draws 30 ms late: the first bubble's clock would put the space's DOWN 30 ms late and e's
+        # bubble (gone 40 ms after its UP, 70 ms after the space's DOWN) only 40 ms after it
+        def late_first(t):
+            st = rollover_state(t)
+            if t * 1000 - ROLL_OFFSET < 1030:
+                st['bubbles'] = [k for k in st['bubbles'] if k != 'h']
+            return st
+        r = M.analyse_rollover(vfr(late_first, grid(1.2, 1 / 60)), taps=ROLL_TAPS)
+        self.assertGreater(r['first_offset_ms'], ROLL_OFFSET + 20)
+        self.assertAlmostEqual(r['clock_ms'], ROLL_OFFSET, delta=M.FRAME_MS)
+        self.assertEqual([a['key'] for a in r['word_final_after_space']], ['e'])
+        self.assertAlmostEqual(r['word_final_after_space'][0]['ms'], 70, delta=M.FRAME_MS + 1)
 
 
 class LlGapTest(unittest.TestCase):

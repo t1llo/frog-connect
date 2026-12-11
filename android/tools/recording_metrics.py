@@ -774,23 +774,33 @@ def bubble_covered(keys, g=GEOM):
 
 
 def older_faces(times, contrasts, keysets, taps, offset, g=GEOM):
-    """ROLLOVER OLDER FACE: per frame (on the clock `offset`) the older held keys (older_held) of rows 1-2
-    whose label contrast (key_contrast) is below old_face_frac of frame 0's while no bubble of their own
-    shows and no other bubble covers them (bubble_covered): a key that looks pressed after its bubble went.
-    Both keyboards dim a key's label while its own bubble shows, which is no fault. Row-3 keys are left
-    out: bubble_scan does not see their bubbles. Returns dict frames (frames with such an older held key)
-    and faded (dicts ms, keys)."""
+    """ROLLOVER OLDER FACE: per frame (on the clock `offset`) the older held keys (older_held) of rows 1-2,
+    judged once a newer tap's bubble shows (the newer press has rendered: Gboard then shows the older key's
+    label at rest even while the older bubble lingers, so a label still dimmed under a stacked bubble is a
+    fault) or once the key's own bubble has gone (a key that looks pressed after its bubble went). A judged
+    key is faded when its label contrast (key_contrast) is below old_face_frac of frame 0's; keys another
+    bubble draws over (bubble_covered) are not judged. Before a newer bubble shows, a key with its bubble
+    up is still the pressed one on both keyboards and is not judged. Row-3 keys are left out: bubble_scan
+    does not see their bubbles. Returns dict frames (frames with a judged older held key) and faded (dicts
+    ms, keys)."""
     base = contrasts[0]
     seen = set(g['rows'][1][0]) | set(g['rows'][2][0])
     n, faded = 0, []
     for i, t in enumerate(times):
         ms = t * 1000 - offset
-        held = [a['key'] for a in older_held(taps, ms) if a['key'] in seen]
-        if not held:
+        shown = set(keysets[i])
+        covered = bubble_covered(keysets[i], g)
+        judged = []
+        for a in older_held(taps, ms):
+            if a['key'] not in seen or a['key'] in covered:
+                continue
+            newer = any(a['down_ms'] < b['down_ms'] <= ms and b['key'] in shown for b in taps)
+            if newer or a['key'] not in shown:
+                judged.append(a['key'])
+        if not judged:
             continue
         n += 1
-        hidden = set(keysets[i]) | bubble_covered(keysets[i], g)
-        keys = ''.join(k for k in held if k not in hidden and contrasts[i][k] < g['old_face_frac'] * base[k])
+        keys = ''.join(k for k in judged if contrasts[i][k] < g['old_face_frac'] * base[k])
         if keys:
             faded.append({'ms': ms, 'keys': keys})
     return {'frames': n, 'faded': faded}
@@ -1024,14 +1034,14 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
         'field_changes': changes,
         'bubble_drift': None if off1 is None else bubble_drift(pairs, off1),
         'commit_after_bubble': None if clock is None else commit_after_bubble(changes, taps, pairs, clock),
-        'll_gap': ll_gap(times, keysets, hidden, taps, clock),
+        'll_gap': ll_gap(times, keysets, hidden, taps, clock if mode == 'time' else None),  # no scripted clock: omitted
     }
 
 
 def analyse_rollover(fr, g=GEOM, taps=None):
     """rec_rollover: the preview bubbles on screen at once, per frame (stacking); on the first bubble's
-    clock, the space bar's pressed frames per space tap and how long each word-final bubble stays after
-    the next space's DOWN; on the bubbles' median clock, the field text's changes, the older held keys'
+    clock, the space bar's pressed frames per space tap; on the bubbles' median clock, how long each
+    word-final bubble stays after the next space's DOWN, the field text's changes, the older held keys'
     faded labels and when the older bubbles end after their UP. One pass."""
     np = _np()
     taps = scripted_taps('rec_rollover') if taps is None else taps
@@ -1058,13 +1068,15 @@ def analyse_rollover(fr, g=GEOM, taps=None):
         return dict(out, align='none', space={'frames': [times[i] for i in pressed]})
     spaces = [t for t in taps if t['key'] == 'space']
     frames, stray = press_frames(times, pressed, spaces, 'time', off, g['rollover_space_window_ms'])
+    # the word-final bubbles on the median clock, as older_bubble_ends: a late first bubble would put the
+    # space's DOWN early and every word-final bubble's end too soon after it
+    clock = median_offset(pairs)
     after = []
     for b, L in pairs:
         nxt = taps[L['index'] + 1] if L['index'] + 1 < len(taps) else None
         if nxt and nxt['key'] == 'space' and not b['occluded']:
-            after.append({'key': L['key'], 'index': L['index'], 'ms': b['start_ms'] + b['life_ms'] - (nxt['down_ms'] + off)})
+            after.append({'key': L['key'], 'index': L['index'], 'ms': b['start_ms'] + b['life_ms'] - (nxt['down_ms'] + clock)})
     after.sort(key=lambda a: a['index'])
-    clock = median_offset(pairs)
     changes = text_changes(times, field, clock, g['field_edge_tol'])
     return dict(out, align='time', first_offset_ms=off, clock_ms=clock, matched=len(pairs), field_changes=changes,
                 bubble_drift=bubble_drift(pairs, off), commit_after_bubble=commit_after_bubble(changes, taps, pairs, clock),
@@ -2229,21 +2241,25 @@ def commit_lag_summary(results):
 
 def _lag_verdicts(results):
     """COMMIT LAG gates a letter's commit after its own bubble (both in one recording, so no clock between
-    keyboards): Frog's median within AFTER_BUBBLE_TOL_MS of Gboard's. The paired Frog - Gboard lag on the
+    keyboards): Frog's median within AFTER_BUBBLE_TOL_MS of Gboard's; n/a when Gboard's own changes do not
+    map to its taps (commit_after_bubble None: two letters in one frame), FAIL when only Frog's do not. The paired Frog - Gboard lag on the
     bubbles' median clocks and the later bubbles' drift from the first bubble's clock are reported."""
     lines = []
     for scene, recs in commit_lag_summary(results).items():
         for th, c in recs.items():
             ab, dr = c.get('after_bubble', {}), c.get('drift', {})
             ga, fa = ab.get('gboard'), ab.get('frog')
-            ok = ga is not None and fa is not None and abs(fa - ga) <= AFTER_BUBBLE_TOL_MS
+            if ga is None:  # Gboard's own changes do not map to its taps: nothing to hold Frog to
+                verdict = 'n/a (Gboard\'s changes do not map to its taps)'
+            else:
+                verdict = 'pass' if fa is not None and abs(fa - ga) <= AFTER_BUBBLE_TOL_MS else 'FAIL'
             lag = ('Frog - Gboard median %+.0f ms [%+.0f..%+.0f], %d of %d Frog changes paired'
                    % (c['median'], c['min'], c['max'], c['n'], c['frog'])) if 'median' in c else \
                 'no Frog change paired with Gboard\'s (%d and %d changes)' % (c['gboard'], c['frog'])
             lines.append('COMMIT LAG (%s %s): a letter\'s commit after its own bubble Gboard %s, Frog %s ms (medians; gate: '
                          'within %d ms of Gboard\'s): %s; on the bubbles\' median clocks %s (report only); from the first '
                          'bubble\'s clock the later bubbles drift Gboard %s, Frog %s ms'
-                         % (scene[len('rec_'):], th, _sgn(ga), _sgn(fa), AFTER_BUBBLE_TOL_MS, 'pass' if ok else 'FAIL', lag,
+                         % (scene[len('rec_'):], th, _sgn(ga), _sgn(fa), AFTER_BUBBLE_TOL_MS, verdict, lag,
                             _sgn(dr.get('gboard')), _sgn(dr.get('frog'))))
     return lines
 
@@ -2272,8 +2288,8 @@ def _rollover_space_verdicts(ro):
         gm = _median([a['ms'] for a in G['word_final_after_space']])
         fm = _median([a['ms'] for a in F['word_final_after_space']])
         ok = gm is not None and fm is not None and fm > 0 and abs(fm - gm) <= WORD_FINAL_TOL_MS
-        lines.append('ROLLOVER SPACE BUBBLE (%s): word-final bubble after the space\'s DOWN Gboard %s (median %s), Frog %s '
-                     '(median %s) ms (gate: Frog\'s median > 0 and within %d ms of Gboard\'s): %s'
+        lines.append('ROLLOVER SPACE BUBBLE (%s): word-final bubble after the space\'s DOWN (bubbles\' median clock) '
+                     'Gboard %s (median %s), Frog %s (median %s) ms (gate: Frog\'s median > 0 and within %d ms of Gboard\'s): %s'
                      % (th, wf(G), _sgn(gm), wf(F), _sgn(fm), WORD_FINAL_TOL_MS, 'pass' if ok else 'FAIL'))
     return lines
 
@@ -2365,10 +2381,17 @@ def _delete_hold_verdicts(dh):
                         _f(F['cadence_ms'], '%.1f'), _text_str(gf), _text_str(ff), 'the same' if same else 'not the same',
                         G['changes'], F['changes'], _sgn(G['first_change_ms']), _sgn(F['first_change_ms']), CHARS_TOL,
                         CADENCE_TOL_MS, 'yes' if near else 'no'))
-        ok = F['chars'] == G['chars'] and gr is not None and fr_ is not None and abs(fr_ - gr) <= RATE_EXACT_MS + 1e-9
+        count_ok = F['chars'] == G['chars']
+        rate_ok = gr is not None and fr_ is not None and abs(fr_ - gr) <= RATE_EXACT_MS + 1e-9
+        if count_ok and rate_ok:
+            verdict = 'pass'
+        elif rate_ok:  # the period matches: a one-character difference may be Gboard varying (NOT_GAPS)
+            verdict = 'FAIL (count only; time per character within %.1f ms: see the Gboard-variable checks)' % RATE_EXACT_MS
+        else:
+            verdict = 'FAIL (time per character%s)' % ('' if count_ok else ' and count')
         lines.append('DELETE HOLD EXACT (%s): characters deleted Gboard %d, Frog %d; time per character Gboard %s, Frog %s ms '
                      '(gate: the same count, time per character within %.1f ms): %s'
-                     % (th, G['chars'], F['chars'], _f(gr, '%.2f'), _f(fr_, '%.2f'), RATE_EXACT_MS, 'pass' if ok else 'FAIL'))
+                     % (th, G['chars'], F['chars'], _f(gr, '%.2f'), _f(fr_, '%.2f'), RATE_EXACT_MS, verdict))
     return lines
 
 
