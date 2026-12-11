@@ -123,7 +123,9 @@ object TextRules {
      * right and nothing to correct, Gboard 15's emoji moment: the emoji takes the centre and the right shows
      * [besideEmoji] (the predictor's choice, [WordPredictor.Result.besideEmoji]) or else the best word that is
      * not [typed] in another case ("world | 🌍 | worlds", "pizza | 🍕 | Pizza"). A pending [autoCorrection]
-     * never shows an emoji.
+     * never shows an emoji. With nothing to offer but [typed], it takes the centre, as on Gboard, unless
+     * [typedLeft] (Schweizerdeutsch, [SuggestionLanguage.ownWordsFirst]) keeps it on the left, where it stays
+     * while the word is typed.
      */
     fun arrangeStrip(
         typed: String,
@@ -131,6 +133,7 @@ object TextRules {
         autoCorrection: String?,
         emoji: String? = null,
         besideEmoji: String? = null,
+        typedLeft: Boolean = false,
     ): StripSlots {
         if (typed.isEmpty()) return StripSlots.EMPTY
         if (emoji != null && autoCorrection == null) {
@@ -140,7 +143,7 @@ object TextRules {
             return StripSlots(listOf(typed, "", right.orEmpty()), emoji = emoji)
         }
         val centre = autoCorrection ?: suggestions.firstOrNull { it != typed }
-            ?: return StripSlots(listOf("", typed, ""))
+            ?: return StripSlots(if (typedLeft) listOf(typed, "", "") else listOf("", typed, ""))
         val right = suggestions.firstOrNull { it != centre && it != typed }.orEmpty()
         return StripSlots(listOf(typed, centre, right), if (autoCorrection != null) 1 else -1)
     }

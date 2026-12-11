@@ -2028,7 +2028,9 @@ class FrogKeyboardService :
             val result = answer.result
             // A word typed right with nothing to correct gets Gboard's one centre emoji ("pizza | 🍕 | Pizza").
             val emoji = if (result.typedIsValid && result.autoCorrection == null) stripEmojiFor(result.typed, result.emoji) else null
-            TextRules.arrangeStrip(result.typed, result.suggestions, result.autoCorrection, emoji, result.besideEmoji)
+            // In Schweizerdeutsch the typed word keeps the left slot even with nothing beside it.
+            val typedLeft = SuggestionLanguage.ownWordsFirst(answer.query.languages)
+            TextRules.arrangeStrip(result.typed, result.suggestions, result.autoCorrection, emoji, result.besideEmoji, typedLeft)
         }
         showSlots(slots)
     }
