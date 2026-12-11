@@ -298,9 +298,12 @@ class EmojiSearchBar(
         private val titleSplit = EmojiGlyphs.bundledMedium
         private val titleSearchX = dp(EmojiSearchLayout.TITLE_X_DP) +
             if (titleSplit) dp(EmojiSearchLayout.TITLE_SEARCH_DX_DP) else 0f
-        /** The bundled face's S is drawn wider ([EmojiSearchLayout.TITLE_S_WIDEN]) about its right ink edge; "earch" stays. */
+        /**
+         * The bundled face's S is drawn wider ([EmojiSearchLayout.TITLE_S_WIDEN]) about its right ink edge;
+         * "earch" stays. getTextBounds already applies the paint's textScaleX.
+         */
         private val titleSRight = titleSearchX +
-            Rect().also { titlePaint.getTextBounds(EmojiSearchLayout.TITLE_SEARCH, 0, 1, it) }.right * titlePaint.textScaleX
+            Rect().also { titlePaint.getTextBounds(EmojiSearchLayout.TITLE_SEARCH, 0, 1, it) }.right
         private val titleSPaint = Paint(titlePaint).apply {
             style = Paint.Style.FILL_AND_STROKE
             strokeWidth = EmojiSearchLayout.TITLE_S_STROKE_PX / 3f * density

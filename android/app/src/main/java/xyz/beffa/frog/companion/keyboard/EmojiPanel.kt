@@ -456,8 +456,11 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         /** The bundled face's h is drawn taller ([EmojiPanelLayout.HINT_H_STRETCH]); this is where it starts. */
         private val fitHint = EmojiGlyphs.bundledRegular
         private val hintHeadX = hintPaint.measureText(HINT_HEAD)
-        /** The bundled face's S is drawn wider ([EmojiPanelLayout.HINT_S_WIDEN]) about its right ink edge; "earc" stays. */
-        private val hintSRight = Rect().also { hintPaint.getTextBounds(HINT_HEAD, 0, 1, it) }.right * hintPaint.textScaleX
+        /**
+         * The bundled face's S is drawn wider ([EmojiPanelLayout.HINT_S_WIDEN]) about its right ink edge;
+         * "earc" stays. getTextBounds already applies the paint's textScaleX.
+         */
+        private val hintSRight = Rect().also { hintPaint.getTextBounds(HINT_HEAD, 0, 1, it) }.right.toFloat()
         private val hintSAdvance = hintPaint.getRunAdvance(HINT_HEAD, 0, HINT_HEAD.length, 0, HINT_HEAD.length, false, 1)
         private val hintDx = dp(EmojiPanelLayout.hintXDp(fitHint))
         private val hintDrop = dp(EmojiPanelLayout.hintDropDp(fitHint))
