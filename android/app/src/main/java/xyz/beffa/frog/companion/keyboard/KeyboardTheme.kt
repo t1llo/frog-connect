@@ -685,7 +685,7 @@ internal object KeyboardPalettes {
             enterKey = 0xFFB0C6FF.toInt(),
             onEnterKey = 0xFF001945.toInt(),
             pressedKey = 0xFFE2E2E9.toInt(),
-            pressedSpecialKey = 0xFFC5CEE8.toInt(),
+            pressedSpecialKey = CLEAN_LIGHT_PRESSED_FUNCTION,
             card = 0xFFFFFFFF.toInt(),
             cardBorder = 0x14000000,
             ink = 0xFF1A1B20.toInt(),
@@ -703,6 +703,8 @@ internal object KeyboardPalettes {
             padDeleteKey = CLEAN_PAD_DELETE,
             onPadDeleteKey = CLEAN_ON_PAD_DELETE,
             pressedPadDeleteKey = CLEAN_PRESSED_PAD_DELETE,
+            // No panel evidence: the panels keep the former pressed function-key colour.
+            pressedPanelTonal = 0xFFC5CEE8.toInt(),
         )
     }
 
@@ -718,6 +720,15 @@ internal object KeyboardPalettes {
 
     /** [DARK_PRESSED_FUNCTION] on the baseline wallpaper (neutral2 400). */
     val CLEAN_DARK_PRESSED_FUNCTION = 0xFF8F9099.toInt()
+
+    /**
+     * Clean light's pressed function key (Shift, Delete and the other #DCE2F9 keys). r19c
+     * rec_delete_hold light: Gboard's held Delete reads (188,196,217) in the video, Frog's former
+     * #C5CEE8 reads (192,200,218), 4 levels light in red and green. An affine fit from true to video
+     * colour over six pairs from the same recordings inverts Gboard's to about #C1C8E2 (a local
+     * estimate gives #C1CAE7). Dark already matches: (140,141,151) on both.
+     */
+    val CLEAN_LIGHT_PRESSED_FUNCTION = 0xFFC1C8E2.toInt()
 
     private fun frogPalette(dark: Boolean) = if (dark) {
         Palette(

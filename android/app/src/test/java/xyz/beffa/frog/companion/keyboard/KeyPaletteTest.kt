@@ -113,8 +113,12 @@ class KeyPaletteTest {
         // Gboard's held Delete in the dark r04b recording reads #8C8D97-#8F9099 (video-derived).
         assertEquals("#8F9099", hex(dark.pressedSpecialKey))
         assertEquals(KeyboardPalettes.CLEAN_DARK_PRESSED_FUNCTION, dark.pressedSpecialKey)
-        // Light keeps its mix: Gboard's light pressed Delete reads #BCC4D9 against Frog's #C0C8DA.
-        assertEquals("#C5CEE8", hex(light.pressedSpecialKey))
+        // r19c rec_delete_hold light: Gboard's held Delete reads (188,196,217) in the video against the
+        // former #C5CEE8's (192,200,218); the true colour, inverted by an affine video fit, is #C1C8E2.
+        assertEquals("#C1C8E2", hex(light.pressedSpecialKey))
+        assertEquals(KeyboardPalettes.CLEAN_LIGHT_PRESSED_FUNCTION, light.pressedSpecialKey)
+        // The panels have no such evidence and keep the former colour.
+        assertEquals("#C5CEE8", hex(light.pressedPanelTonal))
         // Without Material You, Dynamic Color draws Clean.
         assertEquals(dark, KeyboardPalettes.fixedPalette(KeyboardThemeStyle.DYNAMIC, dark = true))
     }
