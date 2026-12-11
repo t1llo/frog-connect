@@ -552,6 +552,19 @@ object EmojiSearchLayout {
      * own spacing and draws one run.
      */
     const val TITLE_SEARCH_DX_DP = 1f / 3f
+    /** The title's first word, its S drawn on its own ([TITLE_S_WIDEN]) in the bundled face. */
+    const val TITLE_SEARCH = "Search"
+    /**
+     * r20: the bundled medium face's S is narrower and lighter than Gboard's (r19c emoji_search, both
+     * themes: 159-189 against 158-189, ink 502 against 523), which alone held the title's centroid about
+     * 0.7 px right. It is drawn this much wider about its right ink edge and stroked [TITLE_S_STROKE_PX]
+     * (reference px). Rendered: S 158-189 with ink 521 against 523, the title 158-514 against 158-515,
+     * every left edge within 1 px, the centroid 0.20 / 0.19 px (light / dark) left of Gboard's to
+     * y 1011 (was 1.36 / 1.28 right). [TITLE_SEARCH_DX_DP] 0 instead reached 158 but left e and a 2 px
+     * off and the centroid 0.8 px right.
+     */
+    const val TITLE_S_WIDEN = 1.045f
+    const val TITLE_S_STROKE_PX = 0.15f
     /** The title's second word, drawn glyph by glyph in the bundled face. */
     const val TITLE_EMOJI = "emoji"
     /**

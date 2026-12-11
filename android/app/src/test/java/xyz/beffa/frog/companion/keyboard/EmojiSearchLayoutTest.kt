@@ -61,6 +61,24 @@ class EmojiSearchLayoutTest {
         assertEquals(1f, EmojiSearchLayout.TITLE_SEARCH_DX_DP * d, 1e-4f)
     }
 
+    @Test fun titleSWidensToGboardsS() {
+        // r20, r19c emoji_search (both themes): Gboard's title inks x 158-515, Frog's 159-514, its ink
+        // centroid 1.3-1.4 px right of Gboard's. Letter by letter "Search" is e, a 1 px left and c, h
+        // 1 px right; the S is the odd one: Gboard's 158-189, the bundled face's 159-189 and lighter
+        // (ink 502 against 523 in light), which alone holds the centroid about 0.7 px right. Moving
+        // "Search" 1 px left (TITLE_SEARCH_DX_DP 0) reached x 158 but left e and a 2 px off and the
+        // centroid 0.8 px right; the S alone is drawn wider about its right ink edge and a little bolder.
+        assertEquals("Search", EmojiSearchLayout.TITLE_SEARCH)
+        assertEquals(1.045f, EmojiSearchLayout.TITLE_S_WIDEN, 0f)
+        assertEquals(158f, 190f - 31f * EmojiSearchLayout.TITLE_S_WIDEN, 0.5f)
+        assertEquals(0.15f, EmojiSearchLayout.TITLE_S_STROKE_PX, 0f)
+        // Rendered (render_probe, both themes): S 158-189 with ink 521 against 523 (508 against 514
+        // dark), the title 158-514 against 158-515, every left edge within 1 px of Gboard's, the centroid
+        // 0.20 and 0.19 px left of Gboard's to y 1011 and 0.23 and 0.25 px right with the j's tail.
+        // The rest of the title stays where r18 fitted it.
+        assertEquals(1f, EmojiSearchLayout.TITLE_SEARCH_DX_DP * d, 1e-4f)
+    }
+
     @Test fun titleEmojiGlyphsLandOnGboardsLeftEdges() {
         // r18, r17c emoji_search (both themes): Gboard's e369 m405 o455 j492 i507, its h ending at 347.
         val gboard = intArrayOf(369, 405, 455, 492, 507)
