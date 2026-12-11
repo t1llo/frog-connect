@@ -17,12 +17,14 @@ class GlideStroke(val xs: FloatArray, val ys: FloatArray, val keyboard: GlideKey
  * [MotionEvent] sample (historical ones included), feeds the trail, and hands the stroke to its
  * [Listener]. Everything else about the touch (taps, slides to a neighbour, accents) stays the view's.
  *
- * The glide shows the moment it is recognised, as on Gboard: [GestureStartDetector]'s LatinIME rule (a
- * fast move, then half a key from the touch-down 20 ms after it). From then on the touch is the
- * glide's (no rollover, long-press or chord types its key), its preview goes and the trail starts
- * with the whole path since the touch-down ([Host.onGlideShown]; it shows from the frame after, see
- * [GlideTrail]), then the live word ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before that the
- * touch is a slide, its preview on the key it went down on and at most the next one. Gboard's r08
+ * A touch becomes the glide's the moment it is recognised: [GestureStartDetector]'s LatinIME rule (a
+ * fast move, then half a key from the touch-down 20 ms after it). From then on no rollover, long-press
+ * or chord types its key ([Host.onGlideStarted]). It shows then too, or [ONSET_MIN_MS] after its
+ * touch-down when that is later ([Host.scheduleGlideTimer]): its preview goes and the trail starts with
+ * the whole path since the touch-down ([Host.onGlideShown]; it shows from the frame after, see
+ * [GlideTrail]), then the live word ([Listener.onGlideShown], [Listener.onGlideUpdate]). Before
+ * recognition the touch is a slide, its preview on the key it went down on and at most the next one;
+ * between recognition and the show its preview stays where it is. Gboard's r08
  * rec_glide at about 40 ms per injected event: the start key's preview, one hop ('g'), one frame with
  * nothing, then the trail at the second move event, 1.2 to 2.4 key widths from the touch-down; a fixed
  * delay after the touch-down instead would let more keys go by at a faster pace. A glide that lifts
@@ -134,6 +136,8 @@ class GlideInput(private val host: Host) {
     private var lastY = 0f
     private var leftStartKey = false
     private var lastLetterUpTime = Long.MIN_VALUE / 2
+    /** When the current touch went down: a glide shows no sooner than [ONSET_MIN_MS] after it. */
+    private var downTime = 0L
     private var xs = FloatArray(256)
     private var ys = FloatArray(256)
     /** When each point of the path was sampled (the touch events' clock), for the trail's ageing. */
@@ -171,6 +175,7 @@ class GlideInput(private val host: Host) {
         lastX = x
         lastY = y
         leftStartKey = false
+        downTime = time
         count = 0
         pathLength = 0f
         minStep = kb.keyWidth / 12f
@@ -222,9 +227,11 @@ class GlideInput(private val host: Host) {
     fun finishMove(eventTime: Long): Boolean {
         if (!isGliding) return false
         if (!isShown) {
-            // Recognised in this move: it shows now, even with the finger still in its first key; a rolled
-            // tap that never leaves it is handed back at the lift ([up]).
-            show(eventTime)
+            // Recognised (in this move or an earlier one): it shows now, even with the finger still in its
+            // first key, unless that is sooner than ONSET_MIN_MS after the touch-down; then the timer shows
+            // it ([onTimer]). A rolled tap that never leaves its key is handed back at the lift ([up]).
+            val at = downTime + ONSET_MIN_MS
+            if (eventTime >= at) show(eventTime) else if (timerAt != at) schedule(at)
             return true
         }
         host.invalidateTrail()
@@ -248,10 +255,19 @@ class GlideInput(private val host: Host) {
         return true
     }
 
-    /** The time asked for with [Host.scheduleGlideTimer] has come ([now]): the live update a stretch of path has waited for. */
+    /**
+     * The time asked for with [Host.scheduleGlideTimer] has come ([now]): a recognised glide's show
+     * ([ONSET_MIN_MS]), or the live update a stretch of path has waited for.
+     */
     fun onTimer(now: Long) {
         timerAt = NO_TIMER
-        if (!isShown) return
+        if (!isShown) {
+            if (isGliding) {
+                val at = downTime + ONSET_MIN_MS
+                if (now >= at) show(now) else schedule(at)
+            }
+            return
+        }
         if (updatePending) {
             if (now >= updateDueAt) update(now) else schedule(updateDueAt)
         }
@@ -271,6 +287,8 @@ class GlideInput(private val host: Host) {
             lastLetterUpTime = time
             return false
         }
+        // Lifted before its show was due: it shows now, so the lift ends a glide that showed, as always.
+        if (!isShown) show(time)
         isGliding = false
         isShown = false
         updatePending = false
@@ -338,7 +356,10 @@ class GlideInput(private val host: Host) {
         }
     }
 
-    /** The touch is recognised as a glide: it is the glide's from now on and shows at the end of this move ([finishMove]). */
+    /**
+     * The touch is recognised as a glide: it is the glide's from now on and shows at the end of this move,
+     * or [ONSET_MIN_MS] after its touch-down when that is later ([finishMove], [onTimer]).
+     */
     private fun begin() {
         isGliding = true
         isShown = false
@@ -433,6 +454,26 @@ class GlideInput(private val host: Host) {
          * glides hidden 16 to 233 ms after they were recognised (GlideLiveTest).
          */
         const val LEAVE_KEYS = 0.65f
+        /**
+         * A recognised glide shows (its preview goes, its trail starts) no sooner than this after its
+         * touch-down, so its key preview, up from the touch-down until the show, is drawn in at least two
+         * 60 Hz frames at any phase (any 34 ms holds two vsyncs 16.7 ms apart). Recognition itself is
+         * unchanged: the touch is the glide's from then on, and decoding has every point from the touch-down.
+         *
+         * r18c's rec_glide, its uinput samples 7-8 ms apart, replayed through this class (GlideInputTest):
+         * 'hello' (16 px a sample) and 'world' (31 px) are both recognised 29 ms after their touch-down, and
+         * were shown then until round 19, their preview drawn in one or two 60 Hz frames by phase. On the
+         * device the second stroke's onset differed from the first only by that phase against the
+         * emulator's 30 fps compositor: the preview was caught in 2 recorded frames on 'hello' but none
+         * (light) and 1 (dark) on 'world', where Gboard's showed in 2 and 3 ('ww', 'wwe'). Gboard's touch
+         * to first ribbon over the four r18c strokes averages 90 ms (87, 77, 86, 111), Frog's 77 on 'hello'.
+         * 34 is also the most that leaves every stroke at 17 to 60 ms per event as it was: the soonest any
+         * of them is recognised is at its second move, 34 ms in at 17 ms ('world' on rec_glide's path, by
+         * the sustained rule); the r08 and r09 recordings, 40 ms per event, show at 80 as before. 'hello'
+         * and 'world' under uinput show 5 ms later than before.
+         */
+        const val ONSET_MIN_MS = 34L
+
         /** Up to this path length (key widths) a glide that found no word falls back to typing a key. */
         private const val SHORT_SLIDE_KEYS = 2.5f
     }
