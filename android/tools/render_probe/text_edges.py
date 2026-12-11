@@ -27,8 +27,10 @@ CHECKS = [
     ('bar "ABC" (C26a)', 'emoji_panel', (20, 125, 905, 960), (150, 990), [31, 64, 91], [30, 64, 91], 1, None),
     ('"Search emoji" title (C26a)', 'emoji_search', (150, 530, 50, 100), (600, 20),  # above j's tail
      [158, 195, 230, 265, 285, 320, 369, 405, 455, 492, 507], None, 2, 515),
+    # r21 (C84): the title drawn 1.7 px right for its ink centroid (Frog Sans's letters end short of
+    # Gboard's), which takes its left edges up to 2 px past Gboard's.
     ('page title "Theme" (C84)', 'theme_page', (60, 340, 340, 416), (600, 320), [74, 122, 167, 216, 287],
-     [73, 122, 167, 216, 287], 1, None),
+     [73, 122, 167, 216, 287], 2, None),
 ]
 
 
