@@ -23,6 +23,13 @@ fun interface GlideLexicon {
      */
     fun emojiFor(word: String, strict: Boolean): List<String> = if (strict) emptyList() else emojiFor(word)
 
+    /**
+     * Whether the dictionary keeps [word] (in any case) off the strip: the blocklist flags it, so it is
+     * never offered ([xyz.beffa.frog.companion.keyboard.Lexicon.glideLexicon] leaves it out of [forEachWord]).
+     * The strip asks it of a string glide made up rather than decoded ([GlideRules.keySpelling]). Any thread.
+     */
+    fun hides(word: String): Boolean = false
+
     companion object {
         /** Frequency steps per natural-log unit of word probability (255 spans ranks 1 to ~200k). */
         const val FREQ_PER_NAT = 21f

@@ -36,6 +36,8 @@ class UserHistory(
     private val pairs = HashMap<String, HashMap<String, Int>>()
     private var pairCount = 0
     private val blocked = LinkedHashSet<String>()
+    /** [blocked], kept in step with it for [blocks], which other threads read. */
+    private val blockedShared: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Keys of words kept as typed where autocorrect would have changed them, oldest first. */
     private val kept = LinkedHashSet<String>()
 
@@ -78,6 +80,9 @@ class UserHistory(
 
     fun isBlocked(word: String): Boolean = keyOf(word) in blocked
 
+    /** [isBlocked], thread-safe like [knows]: the strip after a glide asks it on the main thread. */
+    fun blocks(word: String): Boolean = keyOf(word) in blockedShared
+
     /** True when the person kept [word] as typed where autocorrect would have changed it ([keep]). */
     fun isKept(word: String): Boolean = keyOf(word) in kept
 
@@ -118,6 +123,7 @@ class UserHistory(
         if (key in blocked) {
             if (weight < EXPLICIT) return
             blocked.remove(key)
+            blockedShared.remove(key)
         }
         val entry = words[key]
         val capitalOnlyForSentence = sentenceStart && word.length > 1 && word[0].isUpperCase() &&
@@ -184,7 +190,8 @@ class UserHistory(
         known.remove(key)
         pairs.values.forEach { if (it.remove(key) != null) pairCount-- }
         blocked.add(key)
-        if (blocked.size > maxBlocked) blocked.remove(blocked.first())
+        blockedShared.add(key)
+        if (blocked.size > maxBlocked) blocked.first().let { blocked.remove(it); blockedShared.remove(it) }
         kept.remove(key)
         keptShared.remove(key)
     }
@@ -194,6 +201,7 @@ class UserHistory(
         known.clear()
         pairs.clear()
         blocked.clear()
+        blockedShared.clear()
         kept.clear()
         keptShared.clear()
         pairCount = 0
@@ -285,7 +293,12 @@ class UserHistory(
                     val m = this.pairs.getOrPut(parts[0]) { HashMap(4) }
                     if (m.put(parts[1], count) == null) pairCount++
                 }
-                blocked?.lineSequence()?.forEach { if (it.isNotBlank()) this.blocked.add(it) }
+                blocked?.lineSequence()?.forEach {
+                    if (it.isNotBlank()) {
+                        this.blocked.add(it)
+                        blockedShared.add(it)
+                    }
+                }
                 kept?.lineSequence()?.forEach {
                     if (it.isNotBlank()) {
                         this.kept.add(keyOf(it))

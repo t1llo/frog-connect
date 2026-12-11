@@ -134,6 +134,16 @@ class GlideEngine {
     }
 
     /**
+     * Whether a dictionary of the glide's languages keeps [word] off the strip ([GlideLexicon.hides]: the
+     * blocklist flags it in any of them). Main thread.
+     */
+    fun hides(word: String): Boolean {
+        val current = indexes ?: return false
+        for (source in current.sources) if (source.hides(word)) return true
+        return false
+    }
+
+    /**
      * Decodes a glide still in progress in the background ([GlideLiveGuess.decode]); [onResult] runs on
      * the main thread with it unless a newer result has been handed over already or the glide ended. A
      * request still waiting is replaced by a newer one; one being decoded still delivers, so the strip
@@ -150,7 +160,7 @@ class GlideEngine {
                 workerDecoderFor = current
             }
             val decoder = workerDecoder ?: return@postAtTime
-            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
             main.post {
                 if (!live.deliver(ticket)) return@post
                 onResult(result)
@@ -177,7 +187,7 @@ class GlideEngine {
     fun decodeLiveNow(stroke: GlideStroke, context: GestureDecoder.Context?): GlideLiveGuess.Decode? {
         val current = indexes ?: return null
         val decoder = mainDecoders(current)
-        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context)
+        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
     }
 
     /** The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index. */

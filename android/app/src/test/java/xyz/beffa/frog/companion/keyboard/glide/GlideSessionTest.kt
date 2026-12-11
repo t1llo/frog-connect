@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
 import xyz.beffa.frog.companion.keyboard.TextRules
 import xyz.beffa.frog.companion.keyboard.UserHistory
 import java.util.Locale
@@ -47,6 +48,31 @@ class GlideSessionTest {
         assertEquals("Haus", GlideRules.applyShift("Haus", ShiftState.OFF, Locale.GERMAN))
         assertEquals("I'm", GlideRules.applyShift("I'm", ShiftState.ON, Locale.ENGLISH))
         assertEquals("ÜBER", GlideRules.applyShift("über", ShiftState.LOCKED, Locale.GERMAN))
+    }
+
+    /**
+     * A word removed from the strip right after a glide (long-press) leaves it at once, before the
+     * suggestion worker applies the block, the key spelling too; the next glide starts afresh.
+     */
+    @Test fun aWordRemovedFromTheStripAfterAGlideLeavesIt() {
+        val en = listOf(SuggestionLanguage.EN)
+        val session = GlideSession()
+        session.commit(FakeEditor(""), "hello", listOf("hello", "help", "hero", "hell"))
+        fun strip() = GlideRules.afterGlideSlots(session.word!!, GlideRules.withKeySpelling(session.word!!, session.alternatives, en, session::isRemoved), "🤗").words
+        assertEquals(listOf("helo", "", "help"), strip())
+        session.remove("Helo")
+        assertTrue(session.isRemoved("helo"))
+        assertEquals(listOf("help", "", "hero"), strip())
+        session.remove("help")
+        assertEquals(listOf("hero", "", "hell"), strip())
+        assertEquals("hello", session.word)
+        session.commit(FakeEditor(""), "hello", listOf("hello", "help", "hero"))
+        assertFalse(session.isRemoved("helo"))
+        assertEquals(listOf("helo", "", "help"), strip())
+        // Nothing glided: nothing to remove.
+        session.clear()
+        session.remove("help")
+        assertFalse(session.isRemoved("help"))
     }
 
     @Test fun whileGlidingTheStripShowsOneGuessInTheMiddle() {
@@ -139,11 +165,16 @@ class GlideSessionTest {
                 if (GlideRules.needsLeadingSpace(editor.text)) editor.commit(" ")
                 session.commit(editor, words.first(), words)
                 history.learn(word, before, sentenceStart = before == null)
-                val strip = GlideRules.afterGlideSlots(session.word!!, session.alternatives, emoji)
+                // As the service's glideStripSlots: the word's key spelling first (r20), English only.
+                val strip = GlideRules.afterGlideSlots(session.word!!, GlideRules.withKeySpelling(session.word!!, session.alternatives, listOf(SuggestionLanguage.EN)), emoji)
                 strips.add("$word ${strip.words}")
                 assertEquals("glide $glide $word: $strips", emoji, strip.emoji)
                 assertEquals("glide $glide $word: $strips", "", strip.words[1])
                 assertTrue("glide $glide $word: $strips", strip.words[0].isNotEmpty() && strip.words[2].isNotEmpty())
+                if (word == "hello") assertEquals("glide $glide: $strips", listOf("helo", "", "help"), strip.words)
+                // Never committed: the glided word is what the editor has and what is learned.
+                assertEquals(word, session.word)
+                assertTrue(editor.text, editor.text.endsWith(word))
             }
         }
         assertTrue(editor.text, editor.text.startsWith("hello world hello world"))

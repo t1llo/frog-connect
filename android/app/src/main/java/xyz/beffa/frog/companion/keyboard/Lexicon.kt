@@ -257,6 +257,13 @@ class Lexicon private constructor(
 
         override fun emojiFor(word: String, strict: Boolean): List<String> =
             this@Lexicon.emojiFor(word.lowercase(Locale.ROOT).replace('\u2019', '\''), strict)
+
+        override fun hides(word: String): Boolean {
+            val first = find(word.lowercase(Locale.ROOT).replace('\u2019', '\''))
+            if (first < 0) return false
+            for (w in first until sameKeyEnd(first)) if (isOffensive(w)) return true
+            return false
+        }
     }
 
     /**

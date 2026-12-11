@@ -2159,6 +2159,7 @@ class FrogKeyboardService :
 
     override fun onRemoveSuggestion(word: String) {
         suggestionEngine.block(word)
+        glideSession.remove(word)
         refreshStrip()
     }
 
@@ -3929,7 +3930,12 @@ class FrogKeyboardService :
         val word = glideSession.word ?: return null
         if (suggestionsOff || composing.isNotEmpty()) return null
         val emoji = glideEngine?.let { stripEmojiFor(word, it.emojiFor(word)) }
-        return GlideRules.afterGlideSlots(word, glideSession.alternatives, emoji)
+        // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages,
+        // nor when the blocklist flags it or the person removed it from the strip.
+        val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages) {
+            glideSession.isRemoved(it) || suggestionEngine.isBlocked(it) || glideEngine?.hides(it) == true
+        }
+        return GlideRules.afterGlideSlots(word, alternatives, emoji)
     }
 
     // Password managers ----------------------------------------------------------------------------
