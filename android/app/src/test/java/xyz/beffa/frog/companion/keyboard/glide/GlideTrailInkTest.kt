@@ -316,6 +316,9 @@ class GlideTrailInkTest {
      * In every frame the stroke's pieces run one into the next, nothing apart from them, and the ribbon
      * ends on the newest sample the frame before had; while the finger rests on 'l' (no events for 182 ms)
      * the frame after the first one there ends on it; after the lift the next frame ends on the last sample.
+     * The first ribbon, after the hold's skipped frame, ends on the newest sample of the vsync before it
+     * ([TrailPoints.HOLD_END_LAG_MS]), past those the frame of recognition had: a frame behind the finger,
+     * not the whole hold (25-33 ms, 70 px on 'hello' and 135 on 'world' at this pace).
      */
     @Test fun theUinputRibbonIsWholeToItsHeadInEveryFrame() {
         val kb = GlideTestKit.captureKeyboard()
@@ -330,6 +333,8 @@ class GlideTrailInkTest {
         }
         val wrong = ArrayList<String>()
         var restFrames = 0
+        var holdEnds = 0
+        var holdEndsAhead = 0
         var lagSum = 0.0
         var lagFrames = 0
         for (phase in 0 until 17) {
@@ -338,6 +343,8 @@ class GlideTrailInkTest {
             var next = 0
             var lifted = true
             var prev = Long.MIN_VALUE
+            // The frames of the hold were skipped: this one ends it, a 60 Hz frame behind the finger.
+            var skipped = false
             var j = 0
             while (true) {
                 val vsync = 900L + phase + (j++ * 1000L + 30L) / 60L
@@ -368,9 +375,13 @@ class GlideTrailInkTest {
                         break
                     }
                 }
-                if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) continue
+                if (p.holdEnd != TrailPoints.NO_HOLD_END && vsync < p.holdEnd) {
+                    skipped = true
+                    continue
+                }
                 if (!p.dropExpired(vsync - TrailPoints.LIFETIME_MS)) {
                     prev = vsync
+                    skipped = false
                     continue
                 }
                 val from = if (stroke >= 0) strokes[stroke].samples.ts[0] else Long.MAX_VALUE
@@ -400,9 +411,17 @@ class GlideTrailInkTest {
                 }
                 val s = if (stroke >= 0) strokes[stroke].samples else null
                 if (s != null && pieces > 0 && prev != Long.MIN_VALUE) {
-                    val last = (0 until s.size).last { s.ts[it] <= prev }
+                    // The frame before, or the vsync before a skipped hold (HOLD_END_LAG_MS), not the frame of
+                    // recognition: the first ribbon is a frame behind the finger, as every later one.
+                    val before = if (skipped) vsync - TrailPoints.HOLD_END_LAG_MS else prev
+                    val last = (0 until s.size).last { s.ts[it] <= before }
                     val ended = lifted && strokes[stroke].liftAt <= vsync
                     val want = if (ended) s.size - 1 else last
+                    if (skipped && !ended) {
+                        holdEnds++
+                        val recognitionHad = (0 until s.size).last { s.ts[it] <= prev }
+                        if (last > recognitionHad) holdEndsAhead++
+                    }
                     if (apart) wrong.add("phase $phase stroke $stroke at $vsync: a piece apart from the ribbon")
                     if (hypotOf(endX - s.xs[want], endY - s.ys[want]) > 1e-3f) {
                         wrong.add("phase $phase stroke $stroke at $vsync: ends at $endX,$endY, not sample $want (${s.xs[want]},${s.ys[want]})")
@@ -416,11 +435,16 @@ class GlideTrailInkTest {
                     }
                 }
                 prev = vsync
+                skipped = false
             }
         }
+        println("hold-end frames: $holdEndsAhead of $holdEnds past the samples the frame of recognition had")
         println("ribbon end behind the finger: ${"%.1f".format(lagSum / lagFrames)} px a frame on average; $restFrames frames on the rested 'l'")
         assertTrue(wrong.take(20).joinToString("\n"), wrong.isEmpty())
         assertTrue(restFrames > 17 * 5)
+        // Both strokes' first ribbon at every phase, each past what the frame of recognition had.
+        assertEquals(2 * 17, holdEnds)
+        assertEquals(holdEnds, holdEndsAhead)
     }
 
     private fun hypotOf(dx: Float, dy: Float): Float = sqrt(dx * dx + dy * dy)

@@ -151,12 +151,13 @@ class TrailHoldFramesTest {
         // Samples came every 8 ms through the hold: no frame between the frame of recognition and the hold's end.
         assertTrue(rig.drawn.none { it.time in v0 + 1 until holdEnd })
         // The frame at the hold's end, the first vsync from then on (the second after recognition at 60 Hz),
-        // shows the ribbon through the samples the frame of recognition had: to the newest before it (24 px
-        // along), nothing of those since.
+        // shows the ribbon through the samples the vsync before it (not drawn) had: a frame behind the finger,
+        // as every later frame, not the whole hold. The frame of recognition had up to 24 px; the samples
+        // at 1 003 and 1 011 ms (30, 36 px) came by vsync 61 (1 016), the one at 1 019 (42 px) after it.
         val first = rig.drawn.first { it.time > v0 }
         assertEquals(rig.vsync(62), first.time)
         assertTrue(first.pieces > 0)
-        assertEquals(24f, first.newestX, 1e-3f)
+        assertEquals(36f, first.newestX, 1e-3f)
         // From then on every vsync is drawn, as before.
         val after = rig.drawn.filter { it.time > first.time && it.time < rig.vsync(70) }.map { it.time }
         assertEquals((63 until 70).map { rig.vsync(it) }, after)
@@ -284,6 +285,12 @@ class TrailHoldFramesTest {
         // The first vsync at or after the hold's end: three frames after recognition.
         assertEquals((60..90).map { rig.vsync(it) }.first { it >= v0 + TrailPoints.RECOGNITION_EMPTY_MS }, first.time)
         assertTrue(first.pieces > 0)
+        // Its ribbon ends on the newest sample a 60 Hz frame before it (HOLD_END_LAG_MS), past the
+        // samples the frame of recognition had (to 24 px).
+        val all = samples(v0 - 40L, v0 - 1L) + samples(v0 + 3L, v0 + 100L, x0 = 40f)
+        val want = all.last { it.second <= first.time - TrailPoints.HOLD_END_LAG_MS }.first
+        assertTrue(want > 24f)
+        assertEquals(want, first.newestX, 1e-3f)
     }
 
     @Test fun moveAsksFrameAndTheCallbacksDelay() {

@@ -252,15 +252,24 @@ class TrailPointsTest {
         p.add(120f, 0f, 1_100L, minStep = 3f, subStep = 9f)
         p.add(160f, 0f, 1_120L, minStep = 3f, subStep = 9f)
         assertEquals(1_115L, p.holdEnd)
-        // The frame at the hold's end (the first vsync from then on): the ribbon to the third sample, the
-        // newest the frame of recognition had (80 px along), and nothing of the fourth and fifth.
+        // The frame at the hold's end (the first vsync from then on): the ribbon to the fourth sample, the
+        // newest the skipped vsync before it (1 107) had (120 px along), a frame behind the finger, not to
+        // the third, all the frame of recognition had (80 px); nothing of the fifth.
         val shown = frame(p, 1_123L)
         assertFalse(p.holding)
         assertEquals(TrailPoints.NO_HOLD_END, p.holdEnd)
-        assertEquals(80f, shown.last().x1, 1e-3f)
-        assertTrue(shown.all { it.x1 <= 80f + 1e-3f })
+        assertEquals(120f, shown.last().x1, 1e-3f)
+        assertTrue(shown.all { it.x1 <= 120f + 1e-3f })
         // The next frame catches up as usual.
         assertEquals(160f, frame(p, 1_140L).last().x1, 1e-3f)
+        // A hold-end frame with no sample old enough keeps what the frame of recognition had.
+        val q = TrailPoints(256)
+        q.start()
+        stroke(q, 3, 2_000L, 40L)
+        frame(q, 2_081L)
+        q.add(120f, 0f, 2_100L, minStep = 3f, subStep = 9f)
+        q.add(160f, 0f, 2_104L, minStep = 3f, subStep = 9f)
+        assertEquals(80f, frame(q, 2_106L).last().x1, 1e-3f)
         // A lift or a drop in the hold ends it: the next frame draws at once.
         for (end in 0 until 2) {
             p.start()

@@ -56,8 +56,9 @@ import kotlin.math.min
  * last growth 788 and 787 ms after the touch in light, Frog's 738 and 734).
  * The frame in which a glide is recognised shows none of its trail (its key preview is gone in it), nor
  * would one within [TrailPoints.RECOGNITION_EMPTY_MS] (25 ms) after it; the first frame from then on
- * (at 60 Hz the second after recognition, 33 ms on) shows the ribbon through the samples there were at
- * the last frame drawn: Gboard has exactly one such empty recorded frame before the first ribbon in
+ * (at 60 Hz the second after recognition, 33 ms on) shows the ribbon through the samples the vsync
+ * before it had ([TrailPoints.HOLD_END_LAG_MS]), a frame behind the finger as every later frame, not
+ * the whole hold behind it as the frame of recognition's samples would be: Gboard has exactly one such empty recorded frame before the first ribbon in
  * each of its four recordings, which a single empty 60 Hz frame would be caught in only about half the
  * time. No frame is drawn while the stroke is held: the one at the hold's end is asked for
  * ([frameRequest]); moves meanwhile do not redraw ([moveAsksFrame]), nor does an older trail ageing out ([draw]
@@ -120,7 +121,7 @@ class GlideTrail(private val theme: KeyboardTheme) {
     /**
      * Starts a new stroke; what is left of the last one keeps ageing out beside it. The next frame (the
      * frame of recognition) and those within [TrailPoints.RECOGNITION_EMPTY_MS] after it show nothing of
-     * it, the one after them the ribbon through what it had by then.
+     * it, the one after them the ribbon through what it had a frame before ([TrailPoints.beginFrame]).
      */
     fun start() {
         points.start()
