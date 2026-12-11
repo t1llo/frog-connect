@@ -615,7 +615,7 @@ The uinput recordings (above) give both keyboards the same timeline, so their fr
 python3 tools/recording_metrics.py CAPDIR                       # all three scenes, table to stdout
 python3 tools/recording_metrics.py CAPDIR --scenes rec_typing --out /tmp/m --hold-ms 40 --json
 python3 tools/recording_metrics.py CAPDIR --trail-cols 600,760 --ffmpeg /opt/homebrew/bin/ffmpeg --ffprobe /opt/homebrew/bin/ffprobe
-adb shell setprop log.tag.FrogStrip DEBUG; adb logcat -s FrogStrip > strip.log   # focus a field, type, stop
+adb shell setprop log.tag.FrogStrip DEBUG; adb logcat FrogStrip:D '*:S' > strip.log   # focus a field, type, stop
 python3 tools/strip_trace.py strip.log [--json]
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
