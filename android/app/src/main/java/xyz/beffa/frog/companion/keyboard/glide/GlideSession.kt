@@ -202,6 +202,39 @@ object GlideRules {
     }
 
     /**
+     * The word whose beginning the path has spelt to its last key ([reached]: word beginnings decoded as
+     * finished glides, [GlideLiveGuess.Decode.reached]), for a live word that has had its time with no
+     * whole word to follow it: "would" with the finger on o after w, "work" back on r, as Gboard's live
+     * word goes "we would work world" through w-o-r-l-d. It must fit within [LIVE_GOOD_FIT], as a
+     * finished glide fits its word, and no word the path may be on its way to ([between], [onKeys]) may
+     * score better unless it goes on from the letters the path has spelt, up to the key it is on
+     * ([atKey]): not "wet" on t after w-e, where it is likelier heading for "with", nor "wrote" (w-r-o-t)
+     * on t coming back from o, where it is heading for "work"; but "work" on r though "world", after
+     * "hello", is likelier, as both go on from w-o-r. And no common whole word of [candidates] may fit
+     * as well ([LIVE_GOOD_FIT]): that one is the live word ("thin" on n, not "think"), as word
+     * beginnings show only while no whole word fits. Null when none.
+     */
+    fun reachedGuess(
+        reached: List<GestureDecoder.Candidate>,
+        between: List<GestureDecoder.Candidate>,
+        onKeys: List<GestureDecoder.Candidate>,
+        candidates: List<GestureDecoder.Candidate>,
+        atKey: Char,
+    ): String? {
+        val best = reached.firstOrNull() ?: return null
+        if (best.fit < -LIVE_GOOD_FIT) return null
+        for (c in candidates) if (c.common && c.fit >= -LIVE_GOOD_FIT && c.word != best.word) return null
+        val key = best.word.indexOf(atKey, startIndex = 1, ignoreCase = true)
+        val spelt = if (key > 0) best.word.substring(0, key + 1) else best.word
+        if (keysIn(spelt) > LIVE_SPELT_KEYS) return null
+        for (list in arrayOf(between, onKeys)) for (b in list) {
+            if (b.word == best.word || b.fit < -LIVE_MIN_FIT || b.score <= best.score) continue
+            if (!b.word.startsWith(spelt, ignoreCase = true)) return null
+        }
+        return best.word
+    }
+
+    /**
      * Whether a path that fits [word] ([candidates], the whole-word decode) is clearly still on its way to
      * another word: a beginning of [between] or [onKeys] ([beginningGuess]) the path fits within
      * [LIVE_MIN_FIT] scores [LIVE_AHEAD] above [word], or (with [byPrior]) [LIVE_BEGIN_PENALTY] above it
@@ -235,6 +268,19 @@ object GlideRules {
         for (c in candidates) if (c.word == word) fit = c.fit
         if (fit.isNaN()) return false
         return candidates.any { it.word != word && it.fit - fit > LIVE_FIT_LEAD && (it.common || !isAcronym(it.word)) }
+    }
+
+    /** How many keys glide [word]: its letters, a letter repeated back to back once, apostrophes and hyphens aside. */
+    private fun keysIn(word: String): Int {
+        var n = 0
+        var last = ' '
+        for (ch in word) {
+            if (ch == '\'' || ch == '’' || ch == '-') continue
+            val c = ch.lowercaseChar()
+            if (c != last) n++
+            last = c
+        }
+        return n
     }
 
     /** The score of [word] among [candidates], or -[Float.MAX_VALUE] when it is not one of them. */
@@ -346,6 +392,25 @@ object GlideRules {
      * (rec_glide r14c-r17c, about 125 ms typically).
      */
     const val LIVE_MIN_SHOW_MS = 80L
+
+    /**
+     * How long (ms) a live word may stay up while the path grows [LIVE_HOLD_KEYS] before the strip takes
+     * the path's word now, without [LIVE_SWITCH] ([GlideLiveGuess]): with an update at most
+     * GlideInput.UPDATE_MS later, no word stays up through a sweep more than 250 ms (r18c rec_glide held
+     * "we" about 350 ms through w-e-r-t-y-u-i-o and back; Gboard's live word changes about every 125 ms).
+     */
+    const val LIVE_HOLD_MS = 200L
+
+    /** How far (key widths) the path must have grown for [LIVE_HOLD_MS] to apply. */
+    const val LIVE_HOLD_KEYS = 1f
+
+    /**
+     * The most keys of a word the path may have spelt for the strip to show it as a word whose beginning
+     * the path has spelt ([reachedGuess]): "would" on o after w, "work" back on r. Further into a word
+     * the whole-word decode and the word's last stretch carry the strip; a word shown that far ahead
+     * would come back after a word the path passes the end of ("meeting mein meeting").
+     */
+    const val LIVE_SPELT_KEYS = 3
 
     /** How far (nats) below the best score a common word may be to be the live guess. */
     const val LIVE_MARGIN = 6f
