@@ -62,7 +62,8 @@ object EmojiPanelLayout {
      * [HINT_X_DP] into the pill, [HINT_DROP_DP] under the font's centred baseline, [HINT_WIDTH] wide
      * (was 1.08) and the h [HINT_H_STRETCH] tall: ink (490,1189)-(637,1227) against Gboard's
      * (489,1188)-(637,1227), was (489,1190)-(639,1226); every letter within 1 px. Ink 1-2% over
-     * Gboard's in both themes (was 2%).
+     * Gboard's in both themes (was 2%). r20: r19c (inkbox.py) measured Gboard's ink at x 489-636 and
+     * Frog's at 491-636, the same right edge; only the S differs, so it is widened alone ([HINT_S_WIDEN]).
      */
     const val HINT_X_DP = 112.5f / 3f
     const val HINT_DROP_DP = 1f / 3f
@@ -76,6 +77,14 @@ object EmojiPanelLayout {
     fun hintDropDp(bundled: Boolean): Float = if (bundled) HINT_DROP_DP else 0f
     const val HINT_WIDTH = 1.05f
     const val HINT_H_STRETCH = 1.05f
+    /**
+     * r20: the bundled face's S is narrower than Gboard's (r19c emoji, both themes: 491-513 against
+     * 489-513, the rest of the word on Gboard's letters), so it is drawn this much wider about its
+     * right ink edge. Rendered: ink 489-636 like Gboard's, S 489-513 with Gboard's ink, the centroid
+     * 0.34 / 0.21 px (light / dark) right of Gboard's (was 1.4 / 1.2). A wider word (1.064 from
+     * 110.5 px) matched the box too but put e to c 1-2 px left.
+     */
+    const val HINT_S_WIDEN = 1.07f
 
     class Header(
         val backCx: Float,

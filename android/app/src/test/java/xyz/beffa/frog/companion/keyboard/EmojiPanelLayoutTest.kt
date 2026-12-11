@@ -488,6 +488,23 @@ class EmojiPanelLayoutTest {
         assertEquals(0f, EmojiPanelLayout.hintDropDp(bundled = false), 0f)
     }
 
+    @Test fun searchHintSWidensToGboardsS() {
+        // r20, r19c emoji (both themes): Gboard's "Search" inks x 489-636, centroid x 560.84 light and
+        // 561.75 dark (inkbox.py); Frog's 491-636, 1.4 and 1.2 px right of it. Letter by letter only the
+        // S differs: Gboard's 489-513, the bundled face's 491-513 (e518 a545 r572 h615 match). Widening
+        // the whole word (1.064, from 110.5 px) left e to c 1-2 px off; the S alone is drawn wider
+        // about its right ink edge instead: 23 columns become 24.6 and the S inks from 489.
+        assertEquals(1.07f, EmojiPanelLayout.HINT_S_WIDEN, 0f)
+        assertEquals(489f, 514f - 23f * EmojiPanelLayout.HINT_S_WIDEN, 0.5f)
+        // Rendered (render_probe, both themes): ink 489-636, S 489-513 with Gboard's ink, the centroid
+        // 0.34 px (light) and 0.21 px (dark) right of Gboard's in the same box; the rest of the word
+        // and the h's height ([HINT_H_STRETCH] 1.05: 1.075 reaches y 1188 but takes the centroid past
+        // half a pixel) unchanged.
+        assertEquals(112.5f, EmojiPanelLayout.HINT_X_DP * 3f, 0.01f)
+        assertEquals(1.05f, EmojiPanelLayout.HINT_WIDTH, 0f)
+        assertEquals(1.05f, EmojiPanelLayout.HINT_H_STRETCH, 0f)
+    }
+
     @Test fun skinTonePopupCellsAre116PxApartInEveryRow() {
         // skin_tone__gboard: the tone forms' ink centres step 116 px, both themes. Frog's cells keep
         // that pitch for every row length a variant shape uses, full rows and short centred ones.
