@@ -843,7 +843,7 @@ class FrogKeyboardService :
         if (composing.isNotEmpty() && learning() && !composingResumed) {
             val kept = composing.toString()
             val context = composingContext ?: TypingContext.NONE
-            if (prefs.autocorrect && !autocorrectOff && !composingGlued) {
+            if (autocorrecting() && !autocorrectOff && !composingGlued) {
                 suggestionEngine.keep(kept, context, taps = ComposingTaps.of(kept))
             } else {
                 learn(kept, context)
@@ -1100,7 +1100,7 @@ class FrogKeyboardService :
             }
             return
         }
-        val fix = if (autocorrect && prefs.autocorrect && !suggestionsOff && !autocorrectOff) {
+        val fix = if (autocorrect && autocorrecting() && !suggestionsOff && !autocorrectOff) {
             computeAutoCorrection(typed, readContext, waitMs)
         } else {
             null
@@ -1972,7 +1972,7 @@ class FrogKeyboardService :
                 return SuggestionEngine.Query(typed, TypingContext.NONE, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false, ComposingTaps.of(typed))
             }
         }
-        val autoCorrect = typed.isNotEmpty() && prefs.autocorrect && !autocorrectOff && !composingGlued && !composingResumed &&
+        val autoCorrect = typed.isNotEmpty() && autocorrecting() && !autocorrectOff && !composingGlued && !composingResumed &&
             UserHistory.keyOf(typed) !in rejectedCorrections
         return SuggestionEngine.Query(typed, context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect, ComposingTaps.of(typed))
     }
@@ -2144,6 +2144,12 @@ class FrogKeyboardService :
 
     /** False in fields that must leave no trace: passwords and other fields without words, URL and incognito fields. */
     private fun learning(): Boolean = !suggestionsOff && !exactField && !noLearning
+
+    /**
+     * Whether Space, punctuation and Enter may correct words: Auto-correction is on, and on for the primary
+     * language ([KeyboardPrefs.correctsIn]; off by default in Schweizerdeutsch, which then commits what was typed).
+     */
+    private fun autocorrecting(): Boolean = prefs.correctsIn(primaryLanguage)
 
     private fun learn(word: String, context: TypingContext, weight: Int = 1, picked: Boolean = false) {
         if (learning()) suggestionEngine.learn(word, context, weight, picked)
