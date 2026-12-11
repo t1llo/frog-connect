@@ -432,6 +432,19 @@ class CliTest(unittest.TestCase):
         self.assertEqual((ranges[T.ABS_MT_POSITION_X], ranges[T.ABS_MT_POSITION_Y]), (1439, 3119))
         self.assertEqual((r.contacts[0]['down'], r.contacts[0]['up']), (1200, 2200))
 
+    def test_set_swipe_px_380(self):
+        # rec_undo_chip_380: --set swipe_px=380 moves the finger 380 px left of Delete, the timings unchanged
+        p = self.run_tool('rec_undo_chip', '--set', 'swipe_px=380')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        swipe = Replay(p.stdout).contacts[-1]
+        dx, dy = T.KEYS['del']
+        self.assertEqual(swipe['path'][0][1:], (dx, dy))
+        self.assertEqual(swipe['path'][-1][1:], (dx - 380, dy))
+        self.assertEqual(swipe['path'][0][1] - swipe['path'][-1][1], 380)
+        default = replay('rec_undo_chip')[1].contacts[-1]
+        self.assertEqual((swipe['down'], swipe['up']), (default['down'], default['up']))
+        self.assertEqual(default['path'][0][1] - default['path'][-1][1], 230)
+
     def test_errors(self):
         for args in (('nope',), ('rec_glide', '--set', 'bogus=1'), ('rec_glide', '--width', '500'),
                      ('rec_glide', '--lead-in', '100'), ('--list', '--width', '500'), ()):
