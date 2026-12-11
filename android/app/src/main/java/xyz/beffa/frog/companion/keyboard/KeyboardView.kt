@@ -164,7 +164,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         var upperLetter = false
         var hintDx = 0f
         var pressed = false
-        /** When the key was let go, for its pressed hold ([PreviewTiming.PRESS_HOLD_MS]); 0 = idle. */
+        /** When the key was let go, for its pressed hold ([PreviewTiming.pressHoldMs]); 0 = idle. */
         var releasedAt = 0L
     }
 
@@ -695,13 +695,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(theme.background)
         val now = SystemClock.uptimeMillis()
-        // A key without a preview keeps its pressed colour PRESS_HOLD_MS after release: one redraw when
-        // the earliest such hold ends, not a frame per vsync until then.
+        // A key without a preview keeps its pressed colour its hold (PreviewTiming.pressHoldMs) after
+        // release: one redraw when the earliest such hold ends, not a frame per vsync until then.
         var redrawAt = Long.MAX_VALUE
         for (row in slots) {
             for (slot in row) {
                 if (drawKey(canvas, slot, now)) {
-                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot))
+                    val at = PreviewTiming.pressChangesAt(slot.releasedAt, hidesUnderPreview(slot), PreviewTiming.pressHoldMs(slot.key.type))
                     if (at in 1 until redrawAt) redrawAt = at
                 }
             }
@@ -709,9 +709,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         if (redrawAt != Long.MAX_VALUE) postInvalidateDelayed((redrawAt - now).coerceAtLeast(0L))
     }
 
-    /** 1 while pressed; after release see [PreviewTiming.pressAmount] (held [PreviewTiming.PRESS_HOLD_MS]); -1 when idle. */
+    /** 1 while pressed; after release see [PreviewTiming.pressAmount] (held [PreviewTiming.pressHoldMs]); -1 when idle. */
     private fun pressAmount(slot: Slot, now: Long): Float {
-        val amount = PreviewTiming.pressAmount(slot.pressed, slot.releasedAt, now, hidesUnderPreview(slot))
+        val hold = PreviewTiming.pressHoldMs(slot.key.type)
+        val amount = PreviewTiming.pressAmount(slot.pressed, slot.releasedAt, now, hidesUnderPreview(slot), hold)
         if (amount < 0f) slot.releasedAt = 0L
         return amount
     }
