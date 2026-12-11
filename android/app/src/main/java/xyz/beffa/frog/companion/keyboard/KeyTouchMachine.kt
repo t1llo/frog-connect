@@ -659,7 +659,8 @@ class KeyTouchMachine<S : Any>(
         // Older fingers still down type before the first delete, keeping the order they landed in.
         if (p.repeats == 0) releaseOlderThan(p, now)
         p.repeats++
-        // Armed before this one's delete, as LatinIME's onKeyRepeat does: the delete's work does not delay it.
+        // Armed before this one's delete, 51 ms after this one was due (not handled): neither the delete's
+        // work nor the timer's lateness delays the next, so lateness never adds up over a long hold.
         p.repeatAt = TouchConfig.nextRepeatAt(p.repeatAt, config.handledAt(now))
         // Gboard's held Delete shows its rest colour from the first repeat on, in one frame (no fade).
         if (p.repeats == 1) out.press(p.slot, false)
