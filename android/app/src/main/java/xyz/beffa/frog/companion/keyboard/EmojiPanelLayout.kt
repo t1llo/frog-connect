@@ -350,6 +350,44 @@ object EmojiPanelLayout {
     /** Emoji sit 1 px lower than their row's centre by font metrics, as Gboard's do (21 px under a 135 px row's top). */
     const val EMOJI_DROP_DP = 1f / 3f
 
+    /**
+     * How much larger than its layout size ([emojiTextSize]) the grid, the search results and the
+     * skin-tone popup draw an emoji's raster ([glyphDrawSize]), to Gboard's. The layout size is
+     * fitted so 😀's getTextBounds is 32 dp tall: 89.72 px at 3 px per dp (EmojiMetricsDump, sdk 36),
+     * while Gboard draws its emoji at 30 dp, 90 px, so r20c measured every glyph's radius (second
+     * moment of the ink) 0.9967 of Gboard's over 55 grid glyphs, 0.9971 in the 'cat' search results
+     * and 0.9970 in the skin-tone popup, light and dark alike (89.72 / 90 = 0.9969), with a 1 px
+     * outline ring round each glyph in the diff. 1 / 0.9968 = 1.0032. Only the raster grows, about
+     * the glyph's pen origin: that same 0.32 % moves its ink centre 55.9 px x 0.0032 = 0.18 px right
+     * and 0.10 px up, which is r20c's dx -0.17 px and dy +0.07 px, so no separate x offset is needed
+     * (one could not draw anyway: glyphs land on whole-pixel origins). Measuring, registering
+     * placements ([EmojiFont.registerSize]), the baseline and the pen stay at the layout size: the
+     * system font lays text out at its whole-pixel size, so 89.72 x 1.0032 = 90.007 would make the
+     * advance 112 px instead of 111 and move the pen of every other grid column 1 px left, change
+     * whole-pixel drops and clip widths, and take the search's second row 1 px down. The strip's
+     * emoji suggestion has a size of its own and does not use it.
+     */
+    const val GLYPH_SIZE_FACTOR = 1.0032f
+
+    /**
+     * The text size at which the system emoji font lays out an emoji [glyphPx] tall, given the
+     * height [boundsAt100] (px) of 😀's getTextBounds at text size 100. A height outside 60-160 px
+     * (no emoji font, a failed measure) falls back to Noto Color Emoji's 1.17 em. The raster is drawn
+     * at [glyphDrawSize] of it.
+     */
+    fun emojiTextSize(glyphPx: Float, boundsAt100: Int): Float =
+        if (boundsAt100 in 60..160) glyphPx * 100f / boundsAt100 else glyphPx / 1.17f
+
+    /** The text size an emoji laid out at [layoutSize] ([emojiTextSize]) is rasterised at: Gboard's ([GLYPH_SIZE_FACTOR]). */
+    fun glyphDrawSize(layoutSize: Float): Float = layoutSize * GLYPH_SIZE_FACTOR
+
+    /**
+     * The pen x of an emoji centred on [cx] whose advance at its layout size is [advance]
+     * (measureText): where Paint.Align.CENTER puts it, so drawing it left-aligned there at
+     * [glyphDrawSize] keeps it on the same whole pixel.
+     */
+    fun glyphPenX(cx: Float, advance: Float): Float = cx - advance / 2f
+
     /** Top of row [row] of a section whose label band starts at [sectionTop] (px). */
     fun rowTop(sectionTop: Float, row: Int, density: Float): Float =
         sectionTop + (SECTION_HEIGHT_DP + row * ROW_HEIGHT_DP) * density

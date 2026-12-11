@@ -7,6 +7,7 @@ import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -578,5 +579,38 @@ class EmojiPanelLayoutTest {
         assertEquals(1182, (base + f.DOT_Y - f.DOT_RADIUS).toInt())
         assertEquals(297, (x + f.J_DOT_X + f.DOT_RADIUS).toInt())
         assertEquals(312, (x + f.I_DOT_X + f.DOT_RADIUS).toInt())
+    }
+
+    @Test fun emojiLayoutSizeStaysAtTheFittedWholePixelSize() {
+        // The device's 😀 is 107 px tall at text size 100 (EmojiMetricsDump, sdk 36): 32 dp at
+        // density 3 lays out at 9600 / 107 = 89.72 px, the size the drops, clips and baselines were
+        // calibrated at, whose whole-pixel layout size is 89 (measureText 111 = round(1275 x 89 / 1024)).
+        val layout = EmojiPanelLayout.emojiTextSize(96f, 107)
+        assertEquals(9600f / 107f, layout, 1e-4f)
+        assertEquals(89, layout.toInt())
+        // No emoji font measured: Noto Color Emoji's 1.17 em, as before.
+        assertEquals(96f / 1.17f, EmojiPanelLayout.emojiTextSize(96f, 0), 1e-4f)
+        assertEquals(96f / 1.17f, EmojiPanelLayout.emojiTextSize(96f, 200), 1e-4f)
+    }
+
+    @Test fun emojiRasterIsDrawnAtGboardsThirtyDp() {
+        assertEquals(1.0032f, EmojiPanelLayout.GLYPH_SIZE_FACTOR, 0f)
+        // Gboard draws at 30 dp, 90 px: the raster lands within 0.09 px of it.
+        val draw = EmojiPanelLayout.glyphDrawSize(EmojiPanelLayout.emojiTextSize(96f, 107))
+        assertEquals(90f, draw, 0.09f)
+        // r20c: Frog's glyph radius 0.9967-0.9971 of Gboard's; the factor brings it within 0.001.
+        for (ratio in listOf(0.9967f, 0.9970f, 0.9971f)) {
+            assertEquals(1f, ratio * EmojiPanelLayout.GLYPH_SIZE_FACTOR, 0.001f)
+        }
+    }
+
+    @Test fun emojiPenStaysOnTheCentredDrawsPixel() {
+        // The grid's first three column centres at density 3 and the advance at the layout size
+        // (111 px): the pen lands on the whole pixels r20c has both keyboards' glyphs on.
+        val advance = 111f
+        val pens = listOf(73.33333f, 190f, 306.66666f).map { floor(EmojiPanelLayout.glyphPenX(it, advance) + 0.5f).toInt() }
+        assertEquals(listOf(18, 135, 251), pens)
+        // At the scaled size the advance would be 112 px, and the pen of the 190 column a pixel left.
+        assertEquals(134, floor(EmojiPanelLayout.glyphPenX(190f, 112f) + 0.5f).toInt())
     }
 }

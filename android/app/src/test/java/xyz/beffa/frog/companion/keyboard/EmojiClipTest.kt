@@ -95,13 +95,51 @@ class EmojiClipTest {
         }
     }
 
-    private class FakePaint(private val textSize: Float = 9600f / 107f) : Paint() {
+    /**
+     * The grid's paint at [size]. measureText gives [advance] (0 by default, so a recorded pen is the
+     * cell's centre); text size and alignment are recorded as drawRaster sets and restores them.
+     */
+    private class FakePaint(private var size: Float = 9600f / 107f, private val advance: Float = 0f) : Paint() {
         private var align: Align = Align.LEFT
-        override fun getTextSize(): Float = textSize
+        override fun getTextSize(): Float = size
+        override fun setTextSize(textSize: Float) {
+            size = textSize
+        }
+        override fun measureText(text: String): Float = advance
         override fun getTextAlign(): Align = align
         override fun setTextAlign(align: Align) {
             this.align = align
         }
+    }
+
+    /** Records each draw's pen, text size and alignment. */
+    private class RasterCanvas : Canvas() {
+        val draws = ArrayList<String>()
+        override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+            draws.add("$x $y ${paint.textSize} ${paint.textAlign}")
+        }
+    }
+
+    @Test fun theRasterIsScaledAboutTheCentredPen() {
+        // Laid out at 89.72 px the advance is 111 px (a whole-pixel layout size, 89), so the pen sits
+        // where a centred draw puts it; only the raster is drawn larger, at Gboard's 90 px.
+        val canvas = RasterCanvas()
+        val paint = FakePaint(size, 111f).apply { textAlign = Paint.Align.CENTER }
+        EmojiFont.drawRaster(canvas, "😀", 190f, 1846f, paint)
+        assertEquals(listOf("134.5 1846.0 ${size * EmojiPanelLayout.GLYPH_SIZE_FACTOR} LEFT"), canvas.draws)
+        // The paint is left as it was: the next cell's placement lookup, clip and baseline use 89.72.
+        assertEquals(size, paint.textSize, 0f)
+        assertEquals(Paint.Align.CENTER, paint.textAlign)
+    }
+
+    @Test fun cellsDrawThroughTheScaledRasterAndLookUpPlacementsAtTheLayoutSize() {
+        // A drop installed at the layout size applies exactly (a whole pixel), though the raster is drawn larger.
+        EmojiFont.install(size, mapOf("🥰" to 1), emptyMap())
+        val canvas = RasterCanvas()
+        val paint = FakePaint(size, 111f)
+        EmojiFont.drawInCell(canvas, "🥰", 73.33333f, 1846f, paint, nudge = false)
+        assertEquals(listOf("${73.33333f - 55.5f} 1847.0 ${size * EmojiPanelLayout.GLYPH_SIZE_FACTOR} LEFT"), canvas.draws)
+        assertEquals(size, paint.textSize, 0f)
     }
 
     @Test fun drawInCellClipsTheClimberAtGboardsEdgeAndNothingElse() {

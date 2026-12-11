@@ -1274,16 +1274,6 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         }
     }
 
-    /** Text size at which the system emoji font draws an emoji [glyph] px tall. */
-    private fun emojiTextSize(glyph: Float): Float {
-        val p = Paint()
-        p.textSize = 100f
-        val r = Rect()
-        p.getTextBounds("😀", 0, 2, r)
-        val h = r.height().toFloat()
-        return if (h in 60f..160f) glyph * 100f / h else glyph / 1.17f
-    }
-
     /** Filled category glyphs and the bar's smiley, drawn from our own shapes on a 24-unit grid. */
     private class PanelIcons {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -1672,3 +1662,21 @@ internal object EmojiGlyphs {
         end(canvas, paint)
     }
 }
+
+/**
+ * The height of 😀's getTextBounds at text size 100 in the system emoji font, measured once per
+ * process (a view built later reuses it).
+ */
+private val emojiBoundsAt100: Int by lazy {
+    val r = Rect()
+    Paint().apply { textSize = 100f }.getTextBounds("😀", 0, 2, r)
+    r.height()
+}
+
+/**
+ * Text size at which the system emoji font lays out an emoji [glyph] px tall
+ * ([EmojiPanelLayout.emojiTextSize]): the panel's grid and skin-tone popup and the search results.
+ * Their paints keep it (measuring, placements, baseline); [EmojiFont.drawInCell] rasterises the
+ * glyph at [EmojiPanelLayout.glyphDrawSize] of it.
+ */
+internal fun emojiTextSize(glyph: Float): Float = EmojiPanelLayout.emojiTextSize(glyph, emojiBoundsAt100)
