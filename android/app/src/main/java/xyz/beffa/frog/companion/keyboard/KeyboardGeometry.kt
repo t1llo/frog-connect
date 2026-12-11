@@ -596,25 +596,68 @@ object KeyLabels {
     const val FLOATING_HINT_DY = -1f
 
     /**
-     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] in the card's
-     * reference px with the bundled face ([fittedFace]), 0 elsewhere.
+     * [FLOATING_HINT_DX] (plus [floatingHintDx] for [hint]) and [FLOATING_HINT_DY] (plus
+     * [floatingHintDy]) in the card's reference px with the bundled face ([fittedFace]), 0 elsewhere.
      */
     fun hintAreaDx(hint: String, area: KeyArea, fittedFace: Boolean): Float =
         if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DX + floatingHintDx(hint)) * FLOATING_PX else 0f
 
-    fun hintAreaDy(area: KeyArea, fittedFace: Boolean): Float =
-        if (fittedFace && area == KeyArea.FLOATING) FLOATING_HINT_DY * FLOATING_PX else 0f
+    fun hintAreaDy(hint: String, area: KeyArea, fittedFace: Boolean): Float =
+        if (fittedFace && area == KeyArea.FLOATING) (FLOATING_HINT_DY + floatingHintDy(hint)) * FLOATING_PX else 0f
 
     /**
-     * Card pixels further right than [FLOATING_HINT_DX] for the hints still left of Gboard's after it
-     * (r10 panel_floating, both themes, each 39-76% closer): the 2, 4 and 7 a pixel, the 5 two. The 9
-     * would gain under 30% and stays.
+     * Card pixels further right than [FLOATING_HINT_DX] for the hints still off Gboard's after it. r10
+     * (panel_floating, both themes, each 39-76% closer): the 2 and 7 a pixel, the 5 two; the 9 would gain
+     * under 30% and stays. r21, re-derived after the shrink ([FLOATING_HINT_SCALE]), which lands the
+     * text hints (drawn at whole pixels) on other pixels: ink centroids against Gboard's on Robolectric
+     * renders of r20c's scene (which match the device's within 0.1 px) were 1 -0.67, 4 +0.63, 8 +0.76 px
+     * light (dark -0.70, +0.58, +0.74), so the 1 a pixel right, the 4 back to the common offset and the
+     * 8 a pixel left (+0.33, -0.37, -0.24). The 0 (+0.50) would only trade sides.
      */
     fun floatingHintDx(hint: String): Float = when (hint) {
-        "2", "4", "7" -> 1f
+        "1", "2", "7" -> 1f
         "5" -> 2f
+        "8" -> -1f
         else -> 0f
     }
+
+    /**
+     * Card pixels lower than [FLOATING_HINT_DY]: the vector 2, 6, 7 and 9 ([VectorDigits.hintGlyphFor])
+     * a pixel higher. r20 left them 0.4 px low on average (one offset for all ten), and the shrink about
+     * the baseline takes them 0.5 px further (ink centroids +1.12, +0.86, +0.87, +0.99 px light, +1.14,
+     * +0.95, +0.68, +0.92 dark, then +0.12, -0.14, -0.13, -0.01 and +0.14, -0.05, -0.32, -0.08). The text
+     * hints land within 0.4 px of Gboard's (+0.06 to +0.39).
+     */
+    fun floatingHintDy(hint: String): Float = when (hint) {
+        "2", "6", "7", "9" -> -1f
+        else -> 0f
+    }
+
+    /**
+     * r21: the floating card's corner hints drawn at this share of the card's label scale, about 0.65 of
+     * the docked hints (Gboard's floating digits are 15-16 rows tall against 23-24 docked; Frog's drew at
+     * [FloatingGeometry.LABEL_SCALE] 0.7, the docked hints matching Gboard's exactly). r20c panel_floating,
+     * ink summed per digit 1-0, Gboard against Frog: light 29/33 48/54 48/56 47/54 51/60 49/56 35/41
+     * 59/68 49/57 57/65, dark 25/28 40/46 42/48 40/46 44/51 42/48 31/35 50/57 42/49 49/55, 0.867 in
+     * both, so 0.93 across (ink goes with its square); each digit's ink then lands within 3% of Gboard's.
+     */
+    const val FLOATING_HINT_SCALE = 0.93f
+
+    /**
+     * How far left of a hint's right anchor (reference px) the shrink is centred: about the middle of a
+     * digit's ink. Frog's floating hints were 1 px wider than Gboard's on each side and 1 px taller at the
+     * top ('2' x 475-485 against 476-484, rows 1593-1609 against 1594-1608), their centres across and
+     * the text hints' bottoms on Gboard's, so the shrink keeps the ink's middle across and its baseline.
+     * The text hints still draw at whole pixels, and the vectors sat low: [floatingHintDx] and
+     * [floatingHintDy] put them back.
+     */
+    const val HINT_INK_HALF_WIDTH = 7.5f
+
+    /** The corner hints' scale in [area]: [FLOATING_HINT_SCALE] on the floating card, 1 elsewhere. */
+    fun hintScale(area: KeyArea): Float = if (area == KeyArea.FLOATING) FLOATING_HINT_SCALE else 1f
+
+    /** The x the hint whose right anchor is at [anchorX] shrinks about, [unit] px per reference px. */
+    fun hintPivotX(anchorX: Float, unit: Float): Float = anchorX - HINT_INK_HALF_WIDTH * unit
 
     /**
      * The bottom row's comma and period moved from the [bottomSymbolDy] rule (reference px): on the

@@ -239,4 +239,44 @@ class FloatingGeometryTest {
             }
         }
     }
+
+    /**
+     * r21 (R21-05b): the floating hints shrink to [KeyLabels.FLOATING_HINT_SCALE] about the ink's middle
+     * across and its baseline. r20c panel_floating, ink per digit 1-0: Gboard light 29 48 48 47 51 49 35
+     * 59 49 57, Frog 33 54 56 54 60 56 41 68 57 65; dark Gboard 25 40 42 40 44 42 31 50 42 49, Frog 28 46
+     * 48 46 51 48 35 57 49 55. Frog's '2' x 475-485, rows 1593-1609 against Gboard's 476-484, 1594-1608.
+     */
+    @Test
+    fun floatingHintsShrinkOntoGboardsInk() {
+        assertEquals(0.93f, KeyLabels.hintScale(KeyArea.FLOATING), 0f)
+        assertEquals(1f, KeyLabels.hintScale(KeyArea.DOCKED), 0f)
+        assertEquals(1f, KeyLabels.hintScale(KeyArea.ONE_HANDED), 0f)
+        // About 0.65 of the docked hints (Gboard's 15-16 rows against 23-24).
+        assertEquals(0.65f, FloatingGeometry.LABEL_SCALE * KeyLabels.FLOATING_HINT_SCALE, 0.01f)
+        val k = KeyLabels.FLOATING_HINT_SCALE
+        val gLight = intArrayOf(29, 48, 48, 47, 51, 49, 35, 59, 49, 57)
+        val fLight = intArrayOf(33, 54, 56, 54, 60, 56, 41, 68, 57, 65)
+        val gDark = intArrayOf(25, 40, 42, 40, 44, 42, 31, 50, 42, 49)
+        val fDark = intArrayOf(28, 46, 48, 46, 51, 48, 35, 57, 49, 55)
+        for ((g, f) in listOf(gLight to fLight, gDark to fDark)) for (i in g.indices) {
+            val ink = f[i] * k * k
+            assertTrue("digit ${(i + 1) % 10}: $ink against ${g[i]}", abs(ink / g[i] - 1f) <= 0.06f)
+        }
+        // The '2' about its pivot: its ink right (485) on the anchor, card px (0.7 screen px per reference px).
+        val unit = 0.7f
+        val anchor = 485.5f
+        val pivotX = KeyLabels.hintPivotX(anchor, unit)
+        val baseline = 1609.5f
+        fun scaled(x: Float, pivot: Float) = pivot + k * (x - pivot)
+        // The middle across stays within a tenth of a pixel, the bottom on the baseline, the top a pixel lower.
+        assertEquals(480.5f, scaled(480.5f, pivotX), 0.1f)
+        assertEquals(baseline, scaled(baseline, baseline), 0f)
+        val top = scaled(1593f, baseline)
+        assertEquals(1594f, top, 0.25f)
+        // Narrower by about a third of a pixel on each side, toward Gboard's 476-484 from 475-485.
+        val left = scaled(475f, pivotX) - 475f
+        val right = 486f - scaled(486f, pivotX)
+        assertTrue("left in by $left", left in 0.3f..0.45f)
+        assertTrue("right in by $right", right in 0.3f..0.45f)
+    }
 }
