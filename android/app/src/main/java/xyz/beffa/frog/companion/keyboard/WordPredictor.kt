@@ -208,8 +208,9 @@ class WordPredictor(
             if (first > 0) suggestions.add(0, suggestions.removeAt(first))
         }
         // Like Gboard 15, emoji only for a word typed right that Space keeps ("pizza"): none for a typo or
-        // a pending correction ("helo"), nor for a word that is neither ("th").
-        val emoji = if (valid.asTyped && auto == null) emojiFor(typed) else emptyList()
+        // a pending correction ("helo"), nor for a word that is neither ("th"), nor for one only a mood or
+        // greeting ties an emoji to ("yo", "bro": [typedEmoji]).
+        val emoji = if (valid.asTyped && auto == null) typedEmoji(key) else emptyList()
         // Also without a dictionary emoji: the strip may still find the word's smiley face ([StripEmoji]).
         val beside = if (valid.asTyped && auto == null) besideEmoji(typed, key, ranked.sortedByDescending { it.shownScore }) else null
         return Result(typed, suggestions, auto, valid.asTyped, emoji, beside)
@@ -1066,6 +1067,20 @@ class WordPredictor(
         for (lex in lexicons) {
             val list = lex.emojiFor(key, strict)
             if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    /**
+     * [Result.emoji] for the typed [key]: the emoji of the first language that has some it may show
+     * ([StripEmoji.forTypedWord]: tied to the word itself, or curated, "hello" -> 🤗), else none ("yo", "bro").
+     */
+    private fun typedEmoji(key: String): List<String> {
+        for (lex in lexicons) {
+            val all = lex.emojiFor(key)
+            if (all.isEmpty()) continue
+            val shown = StripEmoji.forTypedWord(all, lex.emojiFor(key, strict = true), CuratedEmojiWords.contains(lex.language, key))
+            if (shown.isNotEmpty()) return shown
         }
         return emptyList()
     }

@@ -22,7 +22,11 @@ object ShippedEmoji {
 class StripEmojiTest {
     private val lexicon = Dictionaries.lexicon("en")
 
-    private fun strip(word: String) = ShippedEmoji.pick(word, lexicon.emojiFor(word))
+    /** The strip's emoji for [word] typed right, its dictionary emoji gated as the predictor gates them. */
+    private fun strip(word: String) = ShippedEmoji.pick(word, typedEmoji(word))
+
+    private fun typedEmoji(word: String) =
+        StripEmoji.forTypedWord(lexicon.emojiFor(word), lexicon.emojiFor(word, strict = true), CuratedEmojiWords.contains("en", word))
 
     @Test fun gboardsCapturedEmojiMoments() {
         // hello | 🤗 | …, world | 🌍 | worlds, cat | 😺 | catch, pizza | 🍕 | Pizza.
@@ -30,6 +34,34 @@ class StripEmojiTest {
         assertEquals("🌍", strip("world"))
         assertEquals("😺", strip("cat"))
         assertEquals("🍕", strip("pizza"))
+    }
+
+    /**
+     * Gboard's centre-slot emoji while typing (captures r18c: rec_typing, rec_rollover, rec_undo_chip): hello 🤗,
+     * brown 🤎, fox 🦊, jump 🦘, world 🌍, pizza 🍕, cat 😺, and none for "yo" ("yo | you | your"), "bro"
+     * ("bro | brown | brother") or "quick" ("quick | quickly"), whose dictionary emoji (👋, 😎, 🏃) only a
+     * mood, a greeting or an AOSP shortcut ties to them.
+     */
+    @Test fun emojiOnlyWhereGboardShowsOne() {
+        val shown = mapOf("hello" to "🤗", "brown" to "🤎", "fox" to "🦊", "jump" to "🦘", "world" to "🌍", "pizza" to "🍕", "cat" to "😺")
+        val wrong = shown.filter { (word, want) -> strip(word) != want }.map { (w, want) -> "$w -> ${strip(w)} (want $want)" }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+        // "pi" (👲) and "fine" (😒) lose theirs too: no Gboard capture shows either way.
+        for (word in listOf("yo", "bro", "quick", "pi", "fine")) {
+            assertTrue(word, lexicon.emojiFor(word).isNotEmpty())
+            assertTrue(word, typedEmoji(word).isEmpty())
+            assertNull(word, strip(word))
+        }
+    }
+
+    @Test fun theGateKeepsStrictOrCuratedWords() {
+        val all = listOf("👋", "🤗")
+        assertEquals(all, StripEmoji.forTypedWord(all, emptyList(), curated = true))
+        assertEquals(all, StripEmoji.forTypedWord(all, listOf("🤗"), curated = false))
+        assertEquals(emptyList<String>(), StripEmoji.forTypedWord(all, emptyList(), curated = false))
+        assertEquals(emptyList<String>(), StripEmoji.forTypedWord(emptyList(), emptyList(), curated = true))
+        // "cat": the dictionary's are curated, the face comes from the faces table either way.
+        assertEquals("😺", ShippedEmoji.pick("cat", emptyList()))
     }
 
     @Test fun theFirstInThePickersOrderWins() {

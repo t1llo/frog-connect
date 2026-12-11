@@ -825,6 +825,23 @@ class WordPredictorTest {
         // Strict, the emoji the word itself names.
         assertEquals(listOf("🌎", "🌍"), en.emojiFor("world", strict = true))
         assertTrue(en.emojiFor("hello", strict = true).isEmpty())
+        // Only a word tied to an emoji itself or curated gets one, as on Gboard: "hello" (curated) and "jump"
+        // (🦘) do, "yo" (👋), "bro" (😎) and "quick" (🏃), whose emoji only a mood or greeting gives, do not.
+        assertEquals(listOf("🦘"), en.suggest("jump", TypingContext.NONE).emoji)
+        for (typed in listOf("yo", "bro", "quick", "pi", "fine")) {
+            assertTrue(typed, en.emojiFor(typed).isNotEmpty())
+            assertTrue(typed, en.suggest(typed, TypingContext.NONE).emoji.isEmpty())
+        }
+    }
+
+    /** A curated chat word of each other language keeps its emoji though CLDR ties none to it strictly. */
+    @Test fun curatedWordsOfEveryLanguageKeepTheirEmoji() {
+        val words = mapOf("de" to "tschüss", "fr" to "coucou", "es" to "hola", "it" to "ciao", "pt" to "tchau", "nl" to "doei")
+        for ((lang, word) in words) {
+            val p = WordPredictor(listOf(Dictionaries.lexicon(lang)), UserHistory(), KeyLayout.QWERTY)
+            assertTrue("$lang $word", CuratedEmojiWords.contains(lang, word))
+            assertTrue("$lang $word", p.suggest(word, TypingContext.NONE, allowAutoCorrect = false).emoji.isNotEmpty())
+        }
     }
 
     /**

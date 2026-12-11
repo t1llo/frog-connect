@@ -120,17 +120,13 @@ class GlideEngine {
     }
 
     /**
-     * The dictionary's emoji for a glided [word], from the first language that has some: the ones typing
-     * the word offers, of which [StripEmoji] picks the strip's one, as after typing it ("hello" -> 🤗,
-     * "world" -> 🌍, as Gboard after a glide). Main thread.
+     * The dictionary's emoji for a glided [word] ([StripEmoji.forGlidedWord]): the ones typing the word
+     * offers, of which [StripEmoji] picks the strip's one, as after typing it ("hello" -> 🤗, "world" -> 🌍,
+     * as Gboard after a glide; "yo" none). Main thread.
      */
     fun emojiFor(word: String): List<String> {
         val current = indexes ?: return emptyList()
-        for (source in current.sources) {
-            val emoji = source.emojiFor(word)
-            if (emoji.isNotEmpty()) return emoji
-        }
-        return emptyList()
+        return StripEmoji.forGlidedWord(word, current.sources, current.languages)
     }
 
     /**
