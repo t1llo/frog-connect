@@ -201,10 +201,10 @@ class GlideEngine {
         thread.quitSafely()
     }
 
-    private companion object {
-        const val TAG = "FrogGlide"
-        val LIVE = Any()
+    companion object {
+        private const val TAG = "FrogGlide"
+        private val LIVE = Any()
         /** Typed this often before a word the dictionary lacks glides too. */
-        const val LEARNED_MIN_COUNT = 3
+        internal const val LEARNED_MIN_COUNT = 3
     }
 }

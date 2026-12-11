@@ -840,7 +840,7 @@ class FrogKeyboardService :
         // made it another word ("helo"); a word glued to the text before it was never Space's to correct.
         // A word taken up again after it was committed (Delete back into it) was learned then, and a part
         // of one left half deleted was never typed: neither is learned again.
-        if (composing.isNotEmpty() && learning() && !composingResumed) {
+        if (composing.isNotEmpty() && learning() && !composingResumed && primaryLanguage.learnsWord(composingGlued)) {
             val kept = composing.toString()
             val context = composingContext ?: TypingContext.NONE
             if (autocorrecting() && !autocorrectOff && !composingGlued) {
@@ -1114,7 +1114,8 @@ class FrogKeyboardService :
         if (fix != null) correction = Correction(typed, fix, separator, context)
         // Committed as typed for want of an answer: corrected in place when it comes.
         spaceCorrector.committed(typed, separator, context)
-        learn(final, context)
+        // In Schweizerdeutsch a piece of an address glued to the text before it is no word to learn.
+        if (primaryLanguage.learnsWord(composingGlued)) learn(final, context)
     }
 
     override fun onDelete(repeat: Int) {
@@ -3519,8 +3520,9 @@ class FrogKeyboardService :
         val letters = keyLayout.row1 + keyLayout.row2 + keyLayout.row3
         val languages = suggestionLanguages.map { it.id }
         // The words come from the dictionaries the suggestion worker loads (glide waits for them; German's for
-        // Schweizerdeutsch) and from the words the person typed often enough. Prepared already, a field start
-        // with the same languages, layout and learned words asks for nothing: the worker is free for the first letter.
+        // Schweizerdeutsch) and from the words the person typed often enough (in Schweizerdeutsch, once).
+        // Prepared already, a field start with the same languages, layout and learned words asks for
+        // nothing: the worker is free for the first letter.
         suggestionEngine.glideWords(languages, keyLayout, GLIDE_LEARNED_MIN, unlessUnchanged = engine.ready) { lexicons, learned ->
             val current = glideEngine ?: return@glideWords
             current.prepare(letters, SuggestionLanguage.dictionariesFor(languages), { lexicons[it] }, learned) {
