@@ -49,9 +49,35 @@ class DeleteHoldTest {
     fun releaseMidRepeatSendsNothingMore() {
         val sent = press(down = 1_000L, up = 1_475L)
         assertEquals(listOf(1_400L to 1, 1_451L to 2), sent)
-        // A timer running 30 ms late is not made up for: the next is due 50 ms after one is handled, as on the keys.
+        // A timer running 30 ms late does not push the rest back: they stay 51 ms apart from the first's
+        // due time (1451 + 30), as on the keys.
         val late = press(down = 1_000L, up = 1_520L, lateMs = 30L)
-        assertEquals(listOf(1_430L to 1, 1_510L to 2), late)
+        assertEquals(listOf(1_430L to 1, 1_481L to 2), late)
+    }
+
+    @Test
+    fun aFourSecondHoldStopsWhereTheKeysAndGboardDo() {
+        // rec_delete_hold: a 4.0 s hold deletes 71 (Gboard, r07c and r19c), 51 ms apart, however late the
+        // bar's timer runs (0 to 3 ms a repeat), for lifts from 3.972 s (3.971 + the lateness) to 4.020 s.
+        for (lateMs in 0L..3L) {
+            for (hold in maxOf(3_972L, 3_971L + lateMs)..4_020L) {
+                val sent = press(down = 1_000L, up = 1_000L + hold, lateMs = lateMs)
+                assertEquals("late $lateMs, hold $hold", 71, sent.size)
+                val times = sent.map { it.first }
+                for (i in 1 until times.size) assertEquals(TouchConfig.REPEAT_PERIOD_MS, times[i] - times[i - 1])
+            }
+        }
+    }
+
+    @Test
+    fun aTimerAWholePeriodLateStartsTheScheduleAgainWithoutABurst() {
+        val hold = DeleteHold()
+        hold.down(1_000L)
+        assertEquals(1, hold.fire(1_400L))
+        assertEquals(1_451L, hold.nextAt)
+        // Handled 149 ms late: one repeat now, the next 51 ms after it, none in between.
+        assertEquals(2, hold.fire(1_600L))
+        assertEquals(1_651L, hold.nextAt)
     }
 
     @Test

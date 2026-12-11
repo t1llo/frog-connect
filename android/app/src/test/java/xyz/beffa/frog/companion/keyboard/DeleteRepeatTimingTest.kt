@@ -6,18 +6,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Where a held Delete stops, on a model of the device's clock, calibrated to the capture (r07c
- * rec_delete_hold, both themes, a 4.0 s hold over [sentence]):
- * - Gboard deleted 71 characters and stopped at "The quick brown |", its repeats 51.0 ms apart (65 intervals
- *   in 3.316 s);
- * - Frog (r7) deleted 72 and stopped at "The quick brown|", its repeats 50.56 ms apart (66 in 3.337 s).
+ * Where a held Delete stops, on a model of the device's clock, calibrated to the captures (rec_delete_hold,
+ * a 4.0 s hold over [sentence], both themes):
+ * - r07c: Gboard deleted 71 characters and stopped at "The quick brown |", its repeats 51.0 ms apart (65
+ *   intervals in 3.316 s); Frog (r7) deleted 72 and stopped at "The quick brown|", 50.56 ms apart.
+ * - r19c: Gboard deleted 71 again in both themes, 51.2 ms apart. Frog (r19, each repeat chained 50 ms from
+ *   when the last was handled, never under 51 from when it was due) drifted to 52.9 ms apart, its timer
+ *   about 2-3 ms late a repeat: in light it kept one character more than Gboard (text edge x 438 against
+ *   402), in dark the same.
  *
  * In the model a touch reaches the keyboard [Device.dispatchMs] after its event time, each repeat's delete
  * takes [Device.workMs] of main-thread time, and the k-th timer fires [Device.late] ms after it is due.
- * LatinIME (and so Gboard) arms its first repeat 400 ms after it handled the down and each next one 50 ms
- * after it handled the last, before that repeat's delete (PointerTracker.onKeyRepeat): its period is 50 ms
- * plus the looper's lateness. r7 Frog ran that same chain, but from the down's event time; at 50.56 ms its
- * lateness averaged 0.56 ms ([FROG_LATE], whole ms as SystemClock.uptimeMillis reads it), Gboard's 1.0 ms.
+ * LatinIME arms its first repeat 400 ms after it handled the down and each next one 50 ms after it handled
+ * the last (PointerTracker.onKeyRepeat): its period is 50 ms plus the looper's lateness, which adds up. Frog
+ * keeps Gboard's measured period instead, anchored to the first repeat ([TouchConfig.nextRepeatAt]): repeat
+ * n is due at the first + (n - 1) x 51 ms, whatever its timer's lateness or its delete's work.
  */
 class DeleteRepeatTimingTest {
     private class Device(val dispatchMs: Long, val workMs: Long, val late: (Int) -> Long = { 0L }) {
@@ -83,6 +86,17 @@ class DeleteRepeatTimingTest {
         return if (n == 0) 1 else n
     }
 
+    /**
+     * How many characters the anchored schedule takes when held [holdMs]: repeat n due 400 ms after the
+     * handled down + (n - 1) x 51 ms and run [late] ms after that; none once the up is handled. Released
+     * before the first, it was a tap, which deletes one on its release.
+     */
+    private fun anchoredCount(holdMs: Long, late: (Int) -> Long): Int {
+        var n = 0
+        while (TouchConfig.REPEAT_START_MS + n * TouchConfig.REPEAT_PERIOD_MS + late(n) < holdMs) n++
+        return if (n == 0) 1 else n
+    }
+
     /** Mean ms between the repeats from the 6th on, as the captures measured them. */
     private fun cadence(fired: List<Long>): Double = (fired.last() - fired[5]).toDouble() / (fired.size - 6)
 
@@ -106,24 +120,39 @@ class DeleteRepeatTimingTest {
     }
 
     /**
-     * The capture's hold stops where Gboard's did, whatever Frog's own timer lateness (none, r7's 0.56 ms, a
-     * whole ms) and however long its delete takes (0 to 3 ms), for any lift from 3.972 to 4.020 s after the
-     * down, with Gboard's 51 ms cadence.
+     * The capture's hold stops where Gboard's did, 51.0 ms apart, whatever Frog's own timer lateness (none,
+     * r7's 0.56 ms, 1, 2 and 3 ms a repeat: r19c's was about 2-3) and however long its delete takes (0 to
+     * 3 ms), for any lift from 3.972 to 4.020 s after the down. The schedule is anchored, so lateness never
+     * adds up; it only moves the last repeat by its own ms, so at 2 and 3 ms a repeat the earliest lift that
+     * keeps all 71 is 3.973 and 3.974 s (a 51 ms window cannot hold 49 ms of lifts and 3 ms of lateness).
      */
     @Test fun theCapturesHoldStopsWhereGboardsDid() {
-        for (late in listOf(NO_LATE, FROG_LATE, GBOARD_LATE)) {
+        val late2: (Int) -> Long = { 2L }
+        val late3: (Int) -> Long = { 3L }
+        // Each timer model with its most ms late a repeat.
+        for ((most, late) in listOf(0L to NO_LATE, 1L to FROG_LATE, 1L to GBOARD_LATE, 2L to late2, 3L to late3)) {
             for (work in 0L..3L) {
                 val device = Device(dispatchMs = 10, workMs = work, late = late)
                 val machine = device.machine()
-                for (hold in 3_972L..4_020L) {
+                for (hold in maxOf(3_972L, 3_971L + most)..4_020L) {
                     val deleted = device.hold(machine, hold).size
-                    assertEquals("work $work, hold $hold ms", 71, deleted)
-                    assertEquals("work $work, hold $hold ms", "The quick brown ", sentence.dropLast(deleted))
+                    assertEquals("late $most, work $work, hold $hold", 71, deleted)
+                    assertEquals("late $most, work $work, hold $hold", "The quick brown ", sentence.dropLast(deleted))
                 }
                 device.hold(machine, 4_000)
-                assertEquals("work $work", 51.0, cadence(device.firedAt), 0.05)
+                assertEquals("late $most, work $work", 51.0, cadence(device.firedAt), 0.05)
             }
         }
+    }
+
+    /** A chain from the handling falls behind on a late timer; the anchored schedule does not. */
+    @Test fun aChainFromTheHandlingFallsBehindOnALateTimer() {
+        val late3: (Int) -> Long = { 3L }
+        // 3 ms late a repeat: chained, 53 ms apart and 68 by a 4.0 s lift, where Gboard took 71; anchored, 71.
+        assertEquals(68, latinImeCount(4_000, 10, late3))
+        assertEquals(71, anchoredCount(4_000, late3))
+        val device = Device(dispatchMs = 10, workMs = 2, late = late3)
+        assertEquals(71, device.hold(device.machine(), 4_000).size)
     }
 
     /**
@@ -147,16 +176,19 @@ class DeleteRepeatTimingTest {
     }
 
     /**
-     * A busy main thread (each timer 3 ms late, deletes of 2 ms): the chain is LatinIME's, 50 ms after each
-     * repeat was handled, as Gboard's would be on that device.
+     * A busy main thread (each timer 3 ms late, deletes of 2 ms): the repeats stay on the anchored 51 ms
+     * schedule. LatinIME's chain would stretch to 53 ms there, but Gboard's on-device cadence holds at
+     * 51.0-51.2 ms (r07c, r19c), so Frog keeps 51 and stops where Gboard does.
      */
-    @Test fun aBusyDeviceRepeatsAsLatinImeDoes() {
+    @Test fun aBusyDeviceKeepsGboardsCadence() {
         val busy: (Int) -> Long = { 3L }
         val device = Device(dispatchMs = 10, workMs = 2, late = busy)
         val machine = device.machine()
         for (hold in 0L..6_000L step 11L) {
-            assertEquals("hold $hold", latinImeCount(hold, 10, busy), device.hold(machine, hold).size)
+            assertEquals("hold $hold", anchoredCount(hold, busy), device.hold(machine, hold).size)
         }
+        device.hold(machine, 6_000)
+        assertEquals(51.0, cadence(device.firedAt), 0.01)
     }
 
     /** A timer held up far past its time (a long frame) runs one repeat, never a burst to catch up. */
@@ -171,7 +203,8 @@ class DeleteRepeatTimingTest {
         device.now = 5_700L
         machine.onTimer(5_700L)
         assertEquals(listOf("delete:1", "delete:2"), device.out.events.filter { it.startsWith("delete:") })
-        assertEquals(5_700L + TouchConfig.REPEAT_INTERVAL_MS, machine.nextDeadline())
+        // Handled a whole period late: the schedule starts again 51 ms from the handling.
+        assertEquals(5_700L + TouchConfig.REPEAT_PERIOD_MS, machine.nextDeadline())
     }
 
     @Test fun theFirstRepeatCountsFromWhenTheDownWasHandled() {
@@ -187,12 +220,23 @@ class DeleteRepeatTimingTest {
         assertEquals(5_411L, device.now)
     }
 
-    @Test fun nextRepeatAt() {
-        // On time or up to the lag late: Gboard's period from when it was due.
+    @Test fun theRepeatScheduleIsAnchoredToTheFirst() {
+        val period = TouchConfig.REPEAT_PERIOD_MS
+        assertEquals(51L, period)
+        // Handled on time or late by less than a period: 51 ms after it was due, wherever it was handled.
         assertEquals(1_051L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_000L))
-        assertEquals(1_051L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_001L))
-        // Later than that: 50 ms from when it was handled, as LatinIME.
-        assertEquals(1_053L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_003L))
+        assertEquals(1_051L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_003L))
+        assertEquals(1_051L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_050L))
+        // A whole period late (at or after the next one's due time): 51 ms after the handling, no burst.
+        assertEquals(1_102L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_051L))
+        assertEquals(1_351L, TouchConfig.nextRepeatAt(due = 1_000L, handledAt = 1_300L))
+        // Seventy repeats, each handled 3 ms late: repeat n is still due at the first + (n - 1) x 51 ms.
+        val first = 1_410L
+        var due = first
+        for (n in 1..70) {
+            assertEquals("repeat $n", first + (n - 1) * period, due)
+            due = TouchConfig.nextRepeatAt(due, handledAt = due + 3)
+        }
     }
 
     @Test fun aClockBehindTheEventKeepsTheEventsTime() {

@@ -63,9 +63,16 @@ class TouchConfig(
 
     /**
      * A leftward drag this long from Delete is a swipe: the key no longer repeats or deletes on its lift,
-     * and the strip shows its idle state until the lift ([KeyTouchMachine]'s deleteSwipeStart).
+     * and from [deleteSwipeStrip] the strip shows its idle state until the lift.
      */
     val deleteSwipeStart = 18f * density
+    /**
+     * A swipe from Delete this long turns the strip idle ([TouchOutput.deleteSwipeStart]), once per swipe and
+     * before its first word ([deleteSwipeBase]). r19c rec_undo_chip (the drag moving 0.46 px/ms from 100 ms
+     * after the down): Gboard's strip first changed 252 / 254 ms after the Delete down (light / dark), Frog's
+     * at 18 dp 192 / 188 ms, so Gboard's comes about 28 px (9-10 dp) further, at about 27 dp.
+     */
+    val deleteSwipeStrip = 27f * density
     /**
      * Words a swipe across Delete selects ([TouchRules.swipeWords]): the first at [deleteSwipeBase], one
      * more per [deleteSwipeStep] (165, 270, 375, 480, 585 px at 3 px per dp). Gboard 15.1, measured by
@@ -107,19 +114,28 @@ class TouchConfig(
          * "The quick brown |", 71 characters. LatinIME re-arms the repeat timer as it handles a repeat, before
          * that repeat's delete (PointerTracker.onKeyRepeat), so its period is 50 ms plus the main looper's
          * lateness; Gboard's was 1.0 ms there, Frog's own 0.56 ms (50.56 ms apart, 72 characters, one more).
+         * r19c: Gboard 51.2 ms apart, 71 characters again in both themes.
          */
         const val REPEAT_LAG_MS = 1L
 
+        /** A held Delete's repeats come this far apart: Gboard's on-device cadence (51.0 ms r07c, 51.2 r19c). */
+        const val REPEAT_PERIOD_MS = REPEAT_INTERVAL_MS + REPEAT_LAG_MS
+
         /**
-         * When a held Delete repeats next, its repeat due at [due] handled at [handledAt]: LatinIME's 50 ms
-         * from the handling, but never sooner than Gboard's measured period ([REPEAT_LAG_MS]) after [due].
-         * So the cadence (51 ms) and where a hold stops do not hang on how late Frog's own timer runs or how
-         * long its delete takes (a 4.0 s hold: 71 characters for any lift from 3.972 to 4.020 s after the
-         * down), and a timer held up longer (a busy main thread) delays the chain as LatinIME's is delayed,
-         * never firing repeats back to back to catch up.
+         * When a held Delete repeats next, its repeat due at [due] handled at [handledAt]: [REPEAT_PERIOD_MS]
+         * after [due], not after the handling, so repeat n is due at the first's time + (n - 1) x 51 ms
+         * however late each timer runs or however long its delete takes. Timer lateness no longer adds up:
+         * chained from the handling (r19), Frog's repeats drifted to 52.9 ms apart on r19c, its timer about
+         * 2-3 ms late a repeat, and its light 4.0 s hold kept one character more than Gboard's. A 4.0 s hold
+         * now deletes 71 characters for any lift from 3.972 to 4.020 s after the down at up to 1 ms of
+         * lateness a repeat (from 3.973 s at 2 ms, 3.974 s at 3). A repeat handled a whole period late, at
+         * or after the next one's due time (a busy main thread), re-anchors the schedule [REPEAT_PERIOD_MS]
+         * after its handling instead: never two repeats back to back, never a burst to catch up.
          */
-        fun nextRepeatAt(due: Long, handledAt: Long): Long =
-            maxOf(due + REPEAT_INTERVAL_MS + REPEAT_LAG_MS, handledAt + REPEAT_INTERVAL_MS)
+        fun nextRepeatAt(due: Long, handledAt: Long): Long {
+            val next = due + REPEAT_PERIOD_MS
+            return if (handledAt >= next) handledAt + REPEAT_PERIOD_MS else next
+        }
         /**
          * Two spaces this close together end the sentence. Gboard 15.1 (Hex's black-box test): a 0.87 s
          * gap gave "word. ", a 1.07 s gap did not; 1 s sits inside that bracket (LatinIME's is 1.1 s).

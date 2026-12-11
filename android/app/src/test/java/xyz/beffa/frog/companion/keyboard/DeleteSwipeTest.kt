@@ -8,8 +8,8 @@ import kotlin.math.max
 
 /**
  * A swipe across Delete on Gboard's phone (1080 px wide, 3 px per dp), driven through [KeyTouchMachine]
- * as the lead's uinput scripts drive both keyboards: when the swipe starts (the strip goes idle), how
- * many words it selects, and what its lift takes from the text.
+ * as the lead's uinput scripts drive both keyboards: when the swipe starts (18 dp) and the strip goes
+ * idle (27 dp), how many words it selects, and what its lift takes from the text.
  */
 class DeleteSwipeTest {
     /** The bottom letter row's right end: "m" up to x 940, Delete from there to the edge, y 1960-2100. */
@@ -117,14 +117,20 @@ class DeleteSwipeTest {
         }
     }
 
-    @Test fun theSwipeStartsAtTheFirstMoveBeyond18Dp() {
+    @Test fun theStripTurnsIdleAt27DpNotAt18Or26() {
+        // r19c rec_undo_chip: Gboard's strip changes about 9 dp after the swipe takes over at 18 dp.
         val out = Field("hello how are you ")
         val m = machine(out)
         m.down(0, deleteX, deleteY, 0L)
         m.move(0, deleteX - 30f, deleteY, 20L)
         m.move(0, deleteX - 54f, deleteY, 40L)
+        m.move(0, deleteX - 55f, deleteY, 50L)
+        // 18.3 dp: a swipe now (no repeat comes), but the strip is left alone.
+        m.runTo(1_000L)
+        assertEquals(0, out.countStarting("delete"))
+        m.move(0, deleteX - 78f, deleteY, 60L)
         assertFalse(out.events.any { it.startsWith("swipe") })
-        m.move(0, deleteX - 55f, deleteY, 60L)
+        m.move(0, deleteX - 81f, deleteY, 70L)
         assertEquals(listOf("swipeStart"), out.events.filter { it.startsWith("swipe") })
         // Still once, however far it goes; its first word comes after it.
         m.move(0, deleteX - 100f, deleteY, 80L)
@@ -133,6 +139,36 @@ class DeleteSwipeTest {
         m.move(0, deleteX - 170f, deleteY, 140L)
         assertEquals(1, out.count("swipeStart"))
         assertEquals(listOf("swipeStart", "swipe:1", "swipe:0", "swipe:1"), out.events.filter { it.startsWith("swipe") })
+    }
+
+    @Test fun aSwipeLiftedAt20DpDeletesNothingAndNeverTurnsTheStripIdle() {
+        val out = Field("hello how are you ")
+        val m = machine(out)
+        m.down(0, deleteX, deleteY, 0L)
+        m.move(0, deleteX - 40f, deleteY, 30L)
+        m.move(0, deleteX - 60f, deleteY, 60L)
+        m.runTo(1_000L)
+        m.up(0, deleteX - 60f, deleteY, 1_000L)
+        // The swipe ends as before, with no words and no start: nothing deleted, no repeat, no tap.
+        assertEquals(listOf("swipeEnd:false"), out.events.filter { it.startsWith("swipe") })
+        assertEquals(0, out.countStarting("delete"))
+        assertEquals("hello how are you ", out.text)
+    }
+
+    @Test fun theWordThresholdsStay() {
+        // 55 dp to the first word, one more per 35 dp: 165, 270 and 375 px at 3 px per dp.
+        val out = Field("hello how are you ")
+        val m = machine(out)
+        m.down(0, deleteX, deleteY, 0L)
+        val words = ArrayList<Int>()
+        var t = 10L
+        for (dx in listOf(164f, 165f, 269f, 270f, 374f, 375f)) {
+            m.move(0, deleteX - dx, deleteY, t)
+            words += out.marked
+            t += 10L
+        }
+        assertEquals(listOf(0, 1, 1, 2, 2, 3), words)
+        assertTrue(out.events.indexOf("swipeStart") < out.events.indexOf("swipe:1"))
     }
 
     @Test fun aFastFirstMoveStartsTheSwipeBeforeItsWord() {

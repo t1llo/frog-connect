@@ -50,8 +50,9 @@ interface TouchOutput<S : Any> {
     /** Thinned feedback for a held Delete (every other repeat, like LatinIME). */
     fun deleteRepeatFeedback()
     /**
-     * A drag from Delete became a swipe ([TouchConfig.deleteSwipeStart]), before any word is selected:
-     * once per press, never for a tap or once a hold repeats. Gboard's strip goes idle here until the lift.
+     * A swipe from Delete reached [TouchConfig.deleteSwipeStrip], before any word is selected: once per
+     * press, never for a tap, once a hold repeats, or for a swipe lifted short of it (whose
+     * [deleteSwipeEnd] then comes alone). Gboard's strip goes idle here until the lift.
      */
     fun deleteSwipeStart() = Unit
     fun deleteSwipe(words: Int)
@@ -87,11 +88,19 @@ interface TouchOutput<S : Any> {
 /**
  * The keyboard's touch behaviour as a pure state machine, matched to Gboard and AOSP LatinIME:
  *
- * - Rollover: every finger stays live until it lifts. When a finger lifts, older fingers still down
- *   are typed first (LatinIME's releaseAllPointersOlderThan), so two-thumb typing keeps its exact
- *   order and an older finger can still slide to fix its key. A modifier (Shift, ?123, ABC, =\<)
- *   going down types every older finger first, and so does Delete, whose repeat may start while
- *   they are still down. A key landing while Delete waits for its release deletes first.
+ * - Rollover, as Gboard does it on the device (r18c and r19c rec_rollover: a key every 70 ms, each
+ *   held 100 ms): a letter or space going down types every older letter or space still down, oldest
+ *   first, before it shows; their press and bubble go at once. Gboard commits the older key, ends its
+ *   pressed fill and removes its bubble at the newer key's down, not at the older one's lift: in
+ *   "brown" the o bubble shows at 1827 ms while r is held until 1870, r's already gone; a held space
+ *   is drawn pressed in two frames and let go at q's down, 50 ms before its lift. A finger in a
+ *   gesture (glide, trackpad, Delete swipe), long-pressed, slid on from Shift or ?123, or holding a
+ *   modifier stays live; a finger typed this way first types the older fingers its own lift would, so
+ *   the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types every older finger
+ *   first. Delete, Enter, emoji and the globe leave older fingers live: they are typed when a newer
+ *   finger lifts (older ones first, LatinIME's releaseAllPointersOlderThan, so the order is exact) or
+ *   just before Delete first acts (its first repeat or a swipe), whose repeat may start while they are
+ *   still down. A key landing while Delete waits for its release deletes first.
  * - Shift: shown on touch-down; a tap gives one capital, a second press within 300 ms of the first
  *   tap's release locks caps (a quick second tap after the tap that unlocks is ignored); held while
  *   typing with the other thumb it types capitals and drops on release; slid onto a letter it types
@@ -131,12 +140,16 @@ class KeyTouchMachine<S : Any>(
         var ignored = false
         /** Already acted (typed by rollover, or a layout key that switched on touch-down): ignore until it lifts. */
         var released = false
+        /** [released] and its press let go already (typed by rollover or settled): its lift sends nothing. */
+        var letGo = false
         var longPressAt = NO_DEADLINE
         var repeatAt = NO_DEADLINE
         var repeats = 0
         var longPressed = false
         /** Space trackpad or Delete swipe in progress. */
         var dragging = false
+        /** A Delete swipe went [TouchConfig.deleteSwipeStrip] far and said so ([TouchOutput.deleteSwipeStart]). */
+        var swipeStripIdle = false
         /** Characters the space-bar trackpad has moved the cursor so far, from where the finger went down. */
         var cursorSteps = 0
         var swipeWords = 0
@@ -163,11 +176,13 @@ class KeyTouchMachine<S : Any>(
             lastY = y
             ignored = false
             released = false
+            letGo = false
             longPressAt = NO_DEADLINE
             repeatAt = NO_DEADLINE
             repeats = 0
             longPressed = false
             dragging = false
+            swipeStripIdle = false
             cursorSteps = 0
             swipeWords = 0
             slidOff = false
@@ -228,9 +243,30 @@ class KeyTouchMachine<S : Any>(
         val type = board.keyOf(slot).type
         when {
             isModifier(type) -> releaseAll(except = null, time = time)
-            // Delete rolls over like a letter: older fingers stay live and type on their own release,
-            // or just before Delete first acts on the text (its first repeat or a swipe).
+            // A letter or space landing types the older letters and spaces still down, oldest first,
+            // before it shows (Gboard); every other older finger only settles. A finger typed early first
+            // releases every finger older than itself (an Enter, a slid Shift letter), as its own lift
+            // would, so the text keeps the order the fingers went down in.
+            type == KeyType.CHAR || type == KeyType.SPACE -> for (i in 0 until active.size) {
+                val o = active[i]
+                if (typesAtNewerDown(o)) {
+                    releaseOlderThan(o, time)
+                    release(o, time, linger = false)
+                } else {
+                    settleForNewKey(o)
+                }
+            }
+            // Delete, Enter, emoji and globe: older fingers stay live and type on their own release, or
+            // just before Delete first acts on the text (its first repeat or a swipe).
             else -> for (i in 0 until active.size) settleForNewKey(active[i])
+        }
+        if (active.isNotEmpty() && board.slotAt(x, y) != slot) {
+            // An older finger typed just now replaced the layout (a space or apostrophe that returns from
+            // symbols to letters): the key under this finger is gone, and the view ends the old layout's
+            // touches after this event. It types nothing, so it neither shows pressed nor clicks.
+            p.ignored = true
+            active.add(p)
+            return
         }
         if (type != KeyType.SHIFT) clearShiftTap()
         active.add(p)
@@ -267,7 +303,10 @@ class KeyTouchMachine<S : Any>(
     fun up(id: Int, x: Float, y: Float, time: Long) {
         val p = find(id) ?: return
         if (p.released) {
-            out.press(p.slot, false)
+            // A layout key acted on its touch-down and still shows pressed. A finger already typed (a
+            // newer key went down) or settled let go of its press then: its lift does nothing more, and
+            // never lets go of the same key held by a newer finger.
+            if (!p.letGo) out.press(p.slot, false)
         } else if (!p.ignored) {
             moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
@@ -585,6 +624,10 @@ class KeyTouchMachine<S : Any>(
             releaseOlderThan(p, time)
             p.dragging = true
             p.repeatAt = NO_DEADLINE
+        }
+        // Gboard's strip goes idle 9 dp after the swipe took over (r19c rec_undo_chip), before its first word.
+        if (!p.swipeStripIdle && dx >= config.deleteSwipeStrip) {
+            p.swipeStripIdle = true
             out.deleteSwipeStart()
         }
         val words = TouchRules.swipeWords(dx, p.swipeWords, config)
@@ -640,7 +683,8 @@ class KeyTouchMachine<S : Any>(
         // Older fingers still down type before the first delete, keeping the order they landed in.
         if (p.repeats == 0) releaseOlderThan(p, now)
         p.repeats++
-        // Armed before this one's delete, as LatinIME's onKeyRepeat does: the delete's work does not delay it.
+        // Armed before this one's delete, 51 ms after this one was due (not handled): neither the delete's
+        // work nor the timer's lateness delays the next, so lateness never adds up over a long hold.
         p.repeatAt = TouchConfig.nextRepeatAt(p.repeatAt, config.handledAt(now))
         // Gboard's held Delete shows its rest colour from the first repeat on, in one frame (no fade).
         if (p.repeats == 1) out.press(p.slot, false)
@@ -716,9 +760,21 @@ class KeyTouchMachine<S : Any>(
     // region rollover
 
     /**
-     * A non-modifier key went down: older fingers stay live, but stop long-pressing and repeating. A
-     * Delete still waiting for its release deletes now, before the new key acts (as a rolled-over
-     * letter types before the next); one already repeating just stops.
+     * Whether older finger [o] is typed the moment a newer letter or space goes down: a letter or space
+     * still down as a plain press. Not one in a gesture (a glide, the space trackpad, a Delete swipe), one
+     * whose long-press fired (its panel or the language card), one slid on from Shift or ?123 (the chord
+     * ends on its lift), a held modifier, or one already released or ignored.
+     */
+    private fun typesAtNewerDown(o: Pointer<S>): Boolean {
+        if (o.ignored || o.released || o.slid || o === moreKeysOwner || isHeldModifier(o) || inGesture(o)) return false
+        val type = board.keyOf(o.slot).type
+        return type == KeyType.CHAR || type == KeyType.SPACE
+    }
+
+    /**
+     * A key went down: an older finger not typed by it ([typesAtNewerDown]) stays live, but stops
+     * long-pressing and repeating. A Delete still waiting for its release deletes now, before the new
+     * key acts (as a rolled-over letter types before the next); one already repeating just stops.
      */
     private fun settleForNewKey(o: Pointer<S>) {
         if (o.ignored || o.released) return
@@ -727,6 +783,7 @@ class KeyTouchMachine<S : Any>(
             KeyType.DELETE -> if (!o.dragging) {
                 o.repeatAt = NO_DEADLINE
                 o.released = true
+                o.letGo = true
                 out.press(o.slot, false)
                 if (o.repeats == 0) out.delete(0)
                 out.deleteRelease()
@@ -753,9 +810,13 @@ class KeyTouchMachine<S : Any>(
         }
     }
 
-    /** Acts on a pointer as if it lifted now: types its key or ends its modifier. */
-    private fun release(p: Pointer<S>, time: Long) {
+    /**
+     * Acts on a pointer as if it lifted now: types its key or ends its modifier. A letter's bubble
+     * lingers as a lifted one does, or with [linger] false (a newer key went down) goes at once.
+     */
+    private fun release(p: Pointer<S>, time: Long, linger: Boolean = true) {
         p.released = true
+        p.letGo = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE
         val slot = p.slot
@@ -784,7 +845,7 @@ class KeyTouchMachine<S : Any>(
                     }
                 } else {
                     if (p.aimed) out.commitKey(slot, p.downX, p.downY) else out.commitKey(slot, Float.NaN, Float.NaN)
-                    out.hidePreview(p.id, linger = true)
+                    out.hidePreview(p.id, linger = linger)
                 }
                 if (p.slid) endModifierSlide(p, time)
             }
