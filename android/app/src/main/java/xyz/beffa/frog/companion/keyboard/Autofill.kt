@@ -365,8 +365,8 @@ class AutofillRow(
 
         /**
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
-         * (32 dp, 8 dp corners, key fill, regular text in ink, all scaled like it one-handed and
-         * floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
+         * (32 dp, 8 dp corners, key fill, regular text in ink, its insets ([AutofillLayout.CHIP_START_DP]),
+         * all scaled like it one-handed and floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
          * between its narrow insets), less the [leadPx] wide chip the row leads with ([setLeadingChip]) and
          * its gap, so the first login fits beside it. [stripWidth] is the strip's laid-out width (the floating
          * card's, not the screen's); 0 when it is not laid out yet.
@@ -380,12 +380,12 @@ class AutofillRow(
             leadPx: Int = 0,
         ): InlineSuggestionsRequest {
             val k = theme.stripControlScale
-            val pad = (theme.dp(12f) * k).toInt()
+            val d = theme.density
             // The shape is white; the tint makes it the key colour of whatever theme is on.
             fun background() = Icon.createWithResource(context, R.drawable.keyboard_chip).setTint(theme.key)
             val chip = ViewStyle.Builder()
                 .setBackground(background())
-                .setPadding(pad, 0, pad, 0)
+                .setPadding(AutofillLayout.px(AutofillLayout.CHIP_START_DP, d, k), 0, AutofillLayout.px(AutofillLayout.CHIP_END_DP, d, k), 0)
                 .build()
             val style = InlineSuggestionUi.newStyleBuilder()
                 .setSingleIconChipStyle(
@@ -395,7 +395,7 @@ class AutofillRow(
                         .build(),
                 )
                 .setChipStyle(chip)
-                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, (theme.dp(6f) * k).toInt(), 0).build())
+                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, AutofillLayout.px(AutofillLayout.ICON_END_DP, d, k), 0).build())
                 .setTitleStyle(
                     TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(AutofillLayout.TITLE_SP * k)
                         .setTypeface(chipFamily, Typeface.NORMAL).build(),
@@ -663,4 +663,21 @@ object AutofillLayout {
 
     /** [rowStart] for a group [contentPx] wide, its gaps included. */
     fun rowStart(viewportPx: Int, contentPx: Int, sidePx: Int): Int = maxOf(sidePx, (viewportPx - contentPx) / 2)
+
+    /**
+     * A login chip's padding before its key icon, before [px]'s scale. With the icon's and the title's
+     * own insets this gives the clip chip's insets beside it (extras_autofill, 3 px per dp: 21 px from
+     * the chip's edge to the icon's ink, 26 px from the icon to the text, 40 px from the text to the
+     * edge), where 12 dp each side and a 6 dp icon margin gave 41, 38 and 49 (r18c, both themes).
+     */
+    const val CHIP_START_DP = 16f / 3f
+
+    /** A login chip's padding after its text ([CHIP_START_DP]). */
+    const val CHIP_END_DP = 9f
+
+    /** The gap after a login chip's key icon ([CHIP_START_DP]). */
+    const val ICON_END_DP = 2f
+
+    /** [dp] in whole px at [density], times the strip controls' [scale] (one-handed, floating). */
+    fun px(dp: Float, density: Float, scale: Float): Int = (dp * density * scale).roundToInt()
 }
