@@ -134,6 +134,16 @@ class GlideEngine {
     }
 
     /**
+     * Whether a dictionary of the glide's languages keeps [word] off the strip ([GlideLexicon.hides]: the
+     * blocklist flags it in any of them). Main thread.
+     */
+    fun hides(word: String): Boolean {
+        val current = indexes ?: return false
+        for (source in current.sources) if (source.hides(word)) return true
+        return false
+    }
+
+    /**
      * Decodes a glide still in progress in the background ([GlideLiveGuess.decode]); [onResult] runs on
      * the main thread with it unless a newer result has been handed over already or the glide ended. A
      * request still waiting is replaced by a newer one; one being decoded still delivers, so the strip

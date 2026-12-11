@@ -126,13 +126,21 @@ object GlideRules {
      * alternative moves to the right slot. Only when the strip offers it ([offers]) and it is not among
      * [alternatives] already in any case (a learned "helo" the decoder ranks first stays where it is).
      * Never while Schweizerdeutsch is one of [languages]: what the strip offers there stays the person's
-     * own words and the dictionary's. The glided word, the decode and the learned words are untouched;
-     * a tap on the key spelling swaps it in as any alternative.
+     * own words and the dictionary's. Nor when [hidden] says the strip must not show it: the key spelling
+     * is made up, not decoded from a lexicon that leaves such words out, so the caller rules out what the
+     * blocklist flags in an active dictionary ("polls" -> "pols") and what the person removed from the
+     * strip. The glided word, the decode and the learned words are untouched; a tap on the key spelling
+     * swaps it in as any alternative.
      */
-    fun withKeySpelling(word: String, alternatives: List<String>, languages: List<SuggestionLanguage>): List<String> {
+    fun withKeySpelling(
+        word: String,
+        alternatives: List<String>,
+        languages: List<SuggestionLanguage>,
+        hidden: (String) -> Boolean = { false },
+    ): List<String> {
         if (SuggestionLanguage.GSW in languages) return alternatives
         val spelt = keySpelling(word) ?: return alternatives
-        if (!offers(spelt, word) || alternatives.any { it.equals(spelt, ignoreCase = true) }) return alternatives
+        if (!offers(spelt, word) || alternatives.any { it.equals(spelt, ignoreCase = true) } || hidden(spelt)) return alternatives
         val out = ArrayList<String>(alternatives.size + 1)
         out.add(spelt)
         out.addAll(alternatives)
@@ -602,6 +610,9 @@ class GlideSession {
     var alternatives: List<String> = emptyList()
         private set
 
+    /** Words the person removed from the strip since the glide ([remove]), any case. */
+    private var removed: List<String> = emptyList()
+
     /**
      * What the editor should have right before the cursor for the pending space to still apply: the
      * glided word, then that word plus the punctuation typed after it. Empty when nothing is pending.
@@ -623,6 +634,7 @@ class GlideSession {
     fun glided(word: String, alternatives: List<String>) {
         this.word = word
         this.alternatives = alternatives
+        removed = emptyList()
         tail = word
         cursor = AWAITING
     }
@@ -649,6 +661,20 @@ class GlideSession {
         editor.commit(word)
         glided(word, alternatives)
     }
+
+    /**
+     * The person removed [word] from the strip (long-press) while it shows this glide's alternatives: it
+     * leaves them and stays off the strip until the next glide ([isRemoved]), the history's block being
+     * applied on the suggestion worker only later.
+     */
+    fun remove(word: String) {
+        if (this.word == null) return
+        alternatives = alternatives.filterNot { it.equals(word, ignoreCase = true) }
+        removed = removed + word
+    }
+
+    /** Whether the person removed [word] (any case) from the strip since the glide ([remove]). */
+    fun isRemoved(word: String): Boolean = removed.any { it.equals(word, ignoreCase = true) }
 
     /** An alternative from the strip replaced the glided word; it is still glided for the space rules. */
     fun replaced(word: String) {
@@ -736,6 +762,7 @@ class GlideSession {
     fun clear() {
         word = null
         alternatives = emptyList()
+        removed = emptyList()
         tail = ""
         cursor = AWAITING
     }

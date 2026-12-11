@@ -96,7 +96,8 @@ class SuggestionEngine(
 
     // Worker-confined state.
     private val lexicons = HashMap<String, Lexicon>()
-    private var history: UserHistory? = null
+    /** Written once, on the worker; volatile for [isBlocked], which only reads its thread-safe part. */
+    @Volatile private var history: UserHistory? = null
     private var predictor: Predictor? = null
     private var predictorLanguages: List<String> = emptyList()
     private var predictorLayout: KeyLayout? = null
@@ -322,6 +323,12 @@ class SuggestionEngine(
         history().unlearn(word, context.previous, context.secondWord)
         changed()
     }
+
+    /**
+     * Whether the person removed [word] from the strip ([block]), as far as the worker has applied it; false
+     * before the history is loaded. Any thread ([UserHistory.blocks]).
+     */
+    fun isBlocked(word: String): Boolean = history?.blocks(word) == true
 
     /** Forgets [word] for good (long-press "Remove suggestion"). */
     fun block(word: String) = change("block") {

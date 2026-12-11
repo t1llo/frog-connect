@@ -56,6 +56,26 @@ class UserHistoryTest {
         assertEquals(UserHistory.EXPLICIT, h.count("frogger"))
     }
 
+    /** [UserHistory.blocks], which the strip after a glide asks on the main thread, follows [UserHistory.isBlocked]. */
+    @Test fun theSharedBlockedWordsFollowTheBlockedWords() {
+        val h = UserHistory(maxBlocked = 2)
+        h.block("Helo")
+        assertTrue(h.blocks("helo"))
+        assertTrue(h.blocks("HELO"))
+        h.learn("helo", null, UserHistory.EXPLICIT)
+        assertFalse(h.blocks("helo"))
+        h.block("a1")
+        h.block("b1")
+        h.block("c1")
+        assertFalse(h.isBlocked("a1"))
+        assertFalse(h.blocks("a1"))
+        assertTrue(h.blocks("c1"))
+        val back = UserHistory.decode(h.encodeWords(), h.encodePairs(), h.encodeBlocked())
+        assertTrue(back.blocks("b1"))
+        back.clear()
+        assertFalse(back.blocks("b1"))
+    }
+
     @Test fun roundTripsAndReadsTheOldFormat() {
         val h = UserHistory()
         h.learn("Tillo", null, UserHistory.EXPLICIT)

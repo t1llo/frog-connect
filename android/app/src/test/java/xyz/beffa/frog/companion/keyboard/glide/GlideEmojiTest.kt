@@ -1,6 +1,7 @@
 package xyz.beffa.frog.companion.keyboard.glide
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -145,6 +146,46 @@ class GlideEmojiTest {
         assertEquals(all, GlideRules.withKeySpelling("all", all, en))
         // Nothing decoded beside the word: the key spelling still shows.
         assertEquals(listOf("helo", "", ""), GlideRules.afterGlideSlots("hello", GlideRules.withKeySpelling("hello", listOf("hello"), en), "🤗").words)
+    }
+
+    /**
+     * r20 review: the key spelling is made up, not decoded from the glide lexicon, which leaves out what the
+     * blocklist flags. Collapsing the doubled letter of these ordinary words gives a string the shipped
+     * English dictionary flags: the strip (as the service asks GlideEngine.hides) keeps the decoder's
+     * alternatives. None of the flagged strings is spelt out here.
+     */
+    @Test fun aKeySpellingTheBlocklistFlagsIsNotOffered() {
+        val en = listOf(SuggestionLanguage.EN)
+        for (word in listOf("polls", "pools", "loops")) {
+            val spelt = GlideRules.keySpelling(word)!!
+            assertTrue(word, lexicon.hides(spelt))
+            assertTrue(word, lexicon.hides(spelt.replaceFirstChar { it.uppercaseChar() }))
+            val decoded = listOf(word, "$word-x", "$word-y")
+            assertSame(word, decoded, GlideRules.withKeySpelling(word, decoded, en, lexicon::hides))
+        }
+        // An ordinary key spelling, or a word the dictionary lacks, is not hidden.
+        for (w in listOf("helo", "wirld", "komen")) assertFalse(w, lexicon.hides(w))
+        assertEquals("helo", GlideRules.withKeySpelling("hello", listOf("hello", "help"), en, lexicon::hides).first())
+        // Any dictionary of the glide's languages can flag it (GlideEngine.hides asks each source).
+        val other = object : GlideLexicon {
+            override fun forEachWord(action: (word: String, frequency: Int) -> Unit) = Unit
+            override fun hides(word: String) = word.equals("helo", ignoreCase = true)
+        }
+        val sources = listOf(lexicon, other)
+        assertEquals(listOf("hello", "help"), GlideRules.withKeySpelling("hello", listOf("hello", "help"), en) { s -> sources.any { it.hides(s) } })
+        // Core words wrap the dictionary and still ask it.
+        assertTrue(CoreWords.withCoreWords("en", other)!!.hides("Helo"))
+    }
+
+    /** A key spelling the person removed from the strip (blocked, or removed since the glide) stays off it. */
+    @Test fun aRemovedKeySpellingIsNotOfferedAgain() {
+        val en = listOf(SuggestionLanguage.EN)
+        val decoded = listOf("hello", "help", "hero")
+        val history = xyz.beffa.frog.companion.keyboard.UserHistory()
+        assertEquals("helo", GlideRules.withKeySpelling("hello", decoded, en, history::blocks).first())
+        history.block("helo")
+        assertSame(decoded, GlideRules.withKeySpelling("hello", decoded, en, history::blocks))
+        assertEquals(listOf("help", "", "hero"), GlideRules.afterGlideSlots("hello", GlideRules.withKeySpelling("hello", decoded, en, history::blocks), "🤗").words)
     }
 
     /** Owner rule: with Schweizerdeutsch among the languages the strip offers no key spelling. */

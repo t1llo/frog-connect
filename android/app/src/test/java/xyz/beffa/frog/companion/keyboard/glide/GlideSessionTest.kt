@@ -50,6 +50,31 @@ class GlideSessionTest {
         assertEquals("ÜBER", GlideRules.applyShift("über", ShiftState.LOCKED, Locale.GERMAN))
     }
 
+    /**
+     * A word removed from the strip right after a glide (long-press) leaves it at once, before the
+     * suggestion worker applies the block, the key spelling too; the next glide starts afresh.
+     */
+    @Test fun aWordRemovedFromTheStripAfterAGlideLeavesIt() {
+        val en = listOf(SuggestionLanguage.EN)
+        val session = GlideSession()
+        session.commit(FakeEditor(""), "hello", listOf("hello", "help", "hero", "hell"))
+        fun strip() = GlideRules.afterGlideSlots(session.word!!, GlideRules.withKeySpelling(session.word!!, session.alternatives, en, session::isRemoved), "🤗").words
+        assertEquals(listOf("helo", "", "help"), strip())
+        session.remove("Helo")
+        assertTrue(session.isRemoved("helo"))
+        assertEquals(listOf("help", "", "hero"), strip())
+        session.remove("help")
+        assertEquals(listOf("hero", "", "hell"), strip())
+        assertEquals("hello", session.word)
+        session.commit(FakeEditor(""), "hello", listOf("hello", "help", "hero"))
+        assertFalse(session.isRemoved("helo"))
+        assertEquals(listOf("helo", "", "help"), strip())
+        // Nothing glided: nothing to remove.
+        session.clear()
+        session.remove("help")
+        assertFalse(session.isRemoved("help"))
+    }
+
     @Test fun whileGlidingTheStripShowsOneGuessInTheMiddle() {
         val live = GlideRules.liveSlots("hello")
         assertEquals(listOf("", "hello", ""), live.words)
