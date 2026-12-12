@@ -400,6 +400,7 @@ class FrogKeyboardService :
         // Nor a glide's waiting live word (its frame callback and cap, the strip's clock), nor its lone word's end.
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
+        mainHandler.removeCallbacks(glideContextLate)
         endGlideLoneWord(refresh = false)
         strip?.removeCallbacks(chipTimer)
         sync.stop()
@@ -3616,6 +3617,8 @@ class FrogKeyboardService :
     override fun onGlideTrailFirstFrame() {
         glideOnsetLog { "trailFirstFrame" }
         glideOnset.trailFirstFrame()
+        // The context's editor read, if the touch-down left one, once this frame is drawn.
+        if (glideContextLateSeq == glideContextSeq && glideContextLateSeq != 0) mainHandler.post(glideContextLate)
     }
 
     override fun onGlideUpdate(stroke: GlideStroke) {
@@ -3790,13 +3793,26 @@ class FrogKeyboardService :
     private fun requestGlideContext() {
         val seq = ++glideContextSeq
         glideContext = null
+        glideContextLateSeq = 0
         if (suggestionsOff) return
         val context = if (composing.isNotEmpty()) {
             (composingContext ?: TypingContext.NONE).then(composing.toString())
         } else {
-            // The mirror's text while it follows the cursor: the touch-down asks the editor nothing.
-            lastCommittedWord ?: TextRules.typingContext(GlideContextRead.before(beforeCursor, currentInputConnection, CONTEXT_CHARS) ?: return)
+            // The mirror's text while it follows the cursor: the touch-down asks the editor nothing. Not
+            // known: the editor is read after the ribbon's first frame ([glideContextLate]); the live
+            // decode starts without context until then.
+            lastCommittedWord ?: TextRules.typingContext(
+                GlideContextRead.atStart(beforeCursor) ?: run {
+                    glideContextLateSeq = seq
+                    return
+                },
+            )
         }
+        askGlideContext(context, seq)
+    }
+
+    /** [context]'s predictions as the glide's next-word context, if this glide ([seq]) is still the one asking. */
+    private fun askGlideContext(context: TypingContext, seq: Int) {
         if (context.previous == null) return
         val query = SuggestionEngine.Query("", context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
         val ready = suggestionEngine.latest(query)
@@ -3808,6 +3824,21 @@ class FrogKeyboardService :
     }
 
     private fun glideContextOf(predictions: List<String>): GestureDecoder.Context? = GlideRules.contextOf(predictions)
+
+    /** The glide ([glideContextSeq]) whose context waits for an editor read ([glideContextLate]), 0 for none. */
+    private var glideContextLateSeq = 0
+
+    /**
+     * After the ribbon's first frame: the editor read [requestGlideContext] left out at the touch-down,
+     * handed to the mirror too ([GlideContextRead.late]) so the next glide finds it warm.
+     */
+    private val glideContextLate = Runnable {
+        val seq = glideContextLateSeq
+        glideContextLateSeq = 0
+        if (seq == 0 || seq != glideContextSeq || keys?.glide?.isGliding != true) return@Runnable
+        val read = GlideContextRead.late(beforeCursor, currentInputConnection, CONTEXT_CHARS) ?: return@Runnable
+        askGlideContext(TextRules.typingContext(read), seq)
+    }
 
     /** The editor as [GlideSession] sees it. */
     private fun glideEditor(ic: InputConnection): GlideEditor = object : GlideEditor {

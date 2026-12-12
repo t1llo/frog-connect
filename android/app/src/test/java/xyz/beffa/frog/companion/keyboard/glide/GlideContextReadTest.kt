@@ -3,6 +3,7 @@ package xyz.beffa.frog.companion.keyboard.glide
 import android.view.inputmethod.InputConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.BeforeCursorMirror
 import java.lang.reflect.Proxy
@@ -33,8 +34,7 @@ class GlideContextReadTest {
 
     /**
      * r22: while the keyboard's mirror follows the cursor and knows the text before it, a glide's
-     * touch-down asks the editor nothing (no getTextBeforeCursor, a blocking call into the app); once
-     * the mirror lost track (another app's edit, a new field not read yet) it reads the editor, once.
+     * touch-down asks the editor nothing (no getTextBeforeCursor, a blocking call into the app).
      */
     @Test fun whileTheMirrorTracksTheGlideAsksTheEditorNothing() {
         val text = "see you "
@@ -44,19 +44,41 @@ class GlideContextReadTest {
         mirror.remember(text, requested = 64, cursor = text.length)
         // The keyboard's own edits keep it known: a word typed after it, as the mirror follows commits.
         mirror.committed("there ")
-        repeat(3) { assertEquals("see you there ", GlideContextRead.before(mirror, ic.connection, 64).toString()) }
+        repeat(3) { assertEquals("see you there ", GlideContextRead.atStart(mirror).toString()) }
         assertEquals(0, ic.reads)
+    }
 
-        // A report of someone else's edit drops the mirror's text: the editor is read.
-        mirror.onSelection(2, 2, -1, -1)
-        assertEquals(text, GlideContextRead.before(mirror, ic.connection, 64).toString())
+    /**
+     * r22 review: when the mirror tracks the cursor but does not know the text (a report of someone
+     * else's edit dropped it, a new field not read yet), the touch-down still reads nothing: the editor is
+     * read once the glide shows ([GlideContextRead.late]), and that read warms the mirror, so the next
+     * glide reads nothing again. No editor, no context.
+     */
+    @Test fun aMirrorWithoutTextReadsTheEditorAfterTheShowOnce() {
+        val text = "see you "
+        val ic = CountingConnection(text)
+        val mirror = BeforeCursorMirror()
+        mirror.restart(text.length, text.length)
+        mirror.remember(text, requested = 64, cursor = text.length)
+        // A report of someone else's edit drops the mirror's text, the cursor still known.
+        mirror.onSelection(text.length, text.length, -1, -1)
+        mirror.onSelection(text.length - 1, text.length - 1, -1, -1)
+        assertTrue(mirror.tracking)
+        assertNull(GlideContextRead.atStart(mirror))
+        assertEquals(0, ic.reads)
+        assertEquals(text, GlideContextRead.late(mirror, ic.connection, 64).toString())
+        assertEquals(1, ic.reads)
+        // Warm now: the next glide's touch-down finds the text.
+        assertEquals(text, GlideContextRead.atStart(mirror).toString())
         assertEquals(1, ic.reads)
 
-        // A new field, its text not read yet: the editor is read; no editor, no context.
+        // A new field, its text not read yet: nothing at the touch-down, one read after the show.
         val fresh = BeforeCursorMirror()
         fresh.restart(0, 0)
-        assertEquals(text, GlideContextRead.before(fresh, ic.connection, 64).toString())
+        assertNull(GlideContextRead.atStart(fresh))
+        assertEquals(1, ic.reads)
+        assertEquals(text, GlideContextRead.late(fresh, ic.connection, 64).toString())
         assertEquals(2, ic.reads)
-        assertNull(GlideContextRead.before(fresh, null, 64))
+        assertNull(GlideContextRead.late(fresh, null, 64))
     }
 }
