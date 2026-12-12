@@ -3750,8 +3750,9 @@ class FrogKeyboardService :
         // The glide is input (its first live word did this already, unless none showed before the lift).
         glideIsInput()
         // What precedes the glided word once the word before it is finished (a composing word ends in a
-        // letter), and the words before it for the suggestion history.
-        val raw = ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: ""
+        // letter), and the words before it for the suggestion history: the mirror's while it follows the
+        // cursor, so the lift's commit and frames wait for no editor read.
+        val raw = GlideContextRead.atLift(beforeCursor, ic, composing, CONTEXT_CHARS) ?: ""
         val before: CharSequence = if (composing.isNotEmpty()) composing.toString() else raw
         val space = GlideRules.needsLeadingSpace(before)
         ic.beginBatchEdit()
