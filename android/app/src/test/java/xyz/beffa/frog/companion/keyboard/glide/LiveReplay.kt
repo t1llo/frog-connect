@@ -58,8 +58,11 @@ class LiveReplay(
     /**
      * Replays [stroke] (its samples handed over in its batches, lifted at its [GlideTestKit.PacedStroke.liftAt])
      * with live decodes of [decodeMs] each, in [languages] ([GlideLiveGuess.reset]), [hidden] the words the
-     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN, the DOWN
-     * handed to the view [handledLag] ms after its event time ([GlideInput.down]'s handledAt).
+     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN and
+     * [frameMs] apart (the emulator's compositor draws at 30 Hz), the DOWN handed to the view [handledLag]
+     * ms after its event time ([GlideInput.down]'s handledAt), and the main thread busy for [mainBusyMs]
+     * after the DOWN, so that the moves of that time reach it together at its end (r22c's light
+     * rec_glide: stroke 2's moves came in a burst after the strip's work for stroke 1's lift).
      */
     fun run(
         stroke: GlideTestKit.PacedStroke,
@@ -69,10 +72,11 @@ class LiveReplay(
         context: GestureDecoder.Context? = null,
         phase: Double = 0.0,
         handledLag: Long = 0L,
+        frameMs: Double = 1000.0 / 60,
+        mainBusyMs: Long = 0L,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
-        val frameMs = 1000.0 / 60
         fun vsync(k: Int): Long = down + ceil(phase + k * frameMs).toLong()
         /** The first vsync at or after [t]. */
         fun vsyncFrom(t: Long): Long {
@@ -286,7 +290,8 @@ class LiveReplay(
 
         var x = s.xs[0]
         var y = s.ys[0]
-        for (b in stroke.batches) {
+        for (b0 in stroke.batches) {
+            val b = if (b0.at < down + mainBusyMs) GlideTestKit.Batch(down + mainBusyMs, b0.xs, b0.ys, b0.ts) else b0
             advance(b.at - 1)
             now = b.at
             if (input.startMove(0, blocked = false)) {
