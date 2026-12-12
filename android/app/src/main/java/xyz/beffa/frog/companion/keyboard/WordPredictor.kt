@@ -191,12 +191,20 @@ class WordPredictor(
             else -> autoCorrection(typed, key, valid, ranked, context)
         }
         val shown = ArrayList<Pair<String, Float>>(ranked.size + 1)
+        // Partway through a word with common completions, the strip completes it: Gboard shows "te | telling |
+        // texting" after "you", not the slips "to" and "the" ([SLIP_BEHIND_COMPLETIONS]). Space is unchanged.
+        val slipsBehind = !valid.asTyped && !ownWordsFirst && hasCommonCompletions(ranked, key)
         for (c in ranked) {
             // A word typed right is mostly being completed: other words it might be a slip for come later, and
             // a shorter word it extends later still ("he" for "hel", typed past; Gboard shows hel / hell / help).
             c.shownScore = when {
                 // Nor is a short non-word a word it types past ("ar" is not "a"), as for Space ([shortCorrection]).
-                !valid.asTyped -> if (typedPast(c.key, key)) c.score - TYPED_PAST else c.score
+                // A word it types past keeps its own, context-fitted step down ("what ar": "are | a").
+                !valid.asTyped -> when {
+                    typedPast(c.key, key) -> c.score - TYPED_PAST
+                    slipsBehind && !completes(c, key) -> c.score - SLIP_BEHIND_COMPLETIONS
+                    else -> c.score
+                }
                 startsWithFolded(c.key, key) -> c.score
                 startsWithFolded(key, c.key) -> c.score - VALID_TYPED_CORRECTION - TYPED_PAST
                 else -> c.score - VALID_TYPED_CORRECTION
@@ -496,6 +504,37 @@ class WordPredictor(
     /** [word] is shorter than the short non-word [key], which starts with it: "a" for "ar", typed past. */
     private fun typedPast(word: String, key: String): Boolean =
         key.length <= SHORT_WORD && word.length < key.length && startsWithFolded(key, word)
+
+    /**
+     * At least [MIN_SHOWN_COMPLETIONS] of the [ranked] candidates are common lower-case words that continue the
+     * typed non-word [key] ("tell", "team" for "te"), so the strip has completions to show before slips.
+     */
+    private fun hasCommonCompletions(ranked: List<Candidate>, key: String): Boolean {
+        var n = 0
+        for (c in ranked) {
+            if (!c.common || c.hidden || c.key.length <= key.length || !c.display[0].isLowerCase()) continue
+            if (!startsWithFolded(c.key, key) || isAllCaps(c.display)) continue
+            if (++n >= MIN_SHOWN_COMPLETIONS) return true
+        }
+        return false
+    }
+
+    /**
+     * [c] completes the typed [key] ("telling" for "te"), is it in another case ("Monday" for "monday") or is
+     * it with an apostrophe ("don't" for "dont"): not a slip for another word.
+     */
+    private fun completes(c: Candidate, key: String): Boolean {
+        if (startsWithFolded(c.key, key)) return true
+        if ('\'' !in c.key) return false
+        var i = 0
+        for (ch in c.key) {
+            if (ch == '\'') continue
+            if (i == key.length) return true
+            if (ch != key[i] && ErrorModel.baseOf(ch) != ErrorModel.baseOf(key[i])) return false
+            i++
+        }
+        return i == key.length
+    }
 
     /** [key]'s letters, not counting apostrophes. */
     private fun letterCount(key: String): Int = key.length - key.count { it == '\'' }
@@ -1464,6 +1503,17 @@ class WordPredictor(
          * and "hell", as on Gboard.
          */
         private const val TYPED_PAST = 2.0f
+
+        /**
+         * How far a slip ("to", "the" for "te") ranks down on the strip when the typed non-word has
+         * [MIN_SHOWN_COMPLETIONS] common completions: after "you", Gboard shows "te | telling | texting".
+         * Completions keep their own order; the auto-correction ("teh" -> "the") still takes the centre, and a
+         * shorter word the letters type past keeps [TYPED_PAST] instead.
+         */
+        private const val SLIP_BEHIND_COMPLETIONS = 3.0f
+
+        /** Common completions a non-word needs before its slips rank behind them ([SLIP_BEHIND_COMPLETIONS]). */
+        private const val MIN_SHOWN_COMPLETIONS = 2
 
         /**
          * Words this short get an apostrophe only from the whitelist or when it is all they lack ("ive"):
