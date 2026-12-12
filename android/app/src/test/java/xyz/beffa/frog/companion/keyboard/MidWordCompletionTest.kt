@@ -75,6 +75,24 @@ class MidWordCompletionTest {
         assertEquals(listOf("he", "her", "here"), strip("he", afterYou).words)
     }
 
+    /**
+     * A shorter word the letters type past ("he" for "hee") stays behind the slips as well as the completions:
+     * the rule never lets it climb into a slot the base gave a slip or a completion.
+     */
+    @Test fun aWordTypedPastStaysBehindSlipsAndCompletions() {
+        assertEquals(listOf("hee", "her", "heel"), strip("hee", afterYou).words)
+        assertEquals(listOf("dor", "door", "dorsal"), strip("dor", TypingContext.START.then("the")).words)
+        assertEquals(listOf("soo", "soon", "some"), strip("soo", TypingContext.START).words)
+        assertEquals(listOf("ir", "it", "iron"), strip("ir", TypingContext.NONE).words)
+        assertEquals(listOf("ar", "are", "area"), strip("ar", TypingContext.START.then("what")).words)
+        // At a sentence start "he" and "I" are the base's own picks for "hee" and "ir", left as they were.
+        for ((typed, past) in listOf("hee" to "he", "dor" to "do", "soo" to "so", "ir" to "I", "irr" to "I", "tor" to "to")) {
+            for (context in listOf(TypingContext.NONE, afterYou)) {
+                assertFalse("$typed $context", past in strip(typed, context).words)
+            }
+        }
+    }
+
     /** An apostrophe form or another case of the typed word is not a slip: Space and the strip keep them. */
     @Test fun apostropheAndCaseFormsAreNotSlips() {
         assertEquals("don't", en.suggest("dont", TypingContext.NONE).autoCorrection)
@@ -82,7 +100,10 @@ class MidWordCompletionTest {
         assertEquals("Monday", en.suggest("monday", TypingContext.NONE).suggestions.first())
     }
 
-    /** Schweizerdeutsch (own words first) keeps the order it had: the rule is never applied there. */
+    /**
+     * Schweizerdeutsch (own words first) keeps the order it had: the rule is never applied there. The lists
+     * are gboard/r23-base's own output (this test passes against the base WordPredictor unchanged).
+     */
     @Test fun ownWordsFirstOrderIsUnchanged() {
         val own = WordPredictor(listOf(Dictionaries.lexicon("en")), UserHistory(), KeyLayout.QWERTY, ownWordsFirst = true)
         assertEquals(listOf("to", "the", "tell", "team"), own.suggest("te", afterYou).suggestions)

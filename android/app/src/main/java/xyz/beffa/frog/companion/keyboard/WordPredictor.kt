@@ -199,9 +199,9 @@ class WordPredictor(
             // a shorter word it extends later still ("he" for "hel", typed past; Gboard shows hel / hell / help).
             c.shownScore = when {
                 // Nor is a short non-word a word it types past ("ar" is not "a"), as for Space ([shortCorrection]).
-                // A word it types past keeps its own, context-fitted step down ("what ar": "are | a").
+                // With completions to show, a word it types past stays behind the slips too ("you hee": not "he").
                 !valid.asTyped -> when {
-                    typedPast(c.key, key) -> c.score - TYPED_PAST
+                    typedPast(c.key, key) -> c.score - TYPED_PAST - if (slipsBehind) SLIP_BEHIND_COMPLETIONS else 0f
                     slipsBehind && !completes(c, key) -> c.score - SLIP_BEHIND_COMPLETIONS
                     else -> c.score
                 }
@@ -1508,7 +1508,7 @@ class WordPredictor(
          * How far a slip ("to", "the" for "te") ranks down on the strip when the typed non-word has
          * [MIN_SHOWN_COMPLETIONS] common completions: after "you", Gboard shows "te | telling | texting".
          * Completions keep their own order; the auto-correction ("teh" -> "the") still takes the centre, and a
-         * shorter word the letters type past keeps [TYPED_PAST] instead.
+         * shorter word the letters type past ranks [TYPED_PAST] below the slips, as for a valid typed word.
          */
         private const val SLIP_BEHIND_COMPLETIONS = 3.0f
 
