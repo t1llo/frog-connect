@@ -131,6 +131,37 @@ object GlideTimingReference {
         const val SCREEN_MS = 30L
 
         /**
+         * recording_metrics' LIVE CHANGES gate on the first change, Gboard's usual one + 17 ms: 115 ms light
+         * (r21c 124 and 111, r22c 115 and 123); r22d dark's 76 is an outlier no replay of Frog's onset reaches.
+         */
+        const val FIRST_GATE_MS = 115L + 17L
+
+        /** One [LiveReplay.run] timing: the worker's first decode, the rest, the touch-down's lag, the vsync phase, and whether the next-word context is there. */
+        class Timing(val firstDecodeMs: Long, val decodeMs: Long, val handledLag: Long, val phase: Double, val context: Boolean) {
+            override fun toString(): String = "first decode $firstDecodeMs, decodes $decodeMs, +$handledLag, vsync +$phase${if (context) ", context" else ""}"
+        }
+
+        /**
+         * Every timing of a grid (the first decode 50, 120, 170, 200, 230, 260 or 290 ms, decodes of 33, 50 and
+         * 66 ms, the touch-down handled 0, 15 or 30 ms late, vsyncs 0, 5 or 11 ms after the DOWN, with and
+         * without the context) under which the code before r23 (gboard/r23-base) gives the dark recording's
+         * stroke 2 frame for frame with [busy] of [FROG_FRAMES_DARK] ([seen]: "131:we 314:would 442:work
+         * 628:world"); 18 of 378. Light has none: its words come back ("we work world") only with "work" 52 ms
+         * or more late (426 against 374), so no light replay reproduces the device.
+         */
+        val DARK_REPLAYS = listOf(
+            Timing(50, 50, 15, 11.0, false), Timing(50, 50, 15, 11.0, true),
+            Timing(120, 33, 15, 5.0, false), Timing(120, 33, 15, 5.0, true),
+            Timing(120, 33, 15, 11.0, false), Timing(120, 33, 15, 11.0, true),
+            Timing(120, 33, 30, 5.0, false), Timing(120, 33, 30, 5.0, true),
+            Timing(120, 50, 30, 0.0, false),
+            Timing(170, 33, 15, 5.0, false), Timing(170, 33, 15, 5.0, true),
+            Timing(170, 33, 15, 11.0, false), Timing(170, 33, 15, 11.0, true),
+            Timing(170, 50, 15, 0.0, false), Timing(170, 50, 30, 0.0, false), Timing(170, 66, 30, 0.0, false),
+            Timing(200, 33, 15, 0.0, false), Timing(200, 50, 15, 0.0, false),
+        )
+
+        /**
          * The main thread busy between [frames]' pairs, for [LiveReplay.run]'s mainBusy (ms from the DOWN):
          * from just after a frame followed by a gap of 40 ms or more (past the first 60 ms) to a frame
          * before the next one, the screen [SCREEN_MS] behind the DOWN.
