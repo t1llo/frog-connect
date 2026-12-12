@@ -756,9 +756,10 @@ class PrefsCopyAnchorStore(private val prefs: SharedPreferences, private val key
  * back ([swiped]). Taps never do, however much they took (Gboard's rec_typing: four taps removed "helo",
  * then the next words showed, nothing to restore), and neither does holding Delete (rec_delete_hold: a
  * 4 s hold took 71 characters across several words, then predictions). A run that ended with a swipe
- * shows its whole text on the strip from the lift (Gboard 15.1, rec_undo_chip r18c: 'you' in the first
- * frame after the lift, at 5953 ms); one that went on with taps or a hold after its swipe shows it once
- * that key is up ([released]) and the deleting paused for [SETTLE_MS]. It shows for [SHOW_MS]; a tap
+ * shows its whole text on the strip [SWIPE_SETTLE_MS] after the lift, about a frame (Gboard 15.1,
+ * rec_undo_chip: 'you' +25 / +5 ms after the lift in r21c, where Frog's, shown in the lift's own frame,
+ * came 22 / 17 ms sooner), until [SHOW_MS] after it; one that went on with taps or a hold after its swipe
+ * shows it once that key is up ([released]) and the deleting paused for [SETTLE_MS], for [SHOW_MS]. A tap
  * puts the text back at the cursor. A single character is never worth one.
  *
  * The run also keeps where its deletes left the cursor ([cursor]), counted from the first delete's
@@ -771,7 +772,7 @@ class DeleteUndo {
     private val removed = StringBuilder()
     /** A swipe across Delete took part of the run: its text is offered back. */
     private var bulk = false
-    /** The run's latest press was a swipe across Delete: its text shows from the lift ([settleMs]). */
+    /** The run's latest press was a swipe across Delete: its text shows [SWIPE_SETTLE_MS] after the lift ([settleMs]). */
     private var swipeLast = false
     private var lastAt = 0L
     private var running = false
@@ -844,7 +845,7 @@ class DeleteUndo {
 
     /**
      * A swipe across the delete key removed [deleted] (one or more words) at [now], its lift: the run's
-     * text shows from now on.
+     * text shows [SWIPE_SETTLE_MS] from now ([msUntilSwipeShows]).
      */
     fun swiped(deleted: CharSequence, now: Long, cursorBefore: Int = -1) {
         record(deleted, now, cursorBefore = cursorBefore)
@@ -925,19 +926,24 @@ class DeleteUndo {
 
     private fun offered(): Boolean = running && bulk && !pressed && removed.length >= MIN_CHARS
 
-    /** How long after the deleting paused the text shows: at once after a swipe, else [SETTLE_MS]. */
-    private fun settleMs(): Long = if (swipeLast) 0L else SETTLE_MS
+    /** How long after the deleting paused the text shows: [SWIPE_SETTLE_MS] after a swipe's lift, else [SETTLE_MS]. */
+    private fun settleMs(): Long = if (swipeLast) SWIPE_SETTLE_MS else SETTLE_MS
 
     /**
-     * The text the strip offers back while it shows: from the swipe's lift ([settleMs]), for [SHOW_MS];
+     * How long after the deleting paused the text goes unused: [SHOW_MS] from a swipe's lift, as before its
+     * settle, else [SHOW_MS] after [SETTLE_MS].
+     */
+    private fun goneMs(): Long = if (swipeLast) SHOW_MS else SETTLE_MS + SHOW_MS
+
+    /**
+     * The text the strip offers back while it shows: from [settleMs] after the swipe's lift until [goneMs];
      * then the run is over and the clip on offer comes back. Null while there is none.
      */
     fun text(now: Long): String? {
         if (!offered()) return null
         val since = now - lastAt
-        val settle = settleMs()
-        if (since < settle) return null
-        if (since >= settle + SHOW_MS) {
+        if (since < settleMs()) return null
+        if (since >= goneMs()) {
             end()
             return null
         }
@@ -945,18 +951,29 @@ class DeleteUndo {
     }
 
     /**
+     * Milliseconds until a swipe's text shows ([SWIPE_SETTLE_MS] after its lift), while it is still to come;
+     * null otherwise. Meanwhile the strip keeps the swipe's idle look, so nothing else shows in between.
+     */
+    fun msUntilSwipeShows(now: Long): Long? {
+        if (!swipeLast || !offered()) return null
+        val left = SWIPE_SETTLE_MS - (now - lastAt)
+        return if (left > 0) left else null
+    }
+
+    /**
      * Milliseconds until the restore shows up or goes, or null when it will not change by itself. A
-     * swipe's text, on show from its lift, is checked once more when the editor's echoes are in
+     * swipe's text, on show from just after its lift, is checked once more when the editor's echoes are in
      * ([echoing]), so a cursor moved meanwhile ends it ([ClipChipState.chip]).
      */
     fun msUntilChange(now: Long): Long? {
         if (!offered()) return null
         val since = now - lastAt
         val settle = settleMs()
+        val gone = goneMs()
         return when {
             since < settle -> settle - since
             since < SETTLE_MS -> SETTLE_MS - since
-            since < settle + SHOW_MS -> settle + SHOW_MS - since
+            since < gone -> gone - since
             else -> null
         }
     }
@@ -976,6 +993,12 @@ class DeleteUndo {
          * run that went on after its swipe (taps, a hold) its text shows: half a second.
          */
         const val SETTLE_MS = 500L
+        /**
+         * How long after a swipe's lift its text shows: about a frame, as Gboard's (r21c rec_undo_chip: Gboard
+         * +25 / +5 ms after the lift, Frog +3 / -12 with the text in the lift's own frame; r20c -25 / -10 and
+         * r19c -5 / +1 Frog minus Gboard).
+         */
+        const val SWIPE_SETTLE_MS = 15L
         /** How long an unused restore stays before the clip on offer comes back: as long as a paste's Undo. */
         const val SHOW_MS = ClipChipState.UNDO_CHIP_MS
         /** A single character is never worth a restore. */

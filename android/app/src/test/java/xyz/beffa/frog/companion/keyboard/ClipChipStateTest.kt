@@ -324,6 +324,8 @@ class ClipChipStateTest {
 
     private val settle = DeleteUndo.SETTLE_MS
     private val shows = DeleteUndo.SHOW_MS
+    /** A swipe's text shows this long after its lift (r22: about a frame, as Gboard's). */
+    private val swipeSettle = DeleteUndo.SWIPE_SETTLE_MS
 
     /** Taps Delete once per character of [word], the last tap clearing it. Returns when the last finger lifted. */
     private fun ClipChipState.tapWordAway(word: String, start: Long, gap: Long = 160L): Long {
@@ -454,8 +456,9 @@ class ClipChipStateTest {
         s.deleteUndo.record("o", t0, cursorBefore = 4)
         s.deleteUndo.unrecordLast("o")
         s.deleteUndo.swiped("helo", t0 + 200, cursorBefore = 4)
-        // Gboard 15.1 (rec_undo_chip r18c): the deleted text in the first frame after the lift, no settle.
-        assertEquals(Strip.Chip("helo", Strip.ChipKind.RESTORE), s.chip(t0 + 200, password = false))
+        // Gboard 15.1 (rec_undo_chip r21c): the deleted text about a frame after the lift (r22: was at the lift).
+        assertNull(s.chip(t0 + 200 + swipeSettle - 1, password = false))
+        assertEquals(Strip.Chip("helo", Strip.ChipKind.RESTORE), s.chip(t0 + 200 + swipeSettle, password = false))
         assertEquals(ClipChipState.Tap.Restore("helo"), s.tap(t0 + 200 + settle))
         assertNull(s.chip(t0 + 200 + settle + 1, password = false))
         assertNull(s.tap(t0 + 200 + settle + 2))
@@ -470,9 +473,11 @@ class ClipChipStateTest {
         assertNull(s.chip(up - 1, password = false, selStart = 14, selEnd = 18))
         s.deleteUndo.swiped("you ", up, cursorBefore = 18)
         val restore = Strip.Chip("you ", Strip.ChipKind.RESTORE)
-        assertEquals(restore, s.chip(up, password = false, selStart = 14, selEnd = 14))
+        // r22: shown about a frame after the lift (was at the lift), the strip woken for it.
+        assertEquals(swipeSettle, s.msUntilChange(up))
+        assertEquals(restore, s.chip(up + swipeSettle, password = false, selStart = 14, selEnd = 14))
         // The strip looks again once the editor's echoes are in, then when it goes.
-        assertEquals(settle, s.msUntilChange(up))
+        assertEquals(settle - swipeSettle, s.msUntilChange(up + swipeSettle))
         assertEquals(shows - settle, s.msUntilChange(up + settle))
         assertEquals(restore, s.chip(up + shows - 1, password = false, selStart = 14, selEnd = 14))
         assertEquals(1L, s.msUntilChange(up + shows - 1))
@@ -480,6 +485,55 @@ class ClipChipStateTest {
         assertNull(s.chip(up + shows, password = false, selStart = 14, selEnd = 14))
         assertFalse(s.deleteUndo.active)
         assertNull(s.msUntilChange(up + shows))
+    }
+
+    /**
+     * r22 (UNDO AFTER LIFT): a swipe's text shows [DeleteUndo.SWIPE_SETTLE_MS] after the lift, about a frame
+     * as Gboard's (r21c: Gboard +25 / +5 ms, Frog +3 / -12 with the text in the lift's own frame). Until then
+     * the strip is woken for it and keeps the swipe's look ([DeleteUndo.msUntilSwipeShows]); the restore still
+     * goes [DeleteUndo.SHOW_MS] after the lift, and the editor's echoes are still waited for from the lift.
+     */
+    @Test fun aSwipesTextShowsAFrameAfterTheLift() {
+        assertEquals(15L, DeleteUndo.SWIPE_SETTLE_MS)
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        val up = t0 + 900
+        s.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        for (dt in 0L until swipeSettle) {
+            assertNull(s.deleteUndo.text(up + dt))
+            assertEquals(swipeSettle - dt, s.deleteUndo.msUntilSwipeShows(up + dt))
+            assertEquals(swipeSettle - dt, s.msUntilChange(up + dt))
+            assertTrue(s.deleteUndo.echoing(up + dt))
+        }
+        // Meanwhile the chip is what the strip had before: here the clip on offer.
+        assertEquals(Strip.ChipKind.CLIP, s.chip(up, password = false, selStart = 14, selEnd = 14)?.kind)
+        assertTrue(s.deleteUndo.active)
+        assertEquals("you ", s.deleteUndo.text(up + swipeSettle))
+        assertNull(s.deleteUndo.msUntilSwipeShows(up + swipeSettle))
+        assertEquals(Strip.Chip("you ", Strip.ChipKind.RESTORE), s.chip(up + swipeSettle, password = false, selStart = 14, selEnd = 18))
+        // The echoes are waited for from the lift, the swipe's own selection still counts until then.
+        assertTrue(s.deleteUndo.echoing(up + settle - 1))
+        assertFalse(s.deleteUndo.echoing(up + settle))
+        assertTrue(s.deleteUndo.swipeEcho(14, 18, up + settle - 1))
+        assertFalse(s.deleteUndo.swipeEcho(14, 18, up + settle))
+        // Gone SHOW_MS after the lift, as before.
+        assertEquals("you ", s.deleteUndo.text(up + shows - 1))
+        assertNull(s.deleteUndo.text(up + shows))
+        assertFalse(s.deleteUndo.active)
+    }
+
+    /** A run that went on with taps after its swipe keeps its settle of [DeleteUndo.SETTLE_MS] from the release. */
+    @Test fun aTapRunAfterASwipeKeepsItsSettle() {
+        val s = ClipChipState()
+        s.deleteUndo.swiped("you ", t0, cursorBefore = 18)
+        s.deleteUndo.record(" ", t0 + 300, cursorBefore = 14)
+        assertTrue(s.deleteUndo.released(t0 + 340))
+        assertNull(s.deleteUndo.msUntilSwipeShows(t0 + 340))
+        assertEquals(settle, s.msUntilChange(t0 + 340))
+        assertNull(s.deleteUndo.text(t0 + 340 + settle - 1))
+        assertEquals(" you ", s.deleteUndo.text(t0 + 340 + settle))
+        assertEquals(1L, s.msUntilChange(t0 + 340 + settle + shows - 1))
+        assertNull(s.deleteUndo.text(t0 + 340 + settle + shows))
     }
 
     @Test fun theEditorsEchoesOfTheSwipeDoNotEndIt() {
@@ -553,7 +607,7 @@ class ClipChipStateTest {
         val long = "word ".repeat(80)
         val s = ClipChipState()
         s.deleteUndo.swiped(long, t0)
-        assertEquals(long, s.chip(t0, password = false)?.text)
+        assertEquals(long, s.chip(t0 + swipeSettle, password = false)?.text)
         assertEquals(ClipChipState.Tap.Restore(long), s.tap(t0 + 100))
     }
 
@@ -574,7 +628,7 @@ class ClipChipStateTest {
         assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.UNDO), s.chip(t0 + 100, password = false))
         // A swipe after the paste: its text comes first, the paste's Undo pill waits behind it.
         s.deleteUndo.swiped("back", t0 + 1_000, cursorBefore = 14)
-        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 1_000, password = false)?.kind)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 1_000 + swipeSettle, password = false)?.kind)
     }
 
     @Test fun whileSwipingTheStripShowsTheClipOnOffer() {
@@ -589,7 +643,7 @@ class ClipChipStateTest {
         assertTrue(s.chip(t0 + 100, password = true, deleteSwiping = true)!!.masked)
         // Never an earlier swipe's text while the next swipe runs; it is back after a lift that takes nothing.
         s.deleteUndo.swiped("you ", t0 + 200, cursorBefore = 18)
-        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 200, password = false)?.kind)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 200 + swipeSettle, password = false)?.kind)
         assertEquals(Strip.ChipKind.CLIP, s.chip(t0 + 1_000, password = false, deleteSwiping = true)?.kind)
         assertEquals(Strip.ChipKind.RESTORE, s.chip(t0 + 1_100, password = false, selStart = 14, selEnd = 14)?.kind)
         // No clip on offer: nothing, so the strip shows its toolbar.
@@ -619,7 +673,7 @@ class ClipChipStateTest {
         // The press that started the swipe deleted "!" first; the swipe then took two words before it.
         s.deleteUndo.record("!", t0)
         s.deleteUndo.swiped("hello world", t0 + 200)
-        assertEquals(Strip.Chip("hello world!", Strip.ChipKind.RESTORE), s.chip(t0 + 200, password = false))
+        assertEquals(Strip.Chip("hello world!", Strip.ChipKind.RESTORE), s.chip(t0 + 200 + swipeSettle, password = false))
         assertEquals(ClipChipState.Tap.Restore("hello world!"), s.tap(t0 + 200 + settle))
     }
 
@@ -659,7 +713,7 @@ class ClipChipStateTest {
         assertTrue(!t.deleteUndo.active)
     }
 
-    /** A swipe across Delete takes [word] at [at], its lift; its text shows from then on. */
+    /** A swipe across Delete takes [word] at [at], its lift; its text shows [swipeSettle] later. */
     private fun ClipChipState.swipeWordAway(word: String, at: Long): Long {
         deleteUndo.swiped(word, at)
         return at
@@ -672,7 +726,7 @@ class ClipChipStateTest {
         assertEquals(Strip.ChipKind.CLIP, s.chip(t0 + 999, password = false)?.kind)
         val up = s.swipeWordAway("helo", t0 + 1_000)
         // While the deleted text shows, it takes the slot.
-        assertEquals(Strip.ChipKind.RESTORE, s.chip(up, password = false)?.kind)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(up + swipeSettle, password = false)?.kind)
         assertEquals(Strip.ChipKind.RESTORE, s.chip(up + shows - 1, password = false)?.kind)
         assertEquals(1L, s.msUntilChange(up + shows - 1))
         // Unused, it goes after its time and the copy is offered again: it was never consumed.
@@ -686,7 +740,7 @@ class ClipChipStateTest {
         val s = ClipChipState()
         s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
         val up = s.swipeWordAway("helo", t0 + 1_000)
-        assertEquals(Strip.ChipKind.RESTORE, s.chip(up, password = false)?.kind)
+        assertEquals(Strip.ChipKind.RESTORE, s.chip(up + swipeSettle, password = false)?.kind)
         s.onInput()
         assertEquals(Strip.Chip("Call Anna back", Strip.ChipKind.CLIP), s.chip(up + settle + 1, password = false))
     }
@@ -728,7 +782,7 @@ class ClipChipStateTest {
         val s = ClipChipState()
         val last = s.deleteHeloAt11(t0)
         assertEquals(7, s.deleteUndo.cursor)
-        assertEquals(Strip.Chip("helo", Strip.ChipKind.RESTORE), s.chip(last, password = false, selStart = 7, selEnd = 7))
+        assertEquals(Strip.Chip("helo", Strip.ChipKind.RESTORE), s.chip(last + swipeSettle, password = false, selStart = 7, selEnd = 7))
         assertEquals(ClipChipState.Tap.Restore("helo"), s.tap(last + settle, selStart = 7, selEnd = 7))
     }
 
