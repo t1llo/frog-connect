@@ -148,8 +148,10 @@ class GlideInput(private val host: Host) {
     private var lastY = 0f
     private var leftStartKey = false
     private var lastLetterUpTime = Long.MIN_VALUE / 2
-    /** When the current touch went down: a glide shows no sooner than [ONSET_MIN_MS] after it. */
+    /** When the current touch went down (its event time): the path's clock. */
     private var downTime = 0L
+    /** When the current touch-down was handled ([down]'s handledAt): a glide shows no sooner than [ONSET_MIN_MS] after it. */
+    private var onsetFrom = 0L
     private var xs = FloatArray(256)
     private var ys = FloatArray(256)
     /** When each point of the path was sampled (the touch events' clock), for the trail's ageing. */
@@ -169,8 +171,13 @@ class GlideInput(private val host: Host) {
     private var trail: GlideTrail? = null
     private val trailOffset = FloatArray(2)
 
-    /** A new touch went down; [letterKey] says whether it landed on a letter of a letters layout. */
-    fun down(pointerId: Int, x: Float, y: Float, time: Long, letterKey: Boolean) {
+    /**
+     * A new touch went down at [time] (its event time); [letterKey] says whether it landed on a letter of a
+     * letters layout. [handledAt] is when the view handled it (never before [time]; TouchConfig.handledAt):
+     * a glide shows [ONSET_MIN_MS] after that at the soonest, as the input pipeline may hand a touch-down
+     * over some ms late, while recognition and the path keep the events' own times.
+     */
+    fun down(pointerId: Int, x: Float, y: Float, time: Long, letterKey: Boolean, handledAt: Long = time) {
         // A glide in progress keeps its finger; other fingers are ignored until it lifts.
         if (isGliding) return
         // A letter still held when the next key goes down is two-thumb rollover: fast typing.
@@ -188,6 +195,7 @@ class GlideInput(private val host: Host) {
         lastY = y
         leftStartKey = false
         downTime = time
+        onsetFrom = maxOf(time, handledAt)
         count = 0
         pathLength = 0f
         minStep = kb.keyWidth / 12f
@@ -242,7 +250,7 @@ class GlideInput(private val host: Host) {
             // Recognised (in this move or an earlier one): it shows now, even with the finger still in its
             // first key, unless that is sooner than ONSET_MIN_MS after the touch-down; then the timer shows
             // it ([onTimer]). A rolled tap that never leaves its key is handed back at the lift ([up]).
-            val at = downTime + ONSET_MIN_MS
+            val at = onsetFrom + ONSET_MIN_MS
             if (eventTime >= at) show(eventTime) else if (timerAt != at) schedule(at)
             return true
         }
@@ -279,7 +287,7 @@ class GlideInput(private val host: Host) {
         timerAt = NO_TIMER
         if (!isShown) {
             if (isGliding) {
-                val at = downTime + ONSET_MIN_MS
+                val at = onsetFrom + ONSET_MIN_MS
                 if (now >= at) show(now) else schedule(at)
             }
             return
@@ -478,8 +486,9 @@ class GlideInput(private val host: Host) {
         const val LEAVE_KEYS = 0.65f
         /**
          * A recognised glide shows (its preview goes, its trail starts) no sooner than this after its
-         * touch-down, so its key preview, up from the touch-down until the show, is drawn in at least three
-         * 60 Hz frames at any phase and in one or two of the emulator's ~30 fps recorded frames.
+         * touch-down was handled ([down]'s handledAt; r22: not its event time, which a late hand-over of the
+         * touch-down leaves in the past), so its key preview, up from then until the show, is drawn in at
+         * least three 60 Hz frames at any phase and in one or two of the emulator's ~30 fps recorded frames.
          * Recognition itself is unchanged: the touch is the glide's from then on (no tap, no long-press),
          * and decoding has every point from the touch-down; a glide lifted sooner shows and types at its
          * lift ([up]).

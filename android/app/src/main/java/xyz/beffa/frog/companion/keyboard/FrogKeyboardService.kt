@@ -38,6 +38,7 @@ import xyz.beffa.frog.companion.clipboard.OutgoingItem
 import xyz.beffa.frog.companion.data.Direction
 import xyz.beffa.frog.companion.data.HistoryItem
 import xyz.beffa.frog.companion.keyboard.glide.GestureDecoder
+import xyz.beffa.frog.companion.keyboard.glide.GlideContextRead
 import xyz.beffa.frog.companion.keyboard.glide.GlideEditor
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveOnset
@@ -3755,7 +3756,8 @@ class FrogKeyboardService :
         val context = if (composing.isNotEmpty()) {
             (composingContext ?: TypingContext.NONE).then(composing.toString())
         } else {
-            lastCommittedWord ?: TextRules.typingContext(currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return)
+            // The mirror's text while it follows the cursor: the touch-down asks the editor nothing.
+            lastCommittedWord ?: TextRules.typingContext(GlideContextRead.before(beforeCursor, currentInputConnection, CONTEXT_CHARS) ?: return)
         }
         if (context.previous == null) return
         val query = SuggestionEngine.Query("", context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)

@@ -9,6 +9,7 @@ import xyz.beffa.frog.companion.keyboard.GlideInput
 import xyz.beffa.frog.companion.keyboard.GlideStroke
 import xyz.beffa.frog.companion.keyboard.GlideTrail
 import xyz.beffa.frog.companion.keyboard.ShiftState
+import xyz.beffa.frog.companion.keyboard.TouchConfig
 import kotlin.math.hypot
 
 /** [GlideInput]'s touch state machine, fed samples the way KeyboardView feeds it MotionEvents. */
@@ -347,6 +348,58 @@ class GlideInputTest {
         }
         assertTrue(begun > GlideInput.ONSET_MIN_MS)
         assertEquals(listOf(begun), h2.shownAt)
+    }
+
+    /**
+     * r22: the onset floor counts from when the view handled the touch-down (KeyboardView passes
+     * [TouchConfig.handledAt] of its event time), not from the event time: a touch-down handed over
+     * 14 ms late shows its glide 50 ms after it was handled, 64 ms after its event, its key preview up
+     * its three frames all the same. The path keeps the events' own times; a clock behind the events
+     * changes nothing.
+     */
+    @Test fun theOnsetFloorCountsFromWhenTheTouchDownWasHandled() {
+        var uptime = 14L
+        val config = TouchConfig(1f, clock = TouchConfig.Clock { uptime })
+        glide.down(1, cx('h'), cy('h'), 0L, letterKey = true, handledAt = config.handledAt(0L))
+        var t = 0L
+        var x = cx('h')
+        while (!glide.isGliding && t < 96L) {
+            t += 8
+            uptime = t + 14
+            x = cx('h') - (cx('h') - cx('f')) * t / 96f
+            moveTo(1, x, cy('h'), t)
+        }
+        assertTrue(glide.isGliding)
+        assertFalse(glide.isShown)
+        assertEquals(14L + GlideInput.ONSET_MIN_MS, host.timer.at)
+        clock(GlideInput.ONSET_MIN_MS)
+        assertFalse(glide.isShown)
+        clock(14L + GlideInput.ONSET_MIN_MS)
+        assertTrue(glide.isShown)
+        assertEquals(listOf(14L + GlideInput.ONSET_MIN_MS), host.shownAt)
+        t = slide(1, x, cy('h'), cx('f'), cy('f'), 14L + GlideInput.ONSET_MIN_MS, 64)
+        assertTrue(glide.up(1, cx('f'), cy('f'), t + 8))
+        // The stroke starts at the touch-down's event time.
+        assertEquals(0L, listener.ended.single().ts!![0])
+
+        // A handled time before the event (another clock) counts from the event.
+        val h2 = FakeHost()
+        val g2 = GlideInput(h2).also {
+            it.listener = FakeListener()
+            it.enabled = true
+        }
+        g2.down(1, cx('h'), cy('h'), 100L, letterKey = true, handledAt = 90L)
+        var t2 = 100L
+        while (!g2.isGliding && t2 < 196L) {
+            t2 += 8
+            h2.timer.runUntil(g2, t2)
+            h2.now = t2
+            if (g2.startMove(1, blocked = false)) {
+                g2.sample(cx('h') - (cx('h') - cx('f')) * (t2 - 100) / 96f, cy('h'), t2)
+                g2.finishMove(t2)
+            }
+        }
+        assertEquals(100L + GlideInput.ONSET_MIN_MS, h2.timer.at)
     }
 
     /** A glide lifted after it was recognised but before its show was due shows then, so its lift ends a glide that showed, as always. */
