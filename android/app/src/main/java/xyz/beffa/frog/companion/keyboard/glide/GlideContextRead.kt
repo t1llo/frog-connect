@@ -29,13 +29,16 @@ object GlideContextRead {
      * r23: the text before the cursor at a glide's lift, as `getTextBeforeCursor([chars])` would return it
      * (FrogKeyboardService.onGlideEnd: the leading space, the glided word's context): the mirror's text
      * followed by [composing], the word being composed (empty for none), its last [chars] at most, while
-     * the mirror follows a collapsed cursor and knows that text ([atStart]'s rule); only otherwise the
+     * the mirror follows a collapsed cursor, knows that text ([atStart]'s rule) and counts a composing word
+     * as long as [composing] (its text ends before that word: one it counts that the service no longer
+     * composes, or the reverse, would leave a word out of it or in it twice); only otherwise the
      * editor, read once and handed to the mirror so the next glide finds it warm. That read is a blocking
      * call into the app, which may still be drawing the last glided word, in front of the lift's commit
      * and of every frame after it. Null with neither.
      */
     fun atLift(mirror: BeforeCursorMirror, ic: InputConnection?, composing: CharSequence, chars: Int): CharSequence? {
-        val known = if (mirror.expectedStart == mirror.expectedEnd) atStart(mirror) else null
+        val follows = mirror.expectedStart == mirror.expectedEnd && mirror.composingLength == composing.length
+        val known = if (follows) atStart(mirror) else null
         if (known != null) {
             val text = if (composing.isEmpty()) known else StringBuilder(known.length + composing.length).append(known).append(composing)
             return if (text.length > chars) text.subSequence(text.length - chars, text.length) else text
