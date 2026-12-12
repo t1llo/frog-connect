@@ -147,6 +147,23 @@ object GlideRules {
         return out
     }
 
+    /**
+     * The keys a glide still being drawn has passed ([keys]: GlideLiveGuess.Decode.keys, in order, small
+     * letters) as its first live word may show them when the path has spelt no short word: Gboard's "hg"
+     * from h towards e (rec_glide r18c-r21c, every run), [LIVE_LITERAL_MIN] to [LIVE_LITERAL_MAX] keys,
+     * else null. Made up from the path, not decoded, so it passes the gate the key spelling after a glide
+     * passes ([withKeySpelling]): never while Schweizerdeutsch is one of [languages], nor when [hidden]
+     * rules it out (the blocklist, a word the person removed from the strip).
+     */
+    fun liveKeySpelling(keys: String, languages: List<SuggestionLanguage>, hidden: (String) -> Boolean = { false }): String? {
+        if (keys.length !in LIVE_LITERAL_MIN..LIVE_LITERAL_MAX || SuggestionLanguage.GSW in languages || hidden(keys)) return null
+        return keys
+    }
+
+    /** The fewest and the most keys a glide's first live word may be spelt with ([liveKeySpelling]). */
+    const val LIVE_LITERAL_MIN = 2
+    const val LIVE_LITERAL_MAX = 3
+
     /** The fewest letters a glided word's [keySpelling] has for the strip to offer it. */
     const val KEY_SPELLING_MIN = 3
 
@@ -270,7 +287,8 @@ object GlideRules {
      * as well ([LIVE_GOOD_FIT]): that one is the live word ("thin" on n, not "think"), as word
      * beginnings show only while no whole word fits. At most [maxKeys] keys spelt ([LIVE_SPELT_KEYS];
      * GlideLiveGuess lifts it when the whole word shown no longer ends where the path does: "world" on l
-     * after "work"). Null when none.
+     * after "work"). [minFit] is [LIVE_GOOD_FIT], or [LIVE_SPELT_FIT] with GlideLiveGuess's cadence. Null
+     * when none.
      */
     fun reachedGuess(
         reached: List<GestureDecoder.Candidate>,
@@ -279,9 +297,10 @@ object GlideRules {
         candidates: List<GestureDecoder.Candidate>,
         atKey: Char,
         maxKeys: Int = LIVE_SPELT_KEYS,
+        minFit: Float = LIVE_GOOD_FIT,
     ): String? {
         val best = reached.firstOrNull() ?: return null
-        if (best.fit < -LIVE_GOOD_FIT) return null
+        if (best.fit < -minFit) return null
         for (c in candidates) if (c.common && c.fit >= -LIVE_GOOD_FIT && c.word != best.word) return null
         val key = best.word.indexOf(atKey, startIndex = 1, ignoreCase = true)
         val spelt = if (key > 0) best.word.substring(0, key + 1) else best.word
@@ -466,6 +485,54 @@ object GlideRules {
 
     /** How far (key widths) the path must have grown for [LIVE_HOLD_MS] to apply. */
     const val LIVE_HOLD_KEYS = 1f
+
+    /**
+     * How long after the touch-down (ms, the stroke's first sample) a glide's first live word comes at the
+     * soonest with GlideLiveGuess's cadence (off with Schweizerdeutsch): Gboard's first change comes 105 to
+     * 124 ms after the touch (rec_glide r20c and r21c, its literal "hg" or the short word "we"), Frog's
+     * r21c 72 to 114.
+     */
+    const val LIVE_FIRST_MS = 100L
+
+    /**
+     * [LIVE_HOLD_MS] with GlideLiveGuess's cadence: a live word up this long on the strip while the path
+     * grew [LIVE_HOLD_KEYS] gives way, at the next update, to the path's word then, even one not judged
+     * likelier ([LIVE_SWITCH]) or one the path seems to be heading past (GlideLiveGuess's word aside:
+     * "worry" on r-t-y after "work", as Gboard's). Gboard's live word changes about every 115 ms while the
+     * path grows (rec_glide r21c light world: 124, 240, 349, 462, 578, 725 ms; r20c we 114, WI 245, wit
+     * 350, worry 465, work 620).
+     */
+    const val LIVE_CADENCE_MS = 120L
+
+    /**
+     * With GlideLiveGuess's cadence, how long (ms) the live word on the strip stays up at least before a
+     * word the lift would not type replaces it: Gboard's changes come 105 to 150 ms apart while the path
+     * grows (r21c, the 18 ms of hell to hello aside), so a word decided sooner waits its turn and the
+     * newest one decided by then shows (r20c Frog: "hey" 66 ms after "he").
+     */
+    const val LIVE_CADENCE_GAP_MS = 115L
+
+    /**
+     * [LIVE_CADENCE_GAP_MS] for the word lifting now would type: [LIVE_MIN_SHOW_MS] and a 60 Hz frame,
+     * since the strip draws a word at the frame after it is handed over, so two such words are drawn
+     * 79 ms apart at the least (recording_metrics' LIVE HOLD gate), and the last live word is still the
+     * lift's on a quick glide.
+     */
+    const val LIVE_LIFT_GAP_MS = LIVE_MIN_SHOW_MS + 16L
+
+    /**
+     * How well (nats) the path must fit a word whose first keys it has spelt ([reachedGuess]) for it to
+     * follow a word that has had its time with GlideLiveGuess's cadence: "work" on t coming back from o
+     * towards r (-2.2 at the uinput pace).
+     */
+    const val LIVE_SPELT_FIT = 2.5f
+
+    /**
+     * [LIVE_SPELT_KEYS] with GlideLiveGuess's cadence: a word whose first three keys the path has spelt is
+     * still that word with the finger between its third key and the next ("work" on t coming back from o
+     * towards r).
+     */
+    const val LIVE_CADENCE_SPELT_KEYS = 4
 
     /**
      * The most keys of a word the path may have spelt for the strip to show it as a word whose beginning

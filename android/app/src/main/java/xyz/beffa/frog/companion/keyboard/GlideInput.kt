@@ -3,6 +3,7 @@ package xyz.beffa.frog.companion.keyboard
 import android.view.MotionEvent
 import xyz.beffa.frog.companion.keyboard.glide.GestureStartDetector
 import xyz.beffa.frog.companion.keyboard.glide.GlideKeyboard
+import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -120,6 +121,14 @@ class GlideInput(private val host: Host) {
         }
 
     var showTrail = true
+
+    /**
+     * Whether this glide's live words follow GlideLiveGuess's cadence (r22): its first is due
+     * [FIRST_UPDATE_MS] after the touch-down, so an update comes then. The listener sets it from
+     * [Listener.onGlideStart]: not with Schweizerdeutsch among the languages, whose live updates stay as
+     * before, update for update.
+     */
+    var liveCadence = true
 
     /** True from the moment a touch is recognised as a glide until it lifts or is cancelled. */
     var isGliding = false
@@ -244,8 +253,12 @@ class GlideInput(private val host: Host) {
         // the move into a word's last key is often the stroke's last, the lift a frame or two later, and
         // an update still waiting then is cancelled by it (r08: "work" on the strip until "world" lifted).
         val newKey = kb.nearestKey(lastX, lastY) != lastUpdateKey
-        val grown = newKey || pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS
-        val due = lastUpdateTime + if (newKey) KEY_UPDATE_MS else UPDATE_MS
+        // With the cadence, the update the first live word is due with ([FIRST_UPDATE_MS] after the
+        // touch-down) comes then, with the path as far as it is, not up to UPDATE_MS later.
+        val first = liveCadence && lastUpdateTime < downTime + FIRST_UPDATE_MS
+        val grown = newKey || first || pathLength - lastUpdateLength >= kb.keyWidth * UPDATE_KEYS
+        val normal = lastUpdateTime + if (newKey) KEY_UPDATE_MS else UPDATE_MS
+        val due = if (first) minOf(normal, maxOf(downTime + FIRST_UPDATE_MS, lastUpdateTime + KEY_UPDATE_MS)) else normal
         if (grown && eventTime >= due) {
             update(eventTime)
         } else if (!updatePending || due < updateDueAt) {
@@ -450,6 +463,12 @@ class GlideInput(private val host: Host) {
          * the next, so the decodes never pile up.
          */
         const val KEY_UPDATE_MS = 16L
+        /**
+         * ...and, with the cadence ([liveCadence]), at the first move this long after the touch-down (or a
+         * frame after the last update, whichever is later): the first live word is due then
+         * ([GlideRules.LIVE_FIRST_MS]) with the keys the path has passed by then ("hg").
+         */
+        const val FIRST_UPDATE_MS = GlideRules.LIVE_FIRST_MS
         /**
          * How far from the start key's centre (in key widths / rows) counts as having left it: a glide
          * that lifts without ever doing so was a rolled tap and types its key. It does not hold back the
