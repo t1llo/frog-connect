@@ -104,4 +104,45 @@ object GlideTimingReference {
         /** recording_metrics' ONSET gate: Frog's touch to trail within this of Gboard's, per stroke and theme. */
         const val GATE_MS = 17
     }
+
+    /**
+     * r22d's rec_glide stroke 2 ('world' after 'hello', the scripted path [GlideTestKit.recGlideStroke]
+     * draws), from the recordings' frames, in ms from the touch (the first frame with the key preview).
+     * Frog's frames came in pairs about 16 ms apart with 40 to 95 ms between pairs (Gboard's every 15 to
+     * 48 ms): its main thread was busy between them, from about 90 ms in dark and 180 ms in light.
+     */
+    object R22dStroke2 {
+        val FROG_FRAMES_LIGHT = longArrayOf(-34, 0, 26, 50, 75, 111, 133, 167, 184, 225, 244, 284, 300, 315, 362, 374, 426, 442, 500, 516, 582, 598, 661, 677, 747, 765, 834, 851)
+        val FROG_FRAMES_DARK = longArrayOf(-32, 0, 23, 44, 70, 83, 131, 149, 187, 205, 252, 265, 314, 330, 379, 392, 442, 458, 516, 533, 628, 662, 731, 785, 812, 893)
+
+        /** Frog's live word as recorded, (first frame showing it, word). */
+        val FROG_LIGHT = listOf(133L to "we", 374L to "work", 582L to "world")
+        val FROG_DARK = listOf(131L to "we", 314L to "would", 442L to "work", 628L to "world")
+
+        /** Gboard's changes before the lift ("we WI Wii wit with workhorse" light, "we WI would world work world" dark). */
+        val GBOARD_LIGHT_MS = listOf(115, 212, 326, 406, 532, 706)
+        val GBOARD_DARK_MS = listOf(76, 186, 307, 433, 539, 650)
+
+        /** recording_metrics' LIVE HOLD gate on this stroke: Gboard's longest hold + 17 ms. */
+        const val HOLD_GATE_LIGHT = 266.0
+        const val HOLD_GATE_DARK = 321.0
+
+        /** How far (ms) the recording's touch frame comes after the DOWN, as the replays that reproduce it take it. */
+        const val SCREEN_MS = 30L
+
+        /**
+         * The main thread busy between [frames]' pairs, for [LiveReplay.run]'s mainBusy (ms from the DOWN):
+         * from just after a frame followed by a gap of 40 ms or more (past the first 60 ms) to a frame
+         * before the next one, the screen [SCREEN_MS] behind the DOWN.
+         */
+        fun busy(frames: LongArray): List<LongRange> =
+            (1 until frames.size).filter { frames[it] - frames[it - 1] >= 40 && frames[it - 1] >= 60 }
+                .map { (frames[it - 1] + 1 + SCREEN_MS) until (frames[it] - 16 + SCREEN_MS) }
+
+        /** [run]'s changes as the recording would show them: (the first of [frames] showing each, word). */
+        fun seen(run: LiveReplay.Run, frames: LongArray): List<Pair<Long, String>> = run.shown.map { s ->
+            val t = s.at - run.down - SCREEN_MS
+            (frames.firstOrNull { it >= t } ?: t) to s.word
+        }
+    }
 }
