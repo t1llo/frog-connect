@@ -32,7 +32,7 @@ object GlideContextRead {
      * the mirror follows a collapsed cursor and knows that text ([atStart]'s rule); only otherwise the
      * editor, read once and handed to the mirror so the next glide finds it warm. That read is a blocking
      * call into the app, which may still be drawing the last glided word, in front of the lift's commit
-     * and every frame after it (r22d: 60-70 ms gaps between the frames after the lift). Null with neither.
+     * and of every frame after it. Null with neither.
      */
     fun atLift(mirror: BeforeCursorMirror, ic: InputConnection?, composing: CharSequence, chars: Int): CharSequence? {
         val known = if (mirror.expectedStart == mirror.expectedEnd) atStart(mirror) else null

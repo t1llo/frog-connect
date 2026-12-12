@@ -550,11 +550,10 @@ object GlideRules {
      * [GlideLoneWord]), [LONE_MIN_SHOWN_MS] at the least from the strip's first frame with it. Gboard's
      * alternatives come a median 78 ms after rec_glide's scripted UP (r22c 104/104 light, 69 dark; r22d
      * 83/68 light, 78/26 dark) and 30 after the trail's last growth (0-65, r21c-r22d), the lift's own frame;
-     * Frog's lift reaches the screen some 15-20 ms after it is handled. Until r22 33 ms counted from the
+     * Frog's lift reaches the screen some 15-20 ms after it is handled. r22 first counted 33 ms from the
      * handled lift (r22c light: the alternatives in the last growth's frame, 0 ms, the word never drawn
      * alone), then from the strip's first rebuild after it (r22d: 80/117 ms after the last growth, 132-207
-     * after the UP, as the lift's main-thread work had held that rebuild back); r23 counts from the
-     * handled lift again, with the frame's minimum on top.
+     * after the UP); r23 counts from the handled lift again, with the frame's minimum on top.
      */
     const val LONE_WORD_MS = 60L
 

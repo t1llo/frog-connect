@@ -6,9 +6,9 @@ package xyz.beffa.frog.companion.keyboard.glide
  * alternatives are due [GlideRules.LONE_WORD_MS] after the lift was handled ([lifted]), and no sooner
  * than [GlideRules.LONE_MIN_SHOWN_MS] after the strip's first rebuild that shows the word alone
  * ([msLeft] notes it), so the word is drawn alone at least once however late that first frame is.
- * r22c counted from the lift alone (the first frame came after the time was up: the alternatives at
- * once), r22d from the first rebuild alone (which the lift's main-thread work held back: 80 and 117 ms
- * after the trail's last growth against Gboard's 25 and 19).
+ * r22c counted 33 ms from the lift alone (the first frame came after the time was up: the alternatives
+ * at once), r22d from the first rebuild alone (the alternatives 80 and 117 ms after the trail's last
+ * growth, against Gboard's 25 and 19).
  *
  * It ends early when [end] says so (a key goes down, a new glide starts, the glide is cancelled, the field
  * closes), when the session's word is another (a strip pick swapped it), and once its time is up: [msLeft]

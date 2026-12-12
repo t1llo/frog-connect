@@ -21,7 +21,7 @@ package xyz.beffa.frog.companion.keyboard.glide
  * press keeps its press and preview ([drop], KeyTouchMachine.glideReverted); a touch-down with no glide in
  * progress drops what an earlier glide left ([drop]).
  *
- * Main thread: KeyboardView's GlideHost drives it; GlidePreviewOnsetTest replays it on a vsync clock.
+ * Main thread: KeyboardView's GlideHost drives it; GlidePreviewGuardTest replays it on a vsync clock.
  */
 class GlideKeyHold {
     /** The pointer of the glide that shows while its key still keeps its press and preview, else [NONE]. */
