@@ -93,6 +93,39 @@ class GlideLiveCadenceTest {
     }
 
     /**
+     * r22 review, r22c's light rec_glide stroke 2: on the device the main thread was busy at world's
+     * touch-down (its first moves came in a burst) and live decodes came about 50 ms apart, so the
+     * decode on o came less than [GlideRules.LIVE_MIN_SHOW_MS] after "we" and its "would" was dropped;
+     * the next found the path past o, and "we" stayed up to "work" (we 3.503 s, work 3.814 s, world
+     * 4.002 s: three changes against Gboard's six, a 291 ms hold). Replayed with the moves of the first
+     * 40 ms handed over at its end and decodes of 50 ms, at 60 and 30 Hz: before, "145:we 595:work
+     * 695:world" (a 450 ms hold) and "178:we 545:work 645:world". Now "would" shows after "we", kept back
+     * for the hold's end; four changes or more, no hold over 339 ms, changes at least 79 ms apart but for
+     * a completion, and the last word the one the lift types.
+     */
+    @Test fun aWordTheHoldKeepsBackShowsWhenTheHoldEnds() {
+        val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
+        val wrong = ArrayList<String>()
+        for (frameMs in doubleArrayOf(1000.0 / 60, 1000.0 / 30)) for (phase in doubleArrayOf(0.0, 11.0)) {
+            val st = GlideTestKit.recGlideStroke("world", null, phase)
+            val paced = GlideTestKit.PacedStroke(st.samples, GlideTestKit.frameBatches(st.samples, frameMs, phase), st.liftAt)
+            val run = replay.run(paced, decodeMs = 50, context = afterHello, phase = phase, handledLag = 40, frameMs = frameMs, mainBusyMs = 40)
+            val holds = run.holds
+            val name = "world, main thread busy 40 ms, decodes of 50 ms, ${LiveGate.f0(1000.0 / frameMs)} Hz, vsync +$phase"
+            println("held back $name: $run | changes ${holds.changesMs.size}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
+            assertEquals("world", run.typed)
+            val words = run.words
+            val would = words.indexOf("would")
+            if (words.firstOrNull() != "we" || would < 1 || words.indexOf("work") < would) wrong.add("$name: $words")
+            if (holds.changesMs.size < 4) wrong.add("$name: ${holds.changesMs.size} changes")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 339.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (words.lastOrNull() != "world") wrong.add("$name: ends ${words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
      * [GlideLiveGuess.reachedStrip]: the first word, handed out at its turn but drawn later (GlideLiveOnset
      * held it for the ribbon), starts the next word's wait when it is drawn; a word already waiting moves
      * with it. Without the cadence (Schweizerdeutsch) nothing changes.

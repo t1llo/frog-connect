@@ -98,11 +98,14 @@ class GlideLiveGuess {
     private var asideFit = 0f
     /** When [asideWord] was last the word a lift would type ([next]'s now). */
     private var asideAt = NO_TIME
+    /** With the cadence, the decision the word shown's [GlideRules.LIVE_MIN_SHOW_MS] held back ([Held]), null when none. */
+    private var heldBack: Held? = null
 
     /**
-     * With the cadence, when the word decided last waits for its turn on the strip ([strip]), on the
-     * host's clock (the uptime clock on Android), [NO_TIME] when none waits: the host calls [due] then,
-     * as no decode need come (a finger resting on a key gets no update).
+     * With the cadence, when the word decided last waits for its turn on the strip ([strip]), or a word
+     * the hold kept back for the hold's end ([conclude]), on the host's clock (the uptime clock on
+     * Android), [NO_TIME] when none waits: the host calls [due] then, as no decode need come (a finger
+     * resting on a key gets no update).
      */
     var dueAt = NO_TIME
         private set
@@ -130,6 +133,7 @@ class GlideLiveGuess {
         passedOver.clear()
         liftsCurrent = false
         liftArrived = false
+        heldBack = null
         onStripLength = Float.NaN
         lastLength = Float.NaN
         asideWord = null
@@ -156,13 +160,34 @@ class GlideLiveGuess {
         if (downAt == NO_TIME) downAt = d.down
         val cad = cadence && downAt != NO_TIME
         liftWord = null
+        // A newer decode decides afresh: what the hold kept back from the one before is no longer due.
+        heldBack = null
         val word = decide(d, cad, now)
         if (!cad) return word
+        lifts(d)
+        if (!d.length.isNaN()) lastLength = d.length
+        return strip(now).also { holdUntil() }
+    }
+
+    /** With the cadence, whether a lift at [d] would type [current], the finger on its last key or not ([strip]). */
+    private fun lifts(d: Decode) {
         liftsCurrent = liftWord != null && liftWord == current
         liftArrived = liftsCurrent && d.atKey != NO_KEY && current?.let { d.atKey == lastLetter(it) } == true
-        if (!d.length.isNaN()) lastLength = d.length
-        return strip(now)
     }
+
+    /**
+     * [dueAt] comes no later than the end of the hold on a decision kept back ([heldBack]), unless the word
+     * decided waits for its turn on the strip: that one goes up first, so the decision kept back does not
+     * replace it unseen ("he" waiting for its turn, "hey" kept back: "he" then "hey" a turn later).
+     */
+    private fun holdUntil() {
+        val h = heldBack ?: return
+        if (waits()) return
+        if (dueAt == NO_TIME || h.until < dueAt) dueAt = h.until
+    }
+
+    /** With the cadence, whether the word decided waits for its turn on the strip ([dueAt] says when). */
+    private fun waits(): Boolean = current != onStrip && dueAt != NO_TIME
 
     /**
      * With the cadence, the strip draws the word [next] or [due] handed out last at [now] (the host's
@@ -182,12 +207,25 @@ class GlideLiveGuess {
 
     /**
      * The word decided last, due on the strip at [now] (the host's clock) with no decode since, else null
-     * (none waits, or its turn has not come: [dueAt] says when).
+     * (none waits, or its turn has not come: [dueAt] says when). A word the hold kept back ([conclude])
+     * is decided now, if its hold has ended with no decode since.
      */
     fun due(now: Long): String? {
         if (dueAt == NO_TIME || now < dueAt) return null
         dueAt = NO_TIME
-        return strip(now)
+        strip(now)?.let {
+            holdUntil()
+            return it
+        }
+        val h = heldBack
+        if (h != null && now >= h.until && !waits()) {
+            heldBack = null
+            dueAt = NO_TIME
+            if (conclude(h, hold = false, at = now) != null) lifts(h.d)
+            return strip(now).also { holdUntil() }
+        }
+        holdUntil()
+        return null
     }
 
     /**
@@ -219,7 +257,9 @@ class GlideLiveGuess {
             // A completion the lift would type now, the finger on its last key, need not wait: the strip
             // ends on the word the lift types, as Gboard's (rule iii), not on the one it completes.
             liftArrived && onStrip?.let { it.length >= COMPLETES_FROM && extends(word, it) } == true -> NO_TIME
-            currentLift -> onStripAt + GlideRules.LIVE_LIFT_GAP_MS
+            // The word a lift would type, as it was decided or by now ("world" kept back on h, then
+            // the decode on d), waits less.
+            currentLift || liftsCurrent -> onStripAt + GlideRules.LIVE_LIFT_GAP_MS
             else -> onStripAt + GlideRules.LIVE_CADENCE_GAP_MS
         }
         if (at != NO_TIME && (now == NO_TIME || now < at)) {
@@ -349,24 +389,67 @@ class GlideLiveGuess {
             current == null -> GlideRules.beginningGuess(d.between, d.onKeys, d.words, whole).let { earlyWord(d, whole, it) ?: it }
             else -> stretch ?: spelt
         }
-        val guess = settle(fresh, d, (lift || arrived) && fresh == finished, arrived && fresh == finished, movedOn) ?: return null
+        return conclude(Held(fresh, d, lift, arrived, movedOn, finished, stretch, spelt, newKey), hold = true, cad = cad)
+    }
+
+    /**
+     * A decision [decide] reached for live decode [d]: [fresh], from the path's [finished] word, its last
+     * [stretch] or the word it has [spelt] (with [lift], [arrived], [movedOn] and [newKey] as there), and
+     * with the cadence, when the word shown's [GlideRules.LIVE_MIN_SHOW_MS] held it back ([settle]), the
+     * time that hold ends ([until]).
+     */
+    private class Held(
+        val fresh: String?,
+        val d: Decode,
+        val lift: Boolean,
+        val arrived: Boolean,
+        val movedOn: Boolean,
+        val finished: String?,
+        val stretch: String?,
+        val spelt: String?,
+        val newKey: Boolean,
+    ) {
+        var until = NO_TIME
+    }
+
+    /**
+     * [decide]'s word for decision [h] ([settle], then what the strip must not show), or null to keep the
+     * one decided; [hold]: the word shown's [GlideRules.LIVE_MIN_SHOW_MS] applies. With the cadence
+     * ([cad]), a decision that hold keeps back, of a word a lift would not type now, waits for the hold's
+     * end ([heldBack]): [due] takes it then, unless a newer decode decides first. Before r22's review it
+     * was dropped, and with decodes some 50 ms apart (the device's) the next one found the path past the
+     * keys it had spelt: "we" stayed up 311 ms to "work" in r22c's light rec_glide, never "would" on o,
+     * which Gboard shows. An early lift word the hold keeps back never shows later ("we", not "wet": [settle]).
+     */
+    private fun conclude(h: Held, hold: Boolean, cad: Boolean = true, at: Long = h.d.time): String? {
+        val d = h.d
+        val fresh = h.fresh
+        val guess = settle(fresh, d, (h.lift || h.arrived) && fresh == h.finished, h.arrived && fresh == h.finished, h.movedOn, hold)
+        if (guess == null) {
+            val cur = current
+            if (cad && hold && fresh != null && cur != null && fresh != cur && !((h.lift || h.arrived) && fresh == h.finished) && holds(d.time)) {
+                h.until = shownAt + GlideRules.LIVE_MIN_SHOW_MS
+                heldBack = h
+            }
+            return null
+        }
         // Never a word the strip must not show: the word decided stays.
         if (cad && guess != current && hidden(guess)) return null
         // Nor, with the cadence, a word the one decided goes on from while the path still fits that one,
         // unless the finger stays on the last key of a word a lift there types: "thin" on n is "think" on
         // its way to k, "quick" kept on k is not "quickly".
         val cur = current
-        if (cad && cur != null && extends(cur, guess) && fits(cur, d) && !(arrived && !newKey && guess == liftWord)) return null
+        if (cad && cur != null && extends(cur, guess) && fits(cur, d) && !(h.arrived && !h.newKey && guess == liftWord)) return null
         // A word the strip passed over for a word a lift would have typed ([cadence]) does not come back.
         if (cad && guess in passedOver) return null
         // The word a lift would type, or the one the path is on the last stretch of ("world" from l towards
         // d), comes sooner with the cadence ([strip]).
-        adopt(guess, d, cad, spelt != null && guess == spelt, (lift || arrived) && guess == finished || stretch != null && guess == stretch)
+        adopt(guess, d, cad, h.spelt != null && guess == h.spelt, (h.lift || h.arrived) && guess == h.finished || h.stretch != null && guess == h.stretch, at)
         return guess
     }
 
     /** [guess] is the live word from [d] on ([cad] with the cadence), [spelt] when the path spelt its first keys, [lifted] when a lift would type it. */
-    private fun adopt(guess: String, d: Decode, cad: Boolean, spelt: Boolean, lifted: Boolean) {
+    private fun adopt(guess: String, d: Decode, cad: Boolean, spelt: Boolean, lifted: Boolean, at: Long = d.time) {
         shown = true
         val was = current
         if (was != guess) {
@@ -377,7 +460,7 @@ class GlideLiveGuess {
             if (was != null && was !in replaced && (!cad || was == onStrip)) replaced.add(was)
             // The first word reaches the strip only with the frame after the ribbon's first
             // (GlideLiveOnset): its 80 ms count from then, not from its decode.
-            shownAt = if (was == null && d.time != NO_TIME && startedAt != NO_TIME) maxOf(d.time, startedAt + ONSET_MS) else d.time
+            shownAt = if (was == null && d.time != NO_TIME && startedAt != NO_TIME) maxOf(d.time, startedAt + ONSET_MS) else at
             shownLength = d.length
         }
         current = guess
@@ -543,7 +626,8 @@ class GlideLiveGuess {
      *   out the word shown ("we", not "wet" 30 ms later), unless the finger is on its last key
      *   ([arrived]): a held word is not shown later, and GlideInput sends no update while the finger
      *   rests there ("as" then "at" glided in 100 ms);
-     * - else the word shown stays for [GlideRules.LIVE_MIN_SHOW_MS] at least, as Gboard's does;
+     * - else the word shown stays for [GlideRules.LIVE_MIN_SHOW_MS] at least, as Gboard's does ([hold];
+     *   with the cadence, [conclude] keeps the word held back for the hold's end);
      * - else a whole word that extends the one shown, about as likely as [fresh], is preferred ("hell"
      *   goes on to "hello", not to "help");
      * - else, when the word shown has had its time ([movedOn], [hadItsTime]), [fresh] shows at once (r19:
@@ -555,10 +639,10 @@ class GlideLiveGuess {
      * - and a word this glide showed and replaced does not come back ("with work with"), unless as the
      *   word lifting now would type (the first case).
      */
-    private fun settle(fresh: String?, d: Decode, lift: Boolean, arrived: Boolean, movedOn: Boolean): String? {
+    private fun settle(fresh: String?, d: Decode, lift: Boolean, arrived: Boolean, movedOn: Boolean, hold: Boolean = true): String? {
         val cur = current ?: return fresh
         if (fresh == null || fresh == cur) return fresh
-        val held = d.time != NO_TIME && shownAt != NO_TIME && d.time - shownAt < GlideRules.LIVE_MIN_SHOW_MS
+        val held = hold && holds(d.time)
         if (lift && !(held && d.early && !arrived)) return fresh
         if (held) return null
         val own = d.words.firstOrNull { it.word == fresh } ?: d.finishing?.takeIf { it.word == fresh } ?: d.reached.firstOrNull { it.word == fresh }
@@ -570,6 +654,9 @@ class GlideLiveGuess {
         val curScore = maxOf(GlideRules.scoreOf(cur, d.words), if (currentSpelt) GlideRules.scoreOf(cur, d.reached) else -Float.MAX_VALUE)
         return if (curScore > freshScore - GlideRules.LIVE_SWITCH) cur else fresh
     }
+
+    /** Whether, at [time] ([Decode.time]), the word shown has been up less than [GlideRules.LIVE_MIN_SHOW_MS]. */
+    private fun holds(time: Long): Boolean = time != NO_TIME && shownAt != NO_TIME && time - shownAt < GlideRules.LIVE_MIN_SHOW_MS
 
     /**
      * The likeliest common whole word of [d] longer than [shown] that begins with it, fitting the path at
