@@ -22,6 +22,12 @@ enum class TouchHaptic { TICK, LONG_PRESS }
 /** Everything a touch sequence makes the keyboard do, in the order it must happen. */
 interface TouchOutput<S : Any> {
     fun press(slot: S, down: Boolean)
+    /**
+     * [slot]'s key was typed and let go at a newer key's down (rollover), in the same call that presses
+     * the newer key and shows its bubble: [press] up, drawn at rest in that frame where
+     * [PreviewTiming.holdsAtNewerDown] says the key keeps no hold (the space bar), else as [press].
+     */
+    fun letGoAtNewerDown(slot: S) = press(slot, false)
     /** Finger [pointer]'s bubble shows [slot]: its own bubble moves along (a slide, a glide's follow). */
     fun showPreview(pointer: Int, slot: S)
     /**
@@ -285,7 +291,7 @@ class KeyTouchMachine<S : Any>(
                 val o = active[i]
                 if (typesAtNewerDown(o)) {
                     releaseOlderThan(o, time)
-                    release(o, time, keepBubble = true)
+                    release(o, time, atNewerDown = true)
                 } else {
                     settleForNewKey(o)
                 }
@@ -885,16 +891,18 @@ class KeyTouchMachine<S : Any>(
 
     /**
      * Acts on a pointer as if it lifted now: types its key or ends its modifier. A letter's bubble
-     * lingers as a lifted one does, or with [keepBubble] (a newer letter or space went down while this
-     * finger is still down) stays until the finger's own lift ([keepBubbleUntilLift], [up]).
+     * lingers as a lifted one does. With [atNewerDown] (a newer letter or space went down while this
+     * finger is still down) its press goes as [TouchOutput.letGoAtNewerDown] says, in the call that draws
+     * the newer key's press and bubble, and a letter's bubble stays until the finger's own lift
+     * ([keepBubbleUntilLift], [up]).
      */
-    private fun release(p: Pointer<S>, time: Long, keepBubble: Boolean = false) {
+    private fun release(p: Pointer<S>, time: Long, atNewerDown: Boolean = false) {
         p.released = true
         p.letGo = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE
         val slot = p.slot
-        out.press(slot, false)
+        if (atNewerDown) out.letGoAtNewerDown(slot) else out.press(slot, false)
         when (board.keyOf(slot).type) {
             KeyType.CHAR -> {
                 if (p === moreKeysOwner) {
@@ -919,7 +927,7 @@ class KeyTouchMachine<S : Any>(
                     }
                 } else {
                     if (p.aimed) out.commitKey(slot, p.downX, p.downY) else out.commitKey(slot, Float.NaN, Float.NaN)
-                    if (keepBubble) keepBubbleUntilLift(p) else out.hidePreview(p.id, linger = true)
+                    if (atNewerDown) keepBubbleUntilLift(p) else out.hidePreview(p.id, linger = true)
                 }
                 if (p.slid) endModifierSlide(p, time)
             }

@@ -66,6 +66,12 @@ class PreviewReplayTest {
         val letGoAt = HashMap<Touch, Long>()
         /** With [viaMachine], when each touch's key was pressed (the machine's press on), by touch. */
         val pressedAt = HashMap<Touch, Long>()
+        /**
+         * With [viaMachine], when each touch's key is drawn at rest again, by touch: let go plus the hold the
+         * view keeps ([PreviewTiming.pressHoldMs]; none for a letter with its bubble, none for the space
+         * bar let go by a newer key's down: [PreviewTiming.holdsAtNewerDown]).
+         */
+        val restAt = HashMap<Touch, Long>()
         /** With [viaMachine], what it typed. */
         val typed = StringBuilder()
 
@@ -85,8 +91,16 @@ class PreviewReplayTest {
                         pressedBy[slot] = touch
                         pressedAt[touch] = now
                     } else {
-                        pressedBy.remove(slot)?.let { letGoAt[it] = now }
+                        letGo(slot, hold = true)
                     }
+                }
+                override fun letGoAtNewerDown(slot: Int) =
+                    letGo(slot, hold = PreviewTiming.holdsAtNewerDown(board.keyOf(slot).type, pad = false))
+                private fun letGo(slot: Int, hold: Boolean) {
+                    val touch = pressedBy.remove(slot) ?: return
+                    letGoAt[touch] = now
+                    val type = board.keyOf(slot).type
+                    restAt[touch] = now + if (!hold || type == KeyType.CHAR) 0L else PreviewTiming.pressHoldMs(type, pad = false)
                 }
                 override fun downPreview(pointer: Int, slot: Int) {
                     val i = pool.show(pointer, now, keyId = board.keyOf(slot).text[0].code, newTouch = true)
@@ -339,6 +353,42 @@ class PreviewReplayTest {
                 assertEquals("t0 $t0 '${s.touch.key}' at ${s.touch.down}", replay.frameAtOrAfter(pressed), s.firstFrame)
             }
         }
+    }
+
+    @Test fun rolloverDrawsTheSpaceAtRestInTheFrameThatFirstShowsTheNextLettersBubble() {
+        // Gboard r21c and r22c rec_rollover: the held space's fill ends in the frame that first shows the
+        // next letter pressed with its bubble (12 of 12 taps, both themes), 30 ms before the space lifts:
+        // 2.2 recorded frames a tap. Frog r22c kept the space's 8 ms hold there, so that frame, when drawn
+        // within 8 ms of the down, still showed it pressed and its end waited for another redraw: 4.8 /
+        // 5.8 frames a tap. Every offset to the vsync, every phase of a 30 fps recording.
+        var taps = 0
+        var recorded = 0
+        for (t0 in 1_000L until 1_017L) {
+            val touches = recRollover(t0)
+            val replay = Replay(touches, 5_000L, viaMachine = true)
+            for ((i, touch) in touches.withIndex()) {
+                if (touch.key != SPACE) continue
+                val next = touches[i + 1]
+                val bubble = replay.seen.first { it.touch === next }
+                val rest = replay.restAt.getValue(touch)
+                assertEquals("t0 $t0 space at ${touch.down}", next.down, rest)
+                assertEquals("t0 $t0 space at ${touch.down}", bubble.firstFrame, replay.frameAtOrAfter(rest))
+                // Drawn pressed from the first frame after its down to the one before that frame.
+                val from = replay.frameAtOrAfter(replay.pressedAt.getValue(touch))
+                for (phase in 0 until 34) {
+                    var k = 0
+                    while (true) {
+                        val t = phase + k * 1000L / 30
+                        if (t > 5_000L) break
+                        if (t >= from && t < bubble.firstFrame) recorded++
+                        k++
+                    }
+                    taps++
+                }
+            }
+        }
+        val mean = recorded.toDouble() / taps
+        assertTrue("$mean recorded frames a space tap", mean in 2.2 - 1.0..2.2 + 1.0)
     }
 
     @Test fun rolloverKeepsAHeldKeysBubbleBesideTheNewerOneUntilItsOwnLift() {

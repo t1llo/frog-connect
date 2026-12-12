@@ -281,9 +281,10 @@ object TouchRules {
  * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
  * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
  * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
- * letter's bubble, else lingering. Every key is drawn normally again the moment it is let go if it
- * showed a bubble; one without a bubble keeps its pressed colour a little longer ([pressHoldMs],
- * [pressAmount]).
+ * letter's bubble, else lingering.
+ * Every key is drawn normally again the moment it is let go if it showed a bubble; one without a
+ * bubble keeps its pressed colour a little longer ([pressHoldMs], [pressAmount]), but a held space let
+ * go by the next letter's down is at rest in that letter's first frame ([holdsAtNewerDown]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -338,6 +339,19 @@ object PreviewTiming {
      */
     fun pressHoldMs(type: KeyType, pad: Boolean): Long =
         if (type == KeyType.SPACE && !pad) SPACE_PRESS_HOLD_MS else PRESS_HOLD_MS
+
+    /**
+     * Whether a key of [type] let go by a newer key's down (rollover: [KeyTouchMachine] types it there,
+     * in the call that presses the newer key and shows its bubble) still keeps its [pressHoldMs]. The
+     * letter and symbol space bar does not: Gboard draws it at rest in the frame that first shows the
+     * newer key pressed with its bubble (r21c and r22c rec_rollover, 12 of 12 space taps whose next
+     * letter's bubble is seen, both themes). With [SPACE_PRESS_HOLD_MS] there, that frame, drawn under
+     * 8 ms after the down, still showed the space pressed and its end waited for one more redraw: r22c
+     * Frog let it go 30-50 ms after the newer bubble, 4.8 / 5.8 recorded frames a tap against Gboard's
+     * 2.2. A space let go at its own lift keeps its hold. Every other key keeps it too (a letter with a
+     * bubble has none; the rest are unmeasured).
+     */
+    fun holdsAtNewerDown(type: KeyType, pad: Boolean): Boolean = type != KeyType.SPACE || pad
 
     /**
      * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for

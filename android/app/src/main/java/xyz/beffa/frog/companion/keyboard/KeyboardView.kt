@@ -1212,6 +1212,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         // A letter's down calls press and downPreview in the same event (rollover too): both invalidate
         // here, nothing is deferred, so its pressed face and its bubble are drawn in the same frame.
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
+        // A held space typed by a newer key's down is drawn at rest in the frame of that key's press and
+        // bubble (Gboard), not after its 8 ms hold in a later redraw.
+        override fun letGoAtNewerDown(slot: Slot) =
+            this@KeyboardView.press(slot, false, hold = PreviewTiming.holdsAtNewerDown(slot.key.type, layout.padStyle))
         override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
         override fun downPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
         override fun hidePreview(pointer: Int, linger: Boolean) {
@@ -1505,13 +1509,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         super.onDetachedFromWindow()
     }
 
-    private fun press(slot: Slot, down: Boolean) {
+    /** [slot] pressed or let go; let go with [hold] false it is idle at once (no [PreviewTiming.pressHoldMs]). */
+    private fun press(slot: Slot, down: Boolean, hold: Boolean = true) {
         if (down) {
             slot.releasedAt = 0L
             slot.pressed = true
         } else if (slot.pressed) {
             slot.pressed = false
-            slot.releasedAt = SystemClock.uptimeMillis()
+            slot.releasedAt = if (hold) SystemClock.uptimeMillis() else 0L
         }
         // Runs in the next frame's animation phase, before that frame's traversal, which also draws the
         // overlay's invalidate() for a bubble shown in the same event: press and bubble land together.

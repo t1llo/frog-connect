@@ -108,10 +108,26 @@ class KeyTouchMachineTest {
     private fun bubblesAt(now: Long): String =
         (0 until bubbles.capacity).filter { bubbles.isVisible(it, now) }.map { bubbleKey[it]!! }.sorted().joinToString("")
 
+    /** When each key was let go, for its pressed hold as the view draws it ([looksPressedAt]); 0 = idle at once. */
+    private val letGoAt = HashMap<String, Long>()
+
+    /** Whether [key] is drawn pressed at [now], as KeyboardView draws it ([PreviewTiming.pressAmount]). */
+    private fun looksPressedAt(key: String, now: Long): Boolean {
+        val type = board.find(key).key.type
+        val hold = PreviewTiming.pressHoldMs(type, pad = false)
+        return PreviewTiming.pressAmount(key in pressed, letGoAt[key] ?: 0L, now, previewed = type == KeyType.CHAR, holdMs = hold) > 0f
+    }
+
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) {
             pressCalls += "press:$slot:$down"
-            if (down) pressed += slot.toString() else pressed -= slot.toString()
+            if (down) pressed += slot.toString() else if (pressed.remove(slot.toString())) letGoAt[slot.toString()] = clock
+        }
+        override fun letGoAtNewerDown(slot: Slot) {
+            pressCalls += "letGo:$slot"
+            if (pressed.remove(slot.toString())) {
+                letGoAt[slot.toString()] = if (PreviewTiming.holdsAtNewerDown(slot.key.type, pad = false)) clock else 0L
+            }
         }
         override fun showPreview(pointer: Int, slot: Slot) {
             events += "preview:$slot"
@@ -360,8 +376,13 @@ class KeyTouchMachineTest {
             pressCalls.clear()
             if (isDown) {
                 down(id, key, t)
-                // Its press, then its own new bubble, both from this one down.
-                assertEquals("$key at $t", listOf("press:$key:true", "downPreview:$id:$key"), pressCalls.filter { !it.endsWith(":false") })
+                // The older key still held let go, then its press and its own new bubble, all from this one down.
+                val older = when (t) {
+                    70L -> listOf("letGo:a")
+                    140L -> listOf("letGo:s")
+                    else -> emptyList()
+                }
+                assertEquals("$key at $t", older + listOf("press:$key:true", "downPreview:$id:$key"), pressCalls)
             } else {
                 up(id, key, t)
                 assertTrue("$key's lift shows no bubble", pressCalls.none { it.startsWith("downPreview") })
@@ -808,6 +829,67 @@ class KeyTouchMachineTest {
         assertFalse(machine.isMoreKeysOpen)
         up(1, "SPACE", 170)
         assertEquals("e ", typed.toString())
+    }
+
+    /**
+     * A letter rolled into Space, with no newer key before Space lifts: Space is typed and let go at its
+     * own up and keeps its [PreviewTiming.SPACE_PRESS_HOLD_MS] there, as a tapped space does; the letter,
+     * typed at Space's down, keeps its bubble to its own lift and then lingers [PreviewTiming.LINGER_MS].
+     */
+    @Test fun aLetterRolledIntoSpaceEndsAtItsOwnLiftAndSpaceAtItsOwnUpPlusItsHold() {
+        val hold = PreviewTiming.SPACE_PRESS_HOLD_MS
+        val linger = PreviewTiming.LINGER_MS
+        typed.append("th")
+        down(0, "e", 1_000)
+        down(1, "SPACE", 1_070)
+        assertEquals("the", typed.toString())
+        assertTrue(looksPressedAt("SPACE", 1_070))
+        assertFalse(looksPressedAt("e", 1_070))
+        assertEquals("e", bubblesAt(1_070))
+        up(0, "e", 1_100)
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("e", bubblesAt(1_100 + linger - 1))
+        assertEquals("", bubblesAt(1_100 + linger))
+        // Space, still held all along, is typed at its own up and holds its pressed look 8 ms more.
+        assertTrue(looksPressedAt("SPACE", 1_169))
+        up(1, "SPACE", 1_170)
+        assertEquals("the ", typed.toString())
+        assertTrue(pressCalls.contains("press:SPACE:false"))
+        assertFalse(pressCalls.contains("letGo:SPACE"))
+        for (t in 1_170L until 1_170L + hold) assertTrue("$t ms", looksPressedAt("SPACE", t))
+        assertFalse(looksPressedAt("SPACE", 1_170 + hold))
+    }
+
+    /**
+     * rec_rollover (a key every 70 ms, each held 100 ms): e rolled into Space, then q goes down while
+     * Space is still held. Gboard draws Space at rest in the frame that first shows q pressed with its
+     * bubble (r21c and r22c, 12 of 12 such taps), 30 ms before Space lifts. So q's down lets Space go
+     * with no hold, in the same call as q's press and bubble, and Space's own up changes nothing; e's
+     * bubble lingers from its own lift until q's bubble replaces it.
+     */
+    @Test fun aSpaceTypedByTheNextLettersDownIsAtRestInThatLettersFrame() {
+        typed.append("th")
+        down(0, "e", 1_000)
+        down(1, "SPACE", 1_070)
+        up(0, "e", 1_100)
+        assertEquals(listOf("linger"), previewHides)
+        pressCalls.clear()
+        down(0, "q", 1_140)
+        assertEquals("the ", typed.toString())
+        // Space let go first (typed before q's bubble shows), then q's press and bubble: one event, one frame.
+        assertEquals(listOf("letGo:SPACE", "press:q:true", "downPreview:0:q"), pressCalls)
+        assertFalse(looksPressedAt("SPACE", 1_140))
+        assertTrue(looksPressedAt("q", 1_140))
+        // e's bubble, lingering since its lift 40 ms ago (under its 48), goes as q's shows.
+        assertEquals("q", bubblesAt(1_140))
+        pressCalls.clear()
+        up(1, "SPACE", 1_170)
+        assertEquals(emptyList<String>(), pressCalls)
+        assertFalse(looksPressedAt("SPACE", 1_170))
+        up(0, "q", 1_240)
+        assertEquals("the q", typed.toString())
+        // q, lifted with nothing newer down, lingers as a tapped key does.
+        assertEquals(listOf("linger", "linger"), previewHides)
     }
 
     @Test fun aSpaceWhoseLanguageLongPressIsArmedIsSimplyTyped() {
