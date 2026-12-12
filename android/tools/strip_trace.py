@@ -16,7 +16,7 @@ usage
 Input: logcat lines in any format that keeps the message, each message `t=<uptime ns> ev=<name> k=v ...`
 (durations in ms with two decimals, `-` for one whose start was not stamped). Events, as StripTrace.kt
 documents them: field, prio, key, commit, first, ask, coalesced, attach, drain, done, deliver, task, offer,
-floor, hold, show, frame.
+floor, hold, show, frame, frameGap.
 
 Per first letter (a `first` event; its key is the last `key` before it), all in ms from that key:
     commit        the key's text committed
@@ -28,8 +28,14 @@ Per first letter (a `first` event; its key is the last `key` before it), all in 
     offer         each step of the first letter's wait (wait / show / showStale / pass), floor, hold
     show          the wait ends with words
     vsync         the next frame's vsync after the show (`frame` line)
-and the worker tasks (name, ms, wait) that ran while the question was out (ask to done). Then medians
-over all first letters.
+and the worker tasks (name, ms, wait) that ran while the question was out (ask to done), and the main
+thread's frame gaps (`frameGap`) from the key to the show's frame. Then medians over all first letters.
+
+Frame gaps (round 23): `t=<ns> ev=frameGap ms=<gap> last=<event>`, written by the main thread's frame watch
+when two consecutive frame callbacks are more than 32 ms apart (t: when the late one ran; last: the event
+traced just before it). Each field's report lists them among its worker tasks, in time order, as
+`frameGap  at <gap start> gap <ms> (after <event>)` in ms from the field start, and the log's count, median
+and largest gap close the field report.
 
 Worker tasks per field: after each `field` event, the first question's queue wait (its `drain` line's wait,
 or for a question logged only as a task, its start - enqueue) and every worker task until the next field,
@@ -211,8 +217,25 @@ def first_letters(evs):
                     tasks.append({'name': e.get('name'), 'ms': ms, 'wait': num(e.get('wait')),
                                   'start': (t_start - t0) / 1e6})
         rec['tasks'] = tasks
+        # main-thread frame gaps from the key to the show's frame (or the window's end without a show)
+        g1 = frame['t'] if frame else (show['t'] if show else (evs[end - 1]['t'] if end > start else t0))
+        rec['frame_gaps'] = [{'start': (gap_start(e) - t0) / 1e6, 'ms': num(e.get('ms')), 'last': e.get('last')}
+                             for e in win if e['ev'] == 'frameGap' and e['t'] >= t0 and gap_start(e) <= g1]
         out.append(rec)
     return out
+
+
+def gap_start(e):
+    """A frameGap's start (ns): its line's time minus the gap (the line is written in the late frame)."""
+    return e['t'] - int(round((num(e.get('ms')) or 0.0) * 1e6))
+
+
+def frame_gaps(evs):
+    """The log's frameGap events: count, median and largest gap (ms), and each gap's ms and last event."""
+    gs = [e for e in evs if e['ev'] == 'frameGap' and num(e.get('ms')) is not None]
+    ms = [num(e['ms']) for e in gs]
+    return {'n': len(gs), 'median': statistics.median(ms) if ms else None, 'max': max(ms) if ms else None,
+            'gaps': [{'t': e['t'], 'ms': num(e['ms']), 'last': e.get('last')} for e in gs]}
 
 
 def fields(evs):
@@ -245,6 +268,7 @@ def fields(evs):
         idle = num(drain.get('idle')) if ask is not None and drain is not None else None
         tasks = sorted((e for e in evs if e['ev'] == 'task' and _task_at(e) >= t0 and (t1 is None or _task_at(e) < t1)),
                        key=lambda e: (_task_at(e), e['s']))
+        gaps = [e for e in win if e['ev'] == 'frameGap']
         out.append({
             'field_t': t0,
             'ask_id': ask.get('id') if ask else None, 'ask_kind': ask.get('kind') if ask else None,
@@ -254,6 +278,7 @@ def fields(evs):
                        'q': None if e['q'] is None else (e['q'] - t0) / 1e6, 's': (e['s'] - t0) / 1e6, 'e': (e['e'] - t0) / 1e6,
                        'wait': None if e['q'] is None else (e['s'] - e['q']) / 1e6, 'run': (e['e'] - e['s']) / 1e6}
                       for e in tasks],
+            'frame_gaps': [{'at': (gap_start(e) - t0) / 1e6, 'ms': num(e.get('ms')), 'last': e.get('last')} for e in gaps],
         })
     return out
 
@@ -278,7 +303,7 @@ def task_kinds(evs):
     return out
 
 
-def fields_report(fs, kinds):
+def fields_report(fs, kinds, gaps=None):
     lines = []
     for n, f in enumerate(fs, 1):
         if f['ask'] is None:
@@ -289,10 +314,14 @@ def fields_report(fs, kinds):
                             '' if f['wait_from'] is None else ' (from its %s)' % f['wait_from'],
                             '' if f.get('idle_passed') is None else ', ahead of %d idle task%s'
                             % (f['idle_passed'], '' if f['idle_passed'] == 1 else 's')))
+        rows = []  # (ms from the field start, line): the tasks by enqueue (start when unknown), the gaps by start
         for t in f['tasks']:
-            lines.append('  %-12s enqueue %8s  start %8s  end %8s  (wait %s, run %s%s)'
+            rows.append((t['s'] if t['q'] is None else t['q'], '  %-12s enqueue %8s  start %8s  end %8s  (wait %s, run %s%s)'
                          % (t['kind'], _f(t['q']), _f(t['s']), _f(t['e']), _f(t['wait']), _f(t['run']),
-                            ', lane %s' % t['lane'] if t.get('lane') else ''))
+                            ', lane %s' % t['lane'] if t.get('lane') else '')))
+        for gp in f.get('frame_gaps', ()):
+            rows.append((gp['at'], '  %-12s at      %8s  gap %s ms (after %s)' % ('frameGap', _f(gp['at']), _f(gp['ms']), gp['last'] or '?')))
+        lines += [l for _, l in sorted(rows, key=lambda r: r[0])]
     if kinds:
         lines.append('worker tasks per kind (ms): ' + '; '.join(
             '%s n%d wait median %s max %s%s, run median %s max %s'
@@ -300,6 +329,8 @@ def fields_report(fs, kinds):
                '' if v.get('n_wait', v['n']) == v['n'] else ' (%d of %d known)' % (v['n_wait'], v['n']),
                _f(v['run_median']), _f(v['run_max']))
             for k, v in kinds.items()))
+    if gaps and gaps['n']:
+        lines.append('main-thread frame gaps > 32 ms: n%d, median %s, max %s ms' % (gaps['n'], _f(gaps['median']), _f(gaps['max'])))
     return '\n'.join(lines)
 
 
@@ -341,6 +372,9 @@ def report(recs):
         if r['tasks']:
             lines.append('  worker tasks while the question was out: ' + ', '.join(
                 '%s %s ms (wait %s, from %s)' % (t['name'], _f(t['ms']), _f(t['wait']), _f(t['start'])) for t in r['tasks']))
+        if r.get('frame_gaps'):
+            lines.append('  main-thread frame gaps: ' + ', '.join(
+                '%s ms from %s (after %s)' % (_f(g['ms']), _f(g['start']), g['last'] or '?') for g in r['frame_gaps']))
         lines.append('')
     m = medians(recs)
     lines.append('medians over %d first letters (ms from the key):' % len(recs))
@@ -360,13 +394,14 @@ def main(argv=None):
             lines = f.readlines()
     evs = parse(lines)
     recs = first_letters(evs)
-    fs, kinds = fields(evs), task_kinds(evs)
+    fs, kinds, gaps = fields(evs), task_kinds(evs), frame_gaps(evs)
     if a.json:
-        print(json.dumps({'first_letters': recs, 'medians': medians(recs), 'fields': fs, 'task_kinds': kinds}, indent=1))
+        print(json.dumps({'first_letters': recs, 'medians': medians(recs), 'fields': fs, 'task_kinds': kinds,
+                          'frame_gaps': gaps}, indent=1))
     else:
         out = [report(recs) if recs else 'no first letters in the log (is the trace on? see StripTrace.kt)']
-        if fs or kinds:
-            out += ['', fields_report(fs, kinds)]
+        if fs or kinds or gaps['n']:
+            out += ['', fields_report(fs, kinds, gaps)]
         print('\n'.join(out))
     return 0
 

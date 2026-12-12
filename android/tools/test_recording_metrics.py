@@ -2288,6 +2288,61 @@ class StripTraceR22TaskTest(unittest.TestCase):
         self.assertIn('save n1 wait median - max - (0 of 1 known), run median 5.00 max 5.00', text)
 
 
+GAP_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    ln(T1, -40, 'task name=prepare ms=20.00 cpu=18.00 wait=0.00 lane=order queued=%.2f start=%.2f end=%.2f'
+       % ((T1 - 40_000_000) / 1e6, (T1 - 40_000_000) / 1e6, (T1 - 20_000_000) / 1e6)),
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.5, 'commit len=1'),
+    ln(T1, 0.6, 'first since=1000'),
+    ln(T1, 1.0, 'ask id=3 kind=request typed=#1 ctx=set'),
+    ln(T1, 9.0, 'drain id=3 wait=8.00 age=8.00'),
+    ln(T1, 12.0, 'done id=3 ms=3.00 cpu=3.00'),
+    ln(T1, 70.0, 'deliver id=3 delay=58.00'),
+    ln(T1, 70.0, 'frameGap ms=58.00 last=done'),  # the main thread missed the frames from 12 to 70 ms
+    ln(T1, 71.0, 'show typed=#1 answer=#1 stale=0'),
+    ln(T1, 80.0, 'frame vsync=%d after=9.00' % (T1 + 80_000_000)),
+    ln(T1, 400.0, 'frameGap ms=40.00 last=frame'),  # later, outside the first letter's frame
+]) + '\n'
+
+
+class StripTraceFrameGapTest(unittest.TestCase):
+    """StripTrace.kt from round 23: the main thread's frame watch writes `frameGap ms=<gap> last=<event>`; the
+    tool shows each gap in its first letter's timeline and among its field's worker tasks, in time order."""
+
+    def setUp(self):
+        self.evs = S.parse(GAP_FIXTURE.splitlines())
+
+    def test_a_gap_in_its_first_letter_and_its_field(self):
+        (r,) = S.first_letters(self.evs)
+        self.assertEqual(r['frame_gaps'], [{'start': 12.0, 'ms': 58.0, 'last': 'done'}])
+        self.assertIn('  main-thread frame gaps: 58.00 ms from 12.00 (after done)', S.report([r]))
+        (f,) = S.fields(self.evs)
+        self.assertEqual([(g['at'], g['ms'], g['last']) for g in f['frame_gaps']], [(62.0, 58.0, 'done'), (410.0, 40.0, 'frame')])
+        gaps = S.frame_gaps(self.evs)
+        self.assertEqual((gaps['n'], gaps['median'], gaps['max']), (2, 49.0, 58.0))
+        text = S.fields_report([f], S.task_kinds(self.evs), gaps)
+        lines = text.splitlines()
+        task = next(i for i, l in enumerate(lines) if l.startswith('  prepare'))
+        gap = next(i for i, l in enumerate(lines) if l.startswith('  frameGap'))
+        self.assertLess(task, gap)  # the task was queued at 10 ms, the gap starts at 62
+        self.assertIn('  frameGap     at         62.00  gap 58.00 ms (after done)', text)
+        self.assertIn('main-thread frame gaps > 32 ms: n2, median 49.00, max 58.00 ms', text)
+
+    def test_main_prints_the_gaps(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'strip.log')
+            with open(path, 'w') as f:
+                f.write(GAP_FIXTURE)
+            out = io.StringIO()
+            old, sys.stdout = sys.stdout, out
+            try:
+                S.main([path])
+            finally:
+                sys.stdout = old
+        self.assertIn('gap 58.00 ms (after done)', out.getvalue())
+
+
 # smoke check on real frames (optional) -------------------------------------------------------------------
 
 R17C = os.environ.get('RECORDING_METRICS_R17C')
