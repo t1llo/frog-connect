@@ -85,6 +85,15 @@ object GlideRules {
     }
 
     /**
+     * The strip [msSinceLift] ms after a glided [word] was typed (r22): for the first [LONE_WORD_MS] the
+     * typed word alone and centred, as the live word was ([liveSlots]), so the lift's word is on the strip
+     * even when the last live word was another (one decided less than [LIVE_LIFT_GAP_MS] before the lift
+     * waits for it); then the word's [alternatives] and [emoji] ([afterGlideSlots]), never hidden longer.
+     */
+    fun afterLiftSlots(word: String, alternatives: List<String>, emoji: String?, msSinceLift: Long): TextRules.StripSlots =
+        if (msSinceLift in 0 until LONE_WORD_MS) liveSlots(word) else afterGlideSlots(word, alternatives, emoji)
+
+    /**
      * Whether the strip offers [alternative] for a glided [word]: not the word itself in another case,
      * and not an all-capitals [alternative] ("HELO") for a word glided in small letters, junk on the
      * strip, as on Gboard, which offers words. With caps lock on everything is in capitals and stays.
@@ -533,6 +542,9 @@ object GlideRules {
      * towards r).
      */
     const val LIVE_CADENCE_SPELT_KEYS = 4
+
+    /** How long (ms) after a glide's lift the strip shows the typed word alone ([afterLiftSlots]): two 60 Hz frames. */
+    const val LONE_WORD_MS = 33L
 
     /**
      * The most keys of a word the path may have spelt for the strip to show it as a word whose beginning

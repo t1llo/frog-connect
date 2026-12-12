@@ -252,6 +252,14 @@ class FrogKeyboardService :
         scheduleGlideLiveDue()
         if (word != null) glideOnset.word(GlideRules.applyShift(word, glideLiveShift, primaryLanguage.locale))
     }
+    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]), and the lift's time. */
+    private var glideLoneWord: String? = null
+    private var glideLoneWordAt = 0L
+    /** [GlideRules.LONE_WORD_MS] after the lift: the strip gets the word's alternatives. */
+    private val glideLoneWordEnd = Runnable {
+        glideLoneWord = null
+        refreshStrip()
+    }
     /**
      * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
      * what it showed through that frame, as Gboard's does ([GlideLiveOnset]).
@@ -389,9 +397,10 @@ class FrogKeyboardService :
         endChoiceClose()
         // No strip rebuild after the engines below are closed.
         stripRefresher.cancel()
-        // Nor a glide's waiting live word (its frame callback and cap, the strip's clock).
+        // Nor a glide's waiting live word (its frame callback and cap, the strip's clock), nor its lone word's end.
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
+        endGlideLoneWord(refresh = false)
         strip?.removeCallbacks(chipTimer)
         sync.stop()
         runCatching { clipboardManager()?.removePrimaryClipChangedListener(macClipListener) }
@@ -860,6 +869,7 @@ class FrogKeyboardService :
         // The panel dropped just below must not rebuild the strip for a field that is going.
         endChoiceClose()
         keys?.cancelAll()
+        endGlideLoneWord(refresh = false)
         changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
         autofillGeneration++
@@ -967,6 +977,8 @@ class FrogKeyboardService :
 
     override fun onKeyFeedback(kind: KeyFeedback) {
         KeyLatencyTrace.keyDown()
+        // A key goes down: a glided word shown alone gets its alternatives now.
+        if (glideLoneWord != null) endGlideLoneWord()
         StripTrace.key(kind)
         // One haptic per press, none on release; nothing at all with vibration off (the default).
         keyHaptics.perform(
@@ -3583,6 +3595,8 @@ class FrogKeyboardService :
         glideLiveGuess.reset(suggestionLanguages, glideHides)
         keys?.glide?.liveCadence = SuggestionLanguage.GSW !in suggestionLanguages
         mainHandler.removeCallbacks(glideLiveDue)
+        // The strip keeps what it shows until the first live word ([glideOnset]).
+        endGlideLoneWord(refresh = false)
         glideEngine?.cancelLive()
         glideOnset.end()
         requestGlideContext()
@@ -3654,6 +3668,14 @@ class FrogKeyboardService :
         if (at != GlideLiveGuess.NO_TIME) mainHandler.postAtTime(glideLiveDue, at)
     }
 
+    /** The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's alternatives now. */
+    private fun endGlideLoneWord(refresh: Boolean = true) {
+        if (glideLoneWord == null) return
+        glideLoneWord = null
+        strip?.removeCallbacks(glideLoneWordEnd)
+        if (refresh) refreshStrip()
+    }
+
     /**
      * [word] is the live word now ([glideOnset] decides when). The stroke's first makes the glide input:
      * the toolbar and an Undo chip give way to it. [thisFrame]: the strip is rebuilt now, in the frame
@@ -3675,6 +3697,7 @@ class FrogKeyboardService :
     override fun onGlideCancel() {
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
+        endGlideLoneWord()
         glideEngine?.cancelLive()
         glideContext = null
         glideContextSeq++
@@ -3740,6 +3763,14 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
+        // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots).
+        val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: SystemClock.uptimeMillis()
+        glideLoneWord = word
+        glideLoneWordAt = liftAt
+        strip?.let {
+            it.removeCallbacks(glideLoneWordEnd)
+            it.postDelayed(glideLoneWordEnd, (liftAt + GlideRules.LONE_WORD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        }
         refreshStrip()
         return true
     }
@@ -3981,7 +4012,10 @@ class FrogKeyboardService :
         // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages,
         // nor when the blocklist flags it or the person removed it from the strip.
         val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
-        return GlideRules.afterGlideSlots(word, alternatives, emoji)
+        // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another.
+        if (glideLoneWord != null && glideLoneWord != word) endGlideLoneWord(refresh = false)
+        val sinceLift = if (glideLoneWord != null) SystemClock.uptimeMillis() - glideLoneWordAt else Long.MAX_VALUE
+        return GlideRules.afterLiftSlots(word, alternatives, emoji, sinceLift)
     }
 
     // Password managers ----------------------------------------------------------------------------
