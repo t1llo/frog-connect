@@ -1384,7 +1384,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         machine.down(id, x, y, event.eventTime)
         // Glide: a letter touch may become a glide (never while a long-press panel owns the keyboard).
         val letter = !machine.blocksGlide(id) && slotAt(x, y)?.let { isGlideLetter(it.key) } == true
-        glide.down(id, x, y, event.eventTime, letter)
+        // Its show waits ONSET_MIN_MS from when this touch-down is handled, not from its event time: the
+        // input pipeline may hand it over some ms late.
+        val handled = touchConfig.handledAt(event.eventTime)
+        if (xyz.beffa.frog.companion.BuildConfig.DEBUG) Log.d("FrogGlide", "down handled +${handled - event.eventTime} ms")
+        glide.down(id, x, y, event.eventTime, letter, handledAt = handled)
     }
 
     private fun pointerUp(id: Int, x: Float, y: Float, time: Long) {

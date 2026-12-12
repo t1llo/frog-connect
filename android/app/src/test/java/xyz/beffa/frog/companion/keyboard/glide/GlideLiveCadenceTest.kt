@@ -1,0 +1,227 @@
+package xyz.beffa.frog.companion.keyboard.glide
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
+
+/**
+ * r22: the live word's sequence at Gboard's cadence ([GlideLiveGuess] with the cadence on), replayed as
+ * the device puts it on the strip ([LiveReplay]) and gated as recording_metrics gates a recording
+ * ([LiveGate]). Gboard, r21c light: hello's live word changes at 123, 249, 336, 739 and 757 ms from the
+ * touch, world's at 124 (we), 240 (WI), 349 (wit), 462 (worry), 578 (work) and 725 ms (world).
+ */
+class GlideLiveCadenceTest {
+    private val kb = GlideTestKit.captureKeyboard()
+    private val index = GlideIndex.build(kb.chars.concatToString(), listOf(GlideTestKit.shippedEnglish()))
+    private val decoder = GestureDecoder(index)
+    private val beginnings = GestureDecoder(GlideIndex.beginnings(index))
+    private val replay = LiveReplay(kb, decoder, beginnings)
+
+    private val gswEn = listOf(SuggestionLanguage.GSW, SuggestionLanguage.EN)
+
+    /** Whether a first change [ms] after the touch (as [LiveGate] reads it, in float seconds) is 100 to 125 ms. */
+    private fun firstInTime(ms: Double): Boolean = ms in 99.5..125.5
+
+    /** Where [run]'s strip changed sooner than [LiveGate.CHANGE_MIN_MS] after the last change, but to a word going on from it ("hell" to "hello"). */
+    private fun tooSoon(run: LiveReplay.Run): List<String> {
+        val out = ArrayList<String>()
+        for (i in 1 until run.shown.size) {
+            val (a, b) = run.shown[i - 1] to run.shown[i]
+            val completes = b.word.length > a.word.length && b.word.startsWith(a.word, ignoreCase = true)
+            if (b.at - a.at < LiveGate.CHANGE_MIN_MS && !completes) out.add("${b.word} ${b.at - a.at} ms after ${a.word}")
+        }
+        return out
+    }
+
+    /**
+     * rec_glide's hello and world as the r21c capture plays them (uinput, 60 Hz frame batches at three
+     * phases), decoded on the worker in 0, 8 and 25 ms: the first change 100 to 125 ms after the touch,
+     * after the trail's first frame; five changes or more before the lift; the first word "hg" or "he"
+     * for hello, "we" for world (never "with", which the path has not reached); no word held longer than
+     * 339 ms; changes at least 79 ms apart but for a completion; the last word the one the lift types.
+     */
+    @Test fun recGlideFollowsGboardsCadence() {
+        val wrong = ArrayList<String>()
+        for (word in listOf("hello", "world")) for (decodeMs in longArrayOf(0, 8, 25)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke(word, null, phase), decodeMs = decodeMs, phase = phase)
+            val holds = run.holds
+            val name = "$word, decodes of $decodeMs ms, vsync +$phase"
+            println("cadence $name: $run | changes ${holds.changesMs.size}, first ${LiveGate.f0(holds.changesMs.firstOrNull())}, " +
+                "shortest gap ${LiveGate.f0(holds.minGapMs)}, longest hold ${LiveGate.f0(holds.longestHoldMs)} @${LiveGate.f0(holds.longestHoldAtMs)}")
+            assertEquals(word, run.typed)
+            val first = holds.changesMs.firstOrNull()
+            if (first == null || !firstInTime(first)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
+            if (holds.changesMs.size < 5) wrong.add("$name: ${holds.changesMs.size} changes")
+            val firstWord = run.words.firstOrNull()
+            if (firstWord !in (if (word == "hello") setOf("hg", "he") else setOf("we"))) wrong.add("$name: first $firstWord")
+            if ("with" == firstWord) wrong.add("$name: with first")
+            val hold = holds.longestHoldMs
+            if (hold == null || hold > 339.0) wrong.add("$name: held ${LiveGate.f0(hold)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (run.words.lastOrNull() != word) wrong.add("$name: ends ${run.words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * r22 review: the touch-down handed to the view late (GlideInput's onset then counts from the handled
+     * down, so the ribbon's first frame and the first word come later; the brief measured 25 to 35 ms on
+     * stroke 1). The strip's clock counts from when the first word really reached the strip
+     * ([GlideLiveGuess.reachedStrip]), so the next change still keeps its distance: before, "134:hg 200:he".
+     * At lags of 14 and 30 ms: the first change 100 to 125 ms after the handled down, changes at least 79
+     * ms apart but for a completion, four changes or more (recording_metrics' LIVE_COUNT_TOL of one below
+     * Gboard's five), no hold over 339 ms, and the last word the one the lift types.
+     */
+    @Test fun aTouchDownHandledLateKeepsTheCadence() {
+        val wrong = ArrayList<String>()
+        for (word in listOf("hello", "world")) for (lag in longArrayOf(14, 30)) for (decodeMs in longArrayOf(0, 8, 25)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke(word, null, phase), decodeMs = decodeMs, phase = phase, handledLag = lag)
+            val holds = run.holds
+            val name = "$word, handled +$lag ms, decodes of $decodeMs ms, vsync +$phase"
+            println("late $name: $run | changes ${holds.changesMs.size}, shortest gap ${LiveGate.f0(holds.minGapMs)}")
+            assertEquals(word, run.typed)
+            val first = holds.changesMs.firstOrNull()
+            if (first == null || !firstInTime(first - lag)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
+            if (holds.changesMs.size < 4) wrong.add("$name: ${holds.changesMs.size} changes")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 339.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (run.words.lastOrNull() != word) wrong.add("$name: ends ${run.words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * [GlideLiveGuess.reachedStrip]: the first word, handed out at its turn but drawn later (GlideLiveOnset
+     * held it for the ribbon), starts the next word's wait when it is drawn; a word already waiting moves
+     * with it. Without the cadence (Schweizerdeutsch) nothing changes.
+     */
+    @Test fun theNextWordsTurnCountsFromWhenTheFirstReachedTheStrip() {
+        val down = 1_000L
+        fun decode(word: String, at: Long, length: Float) = GlideLiveGuess.Decode(
+            listOf(c(word)), emptyList(), emptyList(), time = at, down = down, atKey = word.last(), length = length, spelling = listOf(c(word)),
+        )
+        val g = GlideLiveGuess()
+        g.reset(listOf(SuggestionLanguage.EN))
+        assertEquals("he", g.next(decode("he", down + 100, 2f), down + 100))
+        // Drawn 34 ms later: the next word waits LIVE_CADENCE_GAP_MS from then.
+        g.reachedStrip(down + 134)
+        g.reachedStrip(down + 120)
+        assertEquals(down + 134, g.stripSince)
+
+        val off = GlideLiveGuess()
+        off.reset(gswEn)
+        assertEquals("he", off.next(decode("he", down + 100, 2f), down + 100))
+        off.reachedStrip(down + 134)
+        assertEquals(GlideLiveGuess.NO_TIME, off.stripSince)
+    }
+
+    /** As [recGlideFollowsGboardsCadence], with "hello" before world (the capture glides it second). */
+    @Test fun worldAfterHelloFollowsGboardsCadence() {
+        val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
+        val wrong = ArrayList<String>()
+        for (decodeMs in longArrayOf(0, 8, 25)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke("world", null, phase), decodeMs = decodeMs, context = afterHello, phase = phase)
+            val holds = run.holds
+            val name = "world after hello, decodes of $decodeMs ms, vsync +$phase"
+            println("cadence $name: $run")
+            assertEquals("world", run.typed)
+            val first = holds.changesMs.firstOrNull()
+            if (first == null || !firstInTime(first)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
+            if (run.words.firstOrNull() != "we") wrong.add("$name: first ${run.words.firstOrNull()}")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 339.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (run.words.lastOrNull() != "world") wrong.add("$name: ends ${run.words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * The literal first state ([GlideRules.liveKeySpelling]) is never a string the strip must not show
+     * (the blocklist's, a word the person removed): with "hg" hidden, hello's first word is another, and
+     * with "we" hidden too world never shows it; no hidden string shows at any point.
+     */
+    @Test fun aLiteralFirstStateNeverShowsABlockedOrRemovedString() {
+        val hidden = setOf("hg", "hgr", "we")
+        for (word in listOf("hello", "world")) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke(word, null, phase), decodeMs = 8, hidden = { it.lowercase() in hidden }, phase = phase)
+            println("hidden $hidden, $word +$phase: $run")
+            assertTrue("$run", run.words.none { it.lowercase() in hidden })
+            assertTrue("$run", run.words.isNotEmpty() && run.words.first()[0] == word[0])
+            assertEquals(word, run.words.last())
+        }
+        // The rule itself: two or three keys, nothing hidden, never with Schweizerdeutsch.
+        val en = listOf(SuggestionLanguage.EN)
+        assertEquals("hg", GlideRules.liveKeySpelling("hg", en))
+        assertEquals("hgr", GlideRules.liveKeySpelling("hgr", en))
+        assertNull(GlideRules.liveKeySpelling("h", en))
+        assertNull(GlideRules.liveKeySpelling("hgrt", en))
+        assertNull(GlideRules.liveKeySpelling("hg", en) { it == "hg" })
+        assertNull(GlideRules.liveKeySpelling("hg", gswEn))
+    }
+
+    /**
+     * Owner rule: with Schweizerdeutsch among the suggestion languages the live word behaves exactly as
+     * on gboard/r22-base, update for update. Golden: r22-base's replays of rec_glide's two strokes, in
+     * German Swiss and English, decoded in 0, 8, 25 and 40 ms at three vsync phases, and its answer to
+     * every update of the first.
+     */
+    @Test fun withSchweizerdeutschTheLiveSequenceIsUnchanged() {
+        val golden = mapOf(
+            "hello" to listOf(
+                "100:he 234:hey 350:hell 584:hello", "105:he 222:hey 355:hell 605:hello", "111:he 228:hey 345:hell 595:hello",
+                "100:he 251:hey 367:hell 600:hello", "105:he 239:hey 372:hell 622:hello", "111:he 245:hey 361:hell 611:hello",
+                "100:he 267:hey 384:hell 617:hello", "105:he 256:hey 389:hell 639:hello", "111:he 261:hey 395:hell 628:hello",
+                "100:he 300:hey 417:hell 634:hello", "105:he 305:hey 422:hell 655:hello", "111:he 295:hey 411:hell 645:hello",
+            ),
+            "world" to listOf(
+                "100:we 184:would 367:work 550:world", "105:we 172:would 339:work 522:world", "111:we 178:would 345:work 578:world",
+                "100:we 200:would 384:work 567:world", "105:we 189:would 355:work 539:world", "111:we 195:would 361:work 595:world",
+                "100:we 217:would 400:work 584:world", "105:we 205:would 372:work 555:world", "111:we 211:would 378:work 545:world",
+                "100:we 300:would 417:work 617:world", "105:we 305:would 422:work 622:world", "111:we 261:would 411:work 661:world",
+            ),
+        )
+        val answers = mapOf(
+            "hello" to "50:he 84:he 117:- 167:he 200:- 234:hey 249:hey 284:- 300:- 316:- 350:hell 400:hell 450:hell 584:hello 617:hello 663:hello",
+            "world" to "50:we 67:- 100:- 117:- 150:- 184:would 198:- 234:- 267:- 300:- 349:- 365:work 381:work 417:work 432:work 448:work " +
+                "467:work 483:work 517:work 550:world 584:world 617:world 634:world 667:- 700:world",
+        )
+        for ((word, runs) in golden) {
+            var k = 0
+            for (decodeMs in longArrayOf(0, 8, 25, 40)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+                val run = replay.run(GlideTestKit.recGlideStroke(word, null, phase), decodeMs = decodeMs, languages = gswEn, phase = phase)
+                assertEquals("$word, decodes of $decodeMs ms, vsync +$phase", "${runs[k++]} -> $word", run.toString())
+                if (decodeMs == 0L && phase == 0.0) {
+                    assertEquals(answers[word], run.answers.joinToString(" ") { "${it.first - run.down}:${it.second ?: "-"}" })
+                }
+            }
+        }
+    }
+
+    private fun c(word: String, fit: Float = -0.5f) = GestureDecoder.Candidate(word, fit - 1f, prior = -1f, fit = fit)
+
+    /**
+     * The strip's clock ([GlideLiveGuess.dueAt], [GlideLiveGuess.due]): the first word decided before
+     * [GlideRules.LIVE_FIRST_MS] after the touch-down waits for it, and the next one for
+     * [GlideRules.LIVE_CADENCE_GAP_MS] after the first came up; without the cadence (Schweizerdeutsch) a
+     * word shows as it is decided.
+     */
+    @Test fun aWordDecidedEarlyWaitsForTheStripsClock() {
+        val g = GlideLiveGuess()
+        g.reset(listOf(SuggestionLanguage.EN))
+        val down = 1_000L
+        val he = GlideLiveGuess.Decode(listOf(c("he")), emptyList(), emptyList(), time = down + 50, down = down, atKey = 'e', length = 2f, spelling = listOf(c("he")))
+        assertNull(g.next(he, down + 50))
+        assertEquals("he", g.decided)
+        assertEquals(down + GlideRules.LIVE_FIRST_MS, g.dueAt)
+        assertNull(g.due(down + 99))
+        assertEquals("he", g.due(down + 100))
+        assertEquals(GlideLiveGuess.NO_TIME, g.dueAt)
+
+        val off = GlideLiveGuess()
+        off.reset(gswEn)
+        assertEquals("he", off.next(he, down + 50))
+        assertEquals(GlideLiveGuess.NO_TIME, off.dueAt)
+    }
+}

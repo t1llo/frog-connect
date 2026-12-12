@@ -38,9 +38,11 @@ import xyz.beffa.frog.companion.clipboard.OutgoingItem
 import xyz.beffa.frog.companion.data.Direction
 import xyz.beffa.frog.companion.data.HistoryItem
 import xyz.beffa.frog.companion.keyboard.glide.GestureDecoder
+import xyz.beffa.frog.companion.keyboard.glide.GlideContextRead
 import xyz.beffa.frog.companion.keyboard.glide.GlideEditor
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveOnset
+import xyz.beffa.frog.companion.keyboard.glide.GlideLoneWord
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideSession
 import xyz.beffa.frog.companion.keyboard.spell.SharedLexicons
@@ -240,6 +242,21 @@ class FrogKeyboardService :
     /** Best guesses while a glide is still in progress, shown live in the strip. */
     private var glideLive: List<String> = emptyList()
     private val glideLiveGuess = GlideLiveGuess()
+    /** The words the strip never shows: the blocklist's, a word the person removed, one the engine hides. */
+    private val glideHides: (String) -> Boolean = { glideSession.isRemoved(it) || suggestionEngine.isBlocked(it) || glideEngine?.hides(it) == true }
+    /** The shift of the stroke last decoded live, for the word [glideLiveDue] shows. */
+    private var glideLiveShift = ShiftState.OFF
+    /** The live word [glideLiveGuess] keeps for the strip's clock shows when it is due ([GlideLiveGuess.dueAt]). */
+    private val glideLiveDue = Runnable {
+        if (keys?.glide?.isGliding != true) return@Runnable
+        val word = glideLiveGuess.due(SystemClock.uptimeMillis())
+        scheduleGlideLiveDue()
+        if (word != null) glideOnset.word(GlideRules.applyShift(word, glideLiveShift, primaryLanguage.locale))
+    }
+    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]). */
+    private val glideLoneWord = GlideLoneWord()
+    /** [GlideRules.LONE_WORD_MS] after the lift: the strip gets the word's alternatives. */
+    private val glideLoneWordEnd = Runnable { if (glideLoneWord.end()) refreshStrip() }
     /**
      * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
      * what it showed through that frame, as Gboard's does ([GlideLiveOnset]).
@@ -377,8 +394,11 @@ class FrogKeyboardService :
         endChoiceClose()
         // No strip rebuild after the engines below are closed.
         stripRefresher.cancel()
-        // Nor a glide's waiting live word (its frame callback and cap).
+        // Nor a glide's waiting live word (its frame callback and cap, the strip's clock), nor its lone word's end.
         glideOnset.end()
+        mainHandler.removeCallbacks(glideLiveDue)
+        mainHandler.removeCallbacks(glideContextLate)
+        endGlideLoneWord(refresh = false)
         strip?.removeCallbacks(chipTimer)
         sync.stop()
         runCatching { clipboardManager()?.removePrimaryClipChangedListener(macClipListener) }
@@ -847,6 +867,7 @@ class FrogKeyboardService :
         // The panel dropped just below must not rebuild the strip for a field that is going.
         endChoiceClose()
         keys?.cancelAll()
+        endGlideLoneWord(refresh = false)
         changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
         autofillGeneration++
@@ -954,6 +975,8 @@ class FrogKeyboardService :
 
     override fun onKeyFeedback(kind: KeyFeedback) {
         KeyLatencyTrace.keyDown()
+        // A key goes down: a glided word shown alone gets its alternatives now.
+        if (glideLoneWord.active) endGlideLoneWord()
         StripTrace.key(kind)
         // One haptic per press, none on release; nothing at all with vibration off (the default).
         keyHaptics.perform(
@@ -3566,7 +3589,12 @@ class FrogKeyboardService :
     /** A touch is a glide; it shows at once ([onGlideShown]). */
     override fun onGlideStart() {
         glideLive = emptyList()
-        glideLiveGuess.reset()
+        // Gboard's cadence for the live word, but with Schweizerdeutsch among the languages (as before).
+        glideLiveGuess.reset(suggestionLanguages, glideHides)
+        keys?.glide?.liveCadence = SuggestionLanguage.GSW !in suggestionLanguages
+        mainHandler.removeCallbacks(glideLiveDue)
+        // The strip keeps what it shows until the first live word ([glideOnset]).
+        endGlideLoneWord(refresh = false)
         glideEngine?.cancelLive()
         glideOnset.end()
         requestGlideContext()
@@ -3586,6 +3614,8 @@ class FrogKeyboardService :
     override fun onGlideTrailFirstFrame() {
         glideOnsetLog { "trailFirstFrame" }
         glideOnset.trailFirstFrame()
+        // The context's editor read, if the touch-down left one, once this frame is drawn.
+        if (glideContextLateSeq == glideContextSeq && glideContextLateSeq != 0) mainHandler.post(glideContextLate)
     }
 
     override fun onGlideUpdate(stroke: GlideStroke) {
@@ -3594,7 +3624,9 @@ class FrogKeyboardService :
         engine.decodeLive(stroke, glideContext) { decoded ->
             if (keys?.glide?.isGliding != true) return@decodeLive
             // One centred guess; a rare word half the path happens to fit keeps the last guess instead.
-            val guess = glideLiveGuess.next(decoded)
+            glideLiveShift = stroke.shift
+            val guess = glideLiveGuess.next(decoded, SystemClock.uptimeMillis())
+            scheduleGlideLiveDue()
             glideOnsetLog { "decode ${stroke.size} -> $guess" }
             if (guess == null) return@decodeLive
             glideOnset.word(GlideRules.applyShift(guess, stroke.shift, locale))
@@ -3610,10 +3642,16 @@ class FrogKeyboardService :
     private fun glideLiveWordNow(): String? {
         val engine = glideEngine ?: return null
         if (keys?.glide?.isGliding != true) return null
-        val stroke = engine.takePendingLive() ?: return null
+        // Every stroke's decode is back: the word decided last, if its turn on the strip has come in this
+        // frame ([GlideLiveGuess.due]; its glideLiveDue message may run only after the frame).
+        val stroke = engine.takePendingLive() ?: return glideLiveGuess.due(SystemClock.uptimeMillis()).also {
+            scheduleGlideLiveDue()
+        }?.let { GlideRules.applyShift(it, glideLiveShift, primaryLanguage.locale) }
         val started = System.nanoTime()
         val decoded = engine.decodeLiveNow(stroke, glideContext) ?: return null
-        val guess = glideLiveGuess.next(decoded)
+        glideLiveShift = stroke.shift
+        val guess = glideLiveGuess.next(decoded, SystemClock.uptimeMillis())
+        scheduleGlideLiveDue()
         glideOnsetLog { "decodeNow ${stroke.size} -> $guess in ${(System.nanoTime() - started) / 1000} us" }
         return guess?.let { GlideRules.applyShift(it, stroke.shift, primaryLanguage.locale) }
     }
@@ -3627,6 +3665,20 @@ class FrogKeyboardService :
         android.util.Log.d("FrogGlideOnset", "${SystemClock.uptimeMillis()} ${glideOnset.phase} ${event()}")
     }
 
+    /** Asks for [glideLiveDue] when [glideLiveGuess] keeps a word waiting for the strip's clock, else for none. */
+    private fun scheduleGlideLiveDue() {
+        mainHandler.removeCallbacks(glideLiveDue)
+        val at = glideLiveGuess.dueAt
+        if (at != GlideLiveGuess.NO_TIME) mainHandler.postAtTime(glideLiveDue, at)
+    }
+
+    /** The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's alternatives now. */
+    private fun endGlideLoneWord(refresh: Boolean = true) {
+        if (!glideLoneWord.end()) return
+        strip?.removeCallbacks(glideLoneWordEnd)
+        if (refresh) refreshStrip()
+    }
+
     /**
      * [word] is the live word now ([glideOnset] decides when). The stroke's first makes the glide input:
      * the toolbar and an Undo chip give way to it. [thisFrame]: the strip is rebuilt now, in the frame
@@ -3636,6 +3688,9 @@ class FrogKeyboardService :
         if (glideLive.singleOrNull() == word) return
         if (glideLive.isEmpty()) glideIsInput()
         glideLive = listOf(word)
+        // The live word's turns count from when it reaches the strip ([glideOnset] may have held it).
+        glideLiveGuess.reachedStrip(SystemClock.uptimeMillis())
+        scheduleGlideLiveDue()
         if (thisFrame) refreshStripNow() else refreshStrip()
     }
 
@@ -3647,6 +3702,8 @@ class FrogKeyboardService :
 
     override fun onGlideCancel() {
         glideOnset.end()
+        mainHandler.removeCallbacks(glideLiveDue)
+        endGlideLoneWord()
         glideEngine?.cancelLive()
         glideContext = null
         glideContextSeq++
@@ -3658,6 +3715,7 @@ class FrogKeyboardService :
 
     override fun onGlideEnd(stroke: GlideStroke): Boolean {
         glideOnset.end()
+        mainHandler.removeCallbacks(glideLiveDue)
         val engine = glideEngine ?: return false
         engine.cancelLive()
         glideLive = emptyList()
@@ -3711,6 +3769,13 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
+        // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots).
+        val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: SystemClock.uptimeMillis()
+        val loneUntil = glideLoneWord.lifted(word, liftAt)
+        strip?.let {
+            it.removeCallbacks(glideLoneWordEnd)
+            it.postDelayed(glideLoneWordEnd, (loneUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        }
         refreshStrip()
         return true
     }
@@ -3723,12 +3788,26 @@ class FrogKeyboardService :
     private fun requestGlideContext() {
         val seq = ++glideContextSeq
         glideContext = null
+        glideContextLateSeq = 0
         if (suggestionsOff) return
         val context = if (composing.isNotEmpty()) {
             (composingContext ?: TypingContext.NONE).then(composing.toString())
         } else {
-            lastCommittedWord ?: TextRules.typingContext(currentInputConnection?.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: return)
+            // The mirror's text while it follows the cursor: the touch-down asks the editor nothing. Not
+            // known: the editor is read after the ribbon's first frame ([glideContextLate]); the live
+            // decode starts without context until then.
+            lastCommittedWord ?: TextRules.typingContext(
+                GlideContextRead.atStart(beforeCursor) ?: run {
+                    glideContextLateSeq = seq
+                    return
+                },
+            )
         }
+        askGlideContext(context, seq)
+    }
+
+    /** [context]'s predictions as the glide's next-word context, if this glide ([seq]) is still the one asking. */
+    private fun askGlideContext(context: TypingContext, seq: Int) {
         if (context.previous == null) return
         val query = SuggestionEngine.Query("", context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
         val ready = suggestionEngine.latest(query)
@@ -3740,6 +3819,21 @@ class FrogKeyboardService :
     }
 
     private fun glideContextOf(predictions: List<String>): GestureDecoder.Context? = GlideRules.contextOf(predictions)
+
+    /** The glide ([glideContextSeq]) whose context waits for an editor read ([glideContextLate]), 0 for none. */
+    private var glideContextLateSeq = 0
+
+    /**
+     * After the ribbon's first frame: the editor read [requestGlideContext] left out at the touch-down,
+     * handed to the mirror too ([GlideContextRead.late]) so the next glide finds it warm.
+     */
+    private val glideContextLate = Runnable {
+        val seq = glideContextLateSeq
+        glideContextLateSeq = 0
+        if (seq == 0 || seq != glideContextSeq || keys?.glide?.isGliding != true) return@Runnable
+        val read = GlideContextRead.late(beforeCursor, currentInputConnection, CONTEXT_CHARS) ?: return@Runnable
+        askGlideContext(TextRules.typingContext(read), seq)
+    }
 
     /** The editor as [GlideSession] sees it. */
     private fun glideEditor(ic: InputConnection): GlideEditor = object : GlideEditor {
@@ -3950,10 +4044,10 @@ class FrogKeyboardService :
         val emoji = glideEngine?.let { stripEmojiFor(word, it.emojiFor(word)) }
         // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages,
         // nor when the blocklist flags it or the person removed it from the strip.
-        val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages) {
-            glideSession.isRemoved(it) || suggestionEngine.isBlocked(it) || glideEngine?.hides(it) == true
-        }
-        return GlideRules.afterGlideSlots(word, alternatives, emoji)
+        val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
+        // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another.
+        val sinceLift = glideLoneWord.sinceLift(word, SystemClock.uptimeMillis())
+        return GlideRules.afterLiftSlots(word, alternatives, emoji, sinceLift)
     }
 
     // Password managers ----------------------------------------------------------------------------
