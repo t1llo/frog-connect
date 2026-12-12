@@ -553,7 +553,10 @@ object GlideRules {
      * Frog's lift reaches the screen some 15-20 ms after it is handled. r22 first counted 33 ms from the
      * handled lift (r22c light: the alternatives in the last growth's frame, 0 ms, the word never drawn
      * alone), then from the strip's first rebuild after it (r22d: 80/117 ms after the last growth, 132-207
-     * after the UP); r23 counts from the handled lift again, with the frame's minimum on top.
+     * after the UP); r23 counts from the handled lift again, with the frame's minimum on top. The handled
+     * lift is taken before the final decode and the commit (FrogKeyboardService.onGlideEnd), as Gboard's
+     * 78 ms from the UP includes its own: a slow decode eats into the time alone, never below
+     * [LONE_MIN_SHOWN_MS].
      */
     const val LONE_WORD_MS = 60L
 
