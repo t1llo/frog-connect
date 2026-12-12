@@ -85,13 +85,14 @@ object GlideRules {
     }
 
     /**
-     * The strip [msSinceLift] ms after a glided [word] was typed (r22): for the first [LONE_WORD_MS] the
+     * The strip after a glided [word] was typed, the word having shown alone for [msAlone] ms (r22,
+     * [GlideLoneWord.sinceShown]): for the first [LONE_WORD_MS] the
      * typed word alone and centred, as the live word was ([liveSlots]), so the lift's word is on the strip
      * even when the last live word was another (one decided less than [LIVE_LIFT_GAP_MS] before the lift
      * waits for it); then the word's [alternatives] and [emoji] ([afterGlideSlots]), never hidden longer.
      */
-    fun afterLiftSlots(word: String, alternatives: List<String>, emoji: String?, msSinceLift: Long): TextRules.StripSlots =
-        if (msSinceLift in 0 until LONE_WORD_MS) liveSlots(word) else afterGlideSlots(word, alternatives, emoji)
+    fun afterLiftSlots(word: String, alternatives: List<String>, emoji: String?, msAlone: Long): TextRules.StripSlots =
+        if (msAlone in 0 until LONE_WORD_MS) liveSlots(word) else afterGlideSlots(word, alternatives, emoji)
 
     /**
      * Whether the strip offers [alternative] for a glided [word]: not the word itself in another case,

@@ -3776,15 +3776,10 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
-        // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots),
-        // counted from now: the lift is often handled well after its event time.
-        val handledAt = SystemClock.uptimeMillis()
-        val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: handledAt
-        val loneUntil = glideLoneWord.lifted(word, liftAt, handledAt)
-        strip?.let {
-            it.removeCallbacks(glideLoneWordEnd)
-            it.postDelayed(glideLoneWordEnd, (loneUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L))
-        }
+        // The typed word alone on the strip for its first frames, then its alternatives: the time alone
+        // starts with the rebuild that first shows it (glideStripSlots).
+        glideLoneWord.lifted(word)
+        strip?.removeCallbacks(glideLoneWordEnd)
         refreshStrip()
         return true
     }
@@ -4055,8 +4050,13 @@ class FrogKeyboardService :
         // nor when the blocklist flags it or the person removed it from the strip.
         val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
         // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another.
-        val sinceLift = glideLoneWord.sinceLift(word, SystemClock.uptimeMillis())
-        return GlideRules.afterLiftSlots(word, alternatives, emoji, sinceLift)
+        // This rebuild is the first to show it alone (0 ms): its time counts from here.
+        val alone = glideLoneWord.sinceShown(word, SystemClock.uptimeMillis())
+        if (alone == 0L) strip?.let {
+            it.removeCallbacks(glideLoneWordEnd)
+            it.postDelayed(glideLoneWordEnd, GlideRules.LONE_WORD_MS)
+        }
+        return GlideRules.afterLiftSlots(word, alternatives, emoji, alone)
     }
 
     // Password managers ----------------------------------------------------------------------------
