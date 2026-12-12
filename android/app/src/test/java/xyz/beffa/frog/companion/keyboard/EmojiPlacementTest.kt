@@ -74,12 +74,30 @@ class EmojiPlacementTest {
 
     @Test fun thePressedTileEndsOnAWholePixel() {
         // skin_tone r21c, both themes: Gboard's held column-0 tile fills x 15-130 (its right edge at
-        // 131), the cell running from 15 to 131.67 px.
-        val cellW = 1050f / 9f
-        assertEquals(15f, EmojiPanelLayout.pressedTileLeft(15f), 0f)
-        assertEquals(131f, EmojiPanelLayout.pressedTileRight(15f + cellW), 0f)
-        // Neighbouring tiles share their whole-pixel edge.
-        assertEquals(EmojiPanelLayout.pressedTileRight(15f + cellW), EmojiPanelLayout.pressedTileLeft(15f + cellW), 0f)
-        assertEquals(248f, EmojiPanelLayout.pressedTileRight(15f + 2 * cellW), 0f)
+        // 131), the cell running from 15 to 131.67 px. The grid's own arithmetic at 1080 px (EmojiPanel:
+        // padding 5 dp, nine columns), whose column-0 left is 14.999996 when taken from its centre.
+        val pad = 5f * d
+        val cellW = (1080f - pad * 2f) / 9
+        val edges = listOf(15f, 131f, 248f, 365f, 481f, 598f, 715f, 831f, 948f, 1065f)
+        for (col in 0 until 9) {
+            assertEquals("column $col left", edges[col], EmojiPanelLayout.pressedTileLeft(pad, cellW, col), 0f)
+            assertEquals("column $col right", edges[col + 1], EmojiPanelLayout.pressedTileRight(pad, cellW, col), 0f)
+        }
+    }
+
+    @Test fun pressedTileEdgesAreTheCellEdgesCutDownOnOtherScreens() {
+        // Each edge is the exact cell edge, cut down to a whole pixel; neighbours share theirs.
+        for (density in listOf(2f, 2.625f, 2.75f, 3f, 3.5f, 4f)) {
+            for (width in listOf(720, 1080, 1220, 1344, 1440, 1600)) {
+                val pad = 5f * density
+                val cellW = (width - pad * 2f) / 9
+                for (col in 0 until 9) {
+                    val exact = 5.0 * density + col * ((width - 10.0 * density) / 9.0)
+                    val want = kotlin.math.floor(exact + 1e-6).toFloat()
+                    assertEquals("$width px @$density col $col", want, EmojiPanelLayout.pressedTileLeft(pad, cellW, col), 0f)
+                    assertEquals(EmojiPanelLayout.pressedTileLeft(pad, cellW, col + 1), EmojiPanelLayout.pressedTileRight(pad, cellW, col), 0f)
+                }
+            }
+        }
     }
 }

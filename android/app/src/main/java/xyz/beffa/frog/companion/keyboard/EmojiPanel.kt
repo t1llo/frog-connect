@@ -750,8 +750,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                         val cx = cellCenterX(i - start)
                         if ((si == pressedSection && i == pressedIndex) || (held && si == heldSection && i == heldIndex)) {
                             canvas.drawRoundRect(
-                                EmojiPanelLayout.pressedTileLeft(cx - cellW / 2f), cy - rowH / 2f,
-                                EmojiPanelLayout.pressedTileRight(cx + cellW / 2f), cy + rowH / 2f,
+                                EmojiPanelLayout.pressedTileLeft(gridPadX, cellW, i - start), cy - rowH / 2f,
+                                EmojiPanelLayout.pressedTileRight(gridPadX, cellW, i - start), cy + rowH / 2f,
                                 pressedRadius, pressedRadius, pressPaint,
                             )
                         }

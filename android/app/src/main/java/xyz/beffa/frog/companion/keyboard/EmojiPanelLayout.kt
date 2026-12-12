@@ -458,9 +458,14 @@ object EmojiPanelLayout {
      * at pixel centres, the [PRESSED_RADIUS_DP] tile with its right edge at 131 matches Gboard's four
      * corners but for 20 single arc pixels, at 131.67 it misses 62. The rows are whole pixels already
      * (135 px). Only column 0 was measured; the other columns are taken to cut their edges the same way.
+     * The edges come from the column index, [padX] + [col] x [cellW], not from a cell centre plus or
+     * minus half a cell: that sum carries float error (column 0's left is 14.999996 at 1080 px), and
+     * cutting it down would start the tile a pixel early. [EDGE_SNAP] absorbs that error.
      */
-    fun pressedTileLeft(cellLeft: Float): Float = floor(cellLeft)
-    fun pressedTileRight(cellRight: Float): Float = floor(cellRight)
+    fun pressedTileLeft(padX: Float, cellW: Float, col: Int): Float = floor(padX + col * cellW + EDGE_SNAP)
+    fun pressedTileRight(padX: Float, cellW: Float, col: Int): Float = pressedTileLeft(padX, cellW, col + 1)
+    /** Float error a whole-pixel cell edge may carry ([pressedTileLeft]); far below a pixel's fraction that matters. */
+    private const val EDGE_SNAP = 0.01f
     /** The pressed cell's tone: Gboard's state layer, a quarter of the ink over the surface. */
     const val PRESSED_INK = 0.25f
     /**
