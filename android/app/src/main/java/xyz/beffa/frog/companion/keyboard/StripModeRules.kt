@@ -122,6 +122,16 @@ object StripModeRules {
         if (autofillShowing && chip?.kind != Strip.ChipKind.RESTORE) chip else null
 
     /**
+     * How long a rebuild keeps the strip as it is, untouched and asking for no words, after a swipe across
+     * Delete lifted: until its text shows ([DeleteUndo.msUntilSwipeShows], about a frame), so the strip goes
+     * from the swipe's idle look to that text in one frame, never through next-word predictions or the
+     * toolbar. An answer that comes meanwhile is not needed: the rebuild when the text shows asks for none.
+     * Null when the rebuild goes ahead: no swipe's text to come, or an emoji search, whose strip is its own.
+     */
+    fun holdsForSwipeText(msUntilSwipeShows: Long?, emojiSearch: Boolean): Long? =
+        if (emojiSearch || msUntilSwipeShows == null || msUntilSwipeShows <= 0L) null else msUntilSwipeShows
+
+    /**
      * Whether a rebuild keeps the strip as it is while words not computed yet come ([Words.Hold]): only
      * for a word being [typed] while the strip [showing] is something its words replace, so the first
      * letter never shows a frame of another state (Undo, then the toolbar, then words). Suggestions

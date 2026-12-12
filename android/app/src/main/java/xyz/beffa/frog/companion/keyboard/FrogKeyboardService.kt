@@ -2282,6 +2282,13 @@ class FrogKeyboardService :
             prefetchHeldWords()
             return
         }
+        // A swipe across Delete just lifted: its text shows DeleteUndo.SWIPE_SETTLE_MS later, about a frame
+        // after the lift as on Gboard. Until then the strip keeps the swipe's idle look, nothing in between.
+        StripModeRules.holdsForSwipeText(clipChip.deleteUndo.msUntilSwipeShows(SystemClock.elapsedRealtime()), emojiSearchActive)?.let { ms ->
+            s.removeCallbacks(chipTimer)
+            s.postDelayed(chipTimer, ms)
+            return
+        }
         // Words after a word a held Delete stopped at: a pick puts the space after that word first.
         s.spaceBeforePick = heldDeleteWord.showing(cursorStart(), cursorEnd(), composing.isNotEmpty(), lastCommittedWord) && !emojiSearchActive
         val settling = s.hold == StripHold.SETTLING

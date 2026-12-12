@@ -2,6 +2,7 @@ package xyz.beffa.frog.companion.keyboard
 
 import android.os.Process
 import xyz.beffa.frog.companion.keyboard.glide.GlideLexicon
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -24,6 +25,11 @@ import java.util.concurrent.atomic.AtomicReference
  * [SuggestionLanguage] ids: each reads its dictionary ([SuggestionLanguage.dictionariesFor], Schweizerdeutsch
  * German's), and a primary language of the person's own words gets [newOwnWordsPredictor]'s predictor. [StripTrace] logs each question's way
  * through the queue, the worker and back to [deliver], and every other worker task, when it is on.
+ *
+ * Questions come first ([ordered], [idle]): a question, Space's late answer, a history change and a [prepare]
+ * for other languages keep their order, and the housekeeping ([glideWords], [flush], due saves, [warm], a
+ * [prepare] of what is loaded already) waits until none of those does, so a field's first letter never
+ * queues behind it (r21c: the first words came 130 ms after the first letter's commit, Gboard's within 79).
  *
  * [worker] is the engine's own thread unless one is given (tests). That thread runs at
  * [Process.THREAD_PRIORITY_FOREGROUND] ([raisePriority], called once on it as it starts), so a first
@@ -126,8 +132,40 @@ class SuggestionEngine(
     @Volatile private var drainQueuedAt = 0L
     /** What [glideWords] last queued, with the history changes asked for by then ([requested]). Main thread. */
     private var glideAsked: GlideAsk? = null
+    /** Numbers [glideWords]' tasks as they are queued: a task whose number is not the latest one is stale. */
+    @Volatile private var glideLatest = 0
 
     private data class GlideAsk(val languages: List<String>, val keyLayout: KeyLayout, val minLearned: Int, val generation: Int)
+
+    /** What [prepare] last asked for. Main thread. */
+    private var prepareAsked: PrepareAsk? = null
+
+    private data class PrepareAsk(val languages: List<String>, val keyLayout: KeyLayout)
+
+    /** A predictor [prepare] built that no question has asked yet: [warm]'s, unless a question gets to it first. Worker. */
+    private var unwarmed: Predictor? = null
+
+    /**
+     * The worker's first lane: questions ([drain]), Space's late answers ([answerLate]), history changes
+     * ([learn], [keep], [unlearn], [block]) and a [prepare] for other languages or another layout, first come
+     * first served, so a question sees every change asked before it, and a late answer comes before any
+     * change asked after it.
+     */
+    private val ordered = ConcurrentLinkedQueue<Runnable>()
+
+    /**
+     * The worker's second lane, housekeeping no question needs first: [glideWords], [flush], a due save
+     * ([saveWhenIdle]), [warm], a [prepare] of what is loaded already and the priority trace. Its tasks run
+     * in order, each only when no [ordered] task waits (r21c: a first letter's question no longer waits
+     * behind a field start's).
+     */
+    private val idle = ConcurrentLinkedQueue<Runnable>()
+
+    /**
+     * One turn of [worker]: the next [ordered] task, else the next [idle] one. Each task queues one turn, so
+     * every task runs, and a task given to [worker] itself (tests) still runs after every task queued before it.
+     */
+    private val turn = Runnable { (ordered.poll() ?: idle.poll())?.run() }
 
     /**
      * A question waiting for the worker; [direct] answers on the worker instead of on [deliver]. A strip
@@ -162,12 +200,40 @@ class SuggestionEngine(
 
     /**
      * Loads [languages] ahead of the first keystroke. A predictor built or rebuilt here answers one
-     * throwaway question at once ([warm]), so the field's first real one does not pay for its first use.
+     * throwaway question ([warm]), so the field's first real one does not pay for its first use.
+     *
+     * Other languages or another layout than the last call's go in the [ordered] lane: a question asked
+     * after it is answered by the predictor it builds. The same ones (every field start) are housekeeping
+     * ([idle]): the worker has them unless a question for other languages replaced them since, and a first
+     * letter's question goes first. The warm-up is housekeeping either way.
      */
-    fun prepare(languages: List<String>, keyLayout: KeyLayout) = enqueue("prepare") {
+    fun prepare(languages: List<String>, keyLayout: KeyLayout) {
+        val ask = PrepareAsk(languages, keyLayout)
+        val queued = StripTrace.stamp()
+        if (ask == prepareAsked) {
+            enqueue("prepare", idle = true) {
+                build(languages, keyLayout)
+                warmBuilt(queued)
+            }
+            return
+        }
+        prepareAsked = ask
+        enqueue("prepare") { build(languages, keyLayout) }
+        execute(idle = true) { warmBuilt(queued) }
+    }
+
+    /** [predictorFor], noting a predictor built here for [warmBuilt]. */
+    private fun build(languages: List<String>, keyLayout: KeyLayout) {
         val before = predictor
         val built = predictorFor(languages, keyLayout)
-        if (built != null && built !== before) warm(built)
+        if (built != null && built !== before) unwarmed = built
+    }
+
+    /** [warm]s the predictor [build] made, unless a question has asked it since or it was replaced; [queued] for [StripTrace]. */
+    private fun warmBuilt(queued: Long) {
+        val p = unwarmed ?: return
+        unwarmed = null
+        if (p === predictor) warm(p, queued)
     }
 
     /**
@@ -177,9 +243,10 @@ class SuggestionEngine(
      * words came 95-139 ms after the first key on the device, the predictor itself a few ms on the JVM). It
      * sets nothing the strip reads ([last], [requested], [applied]) and delivers nothing.
      */
-    private fun warm(p: Predictor) {
-        if (!StripTrace.on) return warmOnce(p)
-        StripTrace.task("warm", StripTrace.stamp()) { warmOnce(p) }
+    private fun warm(p: Predictor, queued: Long) {
+        // Asked with the trace off ([queued] 0), it is not traced, as every task queued then.
+        if (!StripTrace.on || queued == 0L) return warmOnce(p)
+        StripTrace.task("warm", queued, StripTrace.IDLE) { warmOnce(p) }
     }
 
     private fun warmOnce(p: Predictor) {
@@ -188,7 +255,7 @@ class SuggestionEngine(
 
     /** Logs the worker thread's priority from the worker, when [StripTrace] is on. */
     fun tracePriority() {
-        if (StripTrace.on) execute { StripTrace.priority("worker") }
+        if (StripTrace.on) execute(idle = true) { StripTrace.priority("worker") }
     }
 
     /** The newest answer, when it answers [query]. */
@@ -288,8 +355,10 @@ class SuggestionEngine(
             return true
         }
         drainQueuedAt = StripTrace.stamp()
-        return execute(::drain)
+        return execute(drainTask)
     }
+
+    private val drainTask = Runnable { drain() }
 
     /**
      * Counts a committed [word] (weight > 1 for explicit choices; [picked] for a next-word prediction
@@ -348,6 +417,11 @@ class SuggestionEngine(
      * call was for, no learn, keep, unlearn or block asked for since. Every field start asks (r16: the
      * task, a walk over the whole history, sat in the worker's queue ahead of the first letter's question).
      * Returns whether a task was queued.
+     *
+     * A task whose call a newer one followed before it ran does nothing: in the [idle] lane it can run after
+     * a newer [prepare], and building its own languages' predictor again would drop that prepare's (r22
+     * review: languages A, B, C before the worker got to it built C twice, the second time never warmed).
+     * The newer call hands [onReady] its words. A predictor a task does build is warmed ([warmBuilt]).
      */
     fun glideWords(
         languages: List<String>,
@@ -358,8 +432,14 @@ class SuggestionEngine(
     ): Boolean {
         val ask = GlideAsk(languages, keyLayout, minLearned, requested)
         if (unlessUnchanged && ask == glideAsked) return false
-        val queued = enqueue("glideWords") {
-            predictorFor(languages, keyLayout)
+        // Set before the task is queued, which the worker may run at once.
+        val serial = ++glideLatest
+        val asked = StripTrace.stamp()
+        val queued = enqueue("glideWords", idle = true) {
+            if (serial != glideLatest) return@enqueue
+            val before = predictor
+            build(languages, keyLayout)
+            if (predictor !== before) execute(idle = true) { warmBuilt(asked) }
             val glide = HashMap<String, GlideLexicon>()
             for (dictionary in SuggestionLanguage.dictionariesFor(languages)) lexicons[dictionary]?.let { glide[dictionary] = it.glideLexicon() }
             val own = SuggestionLanguage.ownWordsFirst(languages)
@@ -374,7 +454,7 @@ class SuggestionEngine(
     }
 
     /** Writes the history if anything changed. */
-    fun flush() = enqueue("flush") { if (unsaved > 0) save() }
+    fun flush() = enqueue("flush", idle = true) { if (unsaved > 0) save() }
 
     fun close() {
         flush()
@@ -387,7 +467,7 @@ class SuggestionEngine(
         val request = pending.getAndSet(null) ?: return
         computingGeneration = applied
         computing = request
-        val started = StripTrace.drain(request.id, queuedAt, request.askedAt)
+        val started = StripTrace.drain(request.id, queuedAt, request.askedAt, if (StripTrace.on) idle.size else -1)
         val cpu = StripTrace.cpuStamp()
         val answer = try {
             compute(request.query)
@@ -412,6 +492,8 @@ class SuggestionEngine(
     private fun compute(query: Query): Answer {
         val gen = applied
         val p = predictorFor(query.languages, query.keyLayout)
+        // A question warms the predictor it asks: the warm-up queued behind it has nothing left to do.
+        if (p != null && p === unwarmed) unwarmed = null
         val answer = when {
             p == null -> Answer(query, WordPredictor.Result.EMPTY, emptyList(), gen)
             query.typed.isEmpty() -> Answer(query, WordPredictor.Result.EMPTY, p.predict(query.context, PREDICTIONS), gen)
@@ -459,12 +541,12 @@ class SuggestionEngine(
      */
     private fun saveWhenIdle() {
         val queued = StripTrace.stamp()
-        execute {
+        execute(idle = true) {
             when {
                 unsaved == 0 -> Unit
                 pending.get() != null -> saveWhenIdle()
                 // Traced, the save is wrapped in a lambda; untraced, it allocates nothing more than it did.
-                StripTrace.on -> StripTrace.task("save", queued) { save() }
+                StripTrace.on -> StripTrace.task("save", queued, StripTrace.IDLE) { save() }
                 else -> save()
             }
         }
@@ -475,7 +557,7 @@ class SuggestionEngine(
         val g = ++requested
         val queued = StripTrace.stamp()
         execute {
-            StripTrace.task(name, queued, block)
+            StripTrace.task(name, queued, StripTrace.ORDERED, block)
             applied = g
         }
     }
@@ -486,18 +568,27 @@ class SuggestionEngine(
     }
 
     /**
-     * Queues a worker task other than a question; [name] names it for [StripTrace]. With the trace off when
-     * it is queued, [block] goes to the worker as it is (no wrapper) and is not traced.
+     * Queues a worker task other than a question, in the [idle] lane when [idle], else in the [ordered] one;
+     * [name] names it for [StripTrace]. With the trace off when it is queued, [block] goes to the worker as it
+     * is (no wrapper) and is not traced.
      */
-    private fun enqueue(name: String, block: () -> Unit): Boolean {
-        if (!StripTrace.on) return execute(block)
+    private fun enqueue(name: String, idle: Boolean = false, block: () -> Unit): Boolean {
+        if (!StripTrace.on) return execute(idle, block)
         val queued = StripTrace.stamp()
-        return execute { StripTrace.task(name, queued, block) }
+        val lane = if (idle) StripTrace.IDLE else StripTrace.ORDERED
+        return execute(idle) { StripTrace.task(name, queued, lane, block) }
     }
 
-    private fun execute(block: () -> Unit): Boolean = execute(Runnable(block))
+    private fun execute(idle: Boolean = false, block: () -> Unit): Boolean = execute(Runnable(block), idle)
 
-    private fun execute(task: Runnable): Boolean = runCatching { worker.execute(task) }.isSuccess
+    /** Puts [task] in its lane and queues a [turn] for it; false, and nothing queued, once the worker is shut down. */
+    private fun execute(task: Runnable, idle: Boolean = false): Boolean {
+        val lane = if (idle) this.idle else ordered
+        lane.add(task)
+        if (runCatching { worker.execute(turn) }.isSuccess) return true
+        lane.remove(task)
+        return false
+    }
 
     companion object {
         /**

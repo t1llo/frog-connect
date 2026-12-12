@@ -14,14 +14,27 @@ import xyz.beffa.frog.companion.keyboard.glide.GlideLiveRequests
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideStrokeLog
 import xyz.beffa.frog.companion.keyboard.glide.LearnedLexicon
+import java.util.concurrent.Executor
 
 /**
  * The keyboard service's side of glide typing: builds the [GlideIndex] from the dictionary's words on a
  * background thread, decodes a finished glide on the main thread (well under a millisecond, so the word
  * is there the moment the finger lifts and always before the next key), and decodes glides in progress
  * on the background thread for the live strip, dropping results a newer request has overtaken.
+ *
+ * [prepare] builds everything on the background thread, the main thread's decoders included, and the
+ * main thread only takes them over ([MainDecoders]): nothing is built on the main thread while a field's
+ * first letter may be handled there. [background] and [mainThread] stand in for the two threads in tests
+ * ([newDecoder] counts what is built where); the keyboard's engine has the 'frog-glide' thread and the
+ * main looper.
  */
-class GlideEngine {
+class GlideEngine internal constructor(
+    background: Executor?,
+    mainThread: Executor?,
+    private val newDecoder: (List<GlideIndex>) -> GestureDecoder = ::GestureDecoder,
+) {
+    constructor() : this(null, null)
+
     private class Indexes(
         val baseKey: String,
         val base: GlideIndex,
@@ -38,9 +51,20 @@ class GlideEngine {
         val all: List<GlideIndex> = listOfNotNull(base, learned)
     }
 
-    private val thread = HandlerThread("frog-glide").apply { start() }
-    private val worker = Handler(thread.looper)
-    private val main = Handler(Looper.getMainLooper())
+    // Made at first use, so a test's engine (its own executors) never touches the Android classes.
+    private val thread by lazy { HandlerThread("frog-glide").apply { start() } }
+    private val worker by lazy { Handler(thread.looper) }
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    /** Where [prepare] builds: the 'frog-glide' thread, in order with [decodeLive]'s decodes. */
+    private val prepareOn: Executor = background ?: Executor { worker.post(it) }
+    /** Where [prepare] hands its decoders over: the main thread. */
+    private val mainOn: Executor = mainThread ?: Executor { main.post(it) }
+
+    /**
+     * An index with the main thread's decoders for it ([mainDecoders]), built together on the background
+     * thread: the main thread takes them over with three assignments.
+     */
+    private class MainDecoders(val forIndexes: Indexes, val whole: GestureDecoder, val open: GestureDecoder)
 
     @Volatile private var indexes: Indexes? = null
     private var mainDecoder: GestureDecoder? = null
@@ -75,7 +99,7 @@ class GlideEngine {
         onReady: () -> Unit,
     ) {
         val baseKey = keyChars + "|" + languages.joinToString(",")
-        worker.post {
+        prepareOn.execute {
             // Tasks run in order, so a repeated request finds the index the previous one built.
             val reused = indexes?.takeIf { it.baseKey == baseKey }
             val withLanguage = if (reused != null) null else languages.mapNotNull { lang -> CoreWords.withCoreWords(lang, lexiconFor(lang))?.let { lang to it } }
@@ -94,9 +118,15 @@ class GlideEngine {
                 val beginnings = reused?.beginnings ?: GlideIndex.beginnings(base)
                 indexes = Indexes(baseKey, base, learnedIndex?.takeIf { it.wordCount > 0 }, sources, sourceLanguages, languages, learnedWords, beginnings)
             }
-            main.post {
-                // The main thread's decoders now, not in the first frame that needs one ([decodeLiveNow]).
-                indexes?.let { mainDecoders(it) }
+            // The main thread's decoders, built here: the main thread only swaps them in, not in the first
+            // frame that needs one ([decodeLiveNow]) nor while it handles a key.
+            val built = indexes?.let { MainDecoders(it, newDecoder(it.all), newDecoder(listOf(it.beginnings))) }
+            mainOn.execute {
+                if (built != null) {
+                    mainDecoder = built.whole
+                    mainOpenDecoder = built.open
+                    mainDecoderFor = built.forIndexes
+                }
                 onReady()
             }
         }
@@ -190,15 +220,23 @@ class GlideEngine {
         return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
     }
 
-    /** The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index. */
+    /**
+     * The main thread's whole-word decoder for [current] (and [mainOpenDecoder] with it), made once per index:
+     * the ones [prepare] built off the main thread and handed over, or, for an index whose decoders are still
+     * on their way (a decode in the moment between the two), made here.
+     */
     private fun mainDecoders(current: Indexes): GestureDecoder {
         mainDecoder?.takeIf { mainDecoderFor === current }?.let { return it }
-        return GestureDecoder(current.all).also {
+        return newDecoder(current.all).also {
             mainDecoder = it
-            mainOpenDecoder = GestureDecoder(current.beginnings)
+            mainOpenDecoder = newDecoder(listOf(current.beginnings))
             mainDecoderFor = current
         }
     }
+
+    /** Whether the main thread holds decoders for the index in place ([mainDecoders] builds nothing). Main thread; tests. */
+    internal val mainDecodersReady: Boolean
+        get() = indexes.let { it != null && mainDecoderFor === it }
 
     /** Drops pending live results (the glide ended or was cancelled). */
     fun cancelLive() {
