@@ -1840,6 +1840,10 @@ class GlideOnsetDetailTest(unittest.TestCase):
             # the head trails the finger by the 84 ms from the preview to the ribbon all along
             self.assertAlmostEqual(s['head_lag_px'], 67, delta=14)
             self.assertAlmostEqual(s['head_lag_ms'], 84, delta=M.FRAME_MS)
+            lo, hi = s['head_lag_range_px']
+            self.assertLessEqual(lo, s['head_lag_iqr_px'][0])
+            self.assertGreaterEqual(lo, -M.GEOM['head_ahead_px'])
+            self.assertLess(hi - lo, 40)  # a steady lag: a narrow spread
 
     def test_project_on_path_keeps_the_window_around_the_finger(self):
         np = M._np()
@@ -1847,6 +1851,27 @@ class GlideOnsetDetailTest(unittest.TestCase):
         ys, xs = np.array([1800]), np.array([200])
         self.assertEqual(list(M.project_on_path(ys, xs, loop, 100)), [100.0])  # the way out, not the way back
         self.assertEqual(list(M.project_on_path(ys, xs, loop, 1080)), [1080.0])
+
+    def test_head_lag_ignores_ink_at_a_corner_ahead_of_the_finger(self):
+        # 'hello' turning back: out along y 1800 to x 500 (1 px/ms), back along y 1820. At 300 ms the finger is
+        # at x 400 (arc 300), the trail's head at x 350 (lag 50 px); ink at the bend (x 486-500, y 1812) is
+        # nearest the way back (arc about 420), which a 250 px window ahead read as a head 120 px ahead.
+        np = M._np()
+
+        class Fr:
+            times = [0.0, 0.3]
+
+            def rgb(self, i):
+                return np.zeros((2412, 1080, 3), dtype=np.int16)
+        path = [(k * 10, 100 + k * 10, 1800) for k in range(41)] + [(400 + k * 10, 500 - k * 10, 1820) for k in range(1, 41)]
+        xs = np.concatenate([np.arange(250, 351), np.arange(250, 351), np.arange(486, 501), np.arange(486, 501)])
+        ys = np.concatenate([np.full(101, 1800), np.full(101, 1801), np.full(15, 1812), np.full(15, 1813)])
+        r = M.ribbon_head(Fr(), None, 0, 1, 0.0, path, {1: (ys, xs)})
+        self.assertAlmostEqual(r['head_lag_px'], 50, delta=3)
+        self.assertEqual(r['head_lag_frames'], 1)
+        self.assertAlmostEqual(r['head_lag_range_px'][0], r['head_lag_px'])
+        wide = dict(M.GEOM, head_ahead_px=250)
+        self.assertLess(M.ribbon_head(Fr(), None, 0, 1, 0.0, path, {1: (ys, xs)}, g=wide)['head_lag_px'], -100)  # the old reading
 
     def test_detail_and_lone_word_lines(self):
         def rec(slots, up=(None, None)):
@@ -1857,6 +1882,10 @@ class GlideOnsetDetailTest(unittest.TestCase):
         v = M.verdicts({'rec_glide': {('gboard', 'light'): rec([0, 44], (118, 86)), ('frog', 'light'): rec([0, 0], (32, 50))}})
         self.assertIn('GLIDE ONSET DETAIL (light): stroke 1 Gboard 2 previews, span 61 / blank 40 / touch -> trail 101 ms, first '
                       'ribbon x 524-664, head 135 vs finger 234 px, head lag 235 px (130 ms); Frog 2 previews', v[-2])
+        r = rec([0, 0])
+        r['strokes'][0].update(head_lag_iqr_px=(40, 120), head_lag_range_px=(-20, 180), head_lag_frames=14)
+        v2 = M.verdicts({'rec_glide': {('gboard', 'light'): r, ('frog', 'light'): rec([0, 0])}})
+        self.assertIn('head lag 235 px (130 ms, IQR 40..120, range -20..180 px, 14 frames); Frog', v2[-2])
         self.assertEqual(v[-1], "LONE WORD AFTER LIFT (light): last growth -> three slots Gboard 0/44 (median 22), Frog 0/0 (median 0) "
                                 "ms; from the scripted UP Gboard 118/86, Frog 32/50 ms (gate: Frog's median within 25 ms of "
                                 "Gboard's): pass")

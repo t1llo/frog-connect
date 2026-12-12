@@ -112,9 +112,12 @@ GEOM = {
     # frame before the touch) or head_near_px (a frame's new trail pixels). The head is the farthest arc of
     # the first ribbon, and the head_pct percentile of a frame's new pixels when it has more than
     # head_fresh_min of them and more than head_min_px near the path; the stroke's head lag is the median
-    # over its frames with the first and last head_trim of them left out.
+    # over its frames with the first and last head_trim of them left out, printed with its spread. A frame's
+    # head looks at most head_ahead_px (about a frame of finger travel) ahead of the finger, not head_window's
+    # 250: at a corner ('hello', 'world' turning back) ink near the bend projects onto the next segment and
+    # reads as a head up to 250 px ahead of the finger (r21c: lags of -247 px inside a stroke).
     'head_window': (500, 250), 'ribbon_near_px': 30, 'head_near_px': 12, 'head_fresh_min': 200,
-    'head_min_px': 100, 'head_pct': 98, 'head_trim': 0.2,
+    'head_min_px': 100, 'head_pct': 98, 'head_trim': 0.2, 'head_ahead_px': 40,
     # Live words: the strip's centre; a new state when the mean |luma diff| to the previous frame > live_diff.
     'live_box': (300, 1545, 780, 1615), 'live_diff': 2.0,
     'live_cell_box': (150, 1540, 930, 1620),  # what a live-word sheet cell shows
@@ -1362,7 +1365,7 @@ def ribbon_head(fr, touch, first, last, touch_s, path, fresh_px, g=GEOM):
     Without a scripted path only the x-extent."""
     np = _np()
     out = {'ribbon_x': None, 'ribbon_head_arc': None, 'finger_arc': None, 'head_lag_px': None, 'head_lag_ms': None,
-           'head_lag_frames': 0}
+           'head_lag_frames': 0, 'head_lag_iqr_px': None, 'head_lag_range_px': None}
     ty0, ty1 = g['trail_y']
     before = max(0, (first if touch is None else touch) - 1)
     rb, rf = fr.rgb(before)[ty0:ty1], fr.rgb(first)[ty0:ty1]
@@ -1381,20 +1384,27 @@ def ribbon_head(fr, touch, first, last, touch_s, path, fresh_px, g=GEOM):
     t, _, _, arc = path_arcs(path)
     speed = float(arc[-1] / (t[-1] - t[0])) if t[-1] > t[0] else None
     lags = []
+    ahead = g['head_ahead_px']
+    gh = dict(g, head_window=(g['head_window'][0], ahead))  # a frame's head: about a frame of travel ahead at most
     for j in range(first, last + 1):
         ms = (times[j] - touch_s) * 1000
         if j not in fresh_px or ms > t[-1] - t[0]:  # only while the finger moves: after it stops the trail catches up
             continue
         f = finger_arc(path, ms)
-        a = project_on_path(fresh_px[j][0], fresh_px[j][1], path, f, g)
+        a = project_on_path(fresh_px[j][0], fresh_px[j][1], path, f, gh)
         if len(a) > g['head_min_px']:
-            lags.append(f - float(np.percentile(a, g['head_pct'])))
+            lag = f - float(np.percentile(a, g['head_pct']))
+            if lag >= -ahead:
+                lags.append(lag)
     if lags:
         cut = int(len(lags) * g['head_trim']) if len(lags) > 5 else 0
         mid = lags[cut:len(lags) - cut] or lags
         out['head_lag_px'] = statistics.median(mid)
         out['head_lag_ms'] = None if not speed else out['head_lag_px'] / speed
         out['head_lag_frames'] = len(lags)
+        q1, q3 = np.percentile(lags, [25, 75])
+        out['head_lag_iqr_px'] = (float(q1), float(q3))
+        out['head_lag_range_px'] = (float(min(lags)), float(max(lags)))
     return out
 
 
@@ -2442,10 +2452,14 @@ def _glide_detail_verdicts(gl):
 
         def detail(st):
             x = st.get('ribbon_x')
+            iqr, rng = st.get('head_lag_iqr_px'), st.get('head_lag_range_px')
+            spread = '' if not iqr or not rng else ', IQR %.0f..%.0f, range %.0f..%.0f px, %d frames' % (
+                tuple(iqr) + tuple(rng) + (st.get('head_lag_frames', 0),))
             return ('%d previews, span %s / blank %s / touch -> trail %s ms, first ribbon x %s, head %s vs finger %s px, '
-                    'head lag %s px (%s ms)' % (st['onset_previews'], _f(st['preview_span_ms']), _f(st['blank_ms']),
-                                                _f(st['onset_ms']), '-' if not x else '%d-%d' % tuple(x), _f(st.get('ribbon_head_arc')),
-                                                _f(st.get('finger_arc')), _f(st.get('head_lag_px')), _f(st.get('head_lag_ms'))))
+                    'head lag %s px (%s ms%s)' % (st['onset_previews'], _f(st['preview_span_ms']), _f(st['blank_ms']),
+                                                  _f(st['onset_ms']), '-' if not x else '%d-%d' % tuple(x), _f(st.get('ribbon_head_arc')),
+                                                  _f(st.get('finger_arc')), _f(st.get('head_lag_px')), _f(st.get('head_lag_ms')),
+                                                  spread))
         parts = []
         for k in range(max(len(G['strokes']), len(F['strokes']))):
             a = G['strokes'][k] if k < len(G['strokes']) else None
@@ -3230,6 +3244,8 @@ def report(results):
                     _f(s(r)['ribbon_head_arc']), _f(s(r)['finger_arc']))),
                 ('  head lag px / ms', lambda r, s=s: '-' if not s(r) or 'head_lag_px' not in s(r) else '%s / %s' % (
                     _f(s(r)['head_lag_px']), _f(s(r)['head_lag_ms']))),
+                ('  head lag IQR px (n)', lambda r, s=s: '-' if not s(r) or not s(r).get('head_lag_iqr_px') else '%.0f..%.0f (%d)' % (
+                    tuple(s(r)['head_lag_iqr_px']) + (s(r)['head_lag_frames'],))),
                 ('  scripted UP -> 3 slots ms', lambda r, s=s: '-' if not s(r) else _f(s(r).get('up_to_slots_ms'))),
                 ('  live changes ms', lambda r, s=s: '-' if not s(r) or 'live' not in s(r) else (' '.join('%.0f' % v for v in s(r)['live']['changes_ms']) or '-')[:23]),
                 ('  live min gap / hold ms', lambda r, s=s: '-' if not s(r) or 'live' not in s(r) else '%s / %s @%s' % (
