@@ -1283,7 +1283,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             pendingCursor += steps
         }
         override fun showMoreKeys(pointer: Int, slot: Slot, items: List<String>, panel: MoreKeysPanel) {
-            overlay?.showChoices(panel, overlayDx(), overlayDy(), items.map(::display))
+            overlay?.showChoices(panel, overlayDx(), overlayDy(), items.map(::display), pointer)
         }
         override fun selectMoreKey(index: Int) {
             overlay?.selectChoice(index)
@@ -1776,10 +1776,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         gboardScheme = theme.style == KeyboardThemeStyle.DYNAMIC || theme.style == KeyboardThemeStyle.CLEAN,
     )
     /**
-     * The panel's pop-in step per drawn frame ([MoreKeysStyle.PopInClock]): the first drawn frame shows
-     * the first step, each later frame at most the next, at rest from the fourth.
+     * The panel's pop-in step per drawn frame ([MoreKeysStyle.PopInClock]): no panel in frames before
+     * [MoreKeysStyle.PANEL_SHOW_LAG_MS] after it opened (the long-pressed key's bubble still drawn), then
+     * the first step in the first frame at or after it, with that bubble gone, each later frame at most
+     * the next, at rest from the fourth ([PanelReveal]).
      */
-    private val popIn = MoreKeysStyle.PopInClock()
+    private val reveal = PanelReveal()
     /** Tells the lingering panel's hook at the start of its last frame, before it is drawn ([LingerClose.runLastFrame]). */
     private val lastFrame: Choreographer.FrameCallback = Choreographer.FrameCallback { panelClose.runLastFrame(panelUp = choicesPanel != null) }
     /** Removes the lingering panel at the start of the frame it is gone in ([finishClose]). */
@@ -1851,7 +1853,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     /**
      * Debuggable builds log each pop-in's frames once it ends: each frame's time after the first (a
-     * dropped vsync shows as a gap of two frames), the pop-in step it drew ([popIn]) and its
+     * dropped vsync shows as a gap of two frames), the pop-in step it drew ([reveal]) and its
      * UI-thread cost (recording the frame, not the RenderThread's rasterising and compositing: for
      * that, `adb shell dumpsys gfxinfo <pkg> framestats`).
      */
@@ -1927,6 +1929,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     fun hidePreview(pointerId: Int, linger: Boolean = true) {
+        // The long-pressed key's bubble stays until the frame that first draws its panel.
+        if (reveal.keepsBubble(pointerId, linger)) return
         if (pool.release(pointerId, SystemClock.uptimeMillis(), linger) >= 0) invalidate()
     }
 
@@ -1935,14 +1939,20 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         if (pool.dropReleased()) invalidate()
     }
 
-    /** Shows [panel] (laid out in keyboard coordinates, offset by [dx], [dy] into this view) with the default selected. */
-    fun showChoices(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>) {
+    /**
+     * Shows [panel] (laid out in keyboard coordinates, offset by [dx], [dy] into this view) with the
+     * default selected, opened by [pointerId]'s long-press. It is first drawn in the first frame at
+     * least [MoreKeysStyle.PANEL_SHOW_LAG_MS] from now; until then that pointer's bubble stays.
+     */
+    fun showChoices(panel: MoreKeysPanel, dx: Float, dy: Float, items: List<String>, pointerId: Int) {
         // The layers recorded ahead for this very panel are its pop-in's: its first frame only composites them.
         val ready = prepared.open(panel, dx, dy, items, popRecorded)
         if (!ready && popRecorded) releasePopIn()
+        // A panel replaced before its reveal lets its bubble go first.
+        if (reveal.isOpen) reveal.close(pool, SystemClock.uptimeMillis())
         choicesPanel = panel
         setChoices(panel, dx, dy, items)
-        popIn.reset()
+        reveal.show(SystemClock.uptimeMillis(), pointerId)
         popTraceCount = 0
         // A panel still lingering is replaced: its close is done.
         panelClose.done()
@@ -2013,7 +2023,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
      */
     fun hideChoices(linger: Boolean = false, onClosed: Runnable? = null, onLastFrame: Runnable? = null): Boolean {
         if (choicesPanel == null) return false
-        if (linger) {
+        // A panel never drawn yet (lifted within its show lag) has no frames to linger in: it goes at once.
+        if (linger && !reveal.isWaiting) {
             if (!panelClose.choiceTyped(onClosed, onLastFrame)) return false
             invalidate()
             return true
@@ -2025,6 +2036,8 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     /** Forgets the panel; callers outside onDraw invalidate. */
     private fun dropChoices() {
+        // A bubble kept for the panel's first frame goes with it.
+        reveal.close(pool, SystemClock.uptimeMillis())
         choicesPanel = null
         if (popRecorded) releasePopIn()
         choices = emptyList()
@@ -2052,6 +2065,12 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
+        // The pop-in steps on the frame clock (this frame's vsync time, as view animations do): one
+        // step per drawn frame, however late its draw starts ([MoreKeysStyle.PopInClock]).
+        val frameTime = drawingTime.takeIf { it > 0L } ?: now
+        val panel = choicesPanel
+        // Taken before the bubbles are drawn: the panel's first frame drops the long-pressed key's bubble.
+        val step = if (panel != null) reveal.frame(frameTime, pool, now) else MoreKeysStyle.POP_IN_STEPS
         var needsNextFrame = glideTrail.draw(canvas, now)
         // Oldest first, so the newest bubble is drawn on top. A lingering bubble keeps frames coming
         // (isAnimating) until the frame in which it is gone.
@@ -2064,7 +2083,6 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         bg.alpha = 255
         text.alpha = 255
 
-        val panel = choicesPanel
         if (panel == null && prepared.isHeld && popRecorded && canvas.isHardwareAccelerated) {
             // Keeps the prepared layers in the tree (and so rasterised) until the panel opens.
             drawPopNodes(canvas, prepared.pivotX, prepared.pivotY, MoreKeysStyle.POP_IN_FROM_SCALE, PREP_ALPHA)
@@ -2079,10 +2097,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             // after its last, they remove it before anything is drawn, so the strip's refresh lands in the
             // same frame ([finishClose]). A closing panel asks for each frame until then.
             if (panelClose.drawn()) needsNextFrame = true
-            // The pop-in steps on the frame clock (this frame's vsync time, as view animations do): one
-            // step per drawn frame, however late its draw starts ([MoreKeysStyle.PopInClock]).
-            val frameTime = drawingTime.takeIf { it > 0L } ?: now
-            if (drawChoices(canvas, panel, frameTime)) needsNextFrame = true
+            if (drawChoices(canvas, panel, frameTime, step)) needsNextFrame = true
         }
         if (needsNextFrame) postInvalidateOnAnimation()
     }
@@ -2126,21 +2141,27 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     }
 
     /**
-     * Draws the panel at frame time [now]; true while it is still popping in. At rest it is drawn
+     * Draws the panel at frame time [now] in pop-in [step]; true while it is still to show or popping
+     * in. Before its reveal ([MoreKeysStyle.POP_IN_HIDDEN]) only its layers are drawn, invisibly, as the
+     * prepared ones are, so the reveal frame rasterises nothing new. At rest it is drawn
      * straight onto [canvas]: two shadow layers, each under the opaque fill, then the cells. During
      * the pop-in a hardware canvas composites two layers recorded once ([recordPopIn]), the shadows and
      * the body, scaled and faded as render properties, so no frame re-blurs a shadow or allocates an
      * offscreen layer; a software canvas falls back to drawing it all scaled ([drawPopInDirect]).
      */
-    private fun drawChoices(canvas: Canvas, panel: MoreKeysPanel, now: Long): Boolean {
+    private fun drawChoices(canvas: Canvas, panel: MoreKeysPanel, now: Long, step: Int): Boolean {
         // Nothing behind the panel is dimmed (Gboard): only the panel and its shadow are drawn.
         val dx = choicesDx
         val dy = choicesDy
         panelRect.set(panel.left + dx, panel.top + dy, panel.right + dx, panel.bottom + dy)
+        if (step == MoreKeysStyle.POP_IN_HIDDEN) {
+            // Not shown yet: its layers stay in the tree, invisible, and a frame is asked for until it shows.
+            if (canvas.isHardwareAccelerated) drawPopInLayers(canvas, panel, MoreKeysStyle.POP_IN_HIDDEN)
+            return true
+        }
         // Gboard's pop-in: 43%, 64% and 96% of its size, translucent, in its first three drawn frames,
         // about the pressed key's top centre, then full. Only the drawing grows; the cells are
         // hit-tested at full size at once.
-        val step = popIn.frame(now)
         if (step < MoreKeysStyle.POP_IN_STEPS) {
             val started = if (debuggable) System.nanoTime() else 0L
             if (canvas.isHardwareAccelerated) drawPopInLayers(canvas, panel, step) else drawPopInDirect(canvas, panel, step)
@@ -2171,7 +2192,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
             PopInLayers.ALL -> recordPopIn(panel)
             PopInLayers.BODY -> recordPopBody(panel)
         }
-        drawPopNodes(canvas, panel.pivotX + choicesDx, panel.pivotY + choicesDy, MoreKeysStyle.popInScale(step), MoreKeysStyle.popInAlpha(step))
+        // Before the reveal: at the first step's size, at the prepared layers' invisible alpha.
+        val alpha = if (step == MoreKeysStyle.POP_IN_HIDDEN) PREP_ALPHA else MoreKeysStyle.popInAlpha(step)
+        drawPopNodes(canvas, panel.pivotX + choicesDx, panel.pivotY + choicesDy, MoreKeysStyle.popInScale(step), alpha)
     }
 
     /** The recorded layers scaled by [s] about ([pivotX], [pivotY]) (view coordinates) at [alpha]. */
