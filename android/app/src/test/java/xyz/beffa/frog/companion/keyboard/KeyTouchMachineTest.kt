@@ -408,6 +408,31 @@ class KeyTouchMachineTest {
         assertEquals(listOf("preview:j", "preview:k", "preview:l"), events.filter { it.startsWith("preview:") })
     }
 
+    /**
+     * Gboard r21c rec_rollover: a word's last letter, rolled into a held space, keeps its bubble a median
+     * +68 / +60 ms after the space's down (light / dark), past its own lift 30 ms after it. A space,
+     * Delete or Enter has no bubble of its own, so the letter's lingers after its lift as a lifted one's.
+     */
+    @Test fun aWordsLastLetterLingersAtItsLiftWhileSpaceIsHeld() {
+        val linger = PreviewTiming.LINGER_MS
+        for ((i, key) in listOf("SPACE", "DELETE", "ENTER").withIndex()) {
+            val t0 = i * 1_000L
+            previewHides.clear()
+            typed.clear()
+            down(0, "k", t0)
+            down(1, key, t0 + 70)
+            assertEquals(key, emptyList<String>(), previewHides)
+            assertEquals(key, "k", bubblesAt(t0 + 70))
+            up(0, "k", t0 + 100)
+            // Typed at the space's down, or (Delete and Enter leave older fingers live) at its own lift.
+            assertEquals(key, "k", typed.toString())
+            assertEquals(key, listOf("linger"), previewHides)
+            assertEquals(key, "k", bubblesAt(t0 + 100 + linger - 1))
+            assertEquals(key, "", bubblesAt(t0 + 100 + linger))
+            lift(1, t0 + 170)
+        }
+    }
+
     /** A, B and C each held 100 ms, 40 ms apart: never three bubbles on screen at any ms. */
     @Test fun neverThreeBubblesWithThreeOverlappingLetters() {
         val downs = mapOf(0L to (0 to "a"), 40L to (1 to "s"), 80L to (2 to "d"))
@@ -731,9 +756,10 @@ class KeyTouchMachineTest {
         assertEquals("the q", typed.toString())
     }
 
-    @Test fun aWordsLastLetterIsTypedAtSpacesDownAndItsBubbleGoesAtItsLift() {
+    @Test fun aWordsLastLetterIsTypedAtSpacesDownAndItsBubbleLingersAfterItsLift() {
         // r20c rec_rollover: e is typed and let go as space goes down, its bubble kept until e lifts
-        // 30 ms later (Gboard's went 17-134 ms after the space's down); space held, it goes at once.
+        // 30 ms later; the space has no bubble, so e's then lingers as a lifted one's (Gboard r21c: e's
+        // ended +104 / +79 ms after the space's down, light / dark).
         down(0, "e", 0)
         down(1, "SPACE", 70)
         assertEquals("e", typed.toString())
@@ -741,11 +767,13 @@ class KeyTouchMachineTest {
         assertEquals("e", bubblesAt(70))
         assertFalse("e" in pressed)
         // e's long-press (due at 300) is gone with it.
+        assertEquals(KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
+        up(0, "e", 100)
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("e", bubblesAt(100))
+        assertEquals("", bubblesAt(100 + PreviewTiming.LINGER_MS))
         runTimersUntil(1_000)
         assertFalse(machine.isMoreKeysOpen)
-        up(0, "e", 100)
-        assertEquals(listOf("now"), previewHides)
-        assertEquals("", bubblesAt(100))
         up(1, "SPACE", 170)
         assertEquals("e ", typed.toString())
     }

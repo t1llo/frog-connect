@@ -280,8 +280,8 @@ object TouchRules {
  * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), but a
  * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
  * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
- * held in the pool (no release) and releases it at the older finger's lift, at once while a newer
- * finger is down. Every key is drawn normally again the moment it is let go if it
+ * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
+ * letter's bubble, else lingering. Every key is drawn normally again the moment it is let go if it
  * showed a bubble; one without a bubble keeps its pressed colour a little longer ([pressHoldMs],
  * [pressAmount]).
  */
@@ -378,9 +378,9 @@ object PreviewTiming {
      *    two held keys show together, a lifted one never stays beside them.
      * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
      * still held here, so a new touch's bubble, shown at its down in the same frame as its press, leaves
-     * it alone; it is released when that finger lifts (at once while a newer finger is down or the
-     * newer touch's bubble still lingers: [KeyTouchMachine] decides), so two show for each pair's
-     * overlap and never three.
+     * it alone; it is released when that finger lifts (at once while the newer touch's bubble is still
+     * up, held or lingering, else lingering, as beside a held space: [KeyTouchMachine] decides), so two
+     * show for each pair's overlap and never three.
      * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
      * neighbour moves its own bubble and removes nothing else.
      */

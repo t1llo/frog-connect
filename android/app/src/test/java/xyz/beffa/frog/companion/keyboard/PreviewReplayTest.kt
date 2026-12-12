@@ -21,8 +21,8 @@ import org.junit.Test
  * (light / dark, runs of at most 2). At that lift the older bubble goes at once beside a newer letter's
  * bubble, but a word's last letter rolled into a held space (no bubble) stays: gone a median +68 / +60
  * ms after the space's down. Frog does the same: the newer bubble reaches the pool at its down, in the
- * same event as its press, and the older finger's lift releases the kept one at once while a newer
- * finger is down.
+ * same event as its press, and the older finger's lift releases the kept one at once beside a newer
+ * letter's bubble, else lingering.
  */
 class PreviewReplayTest {
 
@@ -353,14 +353,40 @@ class PreviewReplayTest {
             // Each key, a space too, is typed and let go at the next key's down, not at its own lift.
             assertEquals("'${touch.key}' at ${touch.down}", next.down, replay.letGoAt[touch])
             val s = replay.seen.firstOrNull { it.touch === touch } ?: continue
-            // Its bubble goes in the first frame at or after its own lift, the newer finger still down.
-            assertTrue("'${touch.key}' gone at ${s.gone}, its lift ${touch.up}", s.gone - touch.up!! in 0L..16L)
-            // A word's last letter: gone 30-46 ms after the space's down (Gboard r20c: 17-134, median 38 light).
-            if (next.key == SPACE) assertTrue("'${touch.key}' gone at ${s.gone}", s.gone - next.down in 30L..46L)
+            if (next.key == SPACE) {
+                // A word's last letter: the space has no bubble, so it lingers after its lift until the next
+                // word's first bubble replaces it (Gboard r21c: a median +68 / +60 ms after the space's down).
+                assertTrue("'${touch.key}' gone at ${s.gone}, the space down at ${next.down}", s.gone - next.down in 60L..100L)
+            } else {
+                // Beside the newer letter's bubble it goes in the first frame at or after its own lift.
+                assertTrue("'${touch.key}' gone at ${s.gone}, its lift ${touch.up}", s.gone - touch.up!! in 0L..16L)
+            }
         }
         // The last letter, with nothing newer, lingers after its own lift.
         val last = replay.seen.last()
         assertTrue(last.gone - last.touch.up!! in PreviewTiming.LINGER_MS - 16..PreviewTiming.LINGER_MS + 16)
+    }
+
+    @Test fun aWordsLastLetterRolledIntoSpaceEndsAsLateAsGboards() {
+        // Gboard r21c rec_rollover: the last letter's bubble ends after the space's down by e +104, k +32
+        // (light, median +68) and e +79, k +40 (dark, median +60); the lead's gate is Frog's median within
+        // 40 ms. It lingers after its own lift, 30 ms after the space's down, until its 48 ms are up or the
+        // next word's first bubble (70 ms after the space's down) replaces it. Every offset to the vsync.
+        val ends = ArrayList<Long>()
+        for (t0 in 1_000L until 1_017L) {
+            val touches = recRollover(t0)
+            val replay = Replay(touches, 5_000L, viaMachine = true)
+            for ((i, touch) in touches.withIndex()) {
+                val space = touches.getOrNull(i + 1)?.takeIf { it.key == SPACE && touch.key != SPACE } ?: continue
+                val s = replay.seen.first { it.touch === touch }
+                val end = s.gone - space.down
+                assertTrue("t0 $t0 '${touch.key}': gone $end ms after the space's down", end in 60L..100L)
+                ends += end
+            }
+        }
+        ends.sort()
+        val median = ends[ends.size / 2]
+        assertTrue("median $median ms after the space's down", median in 68L - 40L..68L + 40L && median in 60L - 40L..60L + 40L)
     }
 
     @Test fun aKeptBubbleNeverOutlastsANewerOneWhoseFingerLiftedFirst() {

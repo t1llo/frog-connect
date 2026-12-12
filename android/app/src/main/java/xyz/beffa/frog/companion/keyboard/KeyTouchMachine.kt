@@ -99,10 +99,12 @@ interface TouchOutput<S : Any> {
  *   frame at its down: they go out in the same call (r21c: every Gboard frame with two bubbles shows
  *   the newer key pressed with its bubble; Frog, which then held that bubble back 12 ms, showed the
  *   newer key pressed with no bubble in 11-14 pairs a recording). The older bubble stays
- *   ([Pointer.bubbleKept]) until its own lift, then goes at once while a newer finger is down (a held
- *   space too) or a newer letter's bubble still lingers, else lingers as a lifted one; the next key's
- *   down, a long-press panel or language card, a glide's trail, the trackpad, a cancel or the
- *   pointer's end removes it sooner. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
+ *   ([Pointer.bubbleKept]) until its own lift, then goes at once beside a newer letter's bubble (held,
+ *   or still lingering after that finger lifted first), else lingers as a lifted one: a word's last
+ *   letter rolled into a held space lingers after its lift (Gboard r21c: it ends a median +68 / +60 ms
+ *   after the space's down, light / dark; Frog's, gone at once, +11 / +16). The next key's down, a
+ *   long-press panel or language card, a glide's trail, the trackpad, a cancel or the pointer's end
+ *   removes it sooner. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
  *   from Shift or ?123, or holding a modifier stays live; a finger typed this way first types the
  *   older fingers its own lift would, so the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types
  *   every older finger first, their bubbles lingering as lifted ones. Delete, Enter, emoji and the
@@ -338,10 +340,11 @@ class KeyTouchMachine<S : Any>(
             // newer key went down) or settled let go of its press then: its lift types nothing more, and
             // never lets go of the same key held by a newer finger.
             if (!p.letGo) out.press(p.slot, false)
-            // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once while a newer
-            // finger is still down, or while a newer finger's bubble still lingers, else lingering as a
-            // lifted one does.
-            dropKeptBubble(p, linger = !hasNewerFinger(p) && time >= p.newerLingersUntil)
+            // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once beside a newer
+            // letter's bubble, held or still lingering after that finger lifted first, so it never outlasts
+            // it; else it lingers as a lifted one does. A held space has no bubble: a word's last letter
+            // rolled into it lingers (Gboard r21c: gone a median +68 / +60 ms after the space's down).
+            dropKeptBubble(p, linger = !hasNewerBubble(p) && time >= p.newerLingersUntil)
         } else if (!p.ignored) {
             moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
@@ -952,12 +955,18 @@ class KeyTouchMachine<S : Any>(
         for (i in 0 until active.size) dropKeptBubble(active[i], linger = false)
     }
 
-    /** Whether a finger that went down after [p] (a held space too) is still down on a key. */
-    private fun hasNewerFinger(p: Pointer<S>): Boolean {
+    /**
+     * Whether a finger that went down after [p] shows a letter's bubble now: still down on a letter
+     * (its bubble held), or typed by rollover and keeping its bubble. A finger on a key without a
+     * bubble (space, Delete, Enter, a modifier, emoji, the globe), one in a glide (its trail replaces
+     * the bubble), long-pressed (the panel replaces it) or ignored has none.
+     */
+    private fun hasNewerBubble(p: Pointer<S>): Boolean {
         for (i in active.size - 1 downTo 0) {
             val o = active[i]
             if (o === p) return false
-            if (!o.ignored) return true
+            if (o.ignored || o.gliding || board.keyOf(o.slot).type != KeyType.CHAR) continue
+            if (o.bubbleKept || (!o.released && !o.longPressed)) return true
         }
         return false
     }
