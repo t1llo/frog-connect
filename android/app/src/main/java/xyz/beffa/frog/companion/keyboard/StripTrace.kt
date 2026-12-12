@@ -60,7 +60,9 @@ import xyz.beffa.frog.companion.BuildConfig
  *   with the trace on) saw two consecutive frame callbacks more than [FRAME_GAP_MS] apart (their frame times):
  *   a frame the main thread missed. last is the name of the last event traced before it (any thread), the
  *   likely culprit's neighbour. The watch asks for every frame while the keyboard shows, so it runs only with
- *   the trace on and ends when the trace goes off or the keyboard hides; it allocates nothing per frame.
+ *   the trace on and ends when the trace goes off or the keyboard hides; it allocates nothing per frame. A
+ *   gap over [FRAME_GAP_MAX_MS] is not logged: frames stop while the display is off, so it is a pause, not a
+ *   missed frame.
  *
  * Thread-safe: the worker logs its events itself.
  */
@@ -75,6 +77,12 @@ object StripTrace {
 
     /** [watchFrames]: consecutive frame callbacks further apart than this (ms) log a `frameGap` line. */
     const val FRAME_GAP_MS = 32L
+
+    /**
+     * [watchFrames]: a gap longer than this (ms) is not logged. Choreographer sends no frames while the display
+     * is off, so the first frame after it would log the whole pause, with an unrelated last event.
+     */
+    const val FRAME_GAP_MAX_MS = 1_000L
 
     /** What the trace reads and writes through: the device's, or a test's ([StripTraceTest]). */
     interface Env {
@@ -140,14 +148,15 @@ object StripTrace {
         override fun doFrame(frameTimeNanos: Long) {
             val shown = watchShown
             if (!on || shown == null || !shown()) {
-                // The trace went off or the keyboard hid: the chain ends here (the next field starts it again).
-                watching = false
-                lastFrameNanos = 0L
+                // The trace went off or the keyboard hid: the chain ends here (the next field starts it again),
+                // and lets go of the caller's [shown] (it holds the service).
+                endWatch()
                 return
             }
             val last = lastFrameNanos
             lastFrameNanos = frameTimeNanos
-            if (last != 0L && frameTimeNanos - last > FRAME_GAP_MS * 1_000_000L) {
+            val gap = frameTimeNanos - last
+            if (last != 0L && gap > FRAME_GAP_MS * 1_000_000L && gap <= FRAME_GAP_MAX_MS * 1_000_000L) {
                 write(line("frameGap", remember = false).ms(" ms", last, frameTimeNanos).append(" last=").append(lastEvent))
             }
             env.postFrame(this)
@@ -182,9 +191,17 @@ object StripTrace {
     /** Turns the trace off and forgets the frame watch (tests: a callback still posted ends on its own). */
     fun stop() {
         on = false
+        endWatch()
+    }
+
+    private fun endWatch() {
         watching = false
         lastFrameNanos = 0L
+        watchShown = null
     }
+
+    /** Whether the frame watch still holds a caller's [watchFrames] lambda ([StripTraceTest]). */
+    internal fun holdsWatchCaller(): Boolean = watchShown != null
 
     /** Now, when the trace is on; 0 otherwise (a start [ms] prints as `-`). */
     fun stamp(): Long = if (on) env.nanos() else 0L
