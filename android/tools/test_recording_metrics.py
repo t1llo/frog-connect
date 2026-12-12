@@ -595,6 +595,40 @@ class LiveHoldsTest(unittest.TestCase):
         self.assertIsNone(M.live_holds([], 1.0, 1.9)['longest_hold_ms'])
 
 
+
+class StrokeClustersTest(unittest.TestCase):
+    """Growth frames into strokes; with the script's touches, pieces split by a rest on a key merge."""
+    # rec_glide-like: hello rests 175 ms on l, 700 ms from its lift to world's touch-down
+    SCRIPT = [{'down_ms': 1000, 'up_ms': 1707, 'path': [(1000, 0, 0), (1300, 50, 0), (1475, 50, 0), (1707, 90, 0)]},
+              {'down_ms': 2407, 'up_ms': 3114, 'path': [(2407, 0, 9), (3114, 90, 9)]}]
+
+    def clusters(self, ms, touches=None):
+        times = [v / 1000 for v in ms]
+        return [[ms[i] for i in c] for c in M.stroke_clusters(list(range(len(ms))), times, M.GEOM, touches)]
+
+    def test_the_longest_rest_of_a_path(self):
+        self.assertEqual(M.longest_rest_ms(self.SCRIPT[0]['path']), 175)
+        self.assertEqual(M.longest_rest_ms(self.SCRIPT[1]['path']), 0)
+        self.assertEqual(M.longest_rest_ms(None), 0)
+
+    def test_a_late_move_after_the_rest_stays_in_its_stroke(self):
+        # r22c dark Frog: hello's trail stands 270 ms at l, its l -> o end comes in two frames, then world
+        ms = [100, 117, 134, 300, 317, 587, 599, 1460, 1477, 1494]
+        self.assertEqual(len(self.clusters(ms)), 3)  # without the script: three strokes
+        self.assertEqual(self.clusters(ms, self.SCRIPT), [[100, 117, 134, 300, 317, 587, 599], [1460, 1477, 1494]])
+
+    def test_strokes_the_script_has_stay_apart(self):
+        ms = [100, 117, 134, 834, 851]  # as many strokes as the script: nothing merges
+        self.assertEqual(self.clusters(ms, self.SCRIPT), [[100, 117, 134], [834, 851]])
+
+    def test_a_gap_longer_than_the_rest_allows_is_kept(self):
+        # 250 + 175 = 425 ms at most: a 450 ms gap is no rest, the recording keeps its three strokes
+        ms = [100, 117, 567, 584, 1400, 1417]
+        self.assertEqual(len(self.clusters(ms, self.SCRIPT)), 3)
+        # nor more than the script's lift -> touch-down (700 ms) when a path rests longer
+        long_rest = [dict(self.SCRIPT[0], path=[(1000, 0, 0), (1900, 0, 0)]), self.SCRIPT[1]]
+        self.assertEqual(len(self.clusters([100, 117, 817, 834, 1600, 1617], long_rest)), 3)
+
 TOUCHES = [{'down_ms': 1000, 'x': 100, 'y': 1800}, {'down_ms': 2000, 'x': 300, 'y': 1950}]
 
 

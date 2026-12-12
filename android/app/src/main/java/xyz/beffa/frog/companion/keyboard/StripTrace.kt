@@ -46,7 +46,9 @@ import xyz.beffa.frog.companion.BuildConfig
  *   [lane=<order|idle>] queued=<uptime ms> start=<uptime ms> end=<uptime ms>`: any other worker task, with
  *   its time in the queue, its lane (order: kept in order with the questions; idle: housekeeping that runs
  *   only when no question waits) and when it was queued, started and ended, in uptime ms with two decimals
- *   (`queued=-` when it was queued with the trace off).
+ *   (`queued=-` when it was queued with the trace off). Also `name=glideLive`, a live glide decode on the
+ *   glide thread ([GlideEngine.decodeLive]: how far apart they run and how long each takes), and
+ *   `name=glideLiveResult`, its result on the main thread (wait: from the decode's end).
  * - `offer step=<wait|show|showStale|pass> typed=<w> answer=<w> [until=<uptime ms>]`: what the first
  *   letter's wait ([FirstLetterHold.offer]) does with the best words in hand.
  * - `floor`: the first letter's switch at [FirstLetterSwitch.MIN_MS] fired.

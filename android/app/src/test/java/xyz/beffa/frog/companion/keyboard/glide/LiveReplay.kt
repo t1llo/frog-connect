@@ -58,7 +58,8 @@ class LiveReplay(
     /**
      * Replays [stroke] (its samples handed over in its batches, lifted at its [GlideTestKit.PacedStroke.liftAt])
      * with live decodes of [decodeMs] each, in [languages] ([GlideLiveGuess.reset]), [hidden] the words the
-     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN, the DOWN
+     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN and
+     * [frameMs] apart (60 Hz by default; 30 Hz for a device that draws every other vsync), and the DOWN
      * handed to the view [handledLag] ms after its event time ([GlideInput.down]'s handledAt).
      */
     fun run(
@@ -69,10 +70,10 @@ class LiveReplay(
         context: GestureDecoder.Context? = null,
         phase: Double = 0.0,
         handledLag: Long = 0L,
+        frameMs: Double = 1000.0 / 60,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
-        val frameMs = 1000.0 / 60
         fun vsync(k: Int): Long = down + ceil(phase + k * frameMs).toLong()
         /** The first vsync at or after [t]. */
         fun vsyncFrom(t: Long): Long {

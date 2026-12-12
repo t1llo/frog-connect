@@ -1207,7 +1207,10 @@ class GlideLiveTest {
      * decoded. rec_glide's uinput strokes, samples handed over as they come, decodes of 1 to 60 ms: no
      * "her" (r20's first rule, comparing update with update, showed "he her hell hello" at 40 ms, Frog's
      * r19c dark sequence), and world as at once. r22: hello as [helloLive] ("hg" first), and world may
-     * show "worry" after "work", as Gboard does on r-t-y (r21c: we, WI, wit, worry, work, world).
+     * show "worry" after "work", as Gboard does on r-t-y (r21c: we, WI, wit, worry, work, world). r22
+     * review: with "we" up less than [GlideRules.LIVE_MIN_SHOW_MS] when the path reaches i, the word it
+     * spells there is kept back to the hold's end rather than dropped, so world may show "with" after "we",
+     * as Gboard's "WI" there (r22c light: we, WI, would, woot, work).
      */
     @Test fun noHerWhileGlidingHelloWhateverTheDecodesTake() {
         val wrong = ArrayList<String>()
@@ -1218,7 +1221,7 @@ class GlideLiveTest {
             println("rec_glide uinput $word, decodes of $decodeMs ms: $shown")
             if (shown.lastOrNull() != word) wrong.add("$word @$decodeMs ms: $shown")
             if (word == "hello" && !helloLive.matches(shown.joinToString(" "))) wrong.add("hello @$decodeMs ms: $shown")
-            if (word == "world" && !Regex("we( would)? work( worry)? world").matches(shown.joinToString(" "))) wrong.add("world @$decodeMs ms: $shown")
+            if (word == "world" && !Regex("we( with)?( would)? work( worry)? world").matches(shown.joinToString(" "))) wrong.add("world @$decodeMs ms: $shown")
         }
         assertTrue("$wrong", wrong.isEmpty())
     }
