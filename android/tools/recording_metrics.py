@@ -3469,7 +3469,7 @@ def _live_first(k):
 
 def _noisy_specs():
     """The gates whose Gboard value moves from run to run: (gate, part, scene, themes, samples(result) -> list,
-    reduce, tolerance, format, component, cond). A part pools the samples of its themes; the timing component
+    reduce, tolerance, format, component, cond); tolerance None: report only, pooled without a verdict. A part pools the samples of its themes; the timing component
     compares Frog's reduced samples with Gboard's within the tolerance, as this round's gate does. component
     names the part of a gate that is pooled when the gate has more conditions (ONSET: touch -> trail; UNDO
     AFTER LIFT: the delay; DELETE HOLD EXACT: the time per character), and cond(G, F) checks those other,
@@ -3521,6 +3521,11 @@ def _noisy_specs():
         out.append(('ACCENT ONSET', part, 'rec_accent_cursor', ths,
                     lambda r: [] if (r.get('onset') or {}).get('first_ms') is None else [r['onset']['first_ms']],
                     _median, ACCENT_ONSET_TOL_MS, '%.1f', 'first panel frame', None))
+    for part, ths in parts:
+        # the full panel frame: report only (the gate is the first frame), pooled so its medians come from the tool
+        out.append(('ACCENT ONSET', part, 'rec_accent_cursor', ths,
+                    lambda r: [] if (r.get('onset') or {}).get('full_ms') is None else [r['onset']['full_ms']],
+                    _median, None, '%.1f', 'full panel frame', None))
     return out
 
 
@@ -3543,6 +3548,8 @@ def pooled_verdicts(rounds):
             continue  # nothing this round
 
         def verdict(g_, f_):
+            if tol is None:
+                return 'report only'
             if g_ is None or f_ is None:
                 return 'n/a'
             return 'pass' if abs(f_ - g_) <= tol + 1e-9 else 'FAIL'
@@ -3554,7 +3561,7 @@ def pooled_verdicts(rounds):
         gb = [(label, reduce_(got['gboard'])) for label, got in per if got['gboard']]
         vals = [v for _, v in gb]
         spread = max(vals) - min(vals) if len(vals) > 1 else None
-        variable = spread is not None and spread > tol + 1e-9
+        variable = spread is not None and tol is not None and spread > tol + 1e-9
         def with_cond(v):
             return 'FAIL' if misses and v != 'n/a' else v
         rec = {'gate': gate, 'part': part, 'component': component, 'tolerance': tol, 'rounds': [label for label, _ in per],
@@ -3567,6 +3574,13 @@ def pooled_verdicts(rounds):
         recs.append(rec)
         name = gate if component is None else '%s %s' % (gate, component)
         miss = '' if not misses else ' (%s %s; the gate fails whatever the timing)' % (per[-1][0], '; '.join(misses))
+        if tol is None:
+            lines.append('POOLED %s (%s): %s Gboard %s, Frog %s; pooled over %s Gboard %s, Frog %s (report only); '
+                         'Gboard per round %s: %s'
+                         % (name, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), ' '.join(rec['rounds']),
+                            _f(pool['gboard'], fmt), _f(pool['frog'], fmt), ' '.join(_f(v, fmt) for v in vals) or '-',
+                            'moves %s' % (fmt % spread) if spread is not None else 'one round'))
+            continue
         lines.append('POOLED %s (%s): %s Gboard %s, Frog %s: %s; pooled over %s Gboard %s, Frog %s (gate: within %s%s): %s%s; '
                      'Gboard per round %s: %s'
                      % (name, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), rec['now_verdict'],

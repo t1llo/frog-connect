@@ -2253,8 +2253,8 @@ class PooledRound23Test(unittest.TestCase):
             return {'strokes': [{'onset_ms': 80, 'last_to_slots_ms': a, 'up_to_slots_ms': None if a is None else a + 50,
                                  'live': {'changes_ms': c}} for a, c in zip(last, live)]}
         return {'rec_glide': {('gboard', 'light'): glide(g_last, g_live), ('frog', 'light'): glide(f_last, f_live)},
-                'rec_accent_cursor': {('gboard', 'light'): {'onset': {'first_ms': g_acc}},
-                                      ('frog', 'light'): {'onset': {'first_ms': f_acc}}}}
+                'rec_accent_cursor': {('gboard', 'light'): {'onset': {'first_ms': g_acc, 'full_ms': g_acc + 20}},
+                                      ('frog', 'light'): {'onset': {'first_ms': f_acc, 'full_ms': f_acc + 30}}}}
 
     def test_lone_word_live_changes_and_accent_onset(self):
         rounds = [('r21c', self.rnd([0, 44], [70, 80], [[100, 200], [90]], [[105, 210], [95]], 334, 343)),
@@ -2275,6 +2275,13 @@ class PooledRound23Test(unittest.TestCase):
         self.assertIn('POOLED ACCENT ONSET first panel frame (both): r22d Gboard 346.0, Frog 294.0: FAIL; pooled over r21c r22c '
                       'r22d Gboard 346.0, Frog 317.0 (gate: within 10.0): FAIL; Gboard per round 334.0 360.0 346.0: '
                       'Gboard-variable (moves 26.0 > 10.0)', lines)
+        # the full panel frame is pooled report only: no verdict, no Gboard-variable mark
+        full = by[('ACCENT ONSET', 'full panel frame', 'both')]
+        self.assertEqual(full['pooled'], {'gboard': 366, 'frog': 347})
+        self.assertEqual((full['now_verdict'], full['pooled_verdict'], full['gboard_variable']),
+                         ('report only', 'report only', False))
+        self.assertIn('POOLED ACCENT ONSET full panel frame (both): r22d Gboard 366.0, Frog 324.0; pooled over r21c r22c '
+                      'r22d Gboard 366.0, Frog 347.0 (report only); Gboard per round 354.0 380.0 366.0: moves 26.0', lines)
 
 
 # strip_trace ---------------------------------------------------------------------------------------------
