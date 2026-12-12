@@ -5,9 +5,10 @@ The recording tests need Pillow and numpy and are skipped without them; strip_tr
 Frames are drawn at the capture's full 1080 x 2412 with the tool's own GEOM, variable frame rate like
 screenrecord's (a frame only when something changes), so the tool sees what it sees on a device.
 
-Optional smoke check on real frames (never committed): run recording_metrics.py once on a capture, then
+Optional smoke checks on real frames (never committed): run recording_metrics.py once on a capture, then
 RECORDING_METRICS_R17C=OUTDIR/frames python3 -m unittest discover -s android/tools -p 'test_recording_metrics.py'
-checks the r17c numbers the planners measured by hand."""
+checks the r17c numbers the planners measured by hand; RECORDING_METRICS_R21C=OUTDIR/frames (and
+RECORDING_METRICS_R21C_CAP=CAPDIR for the autofill still) the r21c ones of the round-22 sections."""
 import io
 import os
 import sys
@@ -297,7 +298,7 @@ class VerdictTest(unittest.TestCase):
         # on-screen linger = config: 48.5 sits 12.5 from both of Gboard's classes
         self.assertIn('LINGER CONFIG: Gboard mid-word 61, word-final 36 ms (both themes), Frog now mid-word 91, '
                       'word-final 40; on-screen linger = PreviewTiming.LINGER_MS, so 48 ms fits best (larger class error 12 ms)', v)
-        self.assertIn('FIRST WORDS (light): Gboard 90, Frog 110 (gate: Y <= X + 17): FAIL', v)
+        self.assertIn("FIRST WORDS (light): Gboard 90, Frog 110 (gate: within 17 ms of Gboard's): FAIL", v)
         self.assertIn('SPACE PRESS (light): Gboard 1.5 frames/tap, Frog 1.0 (gate: within 0.3): FAIL; '
                       'stray pressed frames Gboard 0, Frog 0', v)
         self.assertIn('DELETE PRESS (both): Gboard 2.0 frames/tap, Frog 1.0 (gate: within 0.4): FAIL; '
@@ -320,7 +321,7 @@ class VerdictTest(unittest.TestCase):
                                      ('frog', 'dark'): {'panel_last_frame': 'words'}}}
         v = M.verdicts(res)
         self.assertTrue(v[0].startswith('LINGER (dark)') and v[0].endswith('pass'), v[0])
-        self.assertIn('FIRST WORDS (dark): Gboard 100, Frog 117 (gate: Y <= X + 17): pass', v)
+        self.assertIn("FIRST WORDS (dark): Gboard 100, Frog 117 (gate: within 17 ms of Gboard's): pass", v)
         self.assertTrue(any(l.startswith('SPACE PRESS (dark): Gboard 1.5 frames/tap, Frog 1.5') and 'pass' in l for l in v))
         self.assertTrue(any(l.startswith('DELETE PRESS (dark): Gboard 2.0 frames/tap, Frog 1.8') and 'pass' in l for l in v))
         self.assertTrue(any(l.startswith('STACKING rollover (dark)') and l.endswith('pass') for l in v))
@@ -1637,25 +1638,55 @@ class StillGatesTest(unittest.TestCase):
     def test_autofill_chip(self):
         np = M._np()
 
-        def strip(*chips):
+        def strip(*chips, ellipsis=False, pads=None, bullets=False):
+            """Chips (x0, x1) on the strip: an icon at the left, then text ending pad px before the right edge
+            (letters 30 px tall on a baseline at y 1595; bullets at mid-height; an ellipsis: three 6 px dots)."""
             lum = np.full((H, W), 238.0)
-            for x0, x1 in chips:
+            for k, (x0, x1) in enumerate(chips):
+                pad = (pads or [40] * len(chips))[k]
                 lum[1545:1616, x0:x1 + 1] = 255.0
-                lum[1570:1590, x0 + 30:x0 + 60] = 30.0  # an icon at the chip's left
+                lum[1570:1590, x0 + 30:x0 + 60] = 30.0  # the icon
+                end = x1 + 1 - pad
+                if bullets and k == 0:
+                    for x in range(x0 + 90, end - 7, 20):
+                        lum[1577:1584, x:x + 7] = 30.0
+                    lum[1577:1584, end - 7:end] = 30.0
+                    continue
+                last = end - (40 if ellipsis and k == 1 else 0)
+                for x in range(x0 + 90, last - 12, 16):
+                    lum[1566:1596, x:x + 12] = 30.0
+                lum[1566:1596, last - 12:last] = 30.0
+                if ellipsis and k == 1:
+                    for x in (end - 34, end - 20, end - 6):
+                        lum[1590:1596, x:x + 6] = 30.0
             return lum
         self.assertEqual(M.autofill_chips(strip((146, 517), (542, 932))), [(146.0, 518.0), (542.0, 933.0)])
+        lum = strip((70, 441), (466, 1009), bullets=True)
+        texts = [M.autofill_text(lum, c) for c in M.autofill_chips(lum)]
+        self.assertEqual([(t['pad'], t['ellipsis']) for t in texts], [(40.0, False), (40.0, False)])  # bullets are no ellipsis
+        lum = strip((70, 441), (466, 1009), ellipsis=True, bullets=True)
+        self.assertTrue(M.autofill_text(lum, M.autofill_chips(lum)[1])['ellipsis'])
 
         def line(lum, gboard=None):
-            recs = {('frog', 'light'): {'chips': M.autofill_chips(lum)}}
+            chips = M.autofill_chips(lum)
+            recs = {('frog', 'light'): {'chips': chips, 'texts': [M.autofill_text(lum, c) for c in chips], 'width': W}}
             if gboard is not None:
                 recs[('gboard', 'light')] = {'chips': M.autofill_chips(gboard)}
             return M.verdicts({'extras_autofill': recs})[0]
-        self.assertEqual(line(strip((146, 517), (542, 932)), strip((354, 725))),
-                         "AUTOFILL CHIP (light): Frog's login chip after the masked lead chip 391.0 px wide, x 542.00-933.00 "
-                         "(chips x 146.00-518.00 542.00-933.00; Gboard n/a: 354.00-726.00) (gate: >= 560 px): FAIL")
-        self.assertTrue(line(strip((146, 330), (355, 914))).endswith('pass'))  # 560 px
-        self.assertTrue(line(strip((146, 330), (355, 913))).endswith('FAIL'))
-        self.assertEqual(M.autofill_chips(strip((146, 300), (355, 914))), [(355.0, 915.0)])  # narrower than a chip
+        # r21c: the login chip 466-1010 shows 'demo@frog.example' whole, both paddings 40, margins 70 / 70
+        self.assertEqual(line(strip((70, 441), (466, 1009), bullets=True), strip((354, 725))),
+                         "AUTOFILL CHIP (light): Frog's login chip x 466.00-1010.00 (544.0 px), text whole, right padding 40 px; "
+                         "masked lead chip x 70.00-442.00, right padding 40 px; row margins 70 / 70 px (Gboard: no reference, "
+                         "chips x 354.00-726.00) (gate: the login chip's text whole: no ellipsis and its ink ending >= the masked "
+                         "chip's padding - 2 px before the pill's end; its right padding the masked chip's within 2 px; left and "
+                         "right margins within 2 px): pass")
+        self.assertIn('text truncated (ellipsis)', line(strip((70, 441), (466, 1009), ellipsis=True)))
+        self.assertTrue(line(strip((70, 441), (466, 1009), ellipsis=True)).endswith('FAIL'))
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 38])).endswith('pass'))  # 2 px: the edge
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 37])).endswith('FAIL'))  # text too close to the end
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 43])).endswith('FAIL'))  # padding unlike the masked chip's
+        self.assertTrue(line(strip((70, 441), (466, 1011))).endswith('pass'))  # margins 70 / 68
+        self.assertTrue(line(strip((70, 441), (466, 1012))).endswith('FAIL'))  # margins 70 / 67: off centre
         self.assertIn('after the masked lead chip none', line(strip((146, 900))))  # one chip only
         self.assertTrue(line(strip((146, 900))).endswith('FAIL'))
 
@@ -1704,6 +1735,331 @@ class StillGatesTest(unittest.TestCase):
         text = M.report(r)
         self.assertIn('Gboard-variable checks (judges: not gaps):', text)
         self.assertIn('- ACCENT CLOSE:', text)
+
+
+# round-22 gates ------------------------------------------------------------------------------------------
+
+class NewerBubbleLagTest(unittest.TestCase):
+    # a rollover: each tap goes down 30 ms before the previous one lifts; b is a row-3 key
+    TAPS = [{'down_ms': 1000, 'up_ms': 1100, 'key': 'h'}, {'down_ms': 1070, 'up_ms': 1170, 'key': 'w'},
+            {'down_ms': 1140, 'up_ms': 1240, 'key': 'b'}, {'down_ms': 1210, 'up_ms': 1310, 'key': 'space'},
+            {'down_ms': 1280, 'up_ms': 1380, 'key': 'e'}]
+
+    def lag(self, *specs, occluded=None, taps=None):
+        """specs: (script ms, pressed keys, bubbles of rows 1-2, row-3 bubbles); frame 0 at rest."""
+        rest = {k: 100.0 for k in M.key_centres()}
+        times = [0.0] + [ms / 1000 for ms, _, _, _ in specs]
+        contrasts = [rest] + [{k: 30.0 if k in pr else 100.0 for k in rest} for _, pr, _, _ in specs]
+        keysets = [[]] + [sorted(b) for _, _, b, _ in specs]
+        row3 = [[]] + [sorted(r) for _, _, _, r in specs]
+        occ = [set()] + [set((occluded or {}).get(ms, '')) for ms, _, _, _ in specs]
+        return M.newer_bubble_lag(times, contrasts, keysets, occ, row3, taps or self.TAPS, 0.0)
+
+    def test_pressed_newer_key_without_its_bubble(self):
+        # w pressed at 1072 and 1088 with only h's bubble up; its bubble comes at 1105
+        r = self.lag((1050, 'h', 'h', ''), (1072, 'hw', 'h', ''), (1088, 'w', 'h', ''), (1105, 'w', 'hw', ''), (1120, 'w', 'w', ''))
+        self.assertEqual(r['pairs'], 3)  # h-w, w-b, space-e (the space is no newer key: it has no bubble)
+        (a,) = r['lags']
+        self.assertEqual((a['key'], a['frames']), ('w', [1.072, 1.088]))
+        self.assertAlmostEqual(a['ms'], 33)  # the first lag frame to the frame showing its bubble
+
+    def test_bubble_with_the_press_is_no_lag(self):
+        self.assertEqual(self.lag((1072, 'w', 'hw', ''), (1150, 'b', 'w', 'b'))['lags'], [])  # b's bubble is a row-3 one
+        # b pressed with no bubble at all until its UP: lag up to the frame after the last pressed one
+        (a,) = self.lag((1150, 'b', 'w', ''), (1170, 'b', '', ''), (1190, '', '', ''))['lags']
+        self.assertEqual((a['key'], a['frames']), ('b', [1.15, 1.17]))
+        self.assertAlmostEqual(a['ms'], 40)
+
+    def test_frames_that_cannot_tell(self):
+        # y's label under h's bubble (row 2 under row 1) is covered; e's bubble hidden by a row-1 bubble's columns
+        taps = [dict(t, key='y') if t['key'] == 'w' else t for t in self.TAPS]
+        self.assertEqual(self.lag((1080, 'y', 'h', ''), taps=taps)['lags'], [])
+        self.assertEqual(len(self.lag((1080, 'w', 'h', ''))['lags']), 1)
+        self.assertEqual(self.lag((1290, 'e', 'w', ''), occluded={1290: 'e'})['lags'], [])
+        # a row-3 bubble covers the row-2 label above it: j under n's bubble
+        self.assertEqual(M.newer_bubble_lag([0, 1.010], [{'j': 100.0}, {'j': 30.0}], [[], []], [set(), set()], [[], ['n']],
+                                            [{'down_ms': 980, 'up_ms': 1080, 'key': 'n'}, {'down_ms': 1000, 'up_ms': 1100, 'key': 'j'}],
+                                            0.0)['lags'], [])
+        # before the midpoint of the two DOWNs a pressed w is not this tap's
+        self.assertEqual(self.lag((1030, 'w', 'h', ''))['lags'], [])
+
+    @needs_imaging
+    def test_row3_bubbles(self):
+        np = M._np()
+        base = np.full((H, W), 236, dtype='int16')
+        lum = base.copy()
+        x = M.key_centres()['n'][0]
+        lum[1792:1830, x - 55:x + 55] = 253  # n's bubble over the row-2 key above it
+        x = M.key_centres()['c'][0]
+        lum[1795:1816, x - 50:x + 50] = 220  # a row-2 bubble's shadow: darker, no bubble
+        self.assertEqual(M.row3_bubbles(lum, base), ['n'])
+        dark = np.full((H, W), 28, dtype='int16')
+        lum = dark.copy()
+        lum[1792:1830, 400:510] = 49
+        self.assertEqual(M.row3_bubbles(lum, dark), [M.key_in_row(455, 3)])
+
+    def test_verdict(self):
+        def rec(lags, pairs=20):
+            return {'newer_bubble_lag': {'pairs': pairs, 'lags': [{'key': k, 'index': 1, 'frames': fs, 'ms': ms} for k, fs, ms in lags]}}
+        G = rec([])
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): rec([('r', [2.678], 16), ('o', [2.778], 22)])}})
+        self.assertIn("NEWER BUBBLE LAG (light): frames where the newer key of a rollover pair shows its pressed face but no "
+                      "bubble Gboard 0 frames (0 of 20 pairs, max - ms), Frog 2 frames (2 of 20 pairs, max 22 ms) at r@2.678 "
+                      "o@2.778 (key@recording s; gate: Frog's frames <= Gboard's + 1): FAIL", v)
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): rec([('r', [2.678], 16)])}})
+        self.assertTrue(next(l for l in v if l.startswith('NEWER BUBBLE LAG')).endswith('pass'))
+
+
+GLIDE_PATHS = [[(1000 + 8 * k, 100 + 6.4 * k, 1800) for k in range(48)], [(2000 + 8 * k, 300 + 6.4 * k, 1950) for k in range(48)]]
+
+
+@needs_imaging
+class GlideOnsetDetailTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        touches = [dict(t, up_ms=t['down_ms'] + 376, path=p) for t, p in zip(TOUCHES, GLIDE_PATHS)]
+        cls.r = M.analyse_glide(vfr(lambda t: two_strokes(t, noise=False), grid(2.2, 1 / 60)), touches=touches)
+
+    def test_preview_span_blank_and_touch_to_trail(self):
+        # two_strokes: the preview shows from 50 ms before the touch's screen time to 17 ms after, the ribbon from
+        # 34 ms after: span 67, blank 17, touch -> trail 84 (a frame each way)
+        for s in self.r['strokes']:
+            self.assertAlmostEqual(s['preview_span_ms'], 67, delta=M.FRAME_MS)
+            self.assertAlmostEqual(s['blank_ms'], 17, delta=M.FRAME_MS)
+            self.assertAlmostEqual(s['preview_span_ms'] + s['blank_ms'], s['onset_ms'], places=6)
+
+    def test_first_ribbon_and_the_head_against_the_finger(self):
+        s1, s2 = self.r['strokes']
+        self.assertEqual(s1['ribbon_x'][0], 100)
+        self.assertEqual(s2['ribbon_x'][0], 300)  # stroke 1's ribbon is still on screen: the frame before the touch is subtracted
+        self.assertLess(s1['ribbon_x'][1], 120)
+        for s in (s1, s2):
+            # the finger is 84 ms (67 px at 0.8 px/ms) along when the first ribbon shows, the ribbon a frame's growth
+            self.assertAlmostEqual(s['finger_arc'], 0.8 * s['onset_ms'], delta=1)
+            self.assertLess(s['ribbon_head_arc'], 20)
+            # the head trails the finger by the 84 ms from the preview to the ribbon all along
+            self.assertAlmostEqual(s['head_lag_px'], 67, delta=14)
+            self.assertAlmostEqual(s['head_lag_ms'], 84, delta=M.FRAME_MS)
+            lo, hi = s['head_lag_range_px']
+            self.assertLessEqual(lo, s['head_lag_iqr_px'][0])
+            self.assertGreaterEqual(lo, -M.GEOM['head_ahead_px'])
+            self.assertLess(hi - lo, 40)  # a steady lag: a narrow spread
+
+    def test_project_on_path_keeps_the_window_around_the_finger(self):
+        np = M._np()
+        loop = [(k * 10, 100 + k * 10, 1800) for k in range(60)] + [(600 + k * 10, 700 - k * 10, 1800) for k in range(1, 60)]
+        ys, xs = np.array([1800]), np.array([200])
+        self.assertEqual(list(M.project_on_path(ys, xs, loop, 100)), [100.0])  # the way out, not the way back
+        self.assertEqual(list(M.project_on_path(ys, xs, loop, 1080)), [1080.0])
+
+    def test_head_lag_ignores_ink_at_a_corner_ahead_of_the_finger(self):
+        # 'hello' turning back: out along y 1800 to x 500 (1 px/ms), back along y 1820. At 300 ms the finger is
+        # at x 400 (arc 300), the trail's head at x 350 (lag 50 px); ink at the bend (x 486-500, y 1812) is
+        # nearest the way back (arc about 420), which a 250 px window ahead read as a head 120 px ahead.
+        np = M._np()
+
+        class Fr:
+            times = [0.0, 0.3]
+
+            def rgb(self, i):
+                return np.zeros((2412, 1080, 3), dtype=np.int16)
+        path = [(k * 10, 100 + k * 10, 1800) for k in range(41)] + [(400 + k * 10, 500 - k * 10, 1820) for k in range(1, 41)]
+        xs = np.concatenate([np.arange(250, 351), np.arange(250, 351), np.arange(486, 501), np.arange(486, 501)])
+        ys = np.concatenate([np.full(101, 1800), np.full(101, 1801), np.full(15, 1812), np.full(15, 1813)])
+        r = M.ribbon_head(Fr(), None, 0, 1, 0.0, path, {1: (ys, xs)})
+        self.assertAlmostEqual(r['head_lag_px'], 50, delta=3)
+        self.assertEqual(r['head_lag_frames'], 1)
+        self.assertAlmostEqual(r['head_lag_range_px'][0], r['head_lag_px'])
+        wide = dict(M.GEOM, head_ahead_px=250)
+        self.assertLess(M.ribbon_head(Fr(), None, 0, 1, 0.0, path, {1: (ys, xs)}, g=wide)['head_lag_px'], -100)  # the old reading
+
+    def test_detail_and_lone_word_lines(self):
+        def rec(slots, up=(None, None)):
+            return {'strokes': [{'onset_previews': 2, 'preview_span_ms': 61, 'blank_ms': 40, 'onset_ms': 101, 'ribbon_x': (524, 664),
+                                 'ribbon_head_arc': 135, 'finger_arc': 234, 'head_lag_px': 235, 'head_lag_ms': 130,
+                                 'last_to_slots_ms': v, 'up_to_slots_ms': u, 'duration_ms': 700, 'dot_frames': []}
+                                for v, u in zip(slots, up)]}
+        v = M.verdicts({'rec_glide': {('gboard', 'light'): rec([0, 44], (118, 86)), ('frog', 'light'): rec([0, 0], (32, 50))}})
+        self.assertIn('GLIDE ONSET DETAIL (light): stroke 1 Gboard 2 previews, span 61 / blank 40 / touch -> trail 101 ms, first '
+                      'ribbon x 524-664, head 135 vs finger 234 px, head lag 235 px (130 ms); Frog 2 previews', v[-2])
+        r = rec([0, 0])
+        r['strokes'][0].update(head_lag_iqr_px=(40, 120), head_lag_range_px=(-20, 180), head_lag_frames=14)
+        v2 = M.verdicts({'rec_glide': {('gboard', 'light'): r, ('frog', 'light'): rec([0, 0])}})
+        self.assertIn('head lag 235 px (130 ms, IQR 40..120, range -20..180 px, 14 frames); Frog', v2[-2])
+        self.assertEqual(v[-1], "LONE WORD AFTER LIFT (light): last growth -> three slots Gboard 0/44 (median 22), Frog 0/0 (median 0) "
+                                "ms; from the scripted UP Gboard 118/86, Frog 32/50 ms (gate: Frog's median within 25 ms of "
+                                "Gboard's): pass")
+        v = M.verdicts({'rec_glide': {('gboard', 'light'): rec([30, 44]), ('frog', 'light'): rec([0, 0])}})
+        self.assertTrue(v[-1].endswith('FAIL'))  # 37 ms apart
+
+
+@needs_imaging
+class FirstWordsStateTest(unittest.TestCase):
+    TAPS = [{'down_ms': 1000, 'up_ms': 1040, 'key': 'h'}, {'down_ms': 1100, 'up_ms': 1140, 'key': 'e'}]
+
+    def run_(self, before='chip', words_at=1.2, taps=None):
+        def state(t):
+            kind = before if t < words_at else 'words'
+            st = {'rects': tuple(strip_rects(kind, 'light'))}
+            if 1.0 <= t < 1.1:
+                st['bubbles'] = ['h']  # a row-2 bubble: below the strip
+            return st
+        fr = vfr(state, grid(1.6, 1 / 60))
+        keysets = [M.bubble_keys(fr.luma(i), fr.luma(0)) for i in range(len(fr))]
+        return M.first_words_state(fr, keysets, self.TAPS if taps is None else taps)
+
+    def test_from_the_first_bubble_to_the_words(self):
+        r = self.run_()
+        self.assertEqual(r['from'], 'chip')
+        self.assertAlmostEqual(r['first_bubble_s'], 1.0, delta=1 / 60)
+        self.assertAlmostEqual(r['first_words_ms'], 200, delta=M.FRAME_MS)
+        self.assertAlmostEqual(self.run_(before='empty')['first_words_ms'], 200, delta=M.FRAME_MS)  # idle
+
+    def test_only_from_the_chip_or_idle_after_a_letter(self):
+        self.assertIsNone(self.run_(before='toolbar')['first_words_ms'])
+        self.assertEqual(self.run_(before='toolbar')['from'], 'toolbar')
+        self.assertIsNone(self.run_(taps=[{'down_ms': 1000, 'up_ms': 1040, 'key': 'del'}])['from'])  # no letter first
+        self.assertIsNone(self.run_(words_at=2.5)['first_words_ms'])  # not within first_words_max_ms
+
+    def test_lines(self):
+        def rec(ms, before='chip'):
+            return {'first_words': {'from': before, 'first_bubble_s': 1.9, 'first_words_s': None, 'first_words_ms': ms}}
+        v = M.verdicts({'rec_rollover': {('gboard', 'dark'): rec(140), ('frog', 'dark'): rec(91)},
+                        'rec_undo_chip': {('gboard', 'light'): rec(106), ('frog', 'light'): rec(95)}})
+        self.assertIn("FIRST WORDS (rollover dark): Gboard 140, Frog 91 ms from the first bubble to the strip's first frame with "
+                      "words (strip before: Gboard chip, Frog chip; gate: within 17 ms of Gboard's): FAIL", v)
+        self.assertTrue(next(l for l in v if l.startswith('FIRST WORDS (undo_chip light)')).endswith('pass'))
+        v = M.verdicts({'rec_rollover': {('gboard', 'dark'): rec(None, 'toolbar'), ('frog', 'dark'): rec(None, 'toolbar')}})
+        self.assertFalse(any(l.startswith('FIRST WORDS') for l in v))
+        # one strip that does not start as the chip or empty is no reference for the other: no line, no FAIL
+        for g_, f_ in ((rec(None, 'toolbar'), rec(91)), (rec(140), rec(None, 'words'))):
+            v = M.verdicts({'rec_rollover': {('gboard', 'dark'): g_, ('frog', 'dark'): f_}})
+            self.assertFalse(any(l.startswith('FIRST WORDS') for l in v), v)
+        v = M.verdicts({'rec_rollover': {('gboard', 'dark'): rec(140, 'empty'), ('frog', 'dark'): rec(None)}})
+        self.assertTrue(next(l for l in v if l.startswith('FIRST WORDS (rollover dark)')).endswith('FAIL'))  # no words in time
+
+
+class PressEndTest(unittest.TestCase):
+    def test_last_pressed_frame_after_the_up_and_the_span(self):
+        taps = [{'down_ms': 1000, 'up_ms': 1040, 'key': 'del'}, {'down_ms': 1120, 'up_ms': 1160, 'key': 'del'},
+                {'down_ms': 1240, 'up_ms': 1280, 'key': 'del'}]
+        times = [k / 60 + 0.5 for k in range(60)]  # 60 Hz from 500 ms; the clock offset is -500
+        clock = [t * 1000 + 500 for t in times]
+        pressed = [i for i, c in enumerate(clock) if 1000 <= c <= 1090 or 1225 <= c <= 1250]
+        ends, spans = M.press_ends(times, pressed, taps, -500.0, (25, 70))
+        # tap 1 pressed to 1083 (UP + 43), tap 2's window starts at 1095: none; tap 3 from 1233 (DOWN - 7) to 1250
+        self.assertAlmostEqual(ends[0], 43, delta=1)
+        self.assertIsNone(ends[1])
+        self.assertAlmostEqual(ends[2], -30, delta=M.FRAME_MS)
+        self.assertAlmostEqual(spans[0], 100, delta=1)
+        self.assertEqual(spans[1], 0.0)
+        self.assertEqual(M.press_ends(times, pressed, taps, None, (25, 70)), ([], []))  # no clock
+
+    def test_lines(self):
+        def rec(ends, spans):
+            return {'del': {'per_tap': [2] * len(ends), 'stray': [], 'end_ms': ends, 'tap_span_ms': spans},
+                    'space': {'per_tap': [], 'stray': [], 'end_ms': [], 'tap_span_ms': []}, 'bubbles': [], 'first_words_ms': None}
+        v = M.verdicts({'rec_typing': {('gboard', 'light'): rec([64, -14, -7, 3], [119, 33, 30, 41]),
+                                       ('frog', 'light'): rec([55, 39, 40, None], [74, 78, 66, 0])}})
+        self.assertIn('DELETE PRESS END (light): last pressed frame after the scripted UP per tap Gboard +64 -14 -7 +3 (span 119 33 30 '
+                      '41), Frog +55 +39 +40 - (span 74 78 66 0) ms (taps own the frames from DOWN - 25 to UP + 70 ms; report only)', v)
+        self.assertFalse(any(l.startswith('SPACE PRESS END') for l in v))
+
+
+class PooledTest(unittest.TestCase):
+    @staticmethod
+    def results(g_del, f_del, g_onset=100, f_onset=95, g_fw=80):
+        def typing(per_tap, fw):
+            return {'del': {'per_tap': per_tap}, 'space': {'per_tap': [2, 2]}, 'bubbles': [], 'first_words_ms': fw}
+        return {'rec_typing': {('gboard', 'light'): typing(g_del, g_fw), ('frog', 'light'): typing(f_del, 85)},
+                'rec_glide': {('gboard', 'light'): {'strokes': [{'onset_ms': g_onset}]},
+                              ('frog', 'light'): {'strokes': [{'onset_ms': f_onset}]}}}
+
+    def test_pooled_verdict_and_gboard_variable(self):
+        rounds = [('r19c', self.results([2, 2], [2, 3])), ('r20c', self.results([2, 3], [2, 2], g_onset=140)),
+                  ('r21c', self.results([2, 2], [3, 3]))]
+        lines, recs = M.pooled_verdicts(rounds)
+        by = {(r['gate'], r['part']): r for r in recs}
+        d = by[('DELETE PRESS', 'light')]
+        self.assertEqual((d['now_verdict'], d['pooled_verdict']), ('FAIL', 'pass'))  # 2.0 vs 3.0 now; 2.17 vs 2.5 pooled
+        self.assertAlmostEqual(d['pooled']['gboard'], 13 / 6)
+        self.assertAlmostEqual(d['pooled']['frog'], 2.5)
+        self.assertTrue(d['gboard_variable'])  # Gboard 2.0, 2.5, 2.0: 0.5 > 0.4
+        self.assertIn("POOLED DELETE PRESS (light): r21c Gboard 2.00, Frog 3.00: FAIL; pooled over r19c r20c r21c Gboard 2.17, "
+                      "Frog 2.50 (gate: within 0.40): pass; Gboard per round 2.00 2.50 2.00: Gboard-variable (moves 0.50 > 0.40)",
+                      lines)
+        o = by[('ONSET', 'light stroke 1')]
+        self.assertTrue(o['gboard_variable'])  # 100, 140, 100
+        self.assertEqual(o['pooled'], {'gboard': 100, 'frog': 95})
+        self.assertEqual(by[('SPACE PRESS', 'both')]['gboard_spread'], 0)
+        self.assertIn(('FIRST WORDS', 'light'), by)
+        self.assertNotIn(('UNDO AFTER LIFT', 'undo_chip light'), by)  # not recorded
+
+    def test_a_gate_with_more_conditions_than_its_timing(self):
+        def rnd(previews, g_chars=70, f_chars=71, f_state='text'):
+            r = self.results([2, 2], [2, 2])
+            r['rec_glide'][('frog', 'light')]['strokes'][0]['onset_previews'] = previews
+            r['rec_delete_hold'] = {('gboard', 'dark'): {'rate_ms': 51.10, 'chars': g_chars},
+                                    ('frog', 'dark'): {'rate_ms': 51.00, 'chars': f_chars}}
+            r['rec_undo_chip'] = {('gboard', 'light'): {'after_ms': 30, 'after_state': 'text', 'after_extent': (70, 300, 400, 340)},
+                                  ('frog', 'light'): {'after_ms': 35, 'after_state': f_state, 'after_extent': (70, 300, 401, 340)}}
+            return r
+        lines, recs = M.pooled_verdicts([('r20c', rnd(2)), ('r21c', rnd(1, f_state='empty'))])
+        by = {(r['gate'], r['part']): r for r in recs}
+        o = by[('ONSET', 'light stroke 1')]
+        self.assertEqual((o['component'], o['now_component_verdict'], o['pooled_component_verdict']), ('touch -> trail', 'pass', 'pass'))
+        self.assertEqual((o['now_verdict'], o['pooled_verdict']), ('FAIL', 'FAIL'))  # Frog shows 1 preview frame
+        line = next(l for l in lines if l.startswith('POOLED ONSET touch -> trail (light stroke 1)'))
+        self.assertIn('r21c Gboard 100, Frog 95: FAIL; pooled over r20c r21c Gboard 100, Frog 95 (gate: within 17 and the '
+                      "gate's other conditions): FAIL (r21c Frog 1 preview frame, the gate wants >= 2; the gate fails whatever "
+                      'the timing)', line)
+        d = by[('DELETE HOLD EXACT', 'dark')]
+        self.assertEqual((d['now_component_verdict'], d['now_verdict'], d['pooled_verdict']), ('pass', 'FAIL', 'FAIL'))
+        self.assertTrue(any(l.startswith('POOLED DELETE HOLD EXACT time per character (dark)') for l in lines))
+        u = by[('UNDO AFTER LIFT', 'undo_chip light')]
+        self.assertEqual((u['component'], u['now_component_verdict'], u['now_verdict']), ('delay', 'pass', 'FAIL'))
+        self.assertIn('Frog shows empty after the lift', u['other_conditions'][0])
+        # this round meets the other conditions: the verdicts are the timing's
+        lines, recs = M.pooled_verdicts([('r20c', rnd(1)), ('r21c', rnd(2, f_chars=70))])
+        by = {(r['gate'], r['part']): r for r in recs}
+        self.assertEqual(by[('ONSET', 'light stroke 1')]['pooled_verdict'], 'pass')
+        self.assertEqual(by[('DELETE HOLD EXACT', 'dark')]['now_verdict'], 'pass')
+        self.assertEqual(by[('UNDO AFTER LIFT', 'undo_chip light')]['now_verdict'], 'pass')
+
+    def test_a_history_round_that_fails_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, 'frames', 'rec_typing__gboard__light')
+            os.makedirs(bad)
+            with open(os.path.join(bad, 'times.txt'), 'w') as f:
+                f.write('0.0\n')  # a time but no frame
+            err = io.StringIO()
+            stderr, sys.stderr = sys.stderr, err
+            try:
+                rounds, skipped = M.history_rounds([('r19c', 'frames', d)], 50, [540], 'ffmpeg', 'ffprobe')
+            finally:
+                sys.stderr = stderr
+            self.assertEqual(rounds, [])
+            self.assertEqual([l for l, _ in skipped], ['r19c'])
+            self.assertIn('no frames', skipped[0][1])
+            self.assertIn('round r19c skipped: ValueError', err.getvalue())
+
+    def test_one_round(self):
+        lines, recs = M.pooled_verdicts([('r21c', self.results([2, 2], [2, 2]))])
+        self.assertTrue(all(l.endswith('one round') for l in lines), lines)
+
+    def test_round_labels_and_history_sources(self):
+        with tempfile.TemporaryDirectory() as d:
+            cap = os.path.join(d, 'r19c')
+            os.makedirs(os.path.join(cap, 'metrics'))
+            open(os.path.join(cap, 'rec_typing__gboard__light.mp4'), 'w').close()
+            out = os.path.join(d, 'p20', 'metrics')
+            os.makedirs(os.path.join(out, 'frames'))
+            self.assertEqual(M.history_source(cap), ('r19c', 'capdir', cap))
+            self.assertEqual(M.history_source(out), ('p20', 'frames', out))
+            self.assertEqual(M.history_source('r19c=' + out), ('r19c', 'frames', out))
+            self.assertEqual(M.round_label(os.path.join(cap, 'metrics')), 'r19c')
+            with self.assertRaises(SystemExit):
+                M.history_source(os.path.join(cap, 'metrics'))  # neither recordings nor frames/
 
 
 # strip_trace ---------------------------------------------------------------------------------------------
@@ -1811,6 +2167,93 @@ class StripTraceTest(unittest.TestCase):
         self.assertIn('medians over 2 first letters', text)
 
 
+TASK_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    ln(T1, -40, 'task name=prepare ms=30.00 cpu=29.00 wait=2.00'),  # old format: enqueued -72, started -70
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.8, 'ask id=7 kind=prefetch typed=#1 ctx=none'),
+    ln(T1, 12.0, 'drain id=7 wait=11.00 age=11.00'),
+    '12-10 10:00:00.000  1234  1250 D FrogStrip: task learn q=%.2f s=%.2f e=%.2f' % ((T1 / 1e6) + 1, (T1 / 1e6) + 2, (T1 / 1e6) + 11),
+    ln(T2, -10, 'field'),
+    ln(T2, 0, 'ask id=20 kind=prefetch typed=#1 ctx=none'),
+    't=%d ev=task prefetch q=%.2f s=%.2f e=%.2f' % (T2 + 9_000_000, (T2 / 1e6) + 0.5, (T2 / 1e6) + 6.5, (T2 / 1e6) + 9),
+    ln(T2, 20, 'task kind=learn q=%.2f s=%.2f e=%.2f' % ((T2 / 1e6) + 10, (T2 / 1e6) + 12, (T2 / 1e6) + 20)),
+]) + '\n'
+
+
+class StripTraceTaskTest(unittest.TestCase):
+    def setUp(self):
+        self.evs = S.parse(TASK_FIXTURE.splitlines())
+
+    def test_both_task_formats(self):
+        tasks = [e for e in self.evs if e['ev'] == 'task']
+        self.assertEqual([t['name'] for t in tasks], ['prepare', 'learn', 'prefetch', 'learn'])
+        old, new = tasks[0], tasks[1]
+        self.assertEqual((old['q'], old['s'], old['e']), (T1 - 72_000_000, T1 - 70_000_000, T1 - 40_000_000))
+        self.assertEqual((new['q'], new['s'], new['e'], new['t']), (T1 + 1_000_000, T1 + 2_000_000, T1 + 11_000_000, T1 + 11_000_000))
+        self.assertEqual((S.num(new['ms']), S.num(new['wait'])), (9.0, 1.0))  # what the first letters' task lists read
+
+    def test_first_question_wait_after_each_field(self):
+        f1, f2 = S.fields(self.evs)
+        self.assertEqual((f1['ask_id'], f1['queue_wait'], f1['wait_from']), ('7', 11.0, 'drain'))
+        self.assertAlmostEqual(f1['ask'], 50.8)
+        self.assertEqual([(t['kind'], round(t['q'], 2), round(t['s'], 2), round(t['e'], 2)) for t in f1['tasks']],
+                         [('learn', 51.0, 52.0, 61.0)])  # prepare was enqueued before the field
+        self.assertEqual((f2['ask_id'], f2['queue_wait'], f2['wait_from']), ('20', 6.0, 'task'))  # no drain line: the task's
+        self.assertEqual([t['kind'] for t in f2['tasks']], ['prefetch', 'learn'])
+
+    def test_kinds_and_the_report(self):
+        k = S.task_kinds(self.evs)
+        self.assertEqual(k['learn']['n'], 2)
+        self.assertAlmostEqual(k['learn']['wait_median'], 1.5)
+        self.assertAlmostEqual(k['learn']['run_max'], 9.0)
+        text = S.fields_report(S.fields(self.evs), k)
+        self.assertIn('field 1 (t=%d): first question id=7 kind=prefetch at 50.80 ms, queue wait 11.00 ms (from its drain)' % (T1 - 50_000_000), text)
+        self.assertIn('  learn        enqueue    51.00  start    52.00  end    61.00  (wait 1.00, run 9.00)', text)
+        self.assertIn('prepare n1 wait median 2.00 max 2.00, run median 30.00 max 30.00', text)
+
+
+R22_TASK_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    # queued with the trace off: wait and enqueue unknown, it started after the field
+    ln(T1, -10, 'task name=save ms=5.00 cpu=5.00 wait=- lane=idle queued=- start=%.2f end=%.2f' % (T1 / 1e6 - 15, T1 / 1e6 - 10)),
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.8, 'ask id=7 kind=prefetch typed=#1 ctx=none'),
+    ln(T1, 12.0, 'drain id=7 wait=3.00 age=11.20 idle=2'),
+    ln(T1, 30.0, 'task name=learn ms=9.00 cpu=8.00 wait=1.00 lane=idle queued=%.2f start=%.2f end=%.2f'
+       % (T1 / 1e6 + 20, T1 / 1e6 + 21, T1 / 1e6 + 30)),
+    ln(T1, 40.0, 'task name=learn ms=4.00 cpu=4.00 wait=3.00 lane=order queued=%.2f start=%.2f end=%.2f'
+       % (T1 / 1e6 + 33, T1 / 1e6 + 36, T1 / 1e6 + 40)),
+]) + '\n'
+
+
+class StripTraceR22TaskTest(unittest.TestCase):
+    """StripTrace.kt from round 22: `task name= ms= cpu= wait= [lane=] queued= start= end=`, wait and queued `-`
+    for a task queued while the trace was off, and a drain's idle=<k>."""
+
+    def setUp(self):
+        self.evs = S.parse(R22_TASK_FIXTURE.splitlines())
+
+    def test_queued_start_end_as_logged_and_an_unknown_wait(self):
+        save, learn, _ = [e for e in self.evs if e['ev'] == 'task']
+        self.assertIsNone(save['q'])
+        self.assertEqual((save['s'], save['e']), (T1 - 15_000_000, T1 - 10_000_000))
+        self.assertEqual((learn['q'], learn['s'], learn['e'], learn['lane']), (T1 + 20_000_000, T1 + 21_000_000, T1 + 30_000_000, 'idle'))
+
+    def test_fields_kinds_and_report(self):
+        (f,) = S.fields(self.evs)
+        self.assertEqual((f['queue_wait'], f['wait_from'], f['idle_passed']), (3.0, 'drain', 2))
+        self.assertEqual([(t['kind'], t['q'], t['wait'], t['lane']) for t in f['tasks']],
+                         [('save', None, None, 'idle'), ('learn', 70.0, 1.0, 'idle'), ('learn', 83.0, 3.0, 'order')])
+        k = S.task_kinds(self.evs)
+        self.assertEqual((k['save']['n'], k['save']['n_wait'], k['save']['wait_median']), (1, 0, None))  # no 0.00 wait
+        self.assertAlmostEqual(k['learn']['wait_median'], 2.0)
+        text = S.fields_report([f], k)
+        self.assertIn('queue wait 3.00 ms (from its drain), ahead of 2 idle tasks', text)
+        self.assertIn('  save         enqueue        -  start    35.00  end    40.00  (wait -, run 5.00, lane idle)', text)
+        self.assertIn('save n1 wait median - max - (0 of 1 known), run median 5.00 max 5.00', text)
+
+
 # smoke check on real frames (optional) -------------------------------------------------------------------
 
 R17C = os.environ.get('RECORDING_METRICS_R17C')
@@ -1832,6 +2275,56 @@ class R17cSmokeTest(unittest.TestCase):
             self.assertEqual(r['space']['total'], space[kb], (kb, th))
             self.assertEqual(M.analyse_accent(self.fr('rec_accent_cursor', kb, th))['panel_last_frame'], accent[(kb, th)])
             self.assertEqual(len(M.analyse_glide(self.fr('rec_glide', kb, th))['strokes']), 2, (kb, th))
+
+
+R21C = os.environ.get('RECORDING_METRICS_R21C')
+R21C_CAP = os.environ.get('RECORDING_METRICS_R21C_CAP')
+
+
+@needs_imaging
+@unittest.skipUnless(R21C, 'set RECORDING_METRICS_R21C to an r21c OUTDIR/frames folder (and RECORDING_METRICS_R21C_CAP to r21c)')
+class R21cSmokeTest(unittest.TestCase):
+    """The round-22 sections against the r21c numbers the planners measured by hand (a frame, 2 px)."""
+    def fr(self, scene, kb, th):
+        return M.Frames.from_dir(os.path.join(R21C, '%s__%s__%s' % (scene, kb, th)))
+
+    def test_newer_bubble_lag(self):
+        want = {'light': (2.678, 2.778, 2.844, 2.934), 'dark': (2.679, 2.745, 2.829)}
+        for th, times in want.items():
+            g = M.analyse_rollover(self.fr('rec_rollover', 'gboard', th))['newer_bubble_lag']
+            f = M.analyse_rollover(self.fr('rec_rollover', 'frog', th))['newer_bubble_lag']
+            self.assertEqual(g['lags'], [], th)
+            self.assertTrue(11 <= len(f['lags']) <= 14, (th, len(f['lags'])))
+            seen = [t for a in f['lags'] for t in a['frames']]
+            for t in times:
+                self.assertTrue(any(abs(t - v) <= 1 / 60 for v in seen), (th, t, seen))
+
+    def test_glide_onset_detail_and_lone_word(self):
+        want = {('gboard', 'light'): [(61, 40, 101, 0), (64, 20, 84, 44)], ('frog', 'light'): [(36, 25, 61, 0), (61, 31, 92, 0)],
+                ('gboard', 'dark'): [(61, 21, 82, 32), (49, 14, 63, 0)], ('frog', 'dark'): [(29, 13, 42, 0), (61, 30, 91, 0)]}
+        for (kb, th), strokes in want.items():
+            r = M.analyse_glide(self.fr('rec_glide', kb, th))
+            for s, (span, blank, onset, slots) in zip(r['strokes'], strokes):
+                for got, exp in ((s['preview_span_ms'], span), (s['blank_ms'], blank), (s['onset_ms'], onset), (s['last_to_slots_ms'], slots)):
+                    self.assertAlmostEqual(got, exp, delta=M.FRAME_MS, msg=(kb, th))
+            if th == 'light':
+                reach = {'gboard': (135, 234), 'frog': (168, 141)}[kb]
+                self.assertAlmostEqual(r['strokes'][0]['ribbon_head_arc'], reach[0], delta=2)
+                self.assertAlmostEqual(r['strokes'][0]['finger_arc'], reach[1], delta=2)
+
+    def test_first_words(self):
+        for th, (g, f) in {'light': (79, 170), 'dark': (82, 82)}.items():
+            self.assertAlmostEqual(M.analyse_typing(self.fr('rec_typing', 'gboard', th))['first_words_ms'], g, delta=1)
+            self.assertAlmostEqual(M.analyse_typing(self.fr('rec_typing', 'frog', th))['first_words_ms'], f, delta=1)
+
+    @unittest.skipUnless(R21C_CAP, 'set RECORDING_METRICS_R21C_CAP to the r21c capture folder')
+    def test_autofill_chip(self):
+        for th in M.THEMES:
+            with Image.open(os.path.join(R21C_CAP, 'extras_autofill__frog__%s.png' % th)) as im:
+                r = M.panel_stills({('extras_autofill', 'frog', th): im.convert('RGB')})
+            line = M.verdicts(r)[0]
+            self.assertTrue(line.endswith('pass'), line)
+            self.assertIn('x 466.00-1010.00 (544.0 px), text whole, right padding 40 px', line)
 
 
 if __name__ == '__main__':

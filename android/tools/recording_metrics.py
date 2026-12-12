@@ -8,25 +8,29 @@ into the numbers the open decisions and the judging rest on:
     rec_typing         preview linger by key position, the first words' latency on the strip, pressed frames
                        and ms per Space and Delete tap, stacked preview bubbles, the field text's changes
                        (commit lag against Gboard), and a contact sheet of the first word
-    rec_glide          stroke pacing, onset previews and touch -> trail, live-word states with the trail's
-                       head key and their holds, detached fingertip dots, trail width by age, and the strip's
-                       slots just after each lift (with the glide_hello_world still's)
+    rec_glide          stroke pacing, onset previews and touch -> trail (the preview's span, the blank, the first
+                       ribbon's reach against the finger, the head's lag), live-word states with the trail's
+                       head key and their holds, detached fingertip dots, trail width by age, the strip's slots
+                       just after each lift (with the glide_hello_world still's) and when the alternatives come
     rec_accent_cursor  whether the strip shows the clip chip or words in the long-press panel's last frame
     rec_rollover       preview bubbles on screen at once while two thumbs overlap, the field text's changes
-                       (commit lag), the held space's pressed frames and the word-final bubbles after it
+                       (commit lag), the held space's pressed frames and the word-final bubbles after it, the
+                       older keys' faces and bubbles, the newer key pressed before its bubble, the first words
     rec_undo_chip      the strip's state during a swipe from Delete and after the lift, the swipe's travel at
-                       its first change, and the words it deleted (rec_undo_chip_380: a 380 px swipe)
+                       its first change, the words it deleted and the first words (rec_undo_chip_380: a 380 px
+                       swipe)
     rec_delete_hold    the text Delete deletes while held: changes, time per character, characters, final text
     panel_onehanded    (still, read with rec_glide) the key faces' fractional edges
     panel_floating     (still, read with rec_glide) the floating card's face edges and its top row's hint digits
     emoji, emoji_search, skin_tone
                        (stills, read with rec_glide) Frog's emoji raster against Gboard's (scale and shift);
                        emoji_search also the host field's cursor
-    extras_autofill    (still, read with rec_glide) the strip's autofill chips
+    extras_autofill    (still, read with rec_glide) the strip's autofill chips and their text
     theme_panel        (still, read with rec_glide) the title's ink centroid and the scrollbar thumb's red
 
 usage: recording_metrics.py CAPDIR [--scenes rec_typing,rec_glide,...] [--out OUTDIR]
                             [--hold-ms 40] [--trail-cols 600,760] [--json] [--ffmpeg PATH] [--ffprobe PATH]
+                            [--history [LABEL=]DIR ...]
 
 CAPDIR holds <scene>__<gboard|frog>__<light|dark>.mp4 (keyboard_capture.py's names) and, for the stills,
 <scene>__<gboard|frog>__<light|dark>.png. Each recording's
@@ -35,6 +39,11 @@ frame's pts in seconds: screenrecord writes variable frame rate (a frame only wh
 every time here comes from the pts, never from a frame count. OUTDIR (default CAPDIR/metrics) also gets
 metrics.json, metrics.txt (the table printed) and the contact sheets typing_first_word.png and
 glide_live_words.png. See docs/gboard-parity.md, 'Measuring recordings', for the metrics and the gates.
+--history adds earlier rounds (capture roots, extracted into DIR/metrics/frames as a run on DIR would, or
+metrics folders holding frames/): the noisy gates get a pooled verdict over every round and a
+'Gboard-variable' mark when Gboard's own value moves between rounds by more than the gate's tolerance.
+A round that cannot be read is skipped (reported on stderr and in the pooled block); this round's outputs
+are written before the earlier rounds are read.
 
 Needs Python 3, Pillow and numpy (pip install pillow numpy), ffmpeg and ffprobe (on PATH or given).
 All screen geometry is for 1080 x 2412 px at 480 dpi with the keyboard at its default height, in GEOM.
@@ -61,6 +70,7 @@ GEOM = {
     'strip_y': (1530, 1630),
     'chip_box': (360, 1548, 720, 1612),
     'chip_diff': 8,  # mean |luma - frame 0| over chip_box above which the first words are in
+    'first_words_max_ms': 1000,  # FIRST WORDS outside rec_typing: words on the strip at most this after the first bubble
     # Key-preview bubbles. A row-1 key's bubble reaches above the strip, so a thin band there sees only
     # bubbles; a row-2 key's bubble crosses the strip's lower edge. Columns where |luma - frame 0| > diff
     # in at least min_rows rows of the band, runs at least min_w px wide (gaps up to run_gap px joined).
@@ -69,6 +79,11 @@ GEOM = {
     'row2_band': (1648, 1654), 'row2_min_rows': 4, 'row2_min_w': 60,
     'row2_skip_px': 10,  # row-2 columns this close to a row-1 bubble belong to that bubble
     'run_gap': 2,
+    # A row-3 key's bubble (NEWER BUBBLE LAG only; bubble_scan does not see it) sits over the row-2 key
+    # above it and fills the gap between rows 1 and 2: columns where luma - frame 0 > bubble_diff (the
+    # bubble is brighter than the gap in both themes; a row-2 bubble's shadow there is darker) in at least
+    # row3_min_rows rows of row3_band, runs at least row3_min_w px wide.
+    'row3_band': (1806, 1816), 'row3_min_rows': 8, 'row3_min_w': 60,
     # Key centres: letters, x of the first key, y; one key every key_pitch px.
     'rows': {1: ('qwertyuiop', 54, 1714), 2: ('asdfghjkl', 108, 1876), 3: ('zxcvbnm', 216, 2038)},
     'key_pitch': 108,
@@ -77,6 +92,8 @@ GEOM = {
     'space_px': (520, 2200), 'space_diff': 6,
     # A space tap owns the pressed frames from its DOWN - before to DOWN + after (ms, on the aligned clock).
     'space_window_ms': (50, 200),
+    # PRESS END (Space and Delete, report only): a tap's pressed frames from DOWN - before to UP + after
+    'press_end_window_ms': (25, 70),
     # Contact sheet of strip + keyboard.
     'sheet_y': (1380, 2412), 'sheet_scale': 0.22, 'sheet_max_cells': 30,
     # Glide trail: (B - R) - frame 0's (B - R) above trail_sig, in trail_y. It grows when more than
@@ -90,6 +107,17 @@ GEOM = {
     # The trail's head: (B - R) > head_sig and B > head_b, new since the previous frame, more than
     # head_new_px pixels; its centroid's nearest key centre.
     'head_sig': 40, 'head_b': 150, 'head_new_px': 30,
+    # GLIDE ONSET DETAIL (report only): ink is projected onto the scripted path's samples within head_window
+    # (px of arc behind, ahead of the finger) and nearer than ribbon_near_px (the first ribbon, against the
+    # frame before the touch) or head_near_px (a frame's new trail pixels). The head is the farthest arc of
+    # the first ribbon, and the head_pct percentile of a frame's new pixels when it has more than
+    # head_fresh_min of them and more than head_min_px near the path; the stroke's head lag is the median
+    # over its frames with the first and last head_trim of them left out, printed with its spread. A frame's
+    # head looks at most head_ahead_px (about a frame of finger travel) ahead of the finger, not head_window's
+    # 250: at a corner ('hello', 'world' turning back) ink near the bend projects onto the next segment and
+    # reads as a head up to 250 px ahead of the finger (r21c: lags of -247 px inside a stroke).
+    'head_window': (500, 250), 'ribbon_near_px': 30, 'head_near_px': 12, 'head_fresh_min': 200,
+    'head_min_px': 100, 'head_pct': 98, 'head_trim': 0.2, 'head_ahead_px': 40,
     # Live words: the strip's centre; a new state when the mean |luma diff| to the previous frame > live_diff.
     'live_box': (300, 1545, 780, 1615), 'live_diff': 2.0,
     'live_cell_box': (150, 1540, 930, 1620),  # what a live-word sheet cell shows
@@ -188,6 +216,12 @@ GEOM = {
     # background (the median of af_bg_box, the strip's left end, left of every button) by > oh_diff in any
     # of the rows af_rows; their fractional edges are read on row af_edge_y as the one-handed faces' are.
     'af_bg_box': (0, 1555, 12, 1605), 'af_rows': (1560, 1580, 1600), 'af_edge_y': 1580, 'af_min_w': 180,
+    # A chip's text (AUTOFILL CHIP): ink |luma - the chip's fill (the median of its inner box)| > strip_ink and
+    # > half the box's largest difference, in strip_ink_y, af_inset px inside its edges; clusters split at
+    # empty columns. An ellipsis: the last three
+    # clusters at most af_dot_px wide and tall, their bottoms within 2 px of the text's baseline (the median
+    # bottom of the taller clusters before them: letters; the masked chip's bullets have none).
+    'af_inset': 4, 'af_dot_px': 10,
     # theme_panel: the title's ink (|luma - the box's most common luma| > title_floor) and the scrollbar's
     # thumb (its largest red value in thumb_box).
     'title_box': (40, 440, 400, 580), 'title_floor': 10, 'thumb_box': (1066, 585, 1080, 1540),
@@ -206,6 +240,9 @@ EDGE_STILLS = ('panel_onehanded',)  # stills whose key faces ONE-HANDED EDGES co
 PANEL_STILLS = ('panel_floating', 'emoji', 'emoji_search', 'skin_tone', 'extras_autofill', 'theme_panel')
 # The undo scenes and their touchscript parameters (rec_undo_chip_380: the 3-word swipe of Gboard's thresholds)
 UNDO_SCENES = {'rec_undo_chip': {}, 'rec_undo_chip_380': {'swipe_px': 380}}
+# FIRST WORDS outside rec_typing: the recordings whose first touch is a letter tap (first_words_state)
+FIRST_WORDS_SCENES = ('rec_rollover',) + tuple(UNDO_SCENES)
+FIRST_WORDS_FROM = ('chip', 'empty')  # the strip states FIRST WORDS starts from (first_words_state)
 CLASSES = ('mid-word', 'word-final', 'burst-final', 'repeat')
 LINGER_CLASSES = ('mid-word', 'word-final')  # the classes the LINGER gate compares (enough taps per class)
 LINGER_TOL_MS = FRAME_MS
@@ -219,6 +256,8 @@ TOP_TOL_PX = 0.1  # ONE-HANDED TOP: |Frog's row-1 top edge - Gboard's|
 STACK_TOL = 3  # STACKING rollover: |Frog's frames with >= 2 bubbles - Gboard's|
 STACK_RUN_TOL = 1  # STACKING rollover: Frog's longest run <= Gboard's + this
 OLDER_END_TOL_MS = 2 * FRAME_MS  # ROLLOVER OLDER BUBBLE END: |Frog's median - Gboard's|
+NEWER_LAG_TOL = 1  # NEWER BUBBLE LAG: Frog's frames <= Gboard's + this
+LONE_WORD_TOL_MS = 25  # LONE WORD AFTER LIFT: |Frog's median last growth -> three slots - Gboard's|
 WORD_FINAL_TOL_MS = 40  # ROLLOVER SPACE BUBBLE: |Frog's median - Gboard's|, and Frog's > 0
 AFTER_BUBBLE_TOL_MS = FRAME_MS  # COMMIT LAG: |Frog's commit-after-own-bubble median - Gboard's|
 RATE_EXACT_MS = 0.3  # DELETE HOLD EXACT: |time per character - Gboard's|
@@ -228,7 +267,7 @@ HINT_BOX_TOL_PX = 1  # FLOATING HINTS: every side of the ink box
 RASTER_RATIO_TOL = 0.001  # EMOJI RASTER: |radius ratio - 1|
 RASTER_SHIFT_TOL_PX = 0.05  # EMOJI RASTER: |dx|, |dy|
 CURSOR_TOL_ROWS = 5  # HOST CURSOR: Frog's ink rows <= Gboard's + this
-AUTOFILL_MIN_W = 560  # AUTOFILL CHIP: the login chip's width, px
+AF_TOL_PX = 2  # AUTOFILL CHIP: the login chip's right padding against the masked chip's, the row's two margins
 TITLE_TOL_PX = 0.3  # THEME TITLE: |Frog's ink centroid x - Gboard's|
 THUMB_RED = (48, 116)  # THEME THUMB (dark): Frog's largest red value in thumb_box (Gboard 83 on r20c)
 TEXT_TOL_PX = 2  # UNDO AFTER LIFT: the text's extents against Gboard's
@@ -498,6 +537,20 @@ def press_spans(times, per_tap):
             ms += (end - times[a]) * 1000
         out.append(ms)
     return out
+
+
+def press_ends(times, pressed, key_taps, offset, window):
+    """PRESS END per tap of one key (report only): its pressed frames from DOWN - before to UP + after (script
+    ms on the clock `offset`; short enough that the next tap's press is not counted), the last one's time
+    minus the scripted UP (ms; None for a tap with no pressed frame) and the visible span (press_spans').
+    Returns (ends, spans); empty without a clock."""
+    if offset is None:
+        return [], []
+    before, after = window
+    per_tap = [[i for i in pressed if t['down_ms'] - before <= times[i] * 1000 - offset <= t['up_ms'] + after]
+               for t in key_taps]
+    ends = [None if not idx else times[idx[-1]] * 1000 - offset - t['up_ms'] for idx, t in zip(per_tap, key_taps)]
+    return ends, press_spans(times, per_tap)
 
 
 def runs_of_indices(idx):
@@ -820,6 +873,61 @@ def older_bubble_ends(pairs, taps, offset):
     return sorted(out, key=lambda a: a['index'])
 
 
+def row3_bubbles(luma, luma0, g=GEOM):
+    """The row-3 keys whose preview bubble shows (over the row-2 key above it): runs of row3_band columns
+    brighter than frame 0 by more than bubble_diff in at least row3_min_rows rows. Sorted list."""
+    y0, y1 = g['row3_band']
+    m = ((luma[y0:y1] - luma0[y0:y1]) > g['bubble_diff']).sum(0) >= g['row3_min_rows']
+    return sorted({key_in_row((a + b) / 2, 3, g) for a, b in runs(m, g['row3_min_w'], g['run_gap'])})
+
+
+def newer_bubble_lag(times, contrasts, keysets, occluded, row3, taps, offset, g=GEOM):
+    """NEWER BUBBLE LAG: in a rollover, the frames where the newer key of a pair (a letter going down while
+    the previous tap is still held) shows its pressed face (its label contrast below old_face_frac of frame
+    0's, as ROLLOVER OLDER FACE reads it) but no bubble of its own yet. Each newer tap is looked at from the
+    midpoint of its DOWN and the previous DOWN to its UP (script ms on the clock `offset`), up to the first
+    frame showing its bubble (bubble_scan's keys for rows 1-2, row3_bubbles' for row 3). Frames where its
+    label is under another bubble (bubble_covered, and a row-3 bubble over the row-2 keys within a key
+    pitch) or where a row-1 bubble hides its row-2 bubble (occluded) cannot tell and are left out.
+    Returns dicts key, index, frames (the lag frames' times, s) and ms (the first lag frame to the frame
+    showing its bubble, or to the frame after the last lag frame when none shows), for the pairs with lag
+    frames; and the number of pairs looked at."""
+    kc = key_centres(g)
+    row2 = g['rows'][2][0]
+    base = contrasts[0]
+    clock = [t * 1000 - offset for t in times]
+    out, looked = [], 0
+    for j in range(1, len(taps)):
+        a, b = taps[j - 1], taps[j]
+        if len(b['key']) != 1 or b['key'] not in kc or not a['down_ms'] < b['down_ms'] < a['up_ms']:
+            continue
+        looked += 1
+        k = b['key']
+        lo, hi = (a['down_ms'] + b['down_ms']) / 2, b['up_ms']
+        lag, shown_at, after_last = [], None, None
+        for i, t in enumerate(clock):
+            if t < lo:
+                continue
+            if t >= hi:
+                break
+            shown = set(keysets[i]) | set(row3[i])
+            if k in shown:
+                shown_at = i
+                break
+            covered = bubble_covered(keysets[i], g) | {c for r in row3[i] for c in row2
+                                                        if abs(kc[c][0] - kc[r][0]) < g['key_pitch']}
+            if k in covered or k in occluded[i]:
+                continue
+            if contrasts[i][k] < g['old_face_frac'] * base[k]:
+                lag.append(i)
+                after_last = i + 1 if i + 1 < len(times) else i
+        if not lag:
+            continue
+        end = shown_at if shown_at is not None else after_last
+        out.append({'key': k, 'index': j, 'frames': [times[i] for i in lag], 'ms': (times[end] - times[lag[0]]) * 1000})
+    return {'pairs': looked, 'lags': out}
+
+
 # rec_typing -----------------------------------------------------------------------------------------
 
 def scripted_taps(recipe='rec_typing', **params):
@@ -1006,6 +1114,10 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     del_pressed = [i for i, (d, _) in enumerate(dele) if d > g['space_diff']]
     del_per_tap, del_stray = press_per_tap(times, del_pressed, [t for t in taps if t['key'] == 'del'], mode, offset,
                                            g['space_window_ms'], between)
+    clocked = offset if mode == 'time' else None
+    win = g['press_end_window_ms']
+    space_end, space_tap_ms = press_ends(times, pressed, [t for t in taps if t['key'] == 'space'], clocked, win)
+    del_end, del_tap_ms = press_ends(times, del_pressed, [t for t in taps if t['key'] == 'del'], clocked, win)
     return {
         'frames': len(fr),
         'align': mode,
@@ -1022,10 +1134,11 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
         'space': {'rest_rgb': tuple(int(v) for v in ref), 'frames': [times[i] for i in pressed], 'per_tap': per_tap,
                   'median_per_tap': statistics.median(per_tap) if per_tap else None,
                   'mean_per_tap': _mean(per_tap), 'stray': stray, 'total': len(pressed),
-                  'span_ms': spans, 'mean_span_ms': _mean(spans)},
+                  'span_ms': spans, 'mean_span_ms': _mean(spans), 'end_ms': space_end, 'tap_span_ms': space_tap_ms},
         'del': {'rest_rgb': tuple(int(round(v)) for v in del_ref), 'frames': [times[i] for i in del_pressed],
                 'per_tap': del_per_tap, 'mean_per_tap': _mean(del_per_tap),
-                'stray': [{'t': times[i], 'rgb': dele[i][1]} for i in del_stray], 'total': len(del_pressed)},
+                'stray': [{'t': times[i], 'rgb': dele[i][1]} for i in del_stray], 'total': len(del_pressed),
+                'end_ms': del_end, 'tap_span_ms': del_tap_ms},
         'stacking': stacking(times, keysets),
         # the field text's changes on the bubbles' median clock (COMMIT LAG); the later bubbles' drift
         # from the first bubble's clock
@@ -1038,6 +1151,32 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     }
 
 
+def first_words_state(fr, keysets, taps, g=GEOM):
+    """FIRST WORDS in a recording other than rec_typing whose first touch is a letter tap: from the first
+    frame showing a bubble to the first frame whose strip (strip_state) shows words (one or more dividers),
+    at most first_words_max_ms later. A row-1 bubble over the strip moves rec_typing's chip_box (its first
+    key, h, is in row 2), so the dividers decide here. Only when frame 0's strip is the clip chip or empty
+    (idle): dict from (frame 0's state), first_bubble_s, first_words_s and first_words_ms (None without
+    words)."""
+    times = fr.times
+    out = {'from': None, 'first_bubble_s': None, 'first_words_s': None, 'first_words_ms': None}
+    if not taps or len(taps[0]['key']) != 1:
+        return out
+    out['from'] = strip_state(fr.luma(0), g)['state']
+    fb = next((i for i, k in enumerate(keysets) if k), None)
+    if fb is None or out['from'] not in FIRST_WORDS_FROM:
+        return out
+    out['first_bubble_s'] = times[fb]
+    for i in range(fb, len(fr)):
+        if (times[i] - times[fb]) * 1000 > g['first_words_max_ms']:
+            break
+        if strip_state(fr.luma(i), g)['state'] == 'words':
+            out['first_words_s'] = times[i]
+            out['first_words_ms'] = (times[i] - times[fb]) * 1000
+            break
+    return out
+
+
 def analyse_rollover(fr, g=GEOM, taps=None):
     """rec_rollover: the preview bubbles on screen at once, per frame (stacking); on the first bubble's
     clock, the space bar's pressed frames per space tap; on the bubbles' median clock, how long each
@@ -1048,12 +1187,13 @@ def analyse_rollover(fr, g=GEOM, taps=None):
     luma0, rgb0 = fr.luma(0), fr.rgb(0)
     sx, sy = g['space_px']
     ref = rgb0[sy, sx].copy()
-    keysets, hidden, field, pressed, contrast = [], [], [], [], []
+    keysets, hidden, field, pressed, contrast, row3 = [], [], [], [], [], []
     for i in range(len(fr)):
         luma = fr.luma(i)
         keys, occ = bubble_scan(luma, luma0, g)
         keysets.append(keys)
         hidden.append(occ)
+        row3.append(row3_bubbles(luma, luma0, g))
         field.append(field_text(luma, g))
         contrast.append(key_contrast(luma, g))
         if int(np.abs(fr.rgb(i)[sy, sx] - ref).max()) > g['space_diff']:
@@ -1082,6 +1222,8 @@ def analyse_rollover(fr, g=GEOM, taps=None):
                 bubble_drift=bubble_drift(pairs, off), commit_after_bubble=commit_after_bubble(changes, taps, pairs, clock),
                 older_faces=older_faces(times, contrast, keysets, taps, clock, g),
                 older_bubble_ends=older_bubble_ends(pairs, taps, clock),
+                newer_bubble_lag=newer_bubble_lag(times, contrast, keysets, hidden, row3, taps, clock, g),
+                first_words=first_words_state(fr, keysets, taps, g),
                 space={'frames': [times[i] for i in pressed],
                        'down_ms': [(times[p[0]] * 1000 - off) if p else None for p in frames],
                        'per_tap': [len(p) for p in frames], 'mean_per_tap': _mean([len(p) for p in frames]),
@@ -1116,11 +1258,45 @@ def width_by_age(samples, bucket_ms):
 
 
 def scripted_strokes(recipe='rec_glide', **params):
-    """The recipe's strokes from touchscript: dicts down_ms, up_ms, x, y (the touch-down point), in order."""
+    """The recipe's strokes from touchscript: dicts down_ms, up_ms, x, y (the touch-down point) and path (every
+    sample's (ms, x, y), what the finger tells the keyboard), in order."""
     s = TS.build(recipe, **params)
-    out = [{'down_ms': c.actions[0][0], 'up_ms': c.actions[-1][0], 'x': c.actions[0][2], 'y': c.actions[0][3]}
+    out = [{'down_ms': c.actions[0][0], 'up_ms': c.actions[-1][0], 'x': c.actions[0][2], 'y': c.actions[0][3],
+            'path': [(a[0], a[2], a[3]) for a in c.actions]}
            for c in s.contacts if len(c.actions) > 2]
     return sorted(out, key=lambda c: c['down_ms'])
+
+
+def path_arcs(path):
+    """A scripted path's samples as numpy arrays: ms, x, y and the arc length (px) from its first sample."""
+    np = _np()
+    a = np.asarray(path, dtype=float)
+    arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(a[:, 1]), np.diff(a[:, 2])))])
+    return a[:, 0], a[:, 1], a[:, 2], arc
+
+
+def finger_arc(path, ms):
+    """How far along its path (px of arc) the scripted finger is ms after its DOWN."""
+    np = _np()
+    t, _, _, arc = path_arcs(path)
+    return float(np.interp(t[0] + ms, t, arc))
+
+
+def project_on_path(ys, xs, path, centre_arc, g=GEOM, max_d=None):
+    """The arc length (px) of the nearest path sample for each ink pixel (screen ys, xs) within max_d px of
+    the path (default head_near_px), the samples restricted to head_window around centre_arc (the finger's
+    arc: a stroke that crosses itself, like 'world', must not project ink onto its other pass). numpy array."""
+    np = _np()
+    _, px, py, arc = path_arcs(path)
+    back, ahead = g['head_window']
+    keep = (arc >= centre_arc - back) & (arc <= centre_arc + ahead)
+    if not keep.any() or not len(xs):
+        return np.zeros(0)
+    px, py, arc = px[keep], py[keep], arc[keep]
+    d2 = (np.asarray(xs, dtype=float)[:, None] - px[None, :]) ** 2 + (np.asarray(ys, dtype=float)[:, None] - py[None, :]) ** 2
+    near = d2.argmin(1)
+    lim = (g['head_near_px'] if max_d is None else max_d) ** 2
+    return arc[near[d2[np.arange(len(near)), near] < lim]]
 
 
 GAP_CAP_PX = 60  # detached_dots measures a dot's gap to the ribbon up to this far
@@ -1182,6 +1358,57 @@ def detached_dots(mask, birth_ms, t_ms, g=GEOM, y_off=0):
     return out
 
 
+def ribbon_head(fr, touch, first, last, touch_s, path, fresh_px, g=GEOM):
+    """GLIDE ONSET DETAIL for one stroke (report only): the first ribbon (its first trail frame against the
+    frame before the touch: the previous stroke's tail is still fading) and its x-extent, its head's arc
+    along the scripted path against the finger's arc then (the finger at touch_s + the frame's ms on the
+    script), and the head's lag behind the finger while it moves (px, and ms at the path's mean speed).
+    Without a scripted path only the x-extent."""
+    np = _np()
+    out = {'ribbon_x': None, 'ribbon_head_arc': None, 'finger_arc': None, 'head_lag_px': None, 'head_lag_ms': None,
+           'head_lag_frames': 0, 'head_lag_iqr_px': None, 'head_lag_range_px': None}
+    ty0, ty1 = g['trail_y']
+    before = max(0, (first if touch is None else touch) - 1)
+    rb, rf = fr.rgb(before)[ty0:ty1], fr.rgb(first)[ty0:ty1]
+    mask = ((rf[:, :, 2] - rf[:, :, 0]) - (rb[:, :, 2] - rb[:, :, 0])) > g['trail_sig']
+    cols = np.nonzero(mask.sum(0) >= g['trail_min_run'])[0]
+    if len(cols):
+        out['ribbon_x'] = (int(cols.min()), int(cols.max()))
+    if not path or len(path) < 2:
+        return out
+    times = fr.times
+    farc = finger_arc(path, (times[first] - touch_s) * 1000)
+    ys, xs = np.nonzero(mask)
+    arcs = project_on_path(ys + ty0, xs, path, farc, g, g['ribbon_near_px'])
+    out['finger_arc'] = farc
+    out['ribbon_head_arc'] = float(arcs.max()) if len(arcs) else None
+    t, _, _, arc = path_arcs(path)
+    speed = float(arc[-1] / (t[-1] - t[0])) if t[-1] > t[0] else None
+    lags = []
+    ahead = g['head_ahead_px']
+    gh = dict(g, head_window=(g['head_window'][0], ahead))  # a frame's head: about a frame of travel ahead at most
+    for j in range(first, last + 1):
+        ms = (times[j] - touch_s) * 1000
+        if j not in fresh_px or ms > t[-1] - t[0]:  # only while the finger moves: after it stops the trail catches up
+            continue
+        f = finger_arc(path, ms)
+        a = project_on_path(fresh_px[j][0], fresh_px[j][1], path, f, gh)
+        if len(a) > g['head_min_px']:
+            lag = f - float(np.percentile(a, g['head_pct']))
+            if lag >= -ahead:
+                lags.append(lag)
+    if lags:
+        cut = int(len(lags) * g['head_trim']) if len(lags) > 5 else 0
+        mid = lags[cut:len(lags) - cut] or lags
+        out['head_lag_px'] = statistics.median(mid)
+        out['head_lag_ms'] = None if not speed else out['head_lag_px'] / speed
+        out['head_lag_frames'] = len(lags)
+        q1, q3 = np.percentile(lags, [25, 75])
+        out['head_lag_iqr_px'] = (float(q1), float(q3))
+        out['head_lag_range_px'] = (float(min(lags)), float(max(lags)))
+    return out
+
+
 def live_holds(states, t0, t1):
     """The live word's changes while a stroke's trail grows (states with t0 <= t <= t1, s). A state whose
     'live' is False shows no new live word (a preview bubble over the strip, the clip chip flashing in):
@@ -1224,6 +1451,7 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
     states = []
     tracks = {x: [] for x in cols}
     samples = {x: [] for x in cols}
+    fresh_px = {}  # frame -> (ys, xs) of its new trail pixels (screen px), for the head lag
     for i in range(len(fr)):
         rgb, luma = fr.rgb(i), fr.luma(i)
         reg = rgb[ty0:ty1]
@@ -1232,6 +1460,9 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
         mask = sig > g['trail_sig']
         fresh = mask if prev_sig is None else mask & (prev_sig < g['trail_new_from'])
         new = 0 if prev_sig is None else int(fresh.sum())
+        if new > g['head_fresh_min']:
+            fy, fx = np.nonzero(fresh)
+            fresh_px[i] = (fy + ty0, fx)
         t_ms = times[i] * 1000
         birth[fresh] = t_ms
         head_mask = (br > g['head_sig']) & (reg[:, :, 2] > g['head_b'])
@@ -1314,6 +1545,9 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
             if per[i]['keys']:
                 touch = i
         onset = [] if touch is None else [i for i in range(touch, first) if per[i]['keys']]
+        # the preview's visible span: from the touch to the first frame without it (the first trail frame
+        # when it lasts that long); the blank: from there to the first trail frame
+        gone = None if touch is None else next((i for i in range(touch + 1, first + 1) if not per[i]['keys']), first)
         dots = [(i, d) for i in range(first, last + 1) for d in (per[i]['dots'] or ())]
         touch_s = None if touch is None else times[touch]
         strokes.append({
@@ -1325,6 +1559,9 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
             'last_to_slots_ms': None if slots is None else (times[slots] - times[last]) * 1000,
             'onset_previews': len(onset),
             'onset_keys': [per[i]['keys'] for i in onset],
+            'preview_span_ms': None if touch is None else (times[gone] - times[touch]) * 1000,
+            'blank_ms': None if touch is None else (times[first] - times[gone]) * 1000,
+            '_touch_i': touch, '_first_i': first, '_last_i': last, '_slots_i': slots,
             'dot_frames': sorted({i for i, _ in dots}),
             'dots': [dict(d, frame=i, t=times[i]) for i, d in dots],
             # the alternatives: the first three-slot frame after the live word (the previous stroke's
@@ -1353,6 +1590,14 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
         t = s['last_growth_s'] + g['post_lift_ms'] / 1000
         i = max((j for j in range(len(fr)) if times[j] <= t + 1e-9), default=0)
         s['post_lift'] = {'s': times[i], 'frame': i, 'slots': strip_slots(fr.rgb(i), fr.luma(i), g)}
+        # LONE WORD AFTER LIFT: the alternatives (three slots) after the scripted UP, on the touches' clock
+        s['up_to_slots_ms'] = None
+        if scripted and offs and s['slots_s'] is not None:
+            s['up_to_slots_ms'] = s['slots_s'] * 1000 - (touches[k]['up_ms'] + statistics.median(offs))
+        ti, fi, li = s.pop('_touch_i'), s.pop('_first_i'), s.pop('_last_i')
+        s.pop('_slots_i')
+        path = touches[k].get('path') if scripted else None
+        s.update(ribbon_head(fr, ti, fi, li, s['touch_s'], path, fresh_px, g))
     return {
         'frames': len(fr),
         'strokes': strokes,
@@ -1607,6 +1852,36 @@ def autofill_chips(luma, g=GEOM):
     return [(round(l, 2), round(r, 2)) for l, r in face_edges(luma[g['af_edge_y']], bg, g, spans)]
 
 
+def autofill_text(luma, chip, g=GEOM):
+    """The text of one autofill chip ((left, right) edges, autofill_chips'): dict ink_right (the last ink
+    column + 1, px), pad (the chip's right edge - ink_right) and ellipsis (the text ends in three baseline
+    dots). None without ink."""
+    np = _np()
+    l, r = chip
+    x0, x1 = int(np.ceil(l)) + g['af_inset'], int(np.floor(r)) - g['af_inset']
+    iy0, iy1 = g['strip_ink_y']
+    box = np.asarray(luma[iy0:iy1, x0:x1], dtype=float)
+    if box.size == 0:
+        return None
+    d = np.abs(box - float(np.median(box)))
+    ink = d > max(g['strip_ink'], 0.5 * float(d.max()))  # half the text's contrast, as ink_extent
+    cl = runs(ink.any(0), 1, 0)
+    if not cl:
+        return None
+    ink_right = cl[-1][1] + x0 + 1
+    shapes = []
+    for a, b in cl:
+        rows = np.nonzero(ink[:, a:b + 1].any(1))[0]
+        shapes.append((b - a + 1, int(rows.max() - rows.min() + 1), int(rows.max())))
+    ellipsis = False
+    dot = g['af_dot_px']
+    letters = [bot for _, h, bot in shapes[:-3] if h > dot]
+    if len(shapes) >= 4 and letters:
+        base = statistics.median(letters)
+        ellipsis = all(w <= dot and h <= dot and abs(bot - base) <= 2 for w, h, bot in shapes[-3:])
+    return {'ink_right': int(ink_right), 'pad': round(r - ink_right, 2), 'ellipsis': ellipsis}
+
+
 def title_centroid(luma, g=GEOM):
     """The theme panel's title: the ink centroid x of title_box, weights |luma - the box's most common
     luma| above title_floor. None without ink."""
@@ -1657,7 +1932,10 @@ def panel_stills(stills, g=GEOM):
                     rec['cursor_rows'] = host_cursor_rows(lum[(scene, kb, th)], g)
         for kb in KBS:
             if has('extras_autofill', kb):
-                out.setdefault('extras_autofill', {})[(kb, th)] = {'chips': autofill_chips(lum[('extras_autofill', kb, th)], g)}
+                lu = lum[('extras_autofill', kb, th)]
+                chips = autofill_chips(lu, g)
+                out.setdefault('extras_autofill', {})[(kb, th)] = {
+                    'chips': chips, 'texts': [autofill_text(lu, c, g) for c in chips], 'width': int(lu.shape[1])}
             if has('theme_panel', kb):
                 out.setdefault('theme_panel', {})[(kb, th)] = {'title_x': title_centroid(lum[('theme_panel', kb, th)], g),
                                                                'thumb_red': thumb_red(images[('theme_panel', kb, th)], g)}
@@ -1939,6 +2217,7 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
         'field_before': before_w, 'field_after': after_w,
         'words_deleted': words_deleted(before_w, after_w),
         'll_gap': ll_gap(times, keysets, hidden, taps, median_offset(pairs) if mode == 'time' else offset),
+        'first_words': first_words_state(fr, keysets, taps, g),
     }
 
 
@@ -2163,6 +2442,47 @@ def _glide_verdicts(gl):
     return lines
 
 
+def _glide_detail_verdicts(gl):
+    """GLIDE ONSET DETAIL (report only) and LONE WORD AFTER LIFT (Frog's median last growth -> three slots
+    within LONE_WORD_TOL_MS of Gboard's)."""
+    lines = []
+    for th in THEMES:
+        G, F = gl.get(('gboard', th)), gl.get(('frog', th))
+        if not G or not F or 'preview_span_ms' not in ((G['strokes'] or [{}])[0]):
+            continue
+
+        def detail(st):
+            x = st.get('ribbon_x')
+            iqr, rng = st.get('head_lag_iqr_px'), st.get('head_lag_range_px')
+            spread = '' if not iqr or not rng else ', IQR %.0f..%.0f, range %.0f..%.0f px, %d frames' % (
+                tuple(iqr) + tuple(rng) + (st.get('head_lag_frames', 0),))
+            return ('%d previews, span %s / blank %s / touch -> trail %s ms, first ribbon x %s, head %s vs finger %s px, '
+                    'head lag %s px (%s ms%s)' % (st['onset_previews'], _f(st['preview_span_ms']), _f(st['blank_ms']),
+                                                  _f(st['onset_ms']), '-' if not x else '%d-%d' % tuple(x), _f(st.get('ribbon_head_arc')),
+                                                  _f(st.get('finger_arc')), _f(st.get('head_lag_px')), _f(st.get('head_lag_ms')),
+                                                  spread))
+        parts = []
+        for k in range(max(len(G['strokes']), len(F['strokes']))):
+            a = G['strokes'][k] if k < len(G['strokes']) else None
+            b = F['strokes'][k] if k < len(F['strokes']) else None
+            parts.append('stroke %d Gboard %s; Frog %s' % (k + 1, detail(a) if a else '-', detail(b) if b else '-'))
+        lines.append('GLIDE ONSET DETAIL (%s): %s (preview span: the touch to the first frame without it; blank: from there '
+                     'to the first trail frame; head and finger: px of arc along the scripted path at the first trail '
+                     'frame; report only)' % (th, ' | '.join(parts)))
+
+        def ms(r, key):
+            return [s_.get(key) for s_ in r['strokes']]
+        gm, fm = _median(ms(G, 'last_to_slots_ms')), _median(ms(F, 'last_to_slots_ms'))
+        ok = gm is not None and fm is not None and abs(fm - gm) <= LONE_WORD_TOL_MS
+        lines.append('LONE WORD AFTER LIFT (%s): last growth -> three slots Gboard %s (median %s), Frog %s (median %s) ms; '
+                     'from the scripted UP Gboard %s, Frog %s ms (gate: Frog\'s median within %d ms of Gboard\'s): %s'
+                     % (th, '/'.join(_f(v) for v in ms(G, 'last_to_slots_ms')), _f(gm),
+                        '/'.join(_f(v) for v in ms(F, 'last_to_slots_ms')), _f(fm),
+                        '/'.join(_f(v) for v in ms(G, 'up_to_slots_ms')), '/'.join(_f(v) for v in ms(F, 'up_to_slots_ms')),
+                        LONE_WORD_TOL_MS, 'pass' if ok else 'FAIL'))
+    return lines
+
+
 def _live_changes_line(th, gs, fs):
     """LIVE CHANGES: per stroke, Frog's live-word changes before the lift >= Gboard's - LIVE_COUNT_TOL and
     its first change within FRAME_MS of Gboard's (ms from the touch)."""
@@ -2325,6 +2645,49 @@ def _rollover_older_verdicts(ro):
     return lines
 
 
+def _first_words_verdicts(results):
+    """FIRST WORDS in the recordings other than rec_typing (first_words_state): within FRAME_MS of Gboard's.
+    Only when both strips start as the clip chip or empty: one that starts on the toolbar or with words is no
+    reference (and no gap) for the other."""
+    lines = []
+    for scene in FIRST_WORDS_SCENES:
+        recs = results.get(scene, {})
+        for th in THEMES:
+            G, F = (recs.get(('gboard', th)) or {}).get('first_words'), (recs.get(('frog', th)) or {}).get('first_words')
+            if not G or not F or G['from'] not in FIRST_WORDS_FROM or F['from'] not in FIRST_WORDS_FROM:
+                continue
+            X, Y = G['first_words_ms'], F['first_words_ms']
+            if X is None and Y is None:
+                continue
+            ok = X is not None and Y is not None and abs(Y - X) <= FRAME_MS
+            lines.append('FIRST WORDS (%s %s): Gboard %s, Frog %s ms from the first bubble to the strip\'s first frame with '
+                         'words (strip before: Gboard %s, Frog %s; gate: within %d ms of Gboard\'s): %s'
+                         % (scene[len('rec_'):], th, _f(X), _f(Y), G['from'], F['from'], FRAME_MS, 'pass' if ok else 'FAIL'))
+    return lines
+
+
+def _newer_lag_verdicts(ro):
+    """NEWER BUBBLE LAG: Frog's frames with a newer key pressed but no bubble <= Gboard's + NEWER_LAG_TOL."""
+    lines = []
+    for th in THEMES:
+        G, F = ro.get(('gboard', th)), ro.get(('frog', th))
+        if not G or not F or 'newer_bubble_lag' not in G or 'newer_bubble_lag' not in F:
+            continue
+        n = {kb: sum(len(l['frames']) for l in r['newer_bubble_lag']['lags']) for kb, r in (('gboard', G), ('frog', F))}
+
+        def desc(r):
+            lags = r['newer_bubble_lag']['lags']
+            return '%d frames (%d of %d pairs, max %s ms)%s' % (
+                sum(len(l['frames']) for l in lags), len(lags), r['newer_bubble_lag']['pairs'],
+                _f(max((l['ms'] for l in lags), default=None)),
+                '' if not lags else ' at ' + ' '.join('%s@%s' % (a['key'], ','.join('%.3f' % t for t in a['frames']))
+                                                      for a in lags))
+        lines.append('NEWER BUBBLE LAG (%s): frames where the newer key of a rollover pair shows its pressed face but no bubble '
+                     'Gboard %s, Frog %s (key@recording s; gate: Frog\'s frames <= Gboard\'s + %d): %s'
+                     % (th, desc(G), desc(F), NEWER_LAG_TOL, 'pass' if n['frog'] <= n['gboard'] + NEWER_LAG_TOL else 'FAIL'))
+    return lines
+
+
 def _ll_gap_verdicts(results):
     lines = []
     for scene in ('rec_typing',) + tuple(UNDO_SCENES):
@@ -2353,6 +2716,27 @@ def _space_ms_verdicts(ty):
                      '(report only; SPACE PRESS gates the frames)'
                      % (th, ' '.join('%.0f' % v for v in G['space']['span_ms']) or '-', _f(G['space']['mean_span_ms']),
                         ' '.join('%.0f' % v for v in F['space']['span_ms']) or '-', _f(F['space']['mean_span_ms'])))
+    return lines
+
+
+def _press_end_verdicts(ty):
+    """DELETE PRESS END and SPACE PRESS END (report only): per tap, the last pressed frame after the scripted UP
+    and the visible span, both in ms (press_ends)."""
+    lines = []
+    for key, label in (('del', 'DELETE PRESS END'), ('space', 'SPACE PRESS END')):
+        for th in THEMES:
+            G, F = ty.get(('gboard', th)), ty.get(('frog', th))
+            if not G or not F or 'end_ms' not in G.get(key, {}) or 'end_ms' not in F.get(key, {}):
+                continue
+            if not G[key]['end_ms'] and not F[key]['end_ms']:
+                continue
+
+            def desc(r):
+                return '%s (span %s)' % (' '.join(_sgn(v) for v in r[key]['end_ms']) or '-',
+                                         ' '.join('%.0f' % v for v in r[key]['tap_span_ms']) or '-')
+            lines.append('%s (%s): last pressed frame after the scripted UP per tap Gboard %s, Frog %s ms (taps own the '
+                         'frames from DOWN - %d to UP + %d ms; report only)'
+                         % (label, th, desc(G), desc(F), GEOM['press_end_window_ms'][0], GEOM['press_end_window_ms'][1]))
     return lines
 
 
@@ -2489,6 +2873,33 @@ def _hint_boxes(hs):
     return ' '.join('-' if not h['box'] else '%d-%d/%d-%d' % h['box'] for h in hs) or '-'
 
 
+def _autofill_line(th, F, G):
+    """AUTOFILL CHIP: Frog's login chip (the chip after the masked lead chip) passes when its text is whole (no
+    ellipsis, its ink ending at least the masked chip's right padding - AF_TOL_PX before the pill's end), its
+    right padding is the masked chip's within AF_TOL_PX and the row is centred (left and right margins within
+    AF_TOL_PX). Gboard shows no login chip: no reference."""
+    def cs(r):
+        return ' '.join('%.2f-%.2f' % tuple(c) for c in r['chips']) or '-'
+    chips, texts = F['chips'], F.get('texts') or [None] * len(F['chips'])
+    gb = 'Gboard: no reference%s' % ('' if not G else ', chips x %s' % cs(G))
+    if len(chips) < 2 or texts[0] is None or texts[1] is None:
+        return ('AUTOFILL CHIP (%s): Frog\'s login chip after the masked lead chip none (chips x %s; %s) (gate: the login '
+                'chip\'s text whole, its right padding the masked chip\'s within %d px, the row centred within %d px): FAIL'
+                % (th, cs(F), gb, AF_TOL_PX, AF_TOL_PX))
+    (ml, mr), (ll, lr) = chips[0], chips[1]
+    m, t = texts[0], texts[1]
+    left, right = chips[0][0], F.get('width', GEOM['size'][0]) - chips[-1][1]
+    whole = not t['ellipsis'] and t['pad'] >= m['pad'] - AF_TOL_PX - 1e-9
+    same_pad = abs(t['pad'] - m['pad']) <= AF_TOL_PX + 1e-9
+    centred = abs(left - right) <= AF_TOL_PX + 1e-9
+    return ('AUTOFILL CHIP (%s): Frog\'s login chip x %.2f-%.2f (%.1f px), text %s, right padding %.0f px; masked lead chip x '
+            '%.2f-%.2f, right padding %.0f px; row margins %.0f / %.0f px (%s) (gate: the login chip\'s text whole: no '
+            'ellipsis and its ink ending >= the masked chip\'s padding - %d px before the pill\'s end; its right padding the '
+            'masked chip\'s within %d px; left and right margins within %d px): %s'
+            % (th, ll, lr, lr - ll, 'truncated (ellipsis)' if t['ellipsis'] else 'whole', t['pad'], ml, mr, m['pad'], left, right,
+               gb, AF_TOL_PX, AF_TOL_PX, AF_TOL_PX, 'pass' if whole and same_pad and centred else 'FAIL'))
+
+
 def _still_verdicts(results):
     """EMOJI RASTER, HOST CURSOR, AUTOFILL CHIP, THEME TITLE, THEME THUMB."""
     lines = []
@@ -2517,17 +2928,7 @@ def _still_verdicts(results):
         F = af.get(('frog', th))
         if not F:
             continue
-        G = af.get(('gboard', th))
-        chips = F['chips']
-        login = chips[1] if len(chips) > 1 else None
-        w = None if login is None else login[1] - login[0]
-        ok = w is not None and w >= AUTOFILL_MIN_W
-
-        def cs(r):
-            return ' '.join('%.2f-%.2f' % c for c in r['chips']) or '-'
-        lines.append('AUTOFILL CHIP (%s): Frog\'s login chip after the masked lead chip %s (chips x %s; Gboard n/a: %s) '
-                     '(gate: >= %d px): %s' % (th, 'none' if w is None else '%.1f px wide, x %.2f-%.2f' % (w, login[0], login[1]),
-                                              cs(F), cs(G) if G else '-', AUTOFILL_MIN_W, 'pass' if ok else 'FAIL'))
+        lines.append(_autofill_line(th, F, af.get(('gboard', th))))
     tp = results.get('theme_panel', {})
     for th in THEMES:
         G, F = tp.get(('gboard', th)), tp.get(('frog', th))
@@ -2550,8 +2951,10 @@ def verdicts(results):
     LL GAP, STACKING, COMMIT LAG, ROLLOVER SPACE, ROLLOVER SPACE BUBBLE, ROLLOVER OLDER FACE, ROLLOVER
     OLDER BUBBLE END, STROKE, ONSET, LIVE HOLD, LIVE CHANGES, DETACHED DOT, POST-LIFT STRIP, ACCENT CLOSE,
     UNDO DRAG, UNDO AFTER LIFT, UNDO WORDS, DELETE HOLD, DELETE HOLD EXACT, ONE-HANDED EDGES, ONE-HANDED
-    TOP, FLOATING EDGES, FLOATING HINTS, EMOJI RASTER, HOST CURSOR, AUTOFILL CHIP, THEME TITLE, THEME THUMB.
-    SPACE PRESS MS, LL GAP, STROKE, POST-LIFT STRIP and DELETE HOLD are report only."""
+    TOP, FLOATING EDGES, FLOATING HINTS, EMOJI RASTER, HOST CURSOR, AUTOFILL CHIP, THEME TITLE, THEME THUMB;
+    from round 22 FIRST WORDS in every recording that starts with a letter, DELETE PRESS END, SPACE PRESS
+    END, NEWER BUBBLE LAG, GLIDE ONSET DETAIL and LONE WORD AFTER LIFT. SPACE PRESS MS, DELETE PRESS END,
+    SPACE PRESS END, LL GAP, STROKE, GLIDE ONSET DETAIL, POST-LIFT STRIP and DELETE HOLD are report only."""
     lines = []
     ty = results.get('rec_typing', {})
     if ty:
@@ -2562,16 +2965,21 @@ def verdicts(results):
                 continue
             X, Y = G['first_words_ms'], F['first_words_ms']
             if X is not None and Y is not None:
-                lines.append('FIRST WORDS (%s): Gboard %.0f, Frog %.0f (gate: Y <= X + %d): %s'
-                             % (th, X, Y, FRAME_MS, 'pass' if Y <= X + FRAME_MS else 'FAIL'))
+                lines.append('FIRST WORDS (%s): Gboard %.0f, Frog %.0f (gate: within %d ms of Gboard\'s): %s'
+                             % (th, X, Y, FRAME_MS, 'pass' if abs(Y - X) <= FRAME_MS else 'FAIL'))
+    lines += _first_words_verdicts(results)
+    if ty:
         lines += _press_verdicts(ty)
         lines += _space_ms_verdicts(ty)
+        lines += _press_end_verdicts(ty)
     lines += _ll_gap_verdicts(results)
     lines += _stack_verdicts(results)
     lines += _lag_verdicts(results)
     lines += _rollover_space_verdicts(results.get('rec_rollover', {}))
     lines += _rollover_older_verdicts(results.get('rec_rollover', {}))
+    lines += _newer_lag_verdicts(results.get('rec_rollover', {}))
     lines += _glide_verdicts(results.get('rec_glide', {}))
+    lines += _glide_detail_verdicts(results.get('rec_glide', {}))
     lines += _post_lift_verdicts(results.get('rec_glide', {}), results.get('glide_hello_world', {}))
     ac = results.get('rec_accent_cursor', {})
     for th in THEMES:
@@ -2586,6 +2994,145 @@ def verdicts(results):
     lines += _floating_verdicts(results.get('panel_floating', {}))
     lines += _still_verdicts(results)
     return lines
+
+
+# pooling over rounds -------------------------------------------------------------------------------------
+
+def _per_tap(key):
+    return lambda r: list(r.get(key, {}).get('per_tap') or ())
+
+
+def _first_words_of(scene):
+    def fn(r):
+        v = r.get('first_words_ms') if scene == 'rec_typing' else (r.get('first_words') or {}).get('first_words_ms')
+        return [] if v is None else [v]
+    return fn
+
+
+def _onset_previews_cond(k):
+    """ONSET's other condition: Frog shows >= 2 preview frames on stroke k (None: not measured)."""
+    def cond(G, F):
+        fs = F.get('strokes') or ()
+        if k >= len(fs) or fs[k].get('onset_previews') is None:
+            return None
+        n = fs[k]['onset_previews']
+        return None if n >= 2 else 'Frog %d preview frame%s, the gate wants >= 2' % (n, '' if n == 1 else 's')
+    return cond
+
+
+def _undo_text_cond(G, F):
+    """UNDO AFTER LIFT's other conditions: Frog's field shows text after the lift, its extents within TEXT_TOL_PX
+    of Gboard's."""
+    if 'after_state' not in F:
+        return None
+    if F['after_state'] != 'text':
+        return 'Frog shows %s after the lift, the gate wants text' % (F['after_state'] or 'no change')
+    ge, fe = G.get('after_extent'), F.get('after_extent')
+    if ge is None or fe is None or any(abs(a - b) > TEXT_TOL_PX for a, b in zip(ge, fe)):
+        return 'text extents not within %d px of Gboard\'s' % TEXT_TOL_PX
+    return None
+
+
+def _delete_count_cond(G, F):
+    """DELETE HOLD EXACT's other condition: the same count of characters deleted."""
+    if 'chars' not in G or 'chars' not in F or F['chars'] == G['chars']:
+        return None
+    return 'characters deleted Gboard %d, Frog %d, the gate wants the same' % (G['chars'], F['chars'])
+
+
+def _noisy_specs():
+    """The gates whose Gboard value moves from run to run: (gate, part, scene, themes, samples(result) -> list,
+    reduce, tolerance, format, component, cond). A part pools the samples of its themes; the timing component
+    compares Frog's reduced samples with Gboard's within the tolerance, as this round's gate does. component
+    names the part of a gate that is pooled when the gate has more conditions (ONSET: touch -> trail; UNDO
+    AFTER LIFT: the delay; DELETE HOLD EXACT: the time per character), and cond(G, F) checks those other,
+    deterministic conditions on this round's results (None when they hold, else why not): the gate's verdict
+    for this round and pooled is the component's verdict and cond's."""
+    out = []
+    for key, gate in (('del', 'DELETE PRESS'), ('space', 'SPACE PRESS')):
+        for th in THEMES + ('both',):
+            out.append((gate, th, 'rec_typing', THEMES if th == 'both' else (th,), _per_tap(key), _mean, PRESS_TOL[key], '%.2f',
+                        None, None))
+    for th in THEMES:
+        for cls in LINGER_CLASSES:
+            out.append(('LINGER', '%s %s' % (th, cls), 'rec_typing', (th,), _lingers(cls), _median, LINGER_TOL_MS, '%.0f',
+                        None, None))
+    for th in THEMES:
+        for k in range(2):
+            out.append(('ONSET', '%s stroke %d' % (th, k + 1), 'rec_glide', (th,),
+                        lambda r, k=k: [r['strokes'][k]['onset_ms']] if k < len(r.get('strokes', ())) else [],
+                        _median, FRAME_MS, '%.0f', 'touch -> trail', _onset_previews_cond(k)))
+    for scene in UNDO_SCENES:
+        for th in THEMES:
+            out.append(('UNDO AFTER LIFT', '%s %s' % (scene[len('rec_'):], th), scene, (th,),
+                        lambda r: [] if r.get('after_ms') is None else [r['after_ms']], _median, FRAME_MS, '%.0f',
+                        'delay', _undo_text_cond))
+    for th in THEMES:
+        out.append(('DELETE HOLD EXACT', th, 'rec_delete_hold', (th,),
+                    lambda r: [] if r.get('rate_ms') is None else [r['rate_ms']], _mean, RATE_EXACT_MS, '%.2f',
+                    'time per character', _delete_count_cond))
+    for th in THEMES:
+        out.append(('OLDER BUBBLE END', th, 'rec_rollover', (th,), lambda r: [a['ms'] for a in r.get('older_bubble_ends', ())],
+                    _median, OLDER_END_TOL_MS, '%.0f', None, None))
+    for scene in ('rec_typing',) + FIRST_WORDS_SCENES:
+        for th in THEMES:
+            part = th if scene == 'rec_typing' else '%s %s' % (scene[len('rec_'):], th)
+            out.append(('FIRST WORDS', part, scene, (th,), _first_words_of(scene), _median, FRAME_MS, '%.0f', None, None))
+    return out
+
+
+def pooled_verdicts(rounds):
+    """rounds: [(label, results)], this round last. For every noisy gate (_noisy_specs) this round's verdict and
+    the pooled one over all rounds (each keyboard's samples of every round together), and whether Gboard
+    itself is variable: its value moves between rounds by more than the gate's tolerance. A gate with more
+    conditions than its timing names the pooled component in its line, and both verdicts also need this
+    round's other conditions (cond): pooling evens out Gboard's timing noise, not a deterministic miss.
+    Returns (lines, records)."""
+    lines, recs = [], []
+    for gate, part, scene, ths, fn, reduce_, tol, fmt, component, cond in _noisy_specs():
+        per = []  # (label, {kb: samples})
+        for label, results in rounds:
+            sc = results.get(scene, {})
+            got = {kb: [v for th in ths for v in (fn(sc[(kb, th)]) if (kb, th) in sc else [])] for kb in KBS}
+            if got['gboard'] or got['frog']:
+                per.append((label, got))
+        if not per or per[-1][0] != rounds[-1][0]:
+            continue  # nothing this round
+
+        def verdict(g_, f_):
+            if g_ is None or f_ is None:
+                return 'n/a'
+            return 'pass' if abs(f_ - g_) <= tol + 1e-9 else 'FAIL'
+        now = {kb: reduce_(per[-1][1][kb]) for kb in KBS}
+        pool = {kb: reduce_([v for _, got in per for v in got[kb]]) for kb in KBS}
+        sc = rounds[-1][1].get(scene, {})
+        misses = [] if cond is None else [m for th in ths if ('gboard', th) in sc and ('frog', th) in sc
+                                          for m in (cond(sc[('gboard', th)], sc[('frog', th)]),) if m]
+        gb = [(label, reduce_(got['gboard'])) for label, got in per if got['gboard']]
+        vals = [v for _, v in gb]
+        spread = max(vals) - min(vals) if len(vals) > 1 else None
+        variable = spread is not None and spread > tol + 1e-9
+        def with_cond(v):
+            return 'FAIL' if misses and v != 'n/a' else v
+        rec = {'gate': gate, 'part': part, 'component': component, 'tolerance': tol, 'rounds': [label for label, _ in per],
+               'now': now, 'now_component_verdict': verdict(now['gboard'], now['frog']),
+               'pooled': pool, 'pooled_component_verdict': verdict(pool['gboard'], pool['frog']),
+               'other_conditions': misses,
+               'gboard_per_round': dict(gb), 'gboard_spread': spread, 'gboard_variable': variable}
+        rec['now_verdict'] = with_cond(rec['now_component_verdict'])
+        rec['pooled_verdict'] = with_cond(rec['pooled_component_verdict'])
+        recs.append(rec)
+        name = gate if component is None else '%s %s' % (gate, component)
+        miss = '' if not misses else ' (%s %s; the gate fails whatever the timing)' % (per[-1][0], '; '.join(misses))
+        lines.append('POOLED %s (%s): %s Gboard %s, Frog %s: %s; pooled over %s Gboard %s, Frog %s (gate: within %s%s): %s%s; '
+                     'Gboard per round %s: %s'
+                     % (name, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), rec['now_verdict'],
+                        ' '.join(rec['rounds']), _f(pool['gboard'], fmt), _f(pool['frog'], fmt), fmt % tol,
+                        '' if cond is None else ' and the gate\'s other conditions', rec['pooled_verdict'], miss,
+                        ' '.join(_f(v, fmt) for v in vals) or '-',
+                        'Gboard-variable (moves %s > %s)' % (fmt % spread, fmt % tol) if variable else
+                        ('steady' if spread is not None else 'one round')))
+    return lines, recs
 
 
 # Checks where Gboard varies from run to run (or by design), which the judges must not read as Frog's gaps.
@@ -2658,7 +3205,11 @@ def report(results):
             ('median clock offset ms', lambda r: _f(r.get('clock_ms'))),
             ('older faded label frames', lambda r: '%d of %d' % (len(r['older_faces']['faded']), r['older_faces']['frames'])
              if 'older_faces' in r else '-'),
-            ('older bubble end - UP ms', lambda r: _st(stats([a['ms'] for a in r.get('older_bubble_ends', ())])))],
+            ('older bubble end - UP ms', lambda r: _st(stats([a['ms'] for a in r.get('older_bubble_ends', ())]))),
+            ('first words ms', lambda r: _f((r.get('first_words') or {}).get('first_words_ms'))),
+            ('newer bubble lag frames', lambda r: '-' if 'newer_bubble_lag' not in r else '%d (%d pairs, max %s ms)' % (
+                sum(len(l['frames']) for l in r['newer_bubble_lag']['lags']), len(r['newer_bubble_lag']['lags']),
+                _f(max((l['ms'] for l in r['newer_bubble_lag']['lags']), default=None))))],
             ro) + ['']
         for th in THEMES:
             for kb in KBS:
@@ -2688,6 +3239,17 @@ def report(results):
                 ('  last growth -> 3 slots ms', lambda r, s=s: '-' if not s(r) else _f(s(r)['last_to_slots_ms'])),
                 ('  onset previews', lambda r, s=s: '-' if not s(r) else '%d %s' % (s(r)['onset_previews'], ''.join(''.join(k) for k in s(r)['onset_keys']))),
                 ('  touch -> trail ms', lambda r, s=s: '-' if not s(r) else _f(s(r)['onset_ms'])),
+                ('  preview span / blank ms', lambda r, s=s: '-' if not s(r) or 'preview_span_ms' not in s(r) else '%s / %s' % (
+                    _f(s(r)['preview_span_ms']), _f(s(r)['blank_ms']))),
+                ('  first ribbon x px', lambda r, s=s: '-' if not s(r) or not s(r).get('ribbon_x')
+                 else '%d-%d' % tuple(s(r)['ribbon_x'])),
+                ('  ribbon head / finger px', lambda r, s=s: '-' if not s(r) or 'finger_arc' not in s(r) else '%s / %s' % (
+                    _f(s(r)['ribbon_head_arc']), _f(s(r)['finger_arc']))),
+                ('  head lag px / ms', lambda r, s=s: '-' if not s(r) or 'head_lag_px' not in s(r) else '%s / %s' % (
+                    _f(s(r)['head_lag_px']), _f(s(r)['head_lag_ms']))),
+                ('  head lag IQR px (n)', lambda r, s=s: '-' if not s(r) or not s(r).get('head_lag_iqr_px') else '%.0f..%.0f (%d)' % (
+                    tuple(s(r)['head_lag_iqr_px']) + (s(r)['head_lag_frames'],))),
+                ('  scripted UP -> 3 slots ms', lambda r, s=s: '-' if not s(r) else _f(s(r).get('up_to_slots_ms'))),
                 ('  live changes ms', lambda r, s=s: '-' if not s(r) or 'live' not in s(r) else (' '.join('%.0f' % v for v in s(r)['live']['changes_ms']) or '-')[:23]),
                 ('  live min gap / hold ms', lambda r, s=s: '-' if not s(r) or 'live' not in s(r) else '%s / %s @%s' % (
                     _f(s(r)['live']['min_gap_ms']), _f(s(r)['live']['longest_hold_ms']), _f(s(r)['live']['longest_hold_at_ms']))),
@@ -2744,7 +3306,8 @@ def report(results):
             ('  text extent x / y', ok(lambda r: '-' if not r['after_extent'] else '%d-%d / %d-%d' % (
                 r['after_extent'][0], r['after_extent'][2], r['after_extent'][1], r['after_extent'][3]))),
             ('field words before/after', ok(lambda r: '%d / %d' % (len(r['field_before']), len(r['field_after'])))),
-            ('words deleted', ok(lambda r: str(r['words_deleted'])))], un) + ['']
+            ('words deleted', ok(lambda r: str(r['words_deleted']))),
+            ('first words ms', ok(lambda r: _f((r.get('first_words') or {}).get('first_words_ms'))))], un) + ['']
     dh = results.get('rec_delete_hold')
     if dh:
         out += _table('rec_delete_hold (text: last line and its right ink edge, px; ms from the press)', [
@@ -2813,6 +3376,78 @@ def find_tool(name, given):
     return found
 
 
+# the scenes the noisy gates read (pooled_verdicts): an earlier round is analysed for these only
+HISTORY_SCENES = ('rec_typing', 'rec_glide', 'rec_rollover', 'rec_delete_hold') + tuple(UNDO_SCENES)
+
+
+def recordings_in(capdir, scenes):
+    """{(scene, kb, theme): path} of the recordings of `scenes` in capdir."""
+    vids = {}
+    for n in sorted(os.listdir(capdir)):
+        m = NAME_RE.match(n)
+        if m and m['scene'] in scenes:
+            vids[(m['scene'], m['kb'], m['theme'])] = os.path.join(capdir, n)
+    return vids
+
+
+def _analyser(scene, hold_ms, cols):
+    if scene in UNDO_SCENES:
+        return lambda f, params=UNDO_SCENES[scene]: analyse_undo(f, params=params)
+    return {'rec_typing': lambda f: analyse_typing(f, hold_ms),
+            'rec_glide': lambda f: analyse_glide(f, cols=cols),
+            'rec_accent_cursor': analyse_accent,
+            'rec_rollover': analyse_rollover,
+            'rec_delete_hold': analyse_delete_hold}[scene]
+
+
+def analyse_recordings(vids, frames_dir, hold_ms, cols, ffmpeg, ffprobe):
+    """Each recording's frames extracted once into frames_dir/<scene>__<kb>__<theme> (extract) and analysed:
+    ({scene: {(kb, theme): result}}, {(scene, kb, theme): Frames})."""
+    results, frames = {}, {}
+    for (scene, kb, th), path in vids.items():
+        d = extract(path, os.path.join(frames_dir, '%s__%s__%s' % (scene, kb, th)), ffmpeg, ffprobe)
+        fr = Frames.from_dir(d, name='%s %s %s' % (scene, kb, th))
+        frames[(scene, kb, th)] = fr
+        results.setdefault(scene, {})[(kb, th)] = _analyser(scene, hold_ms, cols)(fr)
+    return results, frames
+
+
+def analyse_frame_dirs(out, scenes, hold_ms, cols):
+    """The results of a metrics folder's extracted frames (out/frames/<scene>__<kb>__<theme>/ with times.txt),
+    for an earlier round whose recordings are gone."""
+    results = {}
+    for n in sorted(os.listdir(os.path.join(out, 'frames'))):
+        m = re.fullmatch(r'(?P<scene>.+)__(?P<kb>gboard|frog)__(?P<theme>light|dark)', n)
+        d = os.path.join(out, 'frames', n)
+        if m and m['scene'] in scenes and os.path.exists(os.path.join(d, 'times.txt')):
+            fr = Frames.from_dir(d, name='%s %s %s' % (m['scene'], m['kb'], m['theme']))
+            results.setdefault(m['scene'], {})[(m['kb'], m['theme'])] = _analyser(m['scene'], hold_ms, cols)(fr)
+    return results
+
+
+def round_label(path):
+    """A round's name from its folder: the folder's name (its parent's for a 'metrics' folder)."""
+    p = os.path.normpath(os.path.abspath(path))
+    base = os.path.basename(p)
+    return os.path.basename(os.path.dirname(p)) if base == 'metrics' else base
+
+
+def history_source(arg):
+    """--history's DIR or LABEL=DIR: (label, 'capdir' when it holds recordings, else 'frames' for a metrics
+    folder with frames/, path). SystemExit when it is neither."""
+    label, sep, path = arg.partition('=')
+    if not sep or not os.path.isdir(path):
+        label, path = None, arg
+    if not os.path.isdir(path):
+        raise SystemExit('--history: no folder %s' % path)
+    label = label or round_label(path)
+    if recordings_in(path, HISTORY_SCENES):
+        return label, 'capdir', path
+    if os.path.isdir(os.path.join(path, 'frames')):
+        return label, 'frames', path
+    raise SystemExit('--history: %s holds neither recordings nor frames/' % path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Measure Gboard and Frog recordings (%s).' % ', '.join(SCENES))
     ap.add_argument('capdir', help='folder with <scene>__<gboard|frog>__<light|dark>.mp4')
@@ -2823,6 +3458,9 @@ def main(argv=None):
     ap.add_argument('--json', action='store_true', help='print metrics.json instead of the table')
     ap.add_argument('--ffmpeg', help='ffmpeg binary (default: on PATH)')
     ap.add_argument('--ffprobe', help='ffprobe binary (default: on PATH)')
+    ap.add_argument('--history', nargs='+', metavar='DIR',
+                    help='earlier rounds for the noisy gates\' pooled verdicts: capture roots (their frames extracted into '
+                         'DIR/metrics/frames, as a run on DIR would) or metrics folders holding frames/; LABEL=DIR names a round')
     a = ap.parse_args(argv)
     scenes = [s for s in a.scenes.split(',') if s]
     bad = [s for s in scenes if s not in SCENES]
@@ -2831,30 +3469,13 @@ def main(argv=None):
     cols = [int(v) for v in a.trail_cols.split(',') if v]
     out = a.out or os.path.join(a.capdir, 'metrics')
     os.makedirs(out, exist_ok=True)
-    vids = {}
-    for n in sorted(os.listdir(a.capdir)):
-        m = NAME_RE.match(n)
-        if m and m['scene'] in scenes:
-            vids[(m['scene'], m['kb'], m['theme'])] = os.path.join(a.capdir, n)
+    vids = recordings_in(a.capdir, scenes)
     if not vids:
         ap.error('no recordings of %s in %s' % (', '.join(scenes), a.capdir))
     _np(), _pil()  # before any extraction
     ffmpeg, ffprobe = find_tool('ffmpeg', a.ffmpeg), find_tool('ffprobe', a.ffprobe)
-    results, frames = {}, {}
-    for (scene, kb, th), path in vids.items():
-        d = extract(path, os.path.join(out, 'frames', '%s__%s__%s' % (scene, kb, th)), ffmpeg, ffprobe)
-        fr = Frames.from_dir(d, name='%s %s %s' % (scene, kb, th))
-        frames[(scene, kb, th)] = fr
-        if scene in UNDO_SCENES:
-            def fn(f, params=UNDO_SCENES[scene]):
-                return analyse_undo(f, params=params)
-        else:
-            fn = {'rec_typing': lambda f: analyse_typing(f, a.hold_ms),
-                  'rec_glide': lambda f: analyse_glide(f, cols=cols),
-                  'rec_accent_cursor': analyse_accent,
-                  'rec_rollover': analyse_rollover,
-                  'rec_delete_hold': analyse_delete_hold}[scene]
-        results.setdefault(scene, {})[(kb, th)] = fn(fr)
+    history = [history_source(h) for h in a.history or ()]
+    results, frames = analyse_recordings(vids, os.path.join(out, 'frames'), a.hold_ms, cols, ffmpeg, ffprobe)
     if 'rec_glide' in scenes:  # the stills of the glide scene: the strip after 'hello world'
         Image, _ = _pil()
         for still in STILLS:
@@ -2893,13 +3514,48 @@ def main(argv=None):
         live_words_sheet(rows, os.path.join(out, 'glide_live_words.png'))
     data = dict(_json_ready(results), verdicts=verdicts(results), hold_ms=a.hold_ms, geometry=GEOM,
                 commit_lag=commit_lag_summary(results))
-    with open(os.path.join(out, 'metrics.json'), 'w') as f:
-        json.dump(data, f, indent=1, default=list)
     text = report(results)
-    with open(os.path.join(out, 'metrics.txt'), 'w') as f:
-        f.write(text + '\n')
+
+    def write():
+        with open(os.path.join(out, 'metrics.json'), 'w') as f:
+            json.dump(data, f, indent=1, default=list)
+        with open(os.path.join(out, 'metrics.txt'), 'w') as f:
+            f.write(text + '\n')
+    write()  # this round's results first: an earlier round that fails must not lose them
+    if history:
+        rounds, skipped = history_rounds(history, a.hold_ms, cols, ffmpeg, ffprobe)
+        rounds.append((round_label(a.capdir), results))
+        plines, precs = pooled_verdicts(rounds)
+        plines = ['round %s skipped: %s' % s_ for s_ in skipped] + plines
+        data['pooled'] = precs
+        data['pooled_verdicts'] = plines
+        data['pooled_skipped'] = [{'round': l, 'error': e} for l, e in skipped]
+        text += ('\n\nPooled over rounds (noisy gates; a Gboard-variable gate moves on Gboard itself by more than its '
+                 'tolerance):\n' + '\n'.join(plines))
+        write()
     print(json.dumps(data, indent=1, default=list) if a.json else text)
     return 0
+
+
+def history_rounds(history, hold_ms, cols, ffmpeg, ffprobe):
+    """The results of --history's rounds ((label, kind, path), history_source): ([(label, results)], skipped),
+    skipped listing (label, error) for each round that could not be read (an mp4 ffmpeg cannot decode, a
+    frames folder without frames), reported on stderr; the other rounds still pool."""
+    rounds, skipped = [], []
+    for label, kind, path in history:
+        try:
+            if kind == 'capdir':
+                hv = recordings_in(path, HISTORY_SCENES)
+                hres, _ = analyse_recordings(hv, os.path.join(path, 'metrics', 'frames'), hold_ms, cols, ffmpeg, ffprobe)
+            else:
+                hres = analyse_frame_dirs(path, HISTORY_SCENES, hold_ms, cols)
+        except (subprocess.CalledProcessError, OSError, ValueError) as e:
+            msg = '%s: %s' % (type(e).__name__, str(e).strip().splitlines()[0] if str(e).strip() else '')
+            print('round %s skipped: %s' % (label, msg), file=sys.stderr)
+            skipped.append((label, msg))
+            continue
+        rounds.append((label, hres))
+    return rounds, skipped
 
 
 if __name__ == '__main__':
