@@ -431,6 +431,37 @@ class StripModeRulesTest {
         assertEquals("say 'hey ", pickBehind("say 'he", quoted, "hey"))
     }
 
+    /**
+     * The one-behind completions are asked without the words before the fragment: Gboard r23c showed
+     * "fo | for | football" (light, 70 deleted) and "f | for | from" (dark, 71) after "The quick brown",
+     * though its rec_rollover shows "f | fox | for" there. Only a sentence start stays; Schweizerdeutsch
+     * keeps the context. The settle itself still carries the words, for the pick and learning.
+     */
+    @Test fun aFragmentsCompletionsAreAskedWithoutTheWordsBeforeIt() {
+        val fo = DeleteSettle.after("The quick brown f", "", held = true, lastDeleted = 'o')
+        assertEquals(heldBack(70), fo)
+        fo as DeleteSettle.Behind
+        assertEquals("fo", fo.typed)
+        assertEquals("brown", fo.context.previous)
+        val asked = fo.queryContext(listOf(SuggestionLanguage.EN))
+        assertNull(asked.previous)
+        assertNull(asked.beforePrevious)
+        assertNull(asked.third)
+        assertEquals(0, asked.firstOfSentence)
+        assertEquals(fo.context.sentenceStart, asked.sentenceStart)
+        assertEquals(TypingContext.NONE, asked)
+        assertEquals(TypingContext.NONE, (heldBack(71) as DeleteSettle.Behind).queryContext(listOf(SuggestionLanguage.EN, SuggestionLanguage.DE)))
+        // Schweizerdeutsch, alone or with another language, asks in the context as it is.
+        assertEquals(fo.context, fo.queryContext(listOf(SuggestionLanguage.GSW)))
+        assertEquals(fo.context, fo.queryContext(listOf(SuggestionLanguage.EN, SuggestionLanguage.GSW)))
+        assertEquals(fo.context, fo.queryContext(listOf(SuggestionLanguage.GSW, SuggestionLanguage.DE)))
+        // A sentence start stays one.
+        val sentence = DeleteSettle.after("Hi. Th", null, held = true, lastDeleted = 'e') as DeleteSettle.Behind
+        assertTrue(sentence.context.sentenceStart)
+        assertTrue(sentence.queryContext(listOf(SuggestionLanguage.EN)).sentenceStart)
+        assertEquals(TypingContext.START, DeleteSettle.after("Th", null, held = true, lastDeleted = 'e').let { it as DeleteSettle.Behind }.queryContext(listOf(SuggestionLanguage.EN)))
+    }
+
     /** What FrogKeyboardService.pickAfterHeldDelete and onPick leave before the cursor: [DeleteSettle.Behind.left] taken up and replaced. */
     private fun pickBehind(before: String, behind: DeleteSettle.Behind, word: String): String {
         assertTrue(before.endsWith(behind.left))

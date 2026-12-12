@@ -446,6 +446,12 @@ class FirstLetterHold<A : Any> {
  *   "f" of "fox") and showed the completions of "f" ("f | for | fine"): [Behind].
  * Round 9 settled on the text as it stands instead and showed "eyes | hair | is" at 71, another kind of
  * content than Gboard's; round 10 goes back to one behind.
+ *
+ * Those one-behind completions ignore the words before the fragment. In r23c Gboard light stopped at
+ * "The quick brown f|" (70 deleted) and showed "fo | for | football", dark at "The quick brown |" (71)
+ * and showed "f | for | from", while its rec_rollover, "f" typed after "brown ", shows "f | fox | for":
+ * the model knows brown -> fox, the one-behind strip does not use it. So [DeleteSettle.Behind.queryContext]
+ * asks without the words before (Frog had shown "fo | fox | for"), except in Schweizerdeutsch.
  */
 sealed interface DeleteSettle {
     /**
@@ -475,6 +481,17 @@ sealed interface DeleteSettle {
     data class Behind(val typed: String, val context: TypingContext) : DeleteSettle {
         /** What of the word is still in the field, right before the cursor: [typed] without the letter the last delete took. */
         val left: String get() = typed.substring(0, typed.length - 1)
+
+        /**
+         * The context the strip's completions of [typed] are asked in: [context] without its words (only
+         * whether a sentence starts stays), as Gboard's one-behind strip shows the same words after
+         * "The quick brown " as anywhere ("fo | for | football", r23c). With Schweizerdeutsch among
+         * [languages] it is [context] as it is: there the person's own next words lead, and its behaviour
+         * stays as it was. A pick still goes in, and is learned, after [context]'s words.
+         */
+        fun queryContext(languages: List<SuggestionLanguage>): TypingContext =
+            if (SuggestionLanguage.GSW in languages) context
+            else context.copy(previous = null, beforePrevious = null, third = null, firstOfSentence = 0)
     }
 
     /** An empty field, a sentence start ("Hi. "), mid-token ("me@") or inside a word: the strip is idle (chip or toolbar). */

@@ -2399,7 +2399,7 @@ class FrogKeyboardService :
      * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
      */
     private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
-        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.context, suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
+        if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.queryContext(suggestionLanguages), suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
 
     /** The strip's words, without a way to wait for them ([StripModeRules.WordSource]). */
     private val stripWords = object : StripModeRules.WordSource<SuggestionEngine.Query, SuggestionEngine.Answer> {
