@@ -459,6 +459,21 @@ object PreviewTiming {
             for (i in 0 until capacity) active[i] = false
         }
 
+        /**
+         * Every released bubble still lingering goes at once (a gesture took over the keyboard: the
+         * space trackpad, the language card); held ones stay. Returns whether any went.
+         */
+        fun dropReleased(): Boolean {
+            var any = false
+            for (i in 0 until capacity) {
+                if (active[i] && releasedAt[i] != 0L) {
+                    active[i] = false
+                    any = true
+                }
+            }
+            return any
+        }
+
         /** Whether bubble [i] is still on screen at [now]; a bubble whose linger is over is freed. */
         fun isVisible(i: Int, now: Long): Boolean {
             if (!active[i]) return false

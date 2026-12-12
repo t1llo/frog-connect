@@ -126,6 +126,9 @@ class KeyTouchMachineTest {
             previewHides += if (linger) "linger" else "now"
             bubbles.release(pointer, clock, linger)
         }
+        override fun dropLingeringPreviews() {
+            bubbles.dropReleased()
+        }
         override fun keyDownFeedback(kind: KeyFeedback) { events += "feedback:$kind" }
         override fun haptic(kind: TouchHaptic) { events += "haptic:$kind" }
         override fun commitKey(slot: Slot) = type(slot.key.text)
@@ -487,6 +490,35 @@ class KeyTouchMachineTest {
         assertTrue(events.contains("spaceLongPress"))
         assertEquals(listOf("now"), previewHides)
         assertEquals("", bubblesAt(2_600))
+    }
+
+    @Test fun aLastLetterLingeringBesideItsSpaceGoesWhenTheSpaceBecomesTheTrackpadOrTheCard() {
+        // e rolled into a held space lingers at its lift; the space turning into the trackpad within
+        // that linger removes it at once, as it removes a kept one.
+        down(0, "e", 1_000)
+        down(1, "SPACE", 1_030)
+        up(0, "e", 1_225)
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("e", bubblesAt(1_235))
+        val (x, y) = center("SPACE")
+        move(1, x + 30f, y, 1_235)
+        assertTrue(events.contains("trackpad:true"))
+        assertEquals("", bubblesAt(1_235))
+        machine.cancelAll()
+
+        // The same with the language card opening on the held space.
+        machine.config.spaceLongPressEnabled = true
+        previewHides.clear()
+        events.clear()
+        down(0, "e", 2_000)
+        down(1, "SPACE", 2_030)
+        up(0, "e", 2_510)
+        assertEquals(listOf("linger"), previewHides)
+        assertEquals("e", bubblesAt(2_530))
+        clock = 2_530
+        runTimersUntil(clock)
+        assertTrue(events.contains("spaceLongPress"))
+        assertEquals("", bubblesAt(2_530))
     }
 
     @Test fun threeOverlappingLettersNeverKeepTwoOlderBubbles() {

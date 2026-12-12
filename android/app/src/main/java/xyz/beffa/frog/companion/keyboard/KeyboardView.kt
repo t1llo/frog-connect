@@ -1217,6 +1217,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
         }
+        override fun dropLingeringPreviews() {
+            overlay?.dropLingeringPreviews()
+        }
         override fun keyDownFeedback(kind: KeyFeedback) = listener.onKeyFeedback(kind)
         override fun haptic(kind: TouchHaptic) = tickHaptic(
             if (kind == TouchHaptic.LONG_PRESS) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK,
@@ -1914,6 +1917,11 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     fun hidePreview(pointerId: Int, linger: Boolean = true) {
         if (pool.release(pointerId, SystemClock.uptimeMillis(), linger) >= 0) invalidate()
+    }
+
+    /** Lingering bubbles go at once (the trackpad or the language card took over); held ones stay. */
+    fun dropLingeringPreviews() {
+        if (pool.dropReleased()) invalidate()
     }
 
     /** Shows [panel] (laid out in keyboard coordinates, offset by [dx], [dy] into this view) with the default selected. */

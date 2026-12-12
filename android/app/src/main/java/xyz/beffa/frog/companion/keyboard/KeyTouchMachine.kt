@@ -30,6 +30,8 @@ interface TouchOutput<S : Any> {
      */
     fun downPreview(pointer: Int, slot: S) = showPreview(pointer, slot)
     fun hidePreview(pointer: Int, linger: Boolean)
+    /** Every bubble still lingering after its finger lifted goes at once ([PreviewTiming.Pool.dropReleased]). */
+    fun dropLingeringPreviews() = Unit
     /** Haptic and sound for a key going down. */
     fun keyDownFeedback(kind: KeyFeedback)
     fun haptic(kind: TouchHaptic)
@@ -104,7 +106,8 @@ interface TouchOutput<S : Any> {
  *   letter rolled into a held space lingers after its lift (Gboard r21c: it ends a median +68 / +60 ms
  *   after the space's down, light / dark; Frog's, gone at once, +11 / +16). The next key's down, a
  *   long-press panel or language card, a glide's trail, the trackpad, a cancel or the pointer's end
- *   removes it sooner. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
+ *   removes it sooner; the trackpad and the language card also remove one lingering after a lift
+ *   just before them. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
  *   from Shift or ?123, or holding a modifier stays live; a finger typed this way first types the
  *   older fingers its own lift would, so the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types
  *   every older finger first, their bubbles lingering as lifted ones. Delete, Enter, emoji and the
@@ -649,8 +652,10 @@ class KeyTouchMachine<S : Any>(
                 }
                 p.dragging = true
                 p.longPressAt = NO_DEADLINE
-                // The bar is a trackpad now: an older finger's kept bubble goes with the typing.
+                // The bar is a trackpad now: an older finger's bubble goes with the typing, kept or
+                // lingering after a lift just before (a word's last letter rolled into this space).
                 dropKeptBubbles()
+                out.dropLingeringPreviews()
                 if (p.slidOff) {
                     p.slidOff = false
                     out.press(p.slot, true)
@@ -735,8 +740,10 @@ class KeyTouchMachine<S : Any>(
             }
             KeyType.SPACE, KeyType.LANGUAGE -> {
                 p.longPressed = true
-                // The language card owns the keyboard, as a letter's panel does: no kept bubble beside it.
+                // The language card owns the keyboard, as a letter's panel does: no bubble beside it,
+                // kept or lingering after a lift just before (a word's last letter rolled into space).
                 dropKeptBubbles()
+                out.dropLingeringPreviews()
                 out.haptic(TouchHaptic.LONG_PRESS)
                 out.spaceLongPress()
             }
