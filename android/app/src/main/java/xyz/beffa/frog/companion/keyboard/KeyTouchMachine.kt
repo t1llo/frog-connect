@@ -81,6 +81,10 @@ interface TouchOutput<S : Any> {
     fun spaceLongPressCancelled()
     fun trackpad(active: Boolean)
     fun cursor(steps: Int)
+    /**
+     * [pointer]'s long-press opens [panel] on [slot]; its bubble is hidden right after ([hidePreview], at
+     * once), which the view may keep on screen until the panel's first frame ([PanelReveal]).
+     */
     fun showMoreKeys(pointer: Int, slot: S, items: List<String>, panel: MoreKeysPanel)
     /** [index] is -1 when the finger left the panel (lifting then types nothing). */
     fun selectMoreKey(index: Int)
@@ -740,9 +744,11 @@ class KeyTouchMachine<S : Any>(
                 moreKeysOwner = p
                 // The panel owns the keyboard: no bubble stays beside it, not even an older finger's kept one.
                 dropKeptBubbles()
-                out.hidePreview(p.id, linger = false)
                 out.haptic(TouchHaptic.LONG_PRESS)
                 out.showMoreKeys(p.id, p.slot, items, moreKeys)
+                // After the panel is shown, so the view can keep this bubble until the panel's first frame
+                // replaces it (Gboard: no frame without both).
+                out.hidePreview(p.id, linger = false)
             }
             KeyType.SPACE, KeyType.LANGUAGE -> {
                 p.longPressed = true

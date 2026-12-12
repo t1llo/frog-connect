@@ -1725,6 +1725,24 @@ object MoreKeysStyle {
     /** The pop-in's first frame time before its first frame is drawn. */
     const val POP_IN_NOT_DRAWN = -1L
 
+    /** What [PopInClock.frame] returns for a frame before the panel's reveal: no panel is drawn yet. */
+    const val POP_IN_HIDDEN = -1
+
+    /**
+     * A letter's panel is first drawn in the first frame whose vsync is at least this long after its
+     * long-press opened it ([PopInClock.reset], [PanelReveal]): one 60 Hz frame later than the next
+     * frame, as Gboard draws it. The long-press itself stays at [TouchConfig.LONG_PRESS_MS], and the
+     * finger is tracked over the panel, and its lift types the selected choice, from the long-press on.
+     * rec_accent_cursor, ms from the first recorded frame with the "e" bubble to the first with >= 150 px
+     * of the panel's selection circle ("first") and to >= 90 % of it ("full"), light / dark per round
+     * r19c, r20c, r21c, r22c, r22d: Gboard first +332 +330 / +329 +324 / +334 +330 / +360 +326 / +346 +314
+     * (median 330), full +359 +350 / +361 +364 / +357 +357 / +383 +346 / +366 +335 (median 358); Frog,
+     * drawing in the next frame, first +309 +357 / +316 +318 / +343 +296 / +317 +318 / +294 +309 (median
+     * 316.5), full +331 +380 / +337 +352 / +362 +328 / +338 +335 / +327 +331 (median 336): a frame early.
+     * Both keep the key's bubble until the frame the panel first shows (no blank frame between them).
+     */
+    const val PANEL_SHOW_LAG_MS = 16L
+
     /**
      * Which pop-in step each drawn frame of a panel shows ([popInScale], [popInAlpha]), driven by the
      * frame clock (the frame's vsync time). Step 0 in the first drawn frame, however late it comes
@@ -1734,7 +1752,9 @@ object MoreKeysStyle {
      * time curve: 1511, 1498, 1498, 1428, 1350, the small size repeated over a 35 ms stall and the
      * 0.64 step skipped); a frame drawn twice in one vsync, or a clock read behind the step's frame,
      * does not move it. [POP_IN_MAX_MS] after the first frame the panel is full whatever was drawn.
-     * Pure and allocation-free: one per overlay, [reset] for each panel shown.
+     * Pure and allocation-free: one per overlay, [reset] for each panel shown. Reset with the time the
+     * panel was shown, frames before [PANEL_SHOW_LAG_MS] after it show nothing ([POP_IN_HIDDEN]) and the
+     * pop-in's first frame is the first at or after it.
      */
     class PopInClock {
         /** The step the last frame showed: 0 until the first frame, [POP_IN_STEPS] at rest. */
@@ -1742,17 +1762,33 @@ object MoreKeysStyle {
             private set
         private var firstAt = POP_IN_NOT_DRAWN
         private var stepAt = POP_IN_NOT_DRAWN
+        /** Frames before this frame time draw no panel ([POP_IN_HIDDEN]). */
+        private var notBefore = Long.MIN_VALUE
+
+        /** Whether a frame has drawn the panel (its pop-in's first step or later). */
+        val isRevealed: Boolean get() = firstAt != POP_IN_NOT_DRAWN
 
         /** Starts over for a panel just shown: its next drawn frame is the pop-in's first. */
         fun reset() {
             step = 0
             firstAt = POP_IN_NOT_DRAWN
             stepAt = POP_IN_NOT_DRAWN
+            notBefore = Long.MIN_VALUE
         }
 
-        /** The step a frame drawn at frame time [now] (ms) shows. */
+        /**
+         * Starts over for a panel shown at [shownAt] (ms, the frame clock's base): its pop-in's first
+         * frame is the first drawn at or after [shownAt] + [lagMs] ([PANEL_SHOW_LAG_MS]).
+         */
+        fun reset(shownAt: Long, lagMs: Long = PANEL_SHOW_LAG_MS) {
+            reset()
+            notBefore = shownAt + lagMs
+        }
+
+        /** The step a frame drawn at frame time [now] (ms) shows, or [POP_IN_HIDDEN] before the reveal. */
         fun frame(now: Long): Int {
             if (firstAt == POP_IN_NOT_DRAWN) {
+                if (now < notBefore) return POP_IN_HIDDEN
                 firstAt = now
                 stepAt = now
                 step = 0
