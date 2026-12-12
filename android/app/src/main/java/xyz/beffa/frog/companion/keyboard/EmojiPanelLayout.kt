@@ -360,14 +360,42 @@ object EmojiPanelLayout {
      * outline ring round each glyph in the diff. 1 / 0.9968 = 1.0032. Only the raster grows, about
      * the glyph's pen origin: that same 0.32 % moves its ink centre 55.9 px x 0.0032 = 0.18 px right
      * and 0.10 px up, which is r20c's dx -0.17 px and dy +0.07 px, so no separate x offset is needed
-     * (one could not draw anyway: glyphs land on whole-pixel origins). Measuring, registering
-     * placements ([EmojiFont.registerSize]), the baseline and the pen stay at the layout size: the
-     * system font lays text out at its whole-pixel size, so 89.72 x 1.0032 = 90.007 would make the
-     * advance 112 px instead of 111 and move the pen of every other grid column 1 px left, change
-     * whole-pixel drops and clip widths, and take the search's second row 1 px down. The strip's
-     * emoji suggestion has a size of its own and does not use it.
+     * (one could not draw anyway: glyphs land on whole-pixel origins). Registering placements
+     * ([EmojiFont.registerSize]), the baseline and the pen stay at the layout size: the system font
+     * lays text out at its whole-pixel size, so 89.72 x 1.0032 = 90.007 would make the advance 112 px
+     * instead of 111, move the pen of every other grid column 1 px left and take the search's second
+     * row 1 px down. Only the bounds the drops and clip boxes come from are taken at the raster's size
+     * ([placementSize]), as Gboard takes them. The strip's emoji suggestion has a size of its own and
+     * does not use it.
      */
     const val GLYPH_SIZE_FACTOR = 1.0032f
+
+    /**
+     * The text size [EmojiFont] reads a glyph's bounds at for its drop ([cellDrop]) and its clip box
+     * ([EmojiFont.cellClipHalfWidth]) when it is laid out at [layoutSize]: the raster's,
+     * [glyphDrawSize], 90.007 px at density 3, which the system font measures at its whole 90 px,
+     * Gboard's 30 dp. r22: Gboard centres and clips the glyphs it draws at 90 px by their bounds at
+     * 90 px. At the layout size's whole 89 px three edges were a pixel off Gboard's (r20c and r21c,
+     * both themes): the crying cat (search 'cat', bounds -76..14 at 89 px, -76..15 at 90 px) sat 1 px
+     * low, the deaf person's cut right edge ended at x 117 instead of 118 and the person raising
+     * hand's cut left edge started at x 144 instead of 143 (skin_tone). Taken at 90 px all three land
+     * on Gboard's pixel and no other glyph of the 124 those captures show moves: across the catalog
+     * 85 of 3677 glyphs change their drop by a pixel, in tabs no capture covers yet.
+     */
+    fun placementSize(layoutSize: Float): Float = glyphDrawSize(layoutSize)
+
+    /**
+     * How many whole pixels down a glyph whose bounds at [placementSize] run from [top] to [bottom]
+     * (relative to its baseline) is drawn so it is centred as Gboard centres it, relative to 😀's
+     * [refTop] to [refBottom] at that size: each glyph's centre is its top plus half its height,
+     * rounded up. 0 for empty bounds. Of the four ways to read the bounds (89 or 90 px, half the
+     * height rounded down or up), only 90 px rounded up puts all 124 glyphs of the emoji, 'cat'
+     * search and skin_tone captures on Gboard's pixel: 89 px rounded down (the rule before r22) left
+     * the crying cat 1 px low, 90 px rounded down moves 31 of them and 89 px rounded up 43.
+     */
+    fun cellDrop(refTop: Int, refBottom: Int, top: Int, bottom: Int): Int =
+        if (bottom <= top || refBottom <= refTop) 0
+        else (refTop + (refBottom - refTop + 1) / 2) - (top + (bottom - top + 1) / 2)
 
     /**
      * The text size at which the system emoji font lays out an emoji [glyphPx] tall, given the
@@ -419,6 +447,7 @@ object EmojiPanelLayout {
     const val POPUP_RADIUS_DP = 36f
     /** The pressed cell (in the grid and the popup): a rounded rect the size of the cell. */
     const val PRESSED_RADIUS_DP = 11.5f
+
     /** The pressed cell's tone: Gboard's state layer, a quarter of the ink over the surface. */
     const val PRESSED_INK = 0.25f
     /**

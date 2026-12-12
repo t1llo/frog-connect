@@ -179,6 +179,22 @@ class EmojiSearchLayoutTest {
         assertEquals(-1, cols.columnAt(-1f))
     }
 
+    @Test fun theCutColumnPlacesItsGlyphsAsEveryOtherColumn() {
+        // r21c emoji_search, both themes: only the cut column's crying cat sat 1 px low. Its cell is
+        // placed as every other: the same row centre, and the same centre within its column, so its
+        // glyph's origin differs from a full cell's only by its glyph's own drop (EmojiPlacementTest).
+        val cardLeft = EmojiSearchLayout.cardLeft(d)
+        val strip = (EmojiSearchLayout.cardRight(1080f, d) - cardLeft).toInt()
+        val cols = EmojiSearchLayout.Columns(d, strip)
+        assertEquals(7, cols.peekColumn)
+        for (i in 0 until 18) {
+            val col = EmojiSearchLayout.resultColumn(i)
+            val row = EmojiSearchLayout.resultRow(i)
+            assertEquals("result $i y", EmojiSearchLayout.resultCenterY(row, d), EmojiSearchLayout.resultCenterY(i, d), 0.01f)
+            assertEquals("result $i x", cols.left(col) + cols.pitch / 2f, EmojiSearchLayout.resultCenterX(i, d, columns = cols), 0.01f)
+        }
+    }
+
     @Test fun thePeekGapStaysSmallOnOtherWidths() {
         val pitch = 137f
         // A strip whose cut column already shows less than half gets no gap...
