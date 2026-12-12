@@ -36,6 +36,14 @@ interface TouchOutput<S : Any> {
      */
     fun downPreview(pointer: Int, slot: S) = showPreview(pointer, slot)
     fun hidePreview(pointer: Int, linger: Boolean)
+    /**
+     * A kept bubble goes ([KeyTouchMachine]: its key was typed at a newer key's down while its finger
+     * stayed down): as [hidePreview], but one that lingers (at its own lift beside a held space, Delete or
+     * Enter) asks for no frame until it goes ([PreviewTiming.Pool.release] quiet). It changes nothing on
+     * screen meanwhile, and the next letter's down, about 40 ms after that lift in fast typing, is drawn
+     * at once instead of behind a queue of unchanged frames.
+     */
+    fun hideKeptPreview(pointer: Int, linger: Boolean) = hidePreview(pointer, linger)
     /** Every bubble still lingering after its finger lifted goes at once ([PreviewTiming.Pool.dropReleased]). */
     fun dropLingeringPreviews() = Unit
     /** Haptic and sound for a key going down. */
@@ -958,11 +966,14 @@ class KeyTouchMachine<S : Any>(
         p.bubbleKept = true
     }
 
-    /** Hides [p]'s kept bubble, if it has one: lingering as a lifted one does with [linger], else at once. */
+    /**
+     * Hides [p]'s kept bubble, if it has one: lingering as a lifted one does with [linger] (without a
+     * frame per vsync: [TouchOutput.hideKeptPreview]), else at once.
+     */
     private fun dropKeptBubble(p: Pointer<S>, linger: Boolean) {
         if (!p.bubbleKept) return
         p.bubbleKept = false
-        out.hidePreview(p.id, linger)
+        out.hideKeptPreview(p.id, linger)
     }
 
     /** Hides every kept bubble at once (a newer key went down, a long-press panel opened). */

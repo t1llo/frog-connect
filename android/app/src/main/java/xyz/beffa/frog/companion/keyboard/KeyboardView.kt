@@ -1221,6 +1221,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
         }
+        override fun hideKeptPreview(pointer: Int, linger: Boolean) {
+            overlay?.hidePreview(pointer, linger, quiet = true)
+        }
         override fun dropLingeringPreviews() {
             overlay?.dropLingeringPreviews()
         }
@@ -1924,9 +1927,16 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         invalidate()
     }
 
-    fun hidePreview(pointerId: Int, linger: Boolean = true) {
-        if (pool.release(pointerId, SystemClock.uptimeMillis(), linger) >= 0) invalidate()
+    /**
+     * Finger [pointerId]'s bubble goes, lingering with [linger]; a [quiet] one lingers without a frame
+     * per vsync ([PreviewTiming.Pool.release]): [onDraw] asks for one when it goes ([quietLingerEnd]).
+     */
+    fun hidePreview(pointerId: Int, linger: Boolean = true, quiet: Boolean = false) {
+        if (pool.release(pointerId, SystemClock.uptimeMillis(), linger, quiet) >= 0) invalidate()
     }
+
+    /** Draws the frame a quiet lingering bubble goes in ([PreviewTiming.Pool.quietUntil]). */
+    private val quietLingerEnd = Runnable { invalidate() }
 
     /** Lingering bubbles go at once (the trackpad or the language card took over); held ones stay. */
     fun dropLingeringPreviews() {
@@ -2052,12 +2062,20 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         val now = SystemClock.uptimeMillis()
         var needsNextFrame = glideTrail.draw(canvas, now)
         // Oldest first, so the newest bubble is drawn on top. A lingering bubble keeps frames coming
-        // (isAnimating) until the frame in which it is gone.
+        // (isAnimating) until the frame in which it is gone; a quiet one (a kept bubble lingering beside
+        // a held space) asks only for that frame.
         val count = pool.drawOrder(now, previewOrder)
+        var quietUntil = Long.MAX_VALUE
         for (k in 0 until count) {
             val i = previewOrder[k]
             if (pool.isAnimating(i, now)) needsNextFrame = true
+            val until = pool.quietUntil(i)
+            if (until in 1 until quietUntil) quietUntil = until
             drawPreview(canvas, previews[i], (pool.alpha(i, now) * 255f).toInt().coerceIn(0, 255), pool.scale(i, now))
+        }
+        if (quietUntil != Long.MAX_VALUE) {
+            removeCallbacks(quietLingerEnd)
+            postDelayed(quietLingerEnd, (quietUntil - now).coerceAtLeast(0L))
         }
         bg.alpha = 255
         text.alpha = 255

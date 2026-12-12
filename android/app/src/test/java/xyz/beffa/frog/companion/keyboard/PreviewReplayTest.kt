@@ -72,6 +72,8 @@ class PreviewReplayTest {
          * bar let go by a newer key's down: [PreviewTiming.holdsAtNewerDown]).
          */
         val restAt = HashMap<Touch, Long>()
+        /** Frames after which the overlay asks for the next vsync (a bubble popping in or lingering loud). */
+        val animatingFrames = ArrayList<Long>()
         /** With [viaMachine], what it typed. */
         val typed = StringBuilder()
 
@@ -111,6 +113,9 @@ class PreviewReplayTest {
                 }
                 override fun hidePreview(pointer: Int, linger: Boolean) {
                     pool.release(pointer, now, linger)
+                }
+                override fun hideKeptPreview(pointer: Int, linger: Boolean) {
+                    pool.release(pointer, now, linger, quiet = true)
                 }
                 override fun commitKey(slot: Int) {
                     typed.append(board.keyOf(slot).text)
@@ -179,6 +184,7 @@ class PreviewReplayTest {
                         val count = pool.drawOrder(t, order)
                         val keys = CharArray(count)
                         val drawn = BooleanArray(4)
+                        if ((0 until count).any { pool.isAnimating(order[it], t) }) animatingFrames += t
                         for (k in 0 until count) {
                             val i = order[k]
                             drawn[i] = true
@@ -389,6 +395,27 @@ class PreviewReplayTest {
         }
         val mean = recorded.toDouble() / taps
         assertTrue("$mean recorded frames a space tap", mean in 2.2 - 1.0..2.2 + 1.0)
+    }
+
+    @Test fun aWordsLastLetterLingeringBesideTheSpaceAsksForNoFrames() {
+        // r22c rec_rollover: while a word's last letter lingered beside the held space, Frog drew a frame
+        // every vsync though nothing changed (recorded frames with no change, none on r21c), and the next
+        // letter's press and bubble, 40 ms after that lift, reached the screen 2-3 frames late. The kept
+        // bubble lingers quiet now: from its lift to the next letter's down the overlay asks for no frame.
+        // It still goes when the next letter's bubble shows (aWordsLastLetterRolledIntoSpaceEndsAsLateAsGboards).
+        for (t0 in 1_000L until 1_017L) {
+            val touches = recRollover(t0)
+            val replay = Replay(touches, 5_000L, viaMachine = true)
+            var words = 0
+            for ((i, touch) in touches.withIndex()) {
+                if (touches.getOrNull(i + 1)?.key != SPACE || touch.key == SPACE) continue
+                val next = touches[i + 2]
+                val asked = replay.animatingFrames.filter { it >= touch.up!! && it < next.down }
+                assertEquals("t0 $t0 '${touch.key}' lifted at ${touch.up}", emptyList<Long>(), asked)
+                words++
+            }
+            assertEquals(4, words)
+        }
     }
 
     @Test fun rolloverKeepsAHeldKeysBubbleBesideTheNewerOneUntilItsOwnLift() {
