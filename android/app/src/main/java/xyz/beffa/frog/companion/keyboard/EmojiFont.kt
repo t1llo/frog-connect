@@ -33,8 +33,8 @@ import kotlin.math.floor
  * [measure] reads every catalog emoji's bounds at each cell text size once on a background thread of
  * its own ([placer]), right after the catalog loads, so [EmojiData]'s worker (search index builds)
  * does not wait on it; drawing then costs a hash lookup. The offsets are whole pixels, rounded as
- * Gboard rounds them ([cellDrop]). They are measured with the system font, so they only move glyphs
- * the system font draws. Some glyphs also sit one pixel further left in Gboard than their bounds
+ * Gboard rounds them ([EmojiPanelLayout.cellDrop], from bounds at the raster's size). They are
+ * measured with the system font, so they only move glyphs the system font draws. Some glyphs also sit one pixel further left in Gboard than their bounds
  * put them; [EmojiNudge] lists them, as measured data rather than a rule. Gboard also cuts a few
  * glyphs to a box as wide as their bounds, centred on the cell ([cellClipHalfWidth]); [EmojiClip]
  * lists the ones measured, again as data, and [place] records that box for them.
@@ -276,7 +276,8 @@ internal object EmojiFont {
     }
 
     private fun place(catalog: EmojiCatalog, size: Float, t0: Long): Placement {
-        val paint = Paint().apply { textSize = size }
+        // Bounds and advances at the raster's size, where Gboard takes them (EmojiPanelLayout.placementSize).
+        val paint = Paint().apply { textSize = EmojiPanelLayout.placementSize(size) }
         val r = Rect()
         paint.getTextBounds(REFERENCE, 0, REFERENCE.length, r)
         val refTop = r.top
@@ -295,7 +296,7 @@ internal object EmojiFont {
                 } catch (_: RuntimeException) {
                     continue
                 }
-                val drop = cellDrop(refTop, refBottom, r.top, r.bottom)
+                val drop = EmojiPanelLayout.cellDrop(refTop, refBottom, r.top, r.bottom)
                 if (drop != 0) out[e] = drop
                 if (!clip) continue
                 val half = cellClipHalfWidth(advance, r.left, r.right)
@@ -335,6 +336,9 @@ internal object EmojiFont {
      * baseline, at the drawing size) is drawn so it is centred as Gboard centres it, relative to the
      * reference glyph's [refTop] to [refBottom]: Gboard puts a glyph's top at half the spare height,
      * rounded down, so the centre is its top plus half its height, rounded down. 0 for empty bounds.
+     * The rule before r22, at the layout size; nothing draws by it now. Kept because EmojiFontTest
+     * pins the layout-size measurements with it. Since r22 [place] (and the debug EmojiMetricsDump)
+     * take bounds at the raster's size and round by [EmojiPanelLayout.cellDrop].
      */
     fun cellDrop(refTop: Int, refBottom: Int, top: Int, bottom: Int): Int =
         if (bottom <= top || refBottom <= refTop) 0 else (refTop + (refBottom - refTop) / 2) - (top + (bottom - top) / 2)
@@ -352,8 +356,9 @@ internal object EmojiFont {
      * An [EmojiClip] member with a clip ([cellClipHalfWidth]) is clipped to that half-width either side of [cx],
      * the cell's centre before the nudge (as Gboard's box is), with whole-pixel edges (Gboard's cut
      * edges are sharp). Allocation-free: one hash lookup each for the nudge, the drop and the clip.
-     * [paint]'s size is the layout size: placements, the clip and the pen are taken at it, and a
-     * system-font glyph's raster is drawn at [EmojiPanelLayout.glyphDrawSize] of it ([drawRaster]).
+     * [paint]'s size is the layout size: the pen is taken at it and placements are looked up by it
+     * (measured at its raster size, [EmojiPanelLayout.placementSize]), and a system-font glyph's
+     * raster is drawn at [EmojiPanelLayout.glyphDrawSize] of it ([drawRaster]).
      * The strip draws with [drawCentered], unmoved, unclipped and unscaled.
      */
     fun drawInCell(canvas: Canvas, emoji: String, cx: Float, baseline: Float, paint: Paint, nudge: Boolean = true) {
