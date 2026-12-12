@@ -1811,6 +1811,52 @@ class StripTraceTest(unittest.TestCase):
         self.assertIn('medians over 2 first letters', text)
 
 
+TASK_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    ln(T1, -40, 'task name=prepare ms=30.00 cpu=29.00 wait=2.00'),  # old format: enqueued -72, started -70
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.8, 'ask id=7 kind=prefetch typed=#1 ctx=none'),
+    ln(T1, 12.0, 'drain id=7 wait=11.00 age=11.00'),
+    '12-10 10:00:00.000  1234  1250 D FrogStrip: task learn q=%.2f s=%.2f e=%.2f' % ((T1 / 1e6) + 1, (T1 / 1e6) + 2, (T1 / 1e6) + 11),
+    ln(T2, -10, 'field'),
+    ln(T2, 0, 'ask id=20 kind=prefetch typed=#1 ctx=none'),
+    't=%d ev=task prefetch q=%.2f s=%.2f e=%.2f' % (T2 + 9_000_000, (T2 / 1e6) + 0.5, (T2 / 1e6) + 6.5, (T2 / 1e6) + 9),
+    ln(T2, 20, 'task kind=learn q=%.2f s=%.2f e=%.2f' % ((T2 / 1e6) + 10, (T2 / 1e6) + 12, (T2 / 1e6) + 20)),
+]) + '\n'
+
+
+class StripTraceTaskTest(unittest.TestCase):
+    def setUp(self):
+        self.evs = S.parse(TASK_FIXTURE.splitlines())
+
+    def test_both_task_formats(self):
+        tasks = [e for e in self.evs if e['ev'] == 'task']
+        self.assertEqual([t['name'] for t in tasks], ['prepare', 'learn', 'prefetch', 'learn'])
+        old, new = tasks[0], tasks[1]
+        self.assertEqual((old['q'], old['s'], old['e']), (T1 - 72_000_000, T1 - 70_000_000, T1 - 40_000_000))
+        self.assertEqual((new['q'], new['s'], new['e'], new['t']), (T1 + 1_000_000, T1 + 2_000_000, T1 + 11_000_000, T1 + 11_000_000))
+        self.assertEqual((S.num(new['ms']), S.num(new['wait'])), (9.0, 1.0))  # what the first letters' task lists read
+
+    def test_first_question_wait_after_each_field(self):
+        f1, f2 = S.fields(self.evs)
+        self.assertEqual((f1['ask_id'], f1['queue_wait'], f1['wait_from']), ('7', 11.0, 'drain'))
+        self.assertAlmostEqual(f1['ask'], 50.8)
+        self.assertEqual([(t['kind'], round(t['q'], 2), round(t['s'], 2), round(t['e'], 2)) for t in f1['tasks']],
+                         [('learn', 51.0, 52.0, 61.0)])  # prepare was enqueued before the field
+        self.assertEqual((f2['ask_id'], f2['queue_wait'], f2['wait_from']), ('20', 6.0, 'task'))  # no drain line: the task's
+        self.assertEqual([t['kind'] for t in f2['tasks']], ['prefetch', 'learn'])
+
+    def test_kinds_and_the_report(self):
+        k = S.task_kinds(self.evs)
+        self.assertEqual(k['learn']['n'], 2)
+        self.assertAlmostEqual(k['learn']['wait_median'], 1.5)
+        self.assertAlmostEqual(k['learn']['run_max'], 9.0)
+        text = S.fields_report(S.fields(self.evs), k)
+        self.assertIn('field 1 (t=%d): first question id=7 kind=prefetch at 50.80 ms, queue wait 11.00 ms (from its drain)' % (T1 - 50_000_000), text)
+        self.assertIn('  learn        enqueue    51.00  start    52.00  end    61.00  (wait 1.00, run 9.00)', text)
+        self.assertIn('prepare n1 wait median 2.00 max 2.00, run median 30.00 max 30.00', text)
+
+
 # smoke check on real frames (optional) -------------------------------------------------------------------
 
 R17C = os.environ.get('RECORDING_METRICS_R17C')

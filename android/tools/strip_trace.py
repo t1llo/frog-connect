@@ -29,7 +29,17 @@ Per first letter (a `first` event; its key is the last `key` before it), all in 
     show          the wait ends with words
     vsync         the next frame's vsync after the show (`frame` line)
 and the worker tasks (name, ms, wait) that ran while the question was out (ask to done). Then medians
-over all first letters. Python 3, standard library only.
+over all first letters.
+
+Worker tasks per field: after each `field` event, the first question's queue wait (its `drain` line's wait,
+or for a question logged only as a task, its start - enqueue) and every worker task until the next field,
+each as enqueue -> start -> end in ms from the field start; then, per task kind over the whole log, the
+count and the median and largest queue wait and run time. Task lines come in either format:
+    t=<ns> ev=task name=<kind> ms=<wall> cpu=<ms> wait=<ms>    (end at t; start = end - ms; enqueue = start - wait)
+    [t=<ns> ev=]task <kind> q=<ms> s=<ms> e=<ms>               (enqueue, start, end on the trace's clock, ms)
+    t=<ns> ev=task kind=<kind> q=<ms> s=<ms> e=<ms>
+q, s and e are absolute times on the trace's own clock (System.nanoTime / 1e6, t's clock in ms).
+Python 3, standard library only.
 """
 import argparse
 import json
@@ -40,16 +50,43 @@ import sys
 LINE_RE = re.compile(r'\bt=(\d+) ev=([A-Za-z]+)((?: [A-Za-z]+=\S*)*)\s*$')
 
 
+# a worker task as enqueue / start / end (ms on the trace's clock), with or without the `t=<ns> ev=` prefix
+TASK_RE = re.compile(r'(?:\bt=(\d+) ev=)?\btask ([A-Za-z_][\w.-]*) q=([\d.]+) s=([\d.]+) e=([\d.]+)\s*$')
+# the kinds of a question when the trace logs questions as tasks too
+QUESTION_KINDS = ('ask', 'question', 'request', 'prefetch', 'suggest')
+
+
 def parse_line(line):
-    """{'t': ns, 'ev': name, **fields} of one trace line (logcat prefix allowed), or None."""
-    m = LINE_RE.search(line.rstrip('\r\n'))
+    """{'t': ns, 'ev': name, **fields} of one trace line (logcat prefix allowed), or None. A task line gets
+    q, s and e (enqueue, start, end in ns), from either format (see the module's doc)."""
+    line = line.rstrip('\r\n')
+    m = TASK_RE.search(line)
+    if m:
+        q, st, en = (int(round(float(v) * 1e6)) for v in m.group(3, 4, 5))
+        return _task(m.group(2), q, st, en)
+    m = LINE_RE.search(line)
     if not m:
         return None
     e = {'t': int(m.group(1)), 'ev': m.group(2)}
     for kv in m.group(3).split():
         k, _, v = kv.partition('=')
         e.setdefault(k, v)
+    if e['ev'] == 'task':
+        if all(num(e.get(k)) is not None for k in ('q', 's', 'e')):
+            return dict(_task(e.get('kind') or e.get('name'), *(int(round(num(e[k]) * 1e6)) for k in ('q', 's', 'e'))),
+                        **{k: v for k, v in e.items() if k not in ('t', 'ev', 'q', 's', 'e', 'ms', 'wait')})
+        ms, wait = num(e.get('ms')) or 0.0, num(e.get('wait')) or 0.0
+        e['e'] = e['t']
+        e['s'] = e['t'] - int(round(ms * 1e6))
+        e['q'] = e['s'] - int(round(wait * 1e6))
     return e
+
+
+def _task(kind, q, s, e):
+    """A task event from enqueue / start / end ns: the old format's fields too (name, ms, wait), so the first
+    letters' task lists read both."""
+    return {'t': e, 'ev': 'task', 'name': kind, 'ms': '%.2f' % ((e - s) / 1e6), 'wait': '%.2f' % ((s - q) / 1e6),
+            'q': q, 's': s, 'e': e}
 
 
 def parse(lines):
@@ -166,6 +203,76 @@ def first_letters(evs):
     return out
 
 
+def fields(evs):
+    """One dict per `field` event: its time (ns), the first question after it (id, kind, ms from the field
+    start) and that question's queue wait (its drain's wait; for a question logged only as a task, start -
+    enqueue), and the worker tasks enqueued until the next field (kind, q, s, e in ms from the field start,
+    wait, run)."""
+    starts = [i for i, e in enumerate(evs) if e['ev'] == 'field']
+    out = []
+    for n, fi in enumerate(starts):
+        t0 = evs[fi]['t']
+        end = starts[n + 1] if n + 1 < len(starts) else len(evs)
+        t1 = evs[end]['t'] if end < len(evs) else None
+        win = evs[fi:end]
+        ask = next((e for e in win if e['ev'] == 'ask'), None)
+        wait, how = None, None
+        if ask is not None:
+            ids = {ask.get('id')}
+            for e in win:
+                if e['ev'] == 'coalesced' and e.get('id') in ids:
+                    ids.add(e.get('by'))
+            drain = next((e for e in win if e['ev'] == 'drain' and e['t'] >= ask['t'] and e.get('id') in ids), None)
+            if drain is not None and num(drain.get('wait')) is not None:
+                wait, how = num(drain.get('wait')), 'drain'
+            else:
+                task = next((e for e in evs if e['ev'] == 'task' and e.get('name') in QUESTION_KINDS
+                             and e['q'] >= ask['t'] - 1_000_000 and (t1 is None or e['q'] < t1)), None)
+                if task is not None:
+                    wait, how = (task['s'] - task['q']) / 1e6, 'task'
+        tasks = sorted((e for e in evs if e['ev'] == 'task' and e['q'] >= t0 and (t1 is None or e['q'] < t1)),
+                       key=lambda e: (e['q'], e['s']))
+        out.append({
+            'field_t': t0,
+            'ask_id': ask.get('id') if ask else None, 'ask_kind': ask.get('kind') if ask else None,
+            'ask': _ms(ask, t0), 'queue_wait': wait, 'wait_from': how,
+            'tasks': [{'kind': e.get('name'), 'q': (e['q'] - t0) / 1e6, 's': (e['s'] - t0) / 1e6, 'e': (e['e'] - t0) / 1e6,
+                       'wait': (e['s'] - e['q']) / 1e6, 'run': (e['e'] - e['s']) / 1e6} for e in tasks],
+        })
+    return out
+
+
+def task_kinds(evs):
+    """Per task kind over the whole log: n and the median and largest queue wait and run time (ms)."""
+    by = {}
+    for e in evs:
+        if e['ev'] == 'task':
+            by.setdefault(e.get('name'), []).append(((e['s'] - e['q']) / 1e6, (e['e'] - e['s']) / 1e6))
+    return {k: {'n': len(v), 'wait_median': statistics.median(w for w, _ in v), 'wait_max': max(w for w, _ in v),
+                'run_median': statistics.median(r for _, r in v), 'run_max': max(r for _, r in v)}
+            for k, v in sorted(by.items(), key=lambda kv: str(kv[0]))}
+
+
+def fields_report(fs, kinds):
+    lines = []
+    for n, f in enumerate(fs, 1):
+        if f['ask'] is None:
+            lines.append('field %d (t=%d): no question' % (n, f['field_t']))
+        else:
+            lines.append('field %d (t=%d): first question id=%s kind=%s at %s ms, queue wait %s ms%s'
+                         % (n, f['field_t'], f['ask_id'], f['ask_kind'], _f(f['ask']), _f(f['queue_wait']),
+                            '' if f['wait_from'] is None else ' (from its %s)' % f['wait_from']))
+        for t in f['tasks']:
+            lines.append('  %-12s enqueue %8s  start %8s  end %8s  (wait %s, run %s)'
+                         % (t['kind'], _f(t['q']), _f(t['s']), _f(t['e']), _f(t['wait']), _f(t['run'])))
+    if kinds:
+        lines.append('worker tasks per kind (ms): ' + '; '.join(
+            '%s n%d wait median %s max %s, run median %s max %s' % (k, v['n'], _f(v['wait_median']), _f(v['wait_max']),
+                                                                    _f(v['run_median']), _f(v['run_max']))
+            for k, v in kinds.items()))
+    return '\n'.join(lines)
+
+
 MEDIAN_KEYS = ('commit', 'ask', 'drain', 'drain_wait', 'done', 'wall', 'cpu', 'starved', 'deliver',
                'deliver_delay', 'show', 'vsync')
 
@@ -221,11 +328,16 @@ def main(argv=None):
     else:
         with open(a.log, errors='replace') as f:
             lines = f.readlines()
-    recs = first_letters(parse(lines))
+    evs = parse(lines)
+    recs = first_letters(evs)
+    fs, kinds = fields(evs), task_kinds(evs)
     if a.json:
-        print(json.dumps({'first_letters': recs, 'medians': medians(recs)}, indent=1))
+        print(json.dumps({'first_letters': recs, 'medians': medians(recs), 'fields': fs, 'task_kinds': kinds}, indent=1))
     else:
-        print(report(recs) if recs else 'no first letters in the log (is the trace on? see StripTrace.kt)')
+        out = [report(recs) if recs else 'no first letters in the log (is the trace on? see StripTrace.kt)']
+        if fs or kinds:
+            out += ['', fields_report(fs, kinds)]
+        print('\n'.join(out))
     return 0
 
 
