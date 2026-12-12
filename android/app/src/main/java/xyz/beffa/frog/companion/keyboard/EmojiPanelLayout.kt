@@ -448,6 +448,19 @@ object EmojiPanelLayout {
     /** The pressed cell (in the grid and the popup): a rounded rect the size of the cell. */
     const val PRESSED_RADIUS_DP = 11.5f
 
+    /**
+     * The grid's pressed tile's left and right edges for a cell from [cellLeft] to [cellRight] (px):
+     * whole pixels, cut down as a view's bounds are, and drawn without antialiasing. r21c skin_tone
+     * (both themes): Gboard's held column-0 tile fills x 15-130 and y 1352-1486 with hard edges, its
+     * top-right arc ending at x 116, 120, 124, 126 and 129 on rows y 1358, 1362, 1366, 1370 and 1376;
+     * Frog's antialiased tile on the cell's own 15-131.67 px showed a partial pixel at x 131 and one
+     * more along the arcs (x 121 at y 1362: tone 203 where Gboard has its background, 249). Sampled
+     * at pixel centres, the [PRESSED_RADIUS_DP] tile with its right edge at 131 matches Gboard's four
+     * corners but for 20 single arc pixels, at 131.67 it misses 62. The rows are whole pixels already
+     * (135 px). Only column 0 was measured; the other columns are taken to cut their edges the same way.
+     */
+    fun pressedTileLeft(cellLeft: Float): Float = floor(cellLeft)
+    fun pressedTileRight(cellRight: Float): Float = floor(cellRight)
     /** The pressed cell's tone: Gboard's state layer, a quarter of the ink over the surface. */
     const val PRESSED_INK = 0.25f
     /**

@@ -72,4 +72,14 @@ class EmojiPlacementTest {
         assertEquals(144, clipEdges(col1, EmojiFont.cellClipHalfWidth(111f, 5, 98))[0])
     }
 
+    @Test fun thePressedTileEndsOnAWholePixel() {
+        // skin_tone r21c, both themes: Gboard's held column-0 tile fills x 15-130 (its right edge at
+        // 131), the cell running from 15 to 131.67 px.
+        val cellW = 1050f / 9f
+        assertEquals(15f, EmojiPanelLayout.pressedTileLeft(15f), 0f)
+        assertEquals(131f, EmojiPanelLayout.pressedTileRight(15f + cellW), 0f)
+        // Neighbouring tiles share their whole-pixel edge.
+        assertEquals(EmojiPanelLayout.pressedTileRight(15f + cellW), EmojiPanelLayout.pressedTileLeft(15f + cellW), 0f)
+        assertEquals(248f, EmojiPanelLayout.pressedTileRight(15f + 2 * cellW), 0f)
+    }
 }

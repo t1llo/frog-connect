@@ -646,7 +646,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
             textSize = theme.sp(16f)
         }
         private val labelPaint = labelPaint()
-        private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pressedCell }
+        /** Hard-edged, as Gboard's pressed tile ([EmojiPanelLayout.pressedTileRight]). */
+        private val pressPaint = Paint().apply { color = pressedCell }
         private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = markColor }
         private val markSize = dp(EmojiPanelLayout.MARK_SIZE_DP)
 
@@ -749,7 +750,8 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
                         val cx = cellCenterX(i - start)
                         if ((si == pressedSection && i == pressedIndex) || (held && si == heldSection && i == heldIndex)) {
                             canvas.drawRoundRect(
-                                cx - cellW / 2f, cy - rowH / 2f, cx + cellW / 2f, cy + rowH / 2f,
+                                EmojiPanelLayout.pressedTileLeft(cx - cellW / 2f), cy - rowH / 2f,
+                                EmojiPanelLayout.pressedTileRight(cx + cellW / 2f), cy + rowH / 2f,
                                 pressedRadius, pressedRadius, pressPaint,
                             )
                         }
