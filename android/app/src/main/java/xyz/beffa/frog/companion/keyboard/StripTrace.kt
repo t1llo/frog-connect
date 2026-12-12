@@ -36,13 +36,17 @@ import xyz.beffa.frog.companion.BuildConfig
  * - `coalesced id=<n> by=<m>`: question n, still waiting, was replaced by the newer m (newest wins); n's
  *   answer never comes.
  * - `attach id=<n>`: the strip's question joined the same question n, already being computed.
- * - `drain id=<n> wait=<ms> age=<ms>`: the worker takes question n; wait is the time since its drain task was
- *   queued (what the worker did before it), age the time since n itself was asked.
+ * - `drain id=<n> wait=<ms> age=<ms> [idle=<k>]`: the worker takes question n; wait is the time since its drain
+ *   task was queued (what the worker did before it), age the time since n itself was asked, k the
+ *   housekeeping tasks still queued that it went ahead of ([SuggestionEngine]'s idle lane).
  * - `done id=<n> ms=<wall> cpu=<ms>`: n computed; wall minus cpu is time the worker was ready but not running
  *   (starved) or blocked (page faults, loading).
  * - `deliver id=<n> delay=<ms>`: n's answer reaches the main thread, delay after the worker posted it.
- * - `task name=<prepare|warm|glideWords|learn|keep|unlearn|block|save|flush|late> ms=<wall> cpu=<ms> wait=<ms>`:
- *   any other worker task, with its time in the queue.
+ * - `task name=<prepare|warm|glideWords|learn|keep|unlearn|block|save|flush|late> ms=<wall> cpu=<ms> wait=<ms>
+ *   [lane=<order|idle>] queued=<uptime ms> start=<uptime ms> end=<uptime ms>`: any other worker task, with
+ *   its time in the queue, its lane (order: kept in order with the questions; idle: housekeeping that runs
+ *   only when no question waits) and when it was queued, started and ended, in uptime ms with two decimals
+ *   (`queued=-` when it was queued with the trace off).
  * - `offer step=<wait|show|showStale|pass> typed=<w> answer=<w> [until=<uptime ms>]`: what the first
  *   letter's wait ([FirstLetterHold.offer]) does with the best words in hand.
  * - `floor`: the first letter's switch at [FirstLetterSwitch.MIN_MS] fired.
@@ -55,6 +59,12 @@ import xyz.beffa.frog.companion.BuildConfig
  */
 object StripTrace {
     const val TAG = "FrogStrip"
+
+    /** A worker task's lane ([task]): kept in order with the questions. */
+    const val ORDERED = "order"
+
+    /** A worker task's lane ([task]): housekeeping, run only when no question or change waits. */
+    const val IDLE = "idle"
 
     /** What the trace reads and writes through: the device's, or a test's ([StripTraceTest]). */
     interface Env {
@@ -166,11 +176,16 @@ object StripTrace {
         write(line("attach").id(id))
     }
 
-    /** The worker takes question [id]; returns when (0 with the trace off), for [done]. */
-    fun drain(id: Int, drainQueuedAt: Long, askedAt: Long): Long {
+    /**
+     * The worker takes question [id], with [idleWaiting] housekeeping tasks still queued (left out when
+     * negative); returns when (0 with the trace off), for [done].
+     */
+    fun drain(id: Int, drainQueuedAt: Long, askedAt: Long, idleWaiting: Int = -1): Long {
         if (!on) return 0L
         val now = env.nanos()
-        write(line("drain", now).id(id).ms(" wait", drainQueuedAt, now).ms(" age", askedAt, now))
+        val b = line("drain", now).id(id).ms(" wait", drainQueuedAt, now).ms(" age", askedAt, now)
+        if (idleWaiting >= 0) b.append(" idle=").append(idleWaiting)
+        write(b)
         return now
     }
 
@@ -186,8 +201,11 @@ object StripTrace {
         write(line("deliver", now).id(id).ms(" delay", postedAt, now))
     }
 
-    /** Runs [block], a worker task other than a question, logging it as [name] when the trace is on. */
-    fun task(name: String, queuedAt: Long, block: () -> Unit) {
+    /**
+     * Runs [block], a worker task other than a question, logging it as [name] (in [lane], [ORDERED] or
+     * [IDLE], when given) when the trace is on.
+     */
+    fun task(name: String, queuedAt: Long, lane: String? = null, block: () -> Unit) {
         if (!on) {
             block()
             return
@@ -196,7 +214,9 @@ object StripTrace {
         val cpu = env.threadCpuNanos()
         block()
         val now = env.nanos()
-        write(line("task", now).append(" name=").append(name).ms(" ms", started, now).ms(" cpu", cpu, env.threadCpuNanos()).ms(" wait", queuedAt, started))
+        val b = line("task", now).append(" name=").append(name).ms(" ms", started, now).ms(" cpu", cpu, env.threadCpuNanos()).ms(" wait", queuedAt, started)
+        if (lane != null) b.append(" lane=").append(lane)
+        write(b.uptime(" queued", queuedAt).uptime(" start", started).uptime(" end", now))
     }
 
     fun offer(step: FirstLetterHold.Step<*>, typed: String, answerTyped: String) {
@@ -258,6 +278,16 @@ object StripTrace {
         val nanos = to - from
         if (nanos < 0) append('-')
         val hundredths = (kotlin.math.abs(nanos) + 5_000L) / 10_000L
+        append(hundredths / 100).append('.')
+        if (hundredths % 100 < 10) append('0')
+        return append(hundredths % 100)
+    }
+
+    /** " key=<[nanos] as uptime ms>" with two decimals; `-` when [nanos] was not stamped. */
+    private fun StringBuilder.uptime(key: String, nanos: Long): StringBuilder {
+        append(key).append('=')
+        if (nanos == 0L) return append('-')
+        val hundredths = (nanos + 5_000L) / 10_000L
         append(hundredths / 100).append('.')
         if (hundredths % 100 < 10) append('0')
         return append(hundredths % 100)

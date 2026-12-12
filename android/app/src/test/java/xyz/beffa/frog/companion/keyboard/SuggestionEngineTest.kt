@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -652,5 +653,195 @@ class SuggestionEngineTest {
         worker.submit {}.get(5, TimeUnit.SECONDS)
         assertTrue(seen.last() === leanRight)
         finish(e)
+    }
+
+    // The worker's lanes: a question goes ahead of housekeeping, never ahead of a change asked before it.
+
+    /** Runs the engine's turns when the test says, on the test thread: the order the worker takes its tasks in. */
+    private class ManualWorker : AbstractExecutorService() {
+        private val tasks = ArrayDeque<Runnable>()
+        private var shut = false
+        override fun execute(command: Runnable) {
+            tasks.addLast(command)
+        }
+        fun run(turns: Int) = repeat(turns) { tasks.removeFirst().run() }
+        fun runAll() {
+            while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        }
+        override fun shutdown() {
+            shut = true
+        }
+        override fun shutdownNow(): MutableList<Runnable> = ArrayList(tasks).also { shutdown() }
+        override fun isShutdown() = shut
+        override fun isTerminated() = shut
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    /** [StripTrace] on a clock the test moves (a millisecond per line): the worker's lines, in the order they ran. */
+    private class TraceClock : StripTrace.Env {
+        var now = 1_000_000_000L
+        val lines = ArrayList<String>()
+        override fun nanos() = now.also { now += 1_000_000L }
+        override fun threadCpuNanos() = 0L
+        override fun threadPriority() = 0
+        override fun loggable() = true
+        override fun write(line: String) {
+            lines.add(line)
+        }
+        override fun postFrame(callback: android.view.Choreographer.FrameCallback) = Unit
+
+        private fun field(line: String, key: String) = line.split(' ').firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
+
+        /** The worker's tasks and questions as they ran: `task <name>` and `drain`. */
+        fun ran(): List<String> = lines.mapNotNull {
+            when (field(it, "ev")) {
+                "task" -> "task ${field(it, "name")}"
+                "drain" -> "drain"
+                else -> null
+            }
+        }
+
+        fun drain(): String = lines.single { field(it, "ev") == "drain" }
+
+        fun value(line: String, key: String) = field(line, key)
+    }
+
+    /** Runs [test] with [StripTrace] on a [TraceClock], and off again after it. */
+    private fun traced(test: (TraceClock) -> Unit) {
+        val clock = TraceClock()
+        StripTrace.env = clock
+        StripTrace.startField()
+        try {
+            test(clock)
+        } finally {
+            StripTrace.stop()
+            StripTrace.env = StripTrace.AndroidEnv
+        }
+    }
+
+    /** An engine on [w] that writes what it computes, builds and saves to [order]. */
+    private fun laneEngine(w: ManualWorker, order: MutableList<String>) = SuggestionEngine(
+        openLexicon = { Dictionaries.lexicon(it) },
+        store = object : SuggestionEngine.HistoryStore {
+            override fun load() = UserHistory()
+            override fun save(history: UserHistory) {
+                order.add("save")
+            }
+        },
+        deliver = direct,
+        worker = w,
+        newPredictor = { lexicons, history, layout ->
+            order.add("build ${lexicons.size}")
+            val inner = WordPredictor(lexicons, history, layout)
+            object : SuggestionEngine.Predictor by inner {
+                override fun suggest(typed: String, context: TypingContext, allowAutoCorrect: Boolean): WordPredictor.Result {
+                    order.add("ask $typed")
+                    return inner.suggest(typed, context, allowAutoCorrect)
+                }
+            }
+        },
+    )
+
+    /**
+     * r21c: a first letter's words came 130 ms after its commit. A field start queues housekeeping (glide's
+     * words, a save the scene before made due, a flush, the prepare of the languages loaded already); the
+     * first letter's question asked after all of it runs first, and the housekeeping after it, in its order.
+     */
+    @Test fun aQuestionGoesAheadOfQueuedHousekeeping() = traced { clock ->
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        w.runAll()
+        assertEquals(listOf("build 1", "ask t"), order)
+        order.clear()
+        // The scene before: its 20th learn makes a save due, queued behind it, not run yet.
+        repeat(20) { e.learn("word$it", TypingContext.NONE) }
+        w.run(20)
+        // The field start, then its first letter.
+        e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> order.add("glide") }
+        e.flush()
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        clock.lines.clear()
+        var answered: SuggestionEngine.Answer? = null
+        e.request(query("h", TypingContext.START)) {
+            order.add("answer")
+            answered = it
+        }
+        w.runAll()
+        assertEquals(listOf("ask h", "answer", "save", "glide"), order)
+        assertEquals("h", answered?.query?.typed)
+        assertEquals(listOf("drain", "task save", "task glideWords", "task flush", "task prepare"), clock.ran())
+        // The question went ahead of the four.
+        assertEquals("4", clock.value(clock.drain(), "idle"))
+        val prepare = clock.lines.last { clock.value(it, "name") == "prepare" }
+        assertEquals("idle", clock.value(prepare, "lane"))
+        // Each task line carries when it was queued, started and ended, in uptime ms.
+        val queued = clock.value(prepare, "queued")!!.toDouble()
+        val started = clock.value(prepare, "start")!!.toDouble()
+        val ended = clock.value(prepare, "end")!!.toDouble()
+        assertTrue("$queued $started $ended", queued < started && started < ended)
+        assertTrue(e.latest(query("h", TypingContext.START)) === answered)
+    }
+
+    /** A question asked after a learn waits for it and sees the learned word; the housekeeping still waits for both. */
+    @Test fun aQuestionAfterALearnRunsAfterItAndSeesTheWord() = traced { clock ->
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        w.runAll()
+        e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> order.add("glide") }
+        e.flush()
+        e.learn("Tillo", TypingContext.NONE, UserHistory.EXPLICIT)
+        clock.lines.clear()
+        var answered: SuggestionEngine.Answer? = null
+        e.request(query("tillo")) { answered = it }
+        w.runAll()
+        assertEquals("Tillo", answered?.result?.autoCorrection)
+        assertEquals(listOf("task learn", "drain", "task glideWords", "task flush"), clock.ran())
+        val learn = clock.lines.first { clock.value(it, "name") == "learn" }
+        assertEquals("order", clock.value(learn, "lane"))
+    }
+
+    /**
+     * A prepare for another language keeps its place: the question asked after it is answered by the
+     * predictor it built, and that question warms it, so the warm-up queued behind has nothing left to do.
+     */
+    @Test fun aQuestionAfterAChangedPrepareRunsAfterIt() = traced { clock ->
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        w.runAll()
+        order.clear()
+        // A field start in German and English, as the keyboard asks: the prepare, glide's words, then the first letter.
+        e.prepare(listOf("de", "en"), KeyLayout.QWERTY)
+        e.glideWords(listOf("de", "en"), KeyLayout.QWERTY, 3) { _, _ -> order.add("glide") }
+        e.flush()
+        clock.lines.clear()
+        val hallo = query("hallo", languages = listOf("de", "en"))
+        var answered: SuggestionEngine.Answer? = null
+        e.request(hallo) { answered = it }
+        w.runAll()
+        assertTrue(answered!!.query == hallo)
+        // Built by the prepare (two dictionaries), asked once by the question and never warmed.
+        assertEquals(listOf("build 2", "ask hallo", "glide"), order)
+        assertEquals(listOf("task prepare", "drain", "task glideWords", "task flush"), clock.ran())
+    }
+
+    /** With nothing asked, the warm-up of a predictor a prepare for another language built still runs, as housekeeping. */
+    @Test fun aChangedPreparesWarmUpRunsWhenNoQuestionCame() = traced { clock ->
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        e.prepare(listOf("de", "en"), KeyLayout.QWERTY)
+        w.runAll()
+        // The first predictor was replaced before its warm-up ran: only the one in use is warmed.
+        assertEquals(listOf("build 1", "build 2", "ask t"), order)
+        assertEquals(listOf("task prepare", "task prepare", "task warm"), clock.ran())
+        val warm = clock.lines.single { clock.value(it, "name") == "warm" }
+        assertEquals("idle", clock.value(warm, "lane"))
     }
 }

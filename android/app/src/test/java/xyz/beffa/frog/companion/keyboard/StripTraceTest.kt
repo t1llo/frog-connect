@@ -172,6 +172,17 @@ class StripTraceTest {
         assertEquals("7.00", field(l, "ms"))
         assertEquals("2.00", field(l, "cpu"))
         assertEquals("4.00", field(l, "wait"))
+        // When it was queued, started and ended, in uptime ms; no lane given, none logged.
+        assertEquals("1000.00", field(l, "queued"))
+        assertEquals("1004.00", field(l, "start"))
+        assertEquals("1011.00", field(l, "end"))
+        assertEquals(null, field(l, "lane"))
+        StripTrace.task("flush", 0L, StripTrace.IDLE) { env.ms(0.5) }
+        val flush = lines().last()
+        assertEquals("idle", field(flush, "lane"))
+        assertEquals("-", field(flush, "queued"))
+        assertEquals("1011.00", field(flush, "start"))
+        assertEquals("1011.50", field(flush, "end"))
     }
 
     @Test fun offerNamesTheStepAndShowLogsTheNextFrame() {
@@ -260,8 +271,10 @@ class StripTraceTest {
         assertEquals("he", answered?.query?.typed)
 
         assertEquals("worker", field(lines().first { field(it, "ev") == "prio" && field(it, "thread") == "worker" }, "thread"))
-        // The field start's prepare built the predictor and warmed it (step E) before the first key.
-        assertEquals(listOf("warm", "prepare"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+        // The field start's prepare built the predictor, and its warm-up (step E) ran after it as housekeeping
+        // (lane idle), before the first key.
+        assertEquals(listOf("prepare", "warm"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+        assertEquals(listOf("order", "idle"), lines().filter { field(it, "ev") == "task" }.map { field(it, "lane") })
         val asks = lines().filter { field(it, "ev") == "ask" }
         assertEquals(listOf("prefetch", "request"), asks.map { field(it, "kind") })
         assertEquals(listOf("h", "he"), asks.map { field(it, "typed") })
@@ -277,15 +290,17 @@ class StripTraceTest {
         assertEquals("5.00", field(line("drain"), "age"))
         assertEquals("2.00", field(line("deliver"), "delay"))
         assertEquals(
-            listOf("field", "prio", "prio", "task", "task", "ask", "ask", "coalesced", "drain", "done", "deliver"),
+            listOf("field", "prio", "task", "prio", "task", "ask", "ask", "coalesced", "drain", "done", "deliver"),
             events(),
         )
-        // A learn, a glide and a late answer are tasks of their own.
+        // A learn, a glide and a late answer are tasks of their own; glide's words, housekeeping, wait for the
+        // late answer queued after them.
         e.learn("hello", TypingContext.START)
         e.glideWords(listOf("en"), KeyLayout.QWERTY, 3) { _, _ -> }
         e.answerLate(set) {}
         worker.runAll()
-        assertEquals(listOf("warm", "prepare", "learn", "glideWords", "late"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+        assertEquals(listOf("prepare", "warm", "learn", "late", "glideWords"), lines().filter { field(it, "ev") == "task" }.map { field(it, "name") })
+        assertEquals("0", field(line("drain"), "idle"))
     }
 
     /**
