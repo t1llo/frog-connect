@@ -2261,7 +2261,7 @@ class FrogKeyboardService :
         }
         // A swipe across Delete just lifted: its text shows DeleteUndo.SWIPE_SETTLE_MS later, about a frame
         // after the lift as on Gboard. Until then the strip keeps the swipe's idle look, nothing in between.
-        clipChip.deleteUndo.msUntilSwipeShows(SystemClock.elapsedRealtime())?.let { ms ->
+        StripModeRules.holdsForSwipeText(clipChip.deleteUndo.msUntilSwipeShows(SystemClock.elapsedRealtime()), emojiSearchActive)?.let { ms ->
             s.removeCallbacks(chipTimer)
             s.postDelayed(chipTimer, ms)
             return

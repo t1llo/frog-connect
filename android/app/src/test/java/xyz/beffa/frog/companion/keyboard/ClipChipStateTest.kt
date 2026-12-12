@@ -536,6 +536,33 @@ class ClipChipStateTest {
         assertNull(s.deleteUndo.text(t0 + 340 + settle + shows))
     }
 
+    /**
+     * The strip through a swipe's settle ([StripModeRules.holdsForSwipeText]): from the lift until the text
+     * shows, a rebuild keeps the strip as the swipe left it (here the clip on offer) and asks for no words,
+     * woken again when the text is due; then the strip shows the text, in one frame. An emoji search's strip
+     * is never held.
+     */
+    @Test fun theStripHoldsThroughASwipesSettleThenShowsItsText() {
+        val s = ClipChipState()
+        s.onLocalCopy("Call Anna back", historyOn = true, now = t0)
+        val up = t0 + 900
+        val showing = StripModeRules.resolve(false, panelOpen = false, autofill = false, words = false, chip = s.chip(up - 1, password = false)?.kind, deleteSwiping = true)
+        assertEquals(StripMode.CHIP, showing)
+        s.deleteUndo.swiped("you ", up, cursorBefore = 18)
+        for (dt in 0L until swipeSettle) {
+            val ms = s.deleteUndo.msUntilSwipeShows(up + dt)
+            assertEquals(swipeSettle - dt, StripModeRules.holdsForSwipeText(ms, emojiSearch = false))
+            assertNull(StripModeRules.holdsForSwipeText(ms, emojiSearch = true))
+        }
+        val due = up + swipeSettle
+        assertNull(StripModeRules.holdsForSwipeText(s.deleteUndo.msUntilSwipeShows(due), emojiSearch = false))
+        val chip = s.chip(due, password = false, selStart = 14, selEnd = 14)
+        assertEquals(Strip.Chip("you ", Strip.ChipKind.RESTORE), chip)
+        assertEquals(StripMode.RESTORE, StripModeRules.resolve(false, panelOpen = false, autofill = false, words = false, chip = chip?.kind))
+        // No swipe: nothing is held.
+        assertNull(StripModeRules.holdsForSwipeText(ClipChipState().deleteUndo.msUntilSwipeShows(due), emojiSearch = false))
+    }
+
     @Test fun theEditorsEchoesOfTheSwipeDoNotEndIt() {
         val s = ClipChipState()
         val up = t0 + 900
