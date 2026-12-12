@@ -158,6 +158,7 @@ class LayoutsTest {
         override fun commitKey(slot: Int) = Unit
         override fun showMoreKeys(pointer: Int, slot: Int, items: List<String>, panel: MoreKeysPanel) { this.panel = panel }
         override fun press(slot: Int, down: Boolean) = Unit
+        override fun letGoAtNewerDown(slot: Int) = Unit
         override fun showPreview(pointer: Int, slot: Int) = Unit
         override fun hidePreview(pointer: Int, linger: Boolean) = Unit
         override fun keyDownFeedback(kind: KeyFeedback) = Unit

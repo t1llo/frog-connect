@@ -19,10 +19,10 @@ import org.junit.Test
  * draws the newer key's press and bubble in the same frame, and keeps the older bubble beside the
  * newer one until the held key's own lift, never three: two bubbles in 10 / 12 recorded frames on r21c
  * (light / dark, runs of at most 2). At that lift the older bubble goes at once beside a newer letter's
- * bubble, but a word's last letter rolled into a held space (no bubble) stays: gone a median +68 / +60
- * ms after the space's down. Frog does the same: the newer bubble reaches the pool at its down, in the
- * same event as its press, and the older finger's lift releases the kept one at once beside a newer
- * letter's bubble, else lingering.
+ * bubble, and so does a word's last letter rolled into a held space (r21c and r22c: gone a median 33
+ * ms after the space first shows pressed). Frog does the same: the newer bubble reaches the pool at
+ * its down, in the same event as its press, and the older finger's lift releases the kept one at once
+ * beside a newer letter's bubble or a held space, else lingering.
  */
 class PreviewReplayTest {
 
@@ -66,6 +66,12 @@ class PreviewReplayTest {
         val letGoAt = HashMap<Touch, Long>()
         /** With [viaMachine], when each touch's key was pressed (the machine's press on), by touch. */
         val pressedAt = HashMap<Touch, Long>()
+        /**
+         * With [viaMachine], when each touch's key is drawn at rest again, by touch: let go plus the hold the
+         * view keeps ([PreviewTiming.pressHoldMs]; none for a letter with its bubble, none for the space
+         * bar let go by a newer key's down: [PreviewTiming.holdsAtNewerDown]).
+         */
+        val restAt = HashMap<Touch, Long>()
         /** With [viaMachine], what it typed. */
         val typed = StringBuilder()
 
@@ -85,8 +91,18 @@ class PreviewReplayTest {
                         pressedBy[slot] = touch
                         pressedAt[touch] = now
                     } else {
-                        pressedBy.remove(slot)?.let { letGoAt[it] = now }
+                        letGo(slot, atNewerDown = false)
                     }
+                }
+                override fun letGoAtNewerDown(slot: Int) = letGo(slot, atNewerDown = true)
+                /** As KeyboardView: its release time ([PreviewTiming.letGoAt]) plus the hold it draws. */
+                private fun letGo(slot: Int, atNewerDown: Boolean) {
+                    val touch = pressedBy.remove(slot) ?: return
+                    letGoAt[touch] = now
+                    val type = board.keyOf(slot).type
+                    val releasedAt = PreviewTiming.letGoAt(now, type, pad = false, atNewerDown = atNewerDown)
+                    restAt[touch] = PreviewTiming.pressChangesAt(releasedAt, previewed = type == KeyType.CHAR, PreviewTiming.pressHoldMs(type, pad = false))
+                        .takeIf { it != 0L } ?: now
                 }
                 override fun downPreview(pointer: Int, slot: Int) {
                     val i = pool.show(pointer, now, keyId = board.keyOf(slot).text[0].code, newTouch = true)
@@ -341,6 +357,27 @@ class PreviewReplayTest {
         }
     }
 
+    @Test fun rolloverDrawsTheSpaceAtRestInTheFrameThatFirstShowsTheNextLettersBubble() {
+        // Gboard r21c and r22c rec_rollover: the held space's fill ends in the frame that first shows the
+        // next letter pressed with its bubble (12 of 12 taps, both themes), 30 ms before the space lifts.
+        // Frog r22c kept the space's 8 ms hold there, so that frame, when drawn within 8 ms of the down,
+        // still showed it pressed and its end waited for another redraw. Every offset to the vsync. (With
+        // frames on time the space is then drawn pressed from its down to the next letter's, 70 ms; how
+        // many recorded frames that makes depends on the device's frames, which this cannot model.)
+        for (t0 in 1_000L until 1_017L) {
+            val touches = recRollover(t0)
+            val replay = Replay(touches, 5_000L, viaMachine = true)
+            for ((i, touch) in touches.withIndex()) {
+                if (touch.key != SPACE) continue
+                val next = touches[i + 1]
+                val bubble = replay.seen.first { it.touch === next }
+                val rest = replay.restAt.getValue(touch)
+                assertEquals("t0 $t0 space at ${touch.down}", next.down, rest)
+                assertEquals("t0 $t0 space at ${touch.down}", bubble.firstFrame, replay.frameAtOrAfter(rest))
+            }
+        }
+    }
+
     @Test fun rolloverKeepsAHeldKeysBubbleBesideTheNewerOneUntilItsOwnLift() {
         val touches = recRollover(1_000L)
         val replay = Replay(touches, 5_000L, viaMachine = true)
@@ -353,25 +390,20 @@ class PreviewReplayTest {
             // Each key, a space too, is typed and let go at the next key's down, not at its own lift.
             assertEquals("'${touch.key}' at ${touch.down}", next.down, replay.letGoAt[touch])
             val s = replay.seen.firstOrNull { it.touch === touch } ?: continue
-            if (next.key == SPACE) {
-                // A word's last letter: the space has no bubble, so it lingers after its lift until the next
-                // word's first bubble replaces it (Gboard r21c: a median +68 / +60 ms after the space's down).
-                assertTrue("'${touch.key}' gone at ${s.gone}, the space down at ${next.down}", s.gone - next.down in 60L..100L)
-            } else {
-                // Beside the newer letter's bubble it goes in the first frame at or after its own lift.
-                assertTrue("'${touch.key}' gone at ${s.gone}, its lift ${touch.up}", s.gone - touch.up!! in 0L..16L)
-            }
+            // Beside the newer letter's bubble or the held space it goes in the first frame at or after its
+            // own lift.
+            assertTrue("'${touch.key}' gone at ${s.gone}, its lift ${touch.up}", s.gone - touch.up!! in 0L..16L)
         }
         // The last letter, with nothing newer, lingers after its own lift.
         val last = replay.seen.last()
         assertTrue(last.gone - last.touch.up!! in PreviewTiming.LINGER_MS - 16..PreviewTiming.LINGER_MS + 16)
     }
 
-    @Test fun aWordsLastLetterRolledIntoSpaceEndsAsLateAsGboards() {
-        // Gboard r21c rec_rollover: the last letter's bubble ends after the space's down by e +104, k +32
-        // (light, median +68) and e +79, k +40 (dark, median +60); the lead's gate is Frog's median within
-        // 40 ms. It lingers after its own lift, 30 ms after the space's down, until its 48 ms are up or the
-        // next word's first bubble (70 ms after the space's down) replaces it. Every offset to the vsync.
+    @Test fun aWordsLastLetterRolledIntoSpaceGoesAtItsLiftBeforeTheNextLettersBubble() {
+        // Gboard r21c and r22c rec_rollover (16 taps): the last letter's bubble is gone a median 33 ms
+        // (19-60) after the first frame that shows the space pressed, about its own lift 30 ms after the
+        // space's down, and in 15 of 16 taps a frame or two show the space pressed with no bubble before
+        // the next letter's, 70 ms after the space's down. Every offset to the vsync.
         val ends = ArrayList<Long>()
         for (t0 in 1_000L until 1_017L) {
             val touches = recRollover(t0)
@@ -379,14 +411,18 @@ class PreviewReplayTest {
             for ((i, touch) in touches.withIndex()) {
                 val space = touches.getOrNull(i + 1)?.takeIf { it.key == SPACE && touch.key != SPACE } ?: continue
                 val s = replay.seen.first { it.touch === touch }
-                val end = s.gone - space.down
-                assertTrue("t0 $t0 '${touch.key}': gone $end ms after the space's down", end in 60L..100L)
-                ends += end
+                val next = replay.seen.first { it.touch === touches[i + 2] }
+                val shows = replay.frameAtOrAfter(replay.pressedAt.getValue(space))
+                ends += s.gone - shows
+                assertTrue("t0 $t0 '${touch.key}' gone at ${s.gone}, its lift ${touch.up}", s.gone - touch.up!! in 0L..16L)
+                // At least one frame between them draws neither bubble.
+                assertTrue("t0 $t0 '${touch.key}' gone at ${s.gone}, next drawn at ${next.firstFrame}", next.firstFrame > s.gone)
+                assertEquals("t0 $t0 '${touch.key}'", "", replay.screen[s.gone.toInt()])
             }
         }
         ends.sort()
         val median = ends[ends.size / 2]
-        assertTrue("median $median ms after the space's down", median in 68L - 40L..68L + 40L && median in 60L - 40L..60L + 40L)
+        assertTrue("median $median ms after the space first shows pressed", median in 33L - 16L..33L + 16L)
     }
 
     @Test fun aKeptBubbleNeverOutlastsANewerOneWhoseFingerLiftedFirst() {

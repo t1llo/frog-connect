@@ -72,6 +72,7 @@ internal open class RecordingOutput : TouchOutput<Int> {
     fun countStarting(prefix: String): Int = events.count { it.startsWith(prefix) }
 
     override fun press(slot: Int, down: Boolean) = Unit
+    override fun letGoAtNewerDown(slot: Int) = press(slot, false)
     override fun showPreview(pointer: Int, slot: Int) = Unit
     override fun hidePreview(pointer: Int, linger: Boolean) = Unit
     override fun keyDownFeedback(kind: KeyFeedback) { events += "feedback:$kind" }

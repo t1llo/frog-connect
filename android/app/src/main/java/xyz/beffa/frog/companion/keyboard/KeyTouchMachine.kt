@@ -22,6 +22,13 @@ enum class TouchHaptic { TICK, LONG_PRESS }
 /** Everything a touch sequence makes the keyboard do, in the order it must happen. */
 interface TouchOutput<S : Any> {
     fun press(slot: S, down: Boolean)
+    /**
+     * [slot]'s key was typed and let go at a newer key's down (rollover), in the same call that presses
+     * the newer key and shows its bubble: [press] up, drawn at rest in that frame where
+     * [PreviewTiming.holdsAtNewerDown] says the key keeps no hold (the space bar), else as [press]
+     * ([PreviewTiming.letGoAt] with atNewerDown). No default, so no keyboard can miss it.
+     */
+    fun letGoAtNewerDown(slot: S)
     /** Finger [pointer]'s bubble shows [slot]: its own bubble moves along (a slide, a glide's follow). */
     fun showPreview(pointer: Int, slot: S)
     /**
@@ -102,11 +109,10 @@ interface TouchOutput<S : Any> {
  *   the newer key pressed with its bubble; Frog, which then held that bubble back 12 ms, showed the
  *   newer key pressed with no bubble in 11-14 pairs a recording). The older bubble stays
  *   ([Pointer.bubbleKept]) until its own lift, then goes at once beside a newer letter's bubble (held,
- *   or still lingering after that finger lifted first), else lingers as a lifted one: a word's last
- *   letter rolled into a held space lingers after its lift (Gboard r21c: it ends a median +68 / +60 ms
- *   after the space's down, light / dark; Frog's, gone at once, +11 / +16). The next key's down, a
- *   long-press panel or language card, a glide's trail, the trackpad, a cancel or the pointer's end
- *   removes it sooner; the trackpad and the language card also remove one lingering after a lift
+ *   or still lingering after that finger lifted first) or a held space (a word's last letter rolled
+ *   into it: Gboard r21c and r22c, gone a median 33 ms after the space first shows pressed, 16 taps),
+ *   else lingers as a lifted one. The next key's down, a long-press panel or language card, a glide's
+ *   trail, the trackpad, a cancel or the pointer's end removes it sooner; the trackpad and the language card also remove one lingering after a lift
  *   just before them. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
  *   from Shift or ?123, or holding a modifier stays live; a finger typed this way first types the
  *   older fingers its own lift would, so the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types
@@ -285,7 +291,7 @@ class KeyTouchMachine<S : Any>(
                 val o = active[i]
                 if (typesAtNewerDown(o)) {
                     releaseOlderThan(o, time)
-                    release(o, time, keepBubble = true)
+                    release(o, time, atNewerDown = true)
                 } else {
                     settleForNewKey(o)
                 }
@@ -345,9 +351,9 @@ class KeyTouchMachine<S : Any>(
             if (!p.letGo) out.press(p.slot, false)
             // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once beside a newer
             // letter's bubble, held or still lingering after that finger lifted first, so it never outlasts
-            // it; else it lingers as a lifted one does. A held space has no bubble: a word's last letter
-            // rolled into it lingers (Gboard r21c: gone a median +68 / +60 ms after the space's down).
-            dropKeptBubble(p, linger = !hasNewerBubble(p) && time >= p.newerLingersUntil)
+            // it, and at once while a newer space is held (a word's last letter rolled into the space);
+            // else it lingers as a lifted one does.
+            dropKeptBubble(p, linger = !goesAtLift(p) && time >= p.newerLingersUntil)
         } else if (!p.ignored) {
             moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
@@ -653,7 +659,7 @@ class KeyTouchMachine<S : Any>(
                 p.dragging = true
                 p.longPressAt = NO_DEADLINE
                 // The bar is a trackpad now: an older finger's bubble goes with the typing, kept or
-                // lingering after a lift just before (a word's last letter rolled into this space).
+                // lingering after a lift just before (a letter this space left live, slid on from Shift).
                 dropKeptBubbles()
                 out.dropLingeringPreviews()
                 if (p.slidOff) {
@@ -741,7 +747,7 @@ class KeyTouchMachine<S : Any>(
             KeyType.SPACE, KeyType.LANGUAGE -> {
                 p.longPressed = true
                 // The language card owns the keyboard, as a letter's panel does: no bubble beside it,
-                // kept or lingering after a lift just before (a word's last letter rolled into space).
+                // kept or lingering after a lift just before (a letter the globe left live).
                 dropKeptBubbles()
                 out.dropLingeringPreviews()
                 out.haptic(TouchHaptic.LONG_PRESS)
@@ -885,16 +891,18 @@ class KeyTouchMachine<S : Any>(
 
     /**
      * Acts on a pointer as if it lifted now: types its key or ends its modifier. A letter's bubble
-     * lingers as a lifted one does, or with [keepBubble] (a newer letter or space went down while this
-     * finger is still down) stays until the finger's own lift ([keepBubbleUntilLift], [up]).
+     * lingers as a lifted one does. With [atNewerDown] (a newer letter or space went down while this
+     * finger is still down) its press goes as [TouchOutput.letGoAtNewerDown] says, in the call that draws
+     * the newer key's press and bubble, and a letter's bubble stays until the finger's own lift
+     * ([keepBubbleUntilLift], [up]).
      */
-    private fun release(p: Pointer<S>, time: Long, keepBubble: Boolean = false) {
+    private fun release(p: Pointer<S>, time: Long, atNewerDown: Boolean = false) {
         p.released = true
         p.letGo = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE
         val slot = p.slot
-        out.press(slot, false)
+        if (atNewerDown) out.letGoAtNewerDown(slot) else out.press(slot, false)
         when (board.keyOf(slot).type) {
             KeyType.CHAR -> {
                 if (p === moreKeysOwner) {
@@ -919,7 +927,7 @@ class KeyTouchMachine<S : Any>(
                     }
                 } else {
                     if (p.aimed) out.commitKey(slot, p.downX, p.downY) else out.commitKey(slot, Float.NaN, Float.NaN)
-                    if (keepBubble) keepBubbleUntilLift(p) else out.hidePreview(p.id, linger = true)
+                    if (atNewerDown) keepBubbleUntilLift(p) else out.hidePreview(p.id, linger = true)
                 }
                 if (p.slid) endModifierSlide(p, time)
             }
@@ -963,17 +971,28 @@ class KeyTouchMachine<S : Any>(
     }
 
     /**
-     * Whether a finger that went down after [p] shows a letter's bubble now: still down on a letter
-     * (its bubble held), or typed by rollover and keeping its bubble. A finger on a key without a
-     * bubble (space, Delete, Enter, a modifier, emoji, the globe), one in a glide (its trail replaces
-     * the bubble), long-pressed (the panel replaces it) or ignored has none.
+     * Whether [p]'s kept bubble goes at once at its lift, beside a finger that went down after it:
+     * - one that shows a letter's bubble now: still down on a letter (its bubble held), or typed by
+     *   rollover and keeping its bubble. One in a glide (its trail replaces the bubble), long-pressed
+     *   (the panel replaces it) or ignored has none.
+     * - a space still held: a word's last letter rolled into the space. Gboard removes that bubble at
+     *   the letter's lift, not 48 ms later (r21c and r22c rec_rollover, 16 taps: gone a median 33 ms,
+     *   19-60, after the first frame with the space pressed, the lift being 30 ms after the space's
+     *   down, and in 15 of 16 one or two frames show the space pressed with no bubble before the next
+     *   letter's; Frog r21c, which removed it here, 16-29 ms; r22, which let it linger, kept it until
+     *   the next letter's bubble).
+     * Delete, Enter, a modifier, emoji or the globe never type [p] early, so [p] keeps no bubble then.
      */
-    private fun hasNewerBubble(p: Pointer<S>): Boolean {
+    private fun goesAtLift(p: Pointer<S>): Boolean {
         for (i in active.size - 1 downTo 0) {
             val o = active[i]
             if (o === p) return false
-            if (o.ignored || o.gliding || board.keyOf(o.slot).type != KeyType.CHAR) continue
-            if (o.bubbleKept || (!o.released && !o.longPressed)) return true
+            if (o.ignored || o.gliding) continue
+            when (board.keyOf(o.slot).type) {
+                KeyType.CHAR -> if (o.bubbleKept || (!o.released && !o.longPressed)) return true
+                KeyType.SPACE -> if (!o.released) return true
+                else -> Unit
+            }
         }
         return false
     }

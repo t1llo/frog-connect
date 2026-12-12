@@ -357,6 +357,24 @@ class PreviewTimingTest {
         assertFalse(early.isNaN())
     }
 
+    @Test fun onlyTheSpaceBarDropsItsHoldWhenANewerKeyLetsItGo() {
+        // r21c and r22c rec_rollover: Gboard's held space is at rest in the frame that first shows the
+        // next letter pressed with its bubble (12 of 12 taps). Its own lift keeps the 8 ms hold.
+        assertFalse(PreviewTiming.holdsAtNewerDown(KeyType.SPACE, pad = false))
+        assertEquals(8L, PreviewTiming.pressHoldMs(KeyType.SPACE, pad = false))
+        // Every other key, and the pads' unmeasured space key, keep their hold either way.
+        for (type in KeyType.entries.filter { it != KeyType.SPACE }) {
+            assertTrue(type.name, PreviewTiming.holdsAtNewerDown(type, pad = false))
+        }
+        for (type in KeyType.entries) assertTrue("pad ${type.name}", PreviewTiming.holdsAtNewerDown(type, pad = true))
+        // The release time the view keeps (Slot.releasedAt): 0, idle at once, only for that space.
+        assertEquals(0L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = false, atNewerDown = true))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = false, atNewerDown = false))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = true, atNewerDown = true))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.DELETE, pad = false, atNewerDown = true))
+        assertEquals(-1f, PreviewTiming.pressAmount(false, 0L, 1_000, previewed = false, holdMs = 8L))
+    }
+
     @Test fun nothingDimsAtRestOrOnTheTrackpad() {
         // The space-bar trackpad has no say in label alpha: a resting or pressed non-preview key is opaque.
         assertEquals(255, PreviewTiming.labelAlpha(-1f, underPreview = false))

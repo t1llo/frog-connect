@@ -277,13 +277,15 @@ object TouchRules {
  * three (r20c: t and h at 1066 ms light, t's label unfaded and its face at rest, t's bubble gone at its
  * lift at 1100). r21c shows two bubbles in 10 / 12 recorded frames (light / dark; longest runs 2), each
  * newer key's bubble in the frame that first shows it pressed. The older bubble goes at its own lift:
- * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), but a
- * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
- * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
- * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
- * letter's bubble, else lingering. Every key is drawn normally again the moment it is let go if it
- * showed a bubble; one without a bubble keeps its pressed colour a little longer ([pressHoldMs],
- * [pressAmount]).
+ * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), and so
+ * does a word's last letter rolled into a held space (r21c and r22c, 16 taps: gone a median 33 ms
+ * after the first frame with the space pressed, its lift being 30 ms after the space's down, with the
+ * space pressed and no bubble for a frame or two before the next letter's in 15). The touch machine
+ * keeps that bubble held in the pool (no release) and releases it at the older finger's lift: at once
+ * beside a newer letter's bubble or a held space, else lingering.
+ * Every key is drawn normally again the moment it is let go if it showed a bubble; one without a
+ * bubble keeps its pressed colour a little longer ([pressHoldMs], [pressAmount]), but a held space let
+ * go by the next letter's down is at rest in that letter's first frame ([holdsAtNewerDown]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -340,6 +342,27 @@ object PreviewTiming {
         if (type == KeyType.SPACE && !pad) SPACE_PRESS_HOLD_MS else PRESS_HOLD_MS
 
     /**
+     * Whether a key of [type] let go by a newer key's down (rollover: [KeyTouchMachine] types it there,
+     * in the call that presses the newer key and shows its bubble) still keeps its [pressHoldMs]. The
+     * letter and symbol space bar does not: Gboard draws it at rest in the frame that first shows the
+     * newer key pressed with its bubble (r21c and r22c rec_rollover, 12 of 12 space taps whose next
+     * letter's bubble is seen, both themes). With [SPACE_PRESS_HOLD_MS] there, that frame, drawn under
+     * 8 ms after the down, still showed the space pressed and its end waited for one more redraw: r22c
+     * Frog let it go 30-50 ms after the newer bubble, 4.8 / 5.8 recorded frames a tap against Gboard's
+     * 2.2. A space let go at its own lift keeps its hold. Every other key keeps it too (a letter with a
+     * bubble has none; the rest are unmeasured).
+     */
+    fun holdsAtNewerDown(type: KeyType, pad: Boolean): Boolean = type != KeyType.SPACE || pad
+
+    /**
+     * The release time a key of [type] let go at [now] keeps for [pressAmount] (the view's
+     * `Slot.releasedAt`): [now], or 0 (idle at once) for one let go at a newer key's down ([atNewerDown])
+     * that [holdsAtNewerDown] says keeps no hold.
+     */
+    fun letGoAt(now: Long, type: KeyType, pad: Boolean, atNewerDown: Boolean): Long =
+        if (atNewerDown && !holdsAtNewerDown(type, pad)) 0L else now
+
+    /**
      * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for
      * [holdMs] ([pressHoldMs]) after [releasedAt] and is idle (-1) from then on, in one step. A key
      * that showed a preview ([previewed]) is idle the moment it is released: its face and label come
@@ -379,7 +402,7 @@ object PreviewTiming {
      * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
      * still held here, so a new touch's bubble, shown at its down in the same frame as its press, leaves
      * it alone; it is released when that finger lifts (at once while the newer touch's bubble is still
-     * up, held or lingering, else lingering, as beside a held space: [KeyTouchMachine] decides), so two
+     * up, held or lingering, or a newer space is held, else lingering: [KeyTouchMachine] decides), so two
      * show for each pair's overlap and never three.
      * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
      * neighbour moves its own bubble and removes nothing else.
