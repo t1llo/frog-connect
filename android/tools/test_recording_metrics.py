@@ -1931,6 +1931,54 @@ class PressEndTest(unittest.TestCase):
         self.assertFalse(any(l.startswith('SPACE PRESS END') for l in v))
 
 
+class PooledTest(unittest.TestCase):
+    @staticmethod
+    def results(g_del, f_del, g_onset=100, f_onset=95, g_fw=80):
+        def typing(per_tap, fw):
+            return {'del': {'per_tap': per_tap}, 'space': {'per_tap': [2, 2]}, 'bubbles': [], 'first_words_ms': fw}
+        return {'rec_typing': {('gboard', 'light'): typing(g_del, g_fw), ('frog', 'light'): typing(f_del, 85)},
+                'rec_glide': {('gboard', 'light'): {'strokes': [{'onset_ms': g_onset}]},
+                              ('frog', 'light'): {'strokes': [{'onset_ms': f_onset}]}}}
+
+    def test_pooled_verdict_and_gboard_variable(self):
+        rounds = [('r19c', self.results([2, 2], [2, 3])), ('r20c', self.results([2, 3], [2, 2], g_onset=140)),
+                  ('r21c', self.results([2, 2], [3, 3]))]
+        lines, recs = M.pooled_verdicts(rounds)
+        by = {(r['gate'], r['part']): r for r in recs}
+        d = by[('DELETE PRESS', 'light')]
+        self.assertEqual((d['now_verdict'], d['pooled_verdict']), ('FAIL', 'pass'))  # 2.0 vs 3.0 now; 2.17 vs 2.5 pooled
+        self.assertAlmostEqual(d['pooled']['gboard'], 13 / 6)
+        self.assertAlmostEqual(d['pooled']['frog'], 2.5)
+        self.assertTrue(d['gboard_variable'])  # Gboard 2.0, 2.5, 2.0: 0.5 > 0.4
+        self.assertIn("POOLED DELETE PRESS (light): r21c Gboard 2.00, Frog 3.00: FAIL; pooled over r19c r20c r21c Gboard 2.17, "
+                      "Frog 2.50 (gate: within 0.40): pass; Gboard per round 2.00 2.50 2.00: Gboard-variable (moves 0.50 > 0.40)",
+                      lines)
+        o = by[('ONSET', 'light stroke 1')]
+        self.assertTrue(o['gboard_variable'])  # 100, 140, 100
+        self.assertEqual(o['pooled'], {'gboard': 100, 'frog': 95})
+        self.assertEqual(by[('SPACE PRESS', 'both')]['gboard_spread'], 0)
+        self.assertIn(('FIRST WORDS', 'light'), by)
+        self.assertNotIn(('UNDO AFTER LIFT', 'undo_chip light'), by)  # not recorded
+
+    def test_one_round(self):
+        lines, recs = M.pooled_verdicts([('r21c', self.results([2, 2], [2, 2]))])
+        self.assertTrue(all(l.endswith('one round') for l in lines), lines)
+
+    def test_round_labels_and_history_sources(self):
+        with tempfile.TemporaryDirectory() as d:
+            cap = os.path.join(d, 'r19c')
+            os.makedirs(os.path.join(cap, 'metrics'))
+            open(os.path.join(cap, 'rec_typing__gboard__light.mp4'), 'w').close()
+            out = os.path.join(d, 'p20', 'metrics')
+            os.makedirs(os.path.join(out, 'frames'))
+            self.assertEqual(M.history_source(cap), ('r19c', 'capdir', cap))
+            self.assertEqual(M.history_source(out), ('p20', 'frames', out))
+            self.assertEqual(M.history_source('r19c=' + out), ('r19c', 'frames', out))
+            self.assertEqual(M.round_label(os.path.join(cap, 'metrics')), 'r19c')
+            with self.assertRaises(SystemExit):
+                M.history_source(os.path.join(cap, 'metrics'))  # neither recordings nor frames/
+
+
 # strip_trace ---------------------------------------------------------------------------------------------
 
 T1, T2 = 1_000_000_000, 2_000_000_000

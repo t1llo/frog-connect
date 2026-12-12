@@ -30,6 +30,7 @@ into the numbers the open decisions and the judging rest on:
 
 usage: recording_metrics.py CAPDIR [--scenes rec_typing,rec_glide,...] [--out OUTDIR]
                             [--hold-ms 40] [--trail-cols 600,760] [--json] [--ffmpeg PATH] [--ffprobe PATH]
+                            [--history [LABEL=]DIR ...]
 
 CAPDIR holds <scene>__<gboard|frog>__<light|dark>.mp4 (keyboard_capture.py's names) and, for the stills,
 <scene>__<gboard|frog>__<light|dark>.png. Each recording's
@@ -38,6 +39,9 @@ frame's pts in seconds: screenrecord writes variable frame rate (a frame only wh
 every time here comes from the pts, never from a frame count. OUTDIR (default CAPDIR/metrics) also gets
 metrics.json, metrics.txt (the table printed) and the contact sheets typing_first_word.png and
 glide_live_words.png. See docs/gboard-parity.md, 'Measuring recordings', for the metrics and the gates.
+--history adds earlier rounds (capture roots, extracted into DIR/metrics/frames as a run on DIR would, or
+metrics folders holding frames/): the noisy gates get a pooled verdict over every round and a
+'Gboard-variable' mark when Gboard's own value moves between rounds by more than the gate's tolerance.
 
 Needs Python 3, Pillow and numpy (pip install pillow numpy), ffmpeg and ffprobe (on PATH or given).
 All screen geometry is for 1080 x 2412 px at 480 dpi with the keyboard at its default height, in GEOM.
@@ -2973,6 +2977,94 @@ def verdicts(results):
     return lines
 
 
+# pooling over rounds -------------------------------------------------------------------------------------
+
+def _per_tap(key):
+    return lambda r: list(r.get(key, {}).get('per_tap') or ())
+
+
+def _first_words_of(scene):
+    def fn(r):
+        v = r.get('first_words_ms') if scene == 'rec_typing' else (r.get('first_words') or {}).get('first_words_ms')
+        return [] if v is None else [v]
+    return fn
+
+
+def _noisy_specs():
+    """The gates whose Gboard value moves from run to run: (gate, part, scene, themes, samples(result) -> list,
+    reduce, tolerance, format). A part pools the samples of its themes; the gate compares Frog's reduced
+    samples with Gboard's within the tolerance, as this round's gate does (ONSET: touch -> trail only;
+    UNDO AFTER LIFT: the delay only; DELETE HOLD EXACT: the time per character only)."""
+    out = []
+    for key, gate in (('del', 'DELETE PRESS'), ('space', 'SPACE PRESS')):
+        for th in THEMES + ('both',):
+            out.append((gate, th, 'rec_typing', THEMES if th == 'both' else (th,), _per_tap(key), _mean, PRESS_TOL[key], '%.2f'))
+    for th in THEMES:
+        for cls in LINGER_CLASSES:
+            out.append(('LINGER', '%s %s' % (th, cls), 'rec_typing', (th,), _lingers(cls), _median, LINGER_TOL_MS, '%.0f'))
+    for th in THEMES:
+        for k in range(2):
+            out.append(('ONSET', '%s stroke %d' % (th, k + 1), 'rec_glide', (th,),
+                        lambda r, k=k: [r['strokes'][k]['onset_ms']] if k < len(r.get('strokes', ())) else [],
+                        _median, FRAME_MS, '%.0f'))
+    for scene in UNDO_SCENES:
+        for th in THEMES:
+            out.append(('UNDO AFTER LIFT', '%s %s' % (scene[len('rec_'):], th), scene, (th,),
+                        lambda r: [] if r.get('after_ms') is None else [r['after_ms']], _median, FRAME_MS, '%.0f'))
+    for th in THEMES:
+        out.append(('DELETE HOLD EXACT', th, 'rec_delete_hold', (th,),
+                    lambda r: [] if r.get('rate_ms') is None else [r['rate_ms']], _mean, RATE_EXACT_MS, '%.2f'))
+    for th in THEMES:
+        out.append(('OLDER BUBBLE END', th, 'rec_rollover', (th,), lambda r: [a['ms'] for a in r.get('older_bubble_ends', ())],
+                    _median, OLDER_END_TOL_MS, '%.0f'))
+    for scene in ('rec_typing',) + FIRST_WORDS_SCENES:
+        for th in THEMES:
+            part = th if scene == 'rec_typing' else '%s %s' % (scene[len('rec_'):], th)
+            out.append(('FIRST WORDS', part, scene, (th,), _first_words_of(scene), _median, FRAME_MS, '%.0f'))
+    return out
+
+
+def pooled_verdicts(rounds):
+    """rounds: [(label, results)], this round last. For every noisy gate (_noisy_specs) this round's verdict and
+    the pooled one over all rounds (each keyboard's samples of every round together), and whether Gboard
+    itself is variable: its value moves between rounds by more than the gate's tolerance. Returns
+    (lines, records)."""
+    lines, recs = [], []
+    for gate, part, scene, ths, fn, reduce_, tol, fmt in _noisy_specs():
+        per = []  # (label, {kb: samples})
+        for label, results in rounds:
+            sc = results.get(scene, {})
+            got = {kb: [v for th in ths for v in (fn(sc[(kb, th)]) if (kb, th) in sc else [])] for kb in KBS}
+            if got['gboard'] or got['frog']:
+                per.append((label, got))
+        if not per or per[-1][0] != rounds[-1][0]:
+            continue  # nothing this round
+
+        def verdict(g_, f_):
+            if g_ is None or f_ is None:
+                return 'n/a'
+            return 'pass' if abs(f_ - g_) <= tol + 1e-9 else 'FAIL'
+        now = {kb: reduce_(per[-1][1][kb]) for kb in KBS}
+        pool = {kb: reduce_([v for _, got in per for v in got[kb]]) for kb in KBS}
+        gb = [(label, reduce_(got['gboard'])) for label, got in per if got['gboard']]
+        vals = [v for _, v in gb]
+        spread = max(vals) - min(vals) if len(vals) > 1 else None
+        variable = spread is not None and spread > tol + 1e-9
+        rec = {'gate': gate, 'part': part, 'tolerance': tol, 'rounds': [label for label, _ in per],
+               'now': now, 'now_verdict': verdict(now['gboard'], now['frog']),
+               'pooled': pool, 'pooled_verdict': verdict(pool['gboard'], pool['frog']),
+               'gboard_per_round': dict(gb), 'gboard_spread': spread, 'gboard_variable': variable}
+        recs.append(rec)
+        lines.append('POOLED %s (%s): %s Gboard %s, Frog %s: %s; pooled over %s Gboard %s, Frog %s (gate: within %s): %s; '
+                     'Gboard per round %s: %s'
+                     % (gate, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), rec['now_verdict'],
+                        ' '.join(rec['rounds']), _f(pool['gboard'], fmt), _f(pool['frog'], fmt), fmt % tol,
+                        rec['pooled_verdict'], ' '.join(_f(v, fmt) for v in vals) or '-',
+                        'Gboard-variable (moves %s > %s)' % (fmt % spread, fmt % tol) if variable else
+                        ('steady' if spread is not None else 'one round')))
+    return lines, recs
+
+
 # Checks where Gboard varies from run to run (or by design), which the judges must not read as Frog's gaps.
 NOT_GAPS = (
     'ACCENT CLOSE: Gboard\'s own panel-last-frame strip is the chip in some runs and words in others (r17c light chip, '
@@ -3212,6 +3304,78 @@ def find_tool(name, given):
     return found
 
 
+# the scenes the noisy gates read (pooled_verdicts): an earlier round is analysed for these only
+HISTORY_SCENES = ('rec_typing', 'rec_glide', 'rec_rollover', 'rec_delete_hold') + tuple(UNDO_SCENES)
+
+
+def recordings_in(capdir, scenes):
+    """{(scene, kb, theme): path} of the recordings of `scenes` in capdir."""
+    vids = {}
+    for n in sorted(os.listdir(capdir)):
+        m = NAME_RE.match(n)
+        if m and m['scene'] in scenes:
+            vids[(m['scene'], m['kb'], m['theme'])] = os.path.join(capdir, n)
+    return vids
+
+
+def _analyser(scene, hold_ms, cols):
+    if scene in UNDO_SCENES:
+        return lambda f, params=UNDO_SCENES[scene]: analyse_undo(f, params=params)
+    return {'rec_typing': lambda f: analyse_typing(f, hold_ms),
+            'rec_glide': lambda f: analyse_glide(f, cols=cols),
+            'rec_accent_cursor': analyse_accent,
+            'rec_rollover': analyse_rollover,
+            'rec_delete_hold': analyse_delete_hold}[scene]
+
+
+def analyse_recordings(vids, frames_dir, hold_ms, cols, ffmpeg, ffprobe):
+    """Each recording's frames extracted once into frames_dir/<scene>__<kb>__<theme> (extract) and analysed:
+    ({scene: {(kb, theme): result}}, {(scene, kb, theme): Frames})."""
+    results, frames = {}, {}
+    for (scene, kb, th), path in vids.items():
+        d = extract(path, os.path.join(frames_dir, '%s__%s__%s' % (scene, kb, th)), ffmpeg, ffprobe)
+        fr = Frames.from_dir(d, name='%s %s %s' % (scene, kb, th))
+        frames[(scene, kb, th)] = fr
+        results.setdefault(scene, {})[(kb, th)] = _analyser(scene, hold_ms, cols)(fr)
+    return results, frames
+
+
+def analyse_frame_dirs(out, scenes, hold_ms, cols):
+    """The results of a metrics folder's extracted frames (out/frames/<scene>__<kb>__<theme>/ with times.txt),
+    for an earlier round whose recordings are gone."""
+    results = {}
+    for n in sorted(os.listdir(os.path.join(out, 'frames'))):
+        m = re.fullmatch(r'(?P<scene>.+)__(?P<kb>gboard|frog)__(?P<theme>light|dark)', n)
+        d = os.path.join(out, 'frames', n)
+        if m and m['scene'] in scenes and os.path.exists(os.path.join(d, 'times.txt')):
+            fr = Frames.from_dir(d, name='%s %s %s' % (m['scene'], m['kb'], m['theme']))
+            results.setdefault(m['scene'], {})[(m['kb'], m['theme'])] = _analyser(m['scene'], hold_ms, cols)(fr)
+    return results
+
+
+def round_label(path):
+    """A round's name from its folder: the folder's name (its parent's for a 'metrics' folder)."""
+    p = os.path.normpath(os.path.abspath(path))
+    base = os.path.basename(p)
+    return os.path.basename(os.path.dirname(p)) if base == 'metrics' else base
+
+
+def history_source(arg):
+    """--history's DIR or LABEL=DIR: (label, 'capdir' when it holds recordings, else 'frames' for a metrics
+    folder with frames/, path). SystemExit when it is neither."""
+    label, sep, path = arg.partition('=')
+    if not sep or not os.path.isdir(path):
+        label, path = None, arg
+    if not os.path.isdir(path):
+        raise SystemExit('--history: no folder %s' % path)
+    label = label or round_label(path)
+    if recordings_in(path, HISTORY_SCENES):
+        return label, 'capdir', path
+    if os.path.isdir(os.path.join(path, 'frames')):
+        return label, 'frames', path
+    raise SystemExit('--history: %s holds neither recordings nor frames/' % path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Measure Gboard and Frog recordings (%s).' % ', '.join(SCENES))
     ap.add_argument('capdir', help='folder with <scene>__<gboard|frog>__<light|dark>.mp4')
@@ -3222,6 +3386,9 @@ def main(argv=None):
     ap.add_argument('--json', action='store_true', help='print metrics.json instead of the table')
     ap.add_argument('--ffmpeg', help='ffmpeg binary (default: on PATH)')
     ap.add_argument('--ffprobe', help='ffprobe binary (default: on PATH)')
+    ap.add_argument('--history', nargs='+', metavar='DIR',
+                    help='earlier rounds for the noisy gates\' pooled verdicts: capture roots (their frames extracted into '
+                         'DIR/metrics/frames, as a run on DIR would) or metrics folders holding frames/; LABEL=DIR names a round')
     a = ap.parse_args(argv)
     scenes = [s for s in a.scenes.split(',') if s]
     bad = [s for s in scenes if s not in SCENES]
@@ -3230,30 +3397,13 @@ def main(argv=None):
     cols = [int(v) for v in a.trail_cols.split(',') if v]
     out = a.out or os.path.join(a.capdir, 'metrics')
     os.makedirs(out, exist_ok=True)
-    vids = {}
-    for n in sorted(os.listdir(a.capdir)):
-        m = NAME_RE.match(n)
-        if m and m['scene'] in scenes:
-            vids[(m['scene'], m['kb'], m['theme'])] = os.path.join(a.capdir, n)
+    vids = recordings_in(a.capdir, scenes)
     if not vids:
         ap.error('no recordings of %s in %s' % (', '.join(scenes), a.capdir))
     _np(), _pil()  # before any extraction
     ffmpeg, ffprobe = find_tool('ffmpeg', a.ffmpeg), find_tool('ffprobe', a.ffprobe)
-    results, frames = {}, {}
-    for (scene, kb, th), path in vids.items():
-        d = extract(path, os.path.join(out, 'frames', '%s__%s__%s' % (scene, kb, th)), ffmpeg, ffprobe)
-        fr = Frames.from_dir(d, name='%s %s %s' % (scene, kb, th))
-        frames[(scene, kb, th)] = fr
-        if scene in UNDO_SCENES:
-            def fn(f, params=UNDO_SCENES[scene]):
-                return analyse_undo(f, params=params)
-        else:
-            fn = {'rec_typing': lambda f: analyse_typing(f, a.hold_ms),
-                  'rec_glide': lambda f: analyse_glide(f, cols=cols),
-                  'rec_accent_cursor': analyse_accent,
-                  'rec_rollover': analyse_rollover,
-                  'rec_delete_hold': analyse_delete_hold}[scene]
-        results.setdefault(scene, {})[(kb, th)] = fn(fr)
+    history = [history_source(h) for h in a.history or ()]
+    results, frames = analyse_recordings(vids, os.path.join(out, 'frames'), a.hold_ms, cols, ffmpeg, ffprobe)
     if 'rec_glide' in scenes:  # the stills of the glide scene: the strip after 'hello world'
         Image, _ = _pil()
         for still in STILLS:
@@ -3292,9 +3442,24 @@ def main(argv=None):
         live_words_sheet(rows, os.path.join(out, 'glide_live_words.png'))
     data = dict(_json_ready(results), verdicts=verdicts(results), hold_ms=a.hold_ms, geometry=GEOM,
                 commit_lag=commit_lag_summary(results))
+    text = report(results)
+    if history:
+        rounds = []
+        for label, kind, path in history:
+            if kind == 'capdir':
+                hv = recordings_in(path, HISTORY_SCENES)
+                hres, _ = analyse_recordings(hv, os.path.join(path, 'metrics', 'frames'), a.hold_ms, cols, ffmpeg, ffprobe)
+            else:
+                hres = analyse_frame_dirs(path, HISTORY_SCENES, a.hold_ms, cols)
+            rounds.append((label, hres))
+        rounds.append((round_label(a.capdir), results))
+        plines, precs = pooled_verdicts(rounds)
+        data['pooled'] = precs
+        data['pooled_verdicts'] = plines
+        text += ('\n\nPooled over rounds (noisy gates; a Gboard-variable gate moves on Gboard itself by more than its '
+                 'tolerance):\n' + '\n'.join(plines))
     with open(os.path.join(out, 'metrics.json'), 'w') as f:
         json.dump(data, f, indent=1, default=list)
-    text = report(results)
     with open(os.path.join(out, 'metrics.txt'), 'w') as f:
         f.write(text + '\n')
     print(json.dumps(data, indent=1, default=list) if a.json else text)
