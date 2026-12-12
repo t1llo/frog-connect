@@ -1429,6 +1429,48 @@ def live_holds(states, t0, t1):
             'longest_hold_ms': top[0] if top else None, 'longest_hold_at_ms': top[1] if top else None}
 
 
+def longest_rest_ms(path):
+    """The longest time (ms) a scripted path's finger stays on one point: rec_glide's hello rests 175 ms on
+    l. 0 for a path of fewer than two samples."""
+    best, since = 0, None
+    for k, (ms, x, y) in enumerate(path or ()):
+        if k == 0 or (x, y) != (path[k - 1][1], path[k - 1][2]):
+            since = ms
+        best = max(best, ms - since)
+    return best
+
+
+def stroke_clusters(growth, times, g=GEOM, touches=()):
+    """The strokes of a glide recording: growth frames (indices into times, s) no more than stroke_gap_ms
+    apart, at least stroke_min_frames of them. When that finds more strokes than touches (the scripted
+    ones), the closest neighbours merge while their gap is within stroke_gap_ms plus the longest rest the
+    script makes on a key (the finger resting there draws nothing, and a keyboard that draws the move after
+    it late opens a gap no lift made) and shorter than the script's shortest time between a lift and the
+    next touch-down. r22c dark Frog: the trail stood 270 ms after hello's 175 ms rest on l, and the l -> o
+    end of hello read as a stroke of its own, world as stroke 3."""
+    clusters = []
+    for i in growth:
+        if clusters and (times[i] - times[clusters[-1][-1]]) * 1000 <= g['stroke_gap_ms']:
+            clusters[-1].append(i)
+        else:
+            clusters.append([i])
+    clusters = [c for c in clusters if len(c) >= g['stroke_min_frames']]
+    touches = list(touches or ())
+    if not touches or len(clusters) <= len(touches):
+        return clusters
+    limit = g['stroke_gap_ms'] + max(longest_rest_ms(t.get('path')) for t in touches)
+    apart = [b['down_ms'] - a['up_ms'] for a, b in zip(touches, touches[1:]) if 'down_ms' in b and 'up_ms' in a]
+    if apart:
+        limit = min(limit, min(apart) - 1)
+    while len(clusters) > len(touches):
+        gaps = [(times[b[0]] - times[a[-1]]) * 1000 for a, b in zip(clusters, clusters[1:])]
+        k = min(range(len(gaps)), key=gaps.__getitem__)
+        if gaps[k] > limit:
+            break
+        clusters[k:k + 2] = [clusters[k] + clusters[k + 1]]
+    return clusters
+
+
 def analyse_glide(fr, g=GEOM, cols=None, touches=None):
     """rec_glide: strokes (pacing, onset previews, live-word holds, detached dots), live-word states,
     trail width by age. One pass. touches: the strokes' touch-down points (scripted_strokes' dicts with
@@ -1512,13 +1554,7 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
 
     # strokes: clusters of growth frames
     growth = [i for i in range(1, len(per)) if per[i]['new'] > g['trail_new_px']]
-    clusters = []
-    for i in growth:
-        if clusters and (times[i] - times[clusters[-1][-1]]) * 1000 <= g['stroke_gap_ms']:
-            clusters[-1].append(i)
-        else:
-            clusters.append([i])
-    clusters = [c for c in clusters if len(c) >= g['stroke_min_frames']]
+    clusters = stroke_clusters(growth, times, g, touches)
     scripted = len(clusters) == len(touches)
     strokes = []
     boundary = 0
