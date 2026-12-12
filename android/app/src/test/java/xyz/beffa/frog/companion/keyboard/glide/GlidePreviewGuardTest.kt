@@ -404,8 +404,8 @@ class GlidePreviewGuardTest {
      * frame more is drawn in the trail's hold.
      */
     @Test fun theBubbleStaysUntilTheFrameBeforeTheRibbonsFirstAt60Hz() {
-        val before = ArrayList<String>()
-        val after = ArrayList<String>()
+        val before = Array(2) { ArrayList<Onset>() }
+        val after = Array(2) { ArrayList<Onset>() }
         for (lag in longArrayOf(0L, 6L)) for (phase in 0 until 17) {
             val g0 = 1_000.0 - phase
             val base = VsyncRig(holdKey = false, g0 = g0)
@@ -421,9 +421,9 @@ class GlidePreviewGuardTest {
                 assertTrue(label, now[i].previewFrames >= 2)
                 assertTrue(label, now[i].span > was[i].span)
             }
-            if (phase == 0 && lag == 6L || phase == 8 && lag == 0L) {
-                before.add("phase $phase lag $lag: " + was.joinToString(" | ") { "${it.previewFrames} previews ${it.span}/${it.blank}/${it.trail}" })
-                after.add("phase $phase lag $lag: " + now.joinToString(" | ") { "${it.previewFrames} previews ${it.span}/${it.blank}/${it.trail}" })
+            for (i in 0..1) {
+                before[i].add(was[i])
+                after[i].add(now[i])
             }
             for ((rig, down) in listOf(held to 1_000L, held to 2_407L)) {
                 val frames = rig.frames.filter { it.time >= down }
@@ -445,8 +445,13 @@ class GlidePreviewGuardTest {
             val drawnBase = base.frames.filter { it.drawn }.map { it.time }.toSet()
             assertTrue("phase $phase lag $lag: ${drawnHeld - drawnBase}", (drawnHeld - drawnBase).isEmpty())
         }
-        println("rec_glide onset at 60 Hz, preview frames span/blank/touch->trail ms, key let go at the show (r22): $before")
-        println("rec_glide onset at 60 Hz, key held to the ribbon's first frame (r23): $after")
+        fun ranges(o: List<Onset>): String {
+            fun r(f: (Onset) -> Number) = o.map { f(it).toLong() }.let { "${it.min()}-${it.max()}" }
+            return "${r { it.previewFrames }} previews, span ${r { it.span }} / blank ${r { it.blank }} / touch->trail ${r { it.trail }} ms"
+        }
+        for (i in 0..1) {
+            println("rec_glide stroke ${i + 1} at 60 Hz, every phase: key let go at the show (r22) ${ranges(before[i])}; held to the ribbon (r23) ${ranges(after[i])}")
+        }
     }
 
     /**
