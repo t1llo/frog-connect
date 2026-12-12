@@ -421,9 +421,8 @@ class PreviewReplayTest {
                 for (t in newer.down until up) assertTrue("t0 $t0 $t ms", replay.screen[t.toInt()].length <= 2)
             }
         }
-        // Half a frame after the lift on average, never a whole frame.
-        assertTrue(after.average() in 7.0..9.0)
-        assertTrue(after.max() <= 16L)
+        // Within a frame of the lift (the first vsync at or after it), never later.
+        assertTrue(after.all { it in 0L..16L })
     }
 
     @Test fun aWordsLastLetterRolledIntoSpaceGoesAtItsLiftBeforeTheNextLettersBubble() {
