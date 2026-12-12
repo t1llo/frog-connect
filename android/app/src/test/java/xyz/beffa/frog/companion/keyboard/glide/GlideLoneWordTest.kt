@@ -32,6 +32,21 @@ class GlideLoneWordTest {
         assertEquals(listOf("helo", "", "help"), strip(lone, "hello", 1_010L).words)
     }
 
+    /**
+     * r22 review: the lift handled late, as on the device, where it comes with the stroke's last moves in a
+     * burst (r22c light rec_glide: the alternatives 38 ms after the scripted up, in the frame of the
+     * trail's last growth, never the word alone). The time alone counts from when the lift was handled:
+     * an up at 1000 handled at 1040 shows the word alone until 1073, not until 1033.
+     */
+    @Test fun aLiftHandledLateStillShowsTheWordAloneForItsTime() {
+        val lone = GlideLoneWord()
+        assertEquals(1_073L, lone.lifted("hello", 1_000L, handledAt = 1_040L))
+        for (now in listOf(1_040L, 1_056L, 1_072L)) assertEquals(GlideRules.liveSlots("hello"), strip(lone, "hello", now))
+        assertEquals(listOf("helo", "", "help"), strip(lone, "hello", 1_073L).words)
+        // A handled time before the event's (another clock) changes nothing.
+        assertEquals(1_033L, GlideLoneWord().lifted("hello", 1_000L, handledAt = 990L))
+    }
+
     /** A key down, a new glide, a cancel or the field closing: the alternatives at once. */
     @Test fun anyOfTheEndsShowsTheAlternativesAtOnce() {
         val lone = GlideLoneWord()

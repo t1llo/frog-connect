@@ -3776,9 +3776,11 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
-        // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots).
-        val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: SystemClock.uptimeMillis()
-        val loneUntil = glideLoneWord.lifted(word, liftAt)
+        // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots),
+        // counted from now: the lift is often handled well after its event time.
+        val handledAt = SystemClock.uptimeMillis()
+        val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: handledAt
+        val loneUntil = glideLoneWord.lifted(word, liftAt, handledAt)
         strip?.let {
             it.removeCallbacks(glideLoneWordEnd)
             it.postDelayed(glideLoneWordEnd, (loneUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L))

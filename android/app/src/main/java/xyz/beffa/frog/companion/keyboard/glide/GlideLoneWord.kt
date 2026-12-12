@@ -18,11 +18,17 @@ class GlideLoneWord {
 
     val active: Boolean get() = word != null
 
-    /** The lift at [liftAt] (the host's clock) typed [word]: returns when it stops showing alone. */
-    fun lifted(word: String, liftAt: Long): Long {
+    /**
+     * The lift at [liftAt] (the host's clock), handled at [handledAt], typed [word]: returns when it stops
+     * showing alone, [GlideRules.LONE_WORD_MS] after the lift was handled. Not after its event time: on
+     * the device the lift came with the stroke's last moves in a burst, and by the strip's first frame
+     * after it the time alone was over, so the alternatives came at once, in the frame of the trail's
+     * last growth (r22c light rec_glide: 0 ms after it, 38 ms after the scripted up; Gboard's 57 to 65).
+     */
+    fun lifted(word: String, liftAt: Long, handledAt: Long = liftAt): Long {
         this.word = word
-        this.liftAt = liftAt
-        return liftAt + GlideRules.LONE_WORD_MS
+        this.liftAt = maxOf(liftAt, handledAt)
+        return this.liftAt + GlideRules.LONE_WORD_MS
     }
 
     /** It ends now: true when the word was showing alone (the host then shows its alternatives). */
@@ -33,7 +39,7 @@ class GlideLoneWord {
     }
 
     /**
-     * How long ago (ms, at [now]) the lift typed [sessionWord], the glide session's word, for
+     * How long ago (ms, at [now]) the lift that typed [sessionWord], the glide session's word, was handled, for
      * [GlideRules.afterLiftSlots]: [Long.MAX_VALUE] when no word shows alone, and when the session's word
      * is another one (a strip pick swapped it), which ends the state.
      */
