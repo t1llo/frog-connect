@@ -417,9 +417,10 @@ class GlideLiveGuess {
      * one decided; [hold]: the word shown's [GlideRules.LIVE_MIN_SHOW_MS] applies. With the cadence
      * ([cad]), a decision that hold keeps back, of a word a lift would not type now, waits for the hold's
      * end ([heldBack]): [due] takes it then, unless a newer decode decides first. Before r22's review it
-     * was dropped, and with decodes some 50 ms apart (the device's) the next one found the path past the
-     * keys it had spelt: "we" stayed up 311 ms to "work" in r22c's light rec_glide, never "would" on o,
-     * which Gboard shows. An early lift word the hold keeps back never shows later ("we", not "wet": [settle]).
+     * was dropped, and with decodes far enough apart the next one could find the path past the keys it
+     * had spelt: in r22c's light rec_glide "we" stayed up 290 ms to "work" (3.503 to 3.793 s), never
+     * "would" on o, which Gboard shows. An early lift word the hold keeps back never shows later ("we",
+     * not "wet": [settle]).
      */
     private fun conclude(h: Held, hold: Boolean, cad: Boolean = true, at: Long = h.d.time): String? {
         val d = h.d
@@ -639,7 +640,7 @@ class GlideLiveGuess {
      * - and a word this glide showed and replaced does not come back ("with work with"), unless as the
      *   word lifting now would type (the first case).
      */
-    private fun settle(fresh: String?, d: Decode, lift: Boolean, arrived: Boolean, movedOn: Boolean, hold: Boolean = true): String? {
+    private fun settle(fresh: String?, d: Decode, lift: Boolean, arrived: Boolean, movedOn: Boolean, hold: Boolean): String? {
         val cur = current ?: return fresh
         if (fresh == null || fresh == cur) return fresh
         val held = hold && holds(d.time)
