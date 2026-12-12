@@ -157,7 +157,7 @@ class StripEmojiTest {
      * judge said Frog never offers the brown heart, which it does ("brown | 🤎 | Brown" in rec_rollover, as
      * Gboard). A colour word's first letters have none. "blue" and "white" show an emoji too, but the
      * shipped data puts another first in picker order (the cold face and the star, both before the hearts),
-     * so only that they show one is pinned for them.
+     * so the heart is pinned among their emoji and the shown one as it is today, to be checked against Gboard.
      */
     @Test fun colourWordsShowTheirHeart() {
         val p = WordPredictor(listOf(lexicon), UserHistory(), KeyLayout.QWERTY)
@@ -172,7 +172,15 @@ class StripEmojiTest {
         )
         val wrong = hearts.filter { (word, want) -> slots(word).emoji != want }.map { (w, want) -> "$w -> ${slots(w).emoji} (want $want)" }
         assertTrue(wrong.joinToString(), wrong.isEmpty())
-        for (word in listOf("blue", "white")) assertTrue(word, slots(word).emoji != null)
+        // Blue and white: the heart is among the word's emoji, but picker order puts another first. Pinned
+        // exactly so a change is noticed; no capture shows Gboard's choice for them yet (check in r24c).
+        val others = mapOf("blue" to ("💙" to "🥶"), "white" to ("🤍" to "⭐"))
+        for ((word, pair) in others) {
+            val (heart, shown) = pair
+            val all = p.suggest(word, TypingContext.NONE).emoji
+            assertTrue("$word candidates $all", heart in all)
+            assertEquals(word, shown, slots(word).emoji)
+        }
         assertEquals(listOf("brown", "", "Brown"), slots("brown").words)
         for (prefix in listOf("bro", "gree", "yel")) assertNull(prefix, slots(prefix).emoji)
     }
