@@ -268,6 +268,100 @@ class GlideLiveCadenceTest {
         }
     }
 
+    /**
+     * r23, r22d's stroke 2 on the device's timing ([GlideTimingReference.R22dStroke2]). Gboard changed its
+     * live word six times before the lift in both themes; Frog three times in light ("we work world") and
+     * four in dark ("we would work world"), its main thread busy between the recording's frame pairs, "we"
+     * up 150 to 230 ms while the finger crossed e-r-t-y-u-i and back. Replayed with decodes of 50 ms, the
+     * touch-down handled 15 ms late, vsyncs 11 ms after the DOWN and the recording's busy spans, the code
+     * before r23 gave the dark recording frame for frame ("145:we 328:would 462:work 645:world", seen at
+     * 131, 314, 442 and 628 ms as recorded) and five changes on the light spans ("we with would work
+     * world"). With the strip's turn ([GlideLiveGuess]: the word the path is on takes the turn of a word
+     * no rule replaced) dark has five: "145:we 278:would 456:work 545:worry 661:world"; light is as before.
+     * Both: five changes or more before the lift, every change 79 ms or more after the one before but for
+     * a completion, no hold over recording_metrics' LIVE HOLD gate (Gboard's longest + 17 ms), only words
+     * Gboard's sequence allows here, ending on "world". The first change, "we", is the onset's and stays
+     * where it was (seen at 131 ms dark, as recorded, and 111 light).
+     */
+    @Test fun r22dsStroke2HasFiveChangesOnTheDevicesTiming() {
+        val r22d = GlideTimingReference.R22dStroke2
+        val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
+        val allowed = setOf("we", "with", "would", "work", "worry", "world")
+        val wrong = ArrayList<String>()
+        var darkWords = emptyList<String>()
+        for ((theme, frames, gate) in listOf(Triple("dark", r22d.FROG_FRAMES_DARK, r22d.HOLD_GATE_DARK), Triple("light", r22d.FROG_FRAMES_LIGHT, r22d.HOLD_GATE_LIGHT))) {
+            val run = replay.run(GlideTestKit.recGlideStroke("world", null, 11.0), decodeMs = 50, context = afterHello, phase = 11.0, handledLag = 15, mainBusy = r22d.busy(frames))
+            val holds = run.holds
+            val seen = r22d.seen(run, frames)
+            println("r22d $theme: $run | seen ${seen.joinToString(" ") { "${it.first}:${it.second}" }} | changes ${holds.changesMs.size}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
+            assertEquals("world", run.typed)
+            if (theme == "dark") darkWords = run.words
+            if (holds.changesMs.size < 5) wrong.add("$theme: ${holds.changesMs.size} changes")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > gate) wrong.add("$theme: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            if (seen.first() != (if (theme == "dark") 131L else 111L) to "we") wrong.add("$theme: first ${seen.first()}")
+            wrong.addAll(tooSoon(run).map { "$theme: $it" })
+            if (run.words.any { it !in allowed }) wrong.add("$theme: ${run.words}")
+            if (run.words.lastOrNull() != "world") wrong.add("$theme: ends ${run.words.lastOrNull()}")
+        }
+        assertEquals(listOf("we", "would", "work", "worry", "world"), darkWords)
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * r23: the one timing found that gives both r22d recordings' words with the same settings: the worker's
+     * first decode of the stroke taking 170 ms, decodes of 50 ms after it, the touch-down handled 15 ms
+     * late, no next-word context (the editor's reply late) and each recording's busy spans. Before r23,
+     * light "we work world" (seen at 111, 426 and 582 ms; recorded at 133, 374 and 582) and dark "we would
+     * work world" (seen as recorded). Now light has "would" on its turn ("117:we 300:would 451:work
+     * 600:world"); dark is as before. Five do not fit: with the first decode back only 285 ms after the
+     * touch-down, each later word waits for the main thread through spans of 30 to 80 ms. Four changes
+     * or more, the holds within the gate, "would" before "work", ending on "world".
+     */
+    @Test fun aSlowFirstDecodeStillGivesWouldItsTurn() {
+        val r22d = GlideTimingReference.R22dStroke2
+        val wrong = ArrayList<String>()
+        for ((theme, frames, gate) in listOf(Triple("light", r22d.FROG_FRAMES_LIGHT, r22d.HOLD_GATE_LIGHT), Triple("dark", r22d.FROG_FRAMES_DARK, r22d.HOLD_GATE_DARK))) {
+            val run = replay.run(GlideTestKit.recGlideStroke("world", null, 0.0), decodeMs = 50, firstDecodeMs = 170, handledLag = 15, mainBusy = r22d.busy(frames))
+            val holds = run.holds
+            println("r22d $theme, slow first decode: $run | changes ${holds.changesMs.size}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
+            assertEquals("world", run.typed)
+            if (run.words != listOf("we", "would", "work", "world")) wrong.add("$theme: ${run.words}")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > gate) wrong.add("$theme: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$theme: $it" })
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * r23: whatever the timing (decodes of 8 to 120 ms, the touch-down handled at once or 30 ms late, 60 and
+     * 30 Hz, the main thread free or busy as in r22d's dark recording), every live word of rec_glide's
+     * hello and world is a common dictionary word in lower case, or the first word as the keys the path
+     * passed ([GlideRules.LIVE_LITERAL_MAX] at most: "hg"); never one the strip must not show (here "would",
+     * "with", "hey" and "worry", hidden as the blocklist and words the person removed are), never one of
+     * Gboard's worse guesses ("WI", "Wii", "workhorse"), never "her", "help" or "hero" in hello.
+     */
+    @Test fun liveWordsAreCommonWordsWhateverTheTiming() {
+        val hide = setOf("would", "with", "hey", "worry")
+        val never = setOf("wi", "wii", "workhorse", "her", "help", "hero")
+        val busy = GlideTimingReference.R22dStroke2.busy(GlideTimingReference.R22dStroke2.FROG_FRAMES_DARK)
+        val wrong = ArrayList<String>()
+        for (word in listOf("hello", "world")) for (frameMs in doubleArrayOf(1000.0 / 60, 1000.0 / 30)) for (decodeMs in longArrayOf(8, 33, 66, 120))
+            for (lag in longArrayOf(0, 30)) for (spans in listOf(emptyList(), busy)) for (hidden in listOf(emptySet(), hide)) {
+                val st = GlideTestKit.recGlideStroke(word, null, 0.0)
+                val paced = GlideTestKit.PacedStroke(st.samples, GlideTestKit.frameBatches(st.samples, frameMs, 0.0), st.liftAt)
+                val run = replay.run(paced, decodeMs = decodeMs, hidden = { it in hidden }, handledLag = lag, frameMs = frameMs, mainBusy = spans)
+                val name = "$word ${LiveGate.f0(1000.0 / frameMs)} Hz, decodes of $decodeMs ms, +$lag ms${if (spans.isEmpty()) "" else ", busy"}${if (hidden.isEmpty()) "" else ", hiding"}"
+                run.words.forEachIndexed { i, w ->
+                    val id = index.idOf(w)
+                    val literal = i == 0 && id < 0 && w.length in GlideRules.LIVE_LITERAL_MIN..GlideRules.LIVE_LITERAL_MAX
+                    if (!literal && (id < 0 || !index.common[id])) wrong.add("$name: $w not a common word")
+                    if (w.any { it.isUpperCase() }) wrong.add("$name: $w")
+                    if (w in hidden || w.lowercase() in never) wrong.add("$name: $w")
+                }
+            }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
     private fun c(word: String, fit: Float = -0.5f) = GestureDecoder.Candidate(word, fit - 1f, prior = -1f, fit = fit)
 
     /**
