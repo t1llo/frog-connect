@@ -2130,6 +2130,47 @@ class StripTraceTaskTest(unittest.TestCase):
         self.assertIn('prepare n1 wait median 2.00 max 2.00, run median 30.00 max 30.00', text)
 
 
+R22_TASK_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    # queued with the trace off: wait and enqueue unknown, it started after the field
+    ln(T1, -10, 'task name=save ms=5.00 cpu=5.00 wait=- lane=idle queued=- start=%.2f end=%.2f' % (T1 / 1e6 - 15, T1 / 1e6 - 10)),
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.8, 'ask id=7 kind=prefetch typed=#1 ctx=none'),
+    ln(T1, 12.0, 'drain id=7 wait=3.00 age=11.20 idle=2'),
+    ln(T1, 30.0, 'task name=learn ms=9.00 cpu=8.00 wait=1.00 lane=idle queued=%.2f start=%.2f end=%.2f'
+       % (T1 / 1e6 + 20, T1 / 1e6 + 21, T1 / 1e6 + 30)),
+    ln(T1, 40.0, 'task name=learn ms=4.00 cpu=4.00 wait=3.00 lane=order queued=%.2f start=%.2f end=%.2f'
+       % (T1 / 1e6 + 33, T1 / 1e6 + 36, T1 / 1e6 + 40)),
+]) + '\n'
+
+
+class StripTraceR22TaskTest(unittest.TestCase):
+    """StripTrace.kt from round 22: `task name= ms= cpu= wait= [lane=] queued= start= end=`, wait and queued `-`
+    for a task queued while the trace was off, and a drain's idle=<k>."""
+
+    def setUp(self):
+        self.evs = S.parse(R22_TASK_FIXTURE.splitlines())
+
+    def test_queued_start_end_as_logged_and_an_unknown_wait(self):
+        save, learn, _ = [e for e in self.evs if e['ev'] == 'task']
+        self.assertIsNone(save['q'])
+        self.assertEqual((save['s'], save['e']), (T1 - 15_000_000, T1 - 10_000_000))
+        self.assertEqual((learn['q'], learn['s'], learn['e'], learn['lane']), (T1 + 20_000_000, T1 + 21_000_000, T1 + 30_000_000, 'idle'))
+
+    def test_fields_kinds_and_report(self):
+        (f,) = S.fields(self.evs)
+        self.assertEqual((f['queue_wait'], f['wait_from'], f['idle_passed']), (3.0, 'drain', 2))
+        self.assertEqual([(t['kind'], t['q'], t['wait'], t['lane']) for t in f['tasks']],
+                         [('save', None, None, 'idle'), ('learn', 70.0, 1.0, 'idle'), ('learn', 83.0, 3.0, 'order')])
+        k = S.task_kinds(self.evs)
+        self.assertEqual((k['save']['n'], k['save']['n_wait'], k['save']['wait_median']), (1, 0, None))  # no 0.00 wait
+        self.assertAlmostEqual(k['learn']['wait_median'], 2.0)
+        text = S.fields_report([f], k)
+        self.assertIn('queue wait 3.00 ms (from its drain), ahead of 2 idle tasks', text)
+        self.assertIn('  save         enqueue        -  start    35.00  end    40.00  (wait -, run 5.00, lane idle)', text)
+        self.assertIn('save n1 wait median - max - (0 of 1 known), run median 5.00 max 5.00', text)
+
+
 # smoke check on real frames (optional) -------------------------------------------------------------------
 
 R17C = os.environ.get('RECORDING_METRICS_R17C')

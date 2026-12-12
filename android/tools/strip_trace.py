@@ -34,11 +34,18 @@ over all first letters.
 Worker tasks per field: after each `field` event, the first question's queue wait (its `drain` line's wait,
 or for a question logged only as a task, its start - enqueue) and every worker task until the next field,
 each as enqueue -> start -> end in ms from the field start; then, per task kind over the whole log, the
-count and the median and largest queue wait and run time. Task lines come in either format:
+count and the median and largest queue wait and run time. Task lines come in any of these formats:
+    t=<ns> ev=task name=<kind> ms=<wall> cpu=<ms> wait=<ms> [lane=<order|idle>] queued=<ms> start=<ms> end=<ms>
+                                                               (round 22: enqueue, start, end as logged)
     t=<ns> ev=task name=<kind> ms=<wall> cpu=<ms> wait=<ms>    (end at t; start = end - ms; enqueue = start - wait)
     [t=<ns> ev=]task <kind> q=<ms> s=<ms> e=<ms>               (enqueue, start, end on the trace's clock, ms)
     t=<ns> ev=task kind=<kind> q=<ms> s=<ms> e=<ms>
-q, s and e are absolute times on the trace's own clock (System.nanoTime / 1e6, t's clock in ms).
+queued, start, end, q, s and e are absolute times on the trace's own clock (System.nanoTime / 1e6, t's clock
+in ms). A task queued while the trace was off logs `wait=-` and `queued=-`: its enqueue and wait are unknown
+(printed '-', left out of the wait statistics) and it belongs to the field it started in. The lane (order:
+kept in order with the questions; idle: housekeeping that runs only when no question waits) is printed with
+each task, and a drain's idle=<k> (housekeeping tasks the question went ahead of) with the field's first
+question.
 Python 3, standard library only.
 """
 import argparse
@@ -75,10 +82,15 @@ def parse_line(line):
         if all(num(e.get(k)) is not None for k in ('q', 's', 'e')):
             return dict(_task(e.get('kind') or e.get('name'), *(int(round(num(e[k]) * 1e6)) for k in ('q', 's', 'e'))),
                         **{k: v for k, v in e.items() if k not in ('t', 'ev', 'q', 's', 'e', 'ms', 'wait')})
-        ms, wait = num(e.get('ms')) or 0.0, num(e.get('wait')) or 0.0
+        if num(e.get('start')) is not None and num(e.get('end')) is not None:  # round 22: queued / start / end logged
+            e['s'], e['e'] = int(round(num(e['start']) * 1e6)), int(round(num(e['end']) * 1e6))
+            q = num(e.get('queued'))
+            e['q'] = None if q is None else int(round(q * 1e6))  # queued=-: queued with the trace off
+            return e
+        ms, wait = num(e.get('ms')) or 0.0, num(e.get('wait'))
         e['e'] = e['t']
         e['s'] = e['t'] - int(round(ms * 1e6))
-        e['q'] = e['s'] - int(round(wait * 1e6))
+        e['q'] = None if wait is None else e['s'] - int(round(wait * 1e6))  # wait=-: queued with the trace off
     return e
 
 
@@ -227,19 +239,28 @@ def fields(evs):
                 wait, how = num(drain.get('wait')), 'drain'
             else:
                 task = next((e for e in evs if e['ev'] == 'task' and e.get('name') in QUESTION_KINDS
-                             and e['q'] >= ask['t'] - 1_000_000 and (t1 is None or e['q'] < t1)), None)
-                if task is not None:
+                             and _task_at(e) >= ask['t'] - 1_000_000 and (t1 is None or _task_at(e) < t1)), None)
+                if task is not None and task['q'] is not None:
                     wait, how = (task['s'] - task['q']) / 1e6, 'task'
-        tasks = sorted((e for e in evs if e['ev'] == 'task' and e['q'] >= t0 and (t1 is None or e['q'] < t1)),
-                       key=lambda e: (e['q'], e['s']))
+        idle = num(drain.get('idle')) if ask is not None and drain is not None else None
+        tasks = sorted((e for e in evs if e['ev'] == 'task' and _task_at(e) >= t0 and (t1 is None or _task_at(e) < t1)),
+                       key=lambda e: (_task_at(e), e['s']))
         out.append({
             'field_t': t0,
             'ask_id': ask.get('id') if ask else None, 'ask_kind': ask.get('kind') if ask else None,
             'ask': _ms(ask, t0), 'queue_wait': wait, 'wait_from': how,
-            'tasks': [{'kind': e.get('name'), 'q': (e['q'] - t0) / 1e6, 's': (e['s'] - t0) / 1e6, 'e': (e['e'] - t0) / 1e6,
-                       'wait': (e['s'] - e['q']) / 1e6, 'run': (e['e'] - e['s']) / 1e6} for e in tasks],
+            'idle_passed': None if idle is None else int(idle),
+            'tasks': [{'kind': e.get('name'), 'lane': e.get('lane'),
+                       'q': None if e['q'] is None else (e['q'] - t0) / 1e6, 's': (e['s'] - t0) / 1e6, 'e': (e['e'] - t0) / 1e6,
+                       'wait': None if e['q'] is None else (e['s'] - e['q']) / 1e6, 'run': (e['e'] - e['s']) / 1e6}
+                      for e in tasks],
         })
     return out
+
+
+def _task_at(e):
+    """When a task joins a field: its enqueue, or its start when it was queued with the trace off."""
+    return e['s'] if e['q'] is None else e['q']
 
 
 def task_kinds(evs):
@@ -247,10 +268,14 @@ def task_kinds(evs):
     by = {}
     for e in evs:
         if e['ev'] == 'task':
-            by.setdefault(e.get('name'), []).append(((e['s'] - e['q']) / 1e6, (e['e'] - e['s']) / 1e6))
-    return {k: {'n': len(v), 'wait_median': statistics.median(w for w, _ in v), 'wait_max': max(w for w, _ in v),
-                'run_median': statistics.median(r for _, r in v), 'run_max': max(r for _, r in v)}
-            for k, v in sorted(by.items(), key=lambda kv: str(kv[0]))}
+            by.setdefault(e.get('name'), []).append((None if e['q'] is None else (e['s'] - e['q']) / 1e6, (e['e'] - e['s']) / 1e6))
+    out = {}
+    for k, v in sorted(by.items(), key=lambda kv: str(kv[0])):
+        ws = [w for w, _ in v if w is not None]  # an unknown wait (queued with the trace off) is no 0
+        out[k] = {'n': len(v), 'n_wait': len(ws), 'wait_median': statistics.median(ws) if ws else None,
+                  'wait_max': max(ws) if ws else None,
+                  'run_median': statistics.median(r for _, r in v), 'run_max': max(r for _, r in v)}
+    return out
 
 
 def fields_report(fs, kinds):
@@ -259,16 +284,21 @@ def fields_report(fs, kinds):
         if f['ask'] is None:
             lines.append('field %d (t=%d): no question' % (n, f['field_t']))
         else:
-            lines.append('field %d (t=%d): first question id=%s kind=%s at %s ms, queue wait %s ms%s'
+            lines.append('field %d (t=%d): first question id=%s kind=%s at %s ms, queue wait %s ms%s%s'
                          % (n, f['field_t'], f['ask_id'], f['ask_kind'], _f(f['ask']), _f(f['queue_wait']),
-                            '' if f['wait_from'] is None else ' (from its %s)' % f['wait_from']))
+                            '' if f['wait_from'] is None else ' (from its %s)' % f['wait_from'],
+                            '' if f.get('idle_passed') is None else ', ahead of %d idle task%s'
+                            % (f['idle_passed'], '' if f['idle_passed'] == 1 else 's')))
         for t in f['tasks']:
-            lines.append('  %-12s enqueue %8s  start %8s  end %8s  (wait %s, run %s)'
-                         % (t['kind'], _f(t['q']), _f(t['s']), _f(t['e']), _f(t['wait']), _f(t['run'])))
+            lines.append('  %-12s enqueue %8s  start %8s  end %8s  (wait %s, run %s%s)'
+                         % (t['kind'], _f(t['q']), _f(t['s']), _f(t['e']), _f(t['wait']), _f(t['run']),
+                            ', lane %s' % t['lane'] if t.get('lane') else ''))
     if kinds:
         lines.append('worker tasks per kind (ms): ' + '; '.join(
-            '%s n%d wait median %s max %s, run median %s max %s' % (k, v['n'], _f(v['wait_median']), _f(v['wait_max']),
-                                                                    _f(v['run_median']), _f(v['run_max']))
+            '%s n%d wait median %s max %s%s, run median %s max %s'
+            % (k, v['n'], _f(v['wait_median']), _f(v['wait_max']),
+               '' if v.get('n_wait', v['n']) == v['n'] else ' (%d of %d known)' % (v['n_wait'], v['n']),
+               _f(v['run_median']), _f(v['run_max']))
             for k, v in kinds.items()))
     return '\n'.join(lines)
 
