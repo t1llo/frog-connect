@@ -1960,6 +1960,54 @@ class PooledTest(unittest.TestCase):
         self.assertIn(('FIRST WORDS', 'light'), by)
         self.assertNotIn(('UNDO AFTER LIFT', 'undo_chip light'), by)  # not recorded
 
+    def test_a_gate_with_more_conditions_than_its_timing(self):
+        def rnd(previews, g_chars=70, f_chars=71, f_state='text'):
+            r = self.results([2, 2], [2, 2])
+            r['rec_glide'][('frog', 'light')]['strokes'][0]['onset_previews'] = previews
+            r['rec_delete_hold'] = {('gboard', 'dark'): {'rate_ms': 51.10, 'chars': g_chars},
+                                    ('frog', 'dark'): {'rate_ms': 51.00, 'chars': f_chars}}
+            r['rec_undo_chip'] = {('gboard', 'light'): {'after_ms': 30, 'after_state': 'text', 'after_extent': (70, 300, 400, 340)},
+                                  ('frog', 'light'): {'after_ms': 35, 'after_state': f_state, 'after_extent': (70, 300, 401, 340)}}
+            return r
+        lines, recs = M.pooled_verdicts([('r20c', rnd(2)), ('r21c', rnd(1, f_state='empty'))])
+        by = {(r['gate'], r['part']): r for r in recs}
+        o = by[('ONSET', 'light stroke 1')]
+        self.assertEqual((o['component'], o['now_component_verdict'], o['pooled_component_verdict']), ('touch -> trail', 'pass', 'pass'))
+        self.assertEqual((o['now_verdict'], o['pooled_verdict']), ('FAIL', 'FAIL'))  # Frog shows 1 preview frame
+        line = next(l for l in lines if l.startswith('POOLED ONSET touch -> trail (light stroke 1)'))
+        self.assertIn('r21c Gboard 100, Frog 95: FAIL; pooled over r20c r21c Gboard 100, Frog 95 (gate: within 17 and the '
+                      "gate's other conditions): FAIL (r21c Frog 1 preview frame, the gate wants >= 2; the gate fails whatever "
+                      'the timing)', line)
+        d = by[('DELETE HOLD EXACT', 'dark')]
+        self.assertEqual((d['now_component_verdict'], d['now_verdict'], d['pooled_verdict']), ('pass', 'FAIL', 'FAIL'))
+        self.assertTrue(any(l.startswith('POOLED DELETE HOLD EXACT time per character (dark)') for l in lines))
+        u = by[('UNDO AFTER LIFT', 'undo_chip light')]
+        self.assertEqual((u['component'], u['now_component_verdict'], u['now_verdict']), ('delay', 'pass', 'FAIL'))
+        self.assertIn('Frog shows empty after the lift', u['other_conditions'][0])
+        # this round meets the other conditions: the verdicts are the timing's
+        lines, recs = M.pooled_verdicts([('r20c', rnd(1)), ('r21c', rnd(2, f_chars=70))])
+        by = {(r['gate'], r['part']): r for r in recs}
+        self.assertEqual(by[('ONSET', 'light stroke 1')]['pooled_verdict'], 'pass')
+        self.assertEqual(by[('DELETE HOLD EXACT', 'dark')]['now_verdict'], 'pass')
+        self.assertEqual(by[('UNDO AFTER LIFT', 'undo_chip light')]['now_verdict'], 'pass')
+
+    def test_a_history_round_that_fails_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, 'frames', 'rec_typing__gboard__light')
+            os.makedirs(bad)
+            with open(os.path.join(bad, 'times.txt'), 'w') as f:
+                f.write('0.0\n')  # a time but no frame
+            err = io.StringIO()
+            stderr, sys.stderr = sys.stderr, err
+            try:
+                rounds, skipped = M.history_rounds([('r19c', 'frames', d)], 50, [540], 'ffmpeg', 'ffprobe')
+            finally:
+                sys.stderr = stderr
+            self.assertEqual(rounds, [])
+            self.assertEqual([l for l, _ in skipped], ['r19c'])
+            self.assertIn('no frames', skipped[0][1])
+            self.assertIn('round r19c skipped: ValueError', err.getvalue())
+
     def test_one_round(self):
         lines, recs = M.pooled_verdicts([('r21c', self.results([2, 2], [2, 2]))])
         self.assertTrue(all(l.endswith('one round') for l in lines), lines)

@@ -42,6 +42,8 @@ glide_live_words.png. See docs/gboard-parity.md, 'Measuring recordings', for the
 --history adds earlier rounds (capture roots, extracted into DIR/metrics/frames as a run on DIR would, or
 metrics folders holding frames/): the noisy gates get a pooled verdict over every round and a
 'Gboard-variable' mark when Gboard's own value moves between rounds by more than the gate's tolerance.
+A round that cannot be read is skipped (reported on stderr and in the pooled block); this round's outputs
+are written before the earlier rounds are read.
 
 Needs Python 3, Pillow and numpy (pip install pillow numpy), ffmpeg and ffprobe (on PATH or given).
 All screen geometry is for 1080 x 2412 px at 480 dpi with the keyboard at its default height, in GEOM.
@@ -2990,47 +2992,87 @@ def _first_words_of(scene):
     return fn
 
 
+def _onset_previews_cond(k):
+    """ONSET's other condition: Frog shows >= 2 preview frames on stroke k (None: not measured)."""
+    def cond(G, F):
+        fs = F.get('strokes') or ()
+        if k >= len(fs) or fs[k].get('onset_previews') is None:
+            return None
+        n = fs[k]['onset_previews']
+        return None if n >= 2 else 'Frog %d preview frame%s, the gate wants >= 2' % (n, '' if n == 1 else 's')
+    return cond
+
+
+def _undo_text_cond(G, F):
+    """UNDO AFTER LIFT's other conditions: Frog's field shows text after the lift, its extents within TEXT_TOL_PX
+    of Gboard's."""
+    if 'after_state' not in F:
+        return None
+    if F['after_state'] != 'text':
+        return 'Frog shows %s after the lift, the gate wants text' % (F['after_state'] or 'no change')
+    ge, fe = G.get('after_extent'), F.get('after_extent')
+    if ge is None or fe is None or any(abs(a - b) > TEXT_TOL_PX for a, b in zip(ge, fe)):
+        return 'text extents not within %d px of Gboard\'s' % TEXT_TOL_PX
+    return None
+
+
+def _delete_count_cond(G, F):
+    """DELETE HOLD EXACT's other condition: the same count of characters deleted."""
+    if 'chars' not in G or 'chars' not in F or F['chars'] == G['chars']:
+        return None
+    return 'characters deleted Gboard %d, Frog %d, the gate wants the same' % (G['chars'], F['chars'])
+
+
 def _noisy_specs():
     """The gates whose Gboard value moves from run to run: (gate, part, scene, themes, samples(result) -> list,
-    reduce, tolerance, format). A part pools the samples of its themes; the gate compares Frog's reduced
-    samples with Gboard's within the tolerance, as this round's gate does (ONSET: touch -> trail only;
-    UNDO AFTER LIFT: the delay only; DELETE HOLD EXACT: the time per character only)."""
+    reduce, tolerance, format, component, cond). A part pools the samples of its themes; the timing component
+    compares Frog's reduced samples with Gboard's within the tolerance, as this round's gate does. component
+    names the part of a gate that is pooled when the gate has more conditions (ONSET: touch -> trail; UNDO
+    AFTER LIFT: the delay; DELETE HOLD EXACT: the time per character), and cond(G, F) checks those other,
+    deterministic conditions on this round's results (None when they hold, else why not): the gate's verdict
+    for this round and pooled is the component's verdict and cond's."""
     out = []
     for key, gate in (('del', 'DELETE PRESS'), ('space', 'SPACE PRESS')):
         for th in THEMES + ('both',):
-            out.append((gate, th, 'rec_typing', THEMES if th == 'both' else (th,), _per_tap(key), _mean, PRESS_TOL[key], '%.2f'))
+            out.append((gate, th, 'rec_typing', THEMES if th == 'both' else (th,), _per_tap(key), _mean, PRESS_TOL[key], '%.2f',
+                        None, None))
     for th in THEMES:
         for cls in LINGER_CLASSES:
-            out.append(('LINGER', '%s %s' % (th, cls), 'rec_typing', (th,), _lingers(cls), _median, LINGER_TOL_MS, '%.0f'))
+            out.append(('LINGER', '%s %s' % (th, cls), 'rec_typing', (th,), _lingers(cls), _median, LINGER_TOL_MS, '%.0f',
+                        None, None))
     for th in THEMES:
         for k in range(2):
             out.append(('ONSET', '%s stroke %d' % (th, k + 1), 'rec_glide', (th,),
                         lambda r, k=k: [r['strokes'][k]['onset_ms']] if k < len(r.get('strokes', ())) else [],
-                        _median, FRAME_MS, '%.0f'))
+                        _median, FRAME_MS, '%.0f', 'touch -> trail', _onset_previews_cond(k)))
     for scene in UNDO_SCENES:
         for th in THEMES:
             out.append(('UNDO AFTER LIFT', '%s %s' % (scene[len('rec_'):], th), scene, (th,),
-                        lambda r: [] if r.get('after_ms') is None else [r['after_ms']], _median, FRAME_MS, '%.0f'))
+                        lambda r: [] if r.get('after_ms') is None else [r['after_ms']], _median, FRAME_MS, '%.0f',
+                        'delay', _undo_text_cond))
     for th in THEMES:
         out.append(('DELETE HOLD EXACT', th, 'rec_delete_hold', (th,),
-                    lambda r: [] if r.get('rate_ms') is None else [r['rate_ms']], _mean, RATE_EXACT_MS, '%.2f'))
+                    lambda r: [] if r.get('rate_ms') is None else [r['rate_ms']], _mean, RATE_EXACT_MS, '%.2f',
+                    'time per character', _delete_count_cond))
     for th in THEMES:
         out.append(('OLDER BUBBLE END', th, 'rec_rollover', (th,), lambda r: [a['ms'] for a in r.get('older_bubble_ends', ())],
-                    _median, OLDER_END_TOL_MS, '%.0f'))
+                    _median, OLDER_END_TOL_MS, '%.0f', None, None))
     for scene in ('rec_typing',) + FIRST_WORDS_SCENES:
         for th in THEMES:
             part = th if scene == 'rec_typing' else '%s %s' % (scene[len('rec_'):], th)
-            out.append(('FIRST WORDS', part, scene, (th,), _first_words_of(scene), _median, FRAME_MS, '%.0f'))
+            out.append(('FIRST WORDS', part, scene, (th,), _first_words_of(scene), _median, FRAME_MS, '%.0f', None, None))
     return out
 
 
 def pooled_verdicts(rounds):
     """rounds: [(label, results)], this round last. For every noisy gate (_noisy_specs) this round's verdict and
     the pooled one over all rounds (each keyboard's samples of every round together), and whether Gboard
-    itself is variable: its value moves between rounds by more than the gate's tolerance. Returns
-    (lines, records)."""
+    itself is variable: its value moves between rounds by more than the gate's tolerance. A gate with more
+    conditions than its timing names the pooled component in its line, and both verdicts also need this
+    round's other conditions (cond): pooling evens out Gboard's timing noise, not a deterministic miss.
+    Returns (lines, records)."""
     lines, recs = [], []
-    for gate, part, scene, ths, fn, reduce_, tol, fmt in _noisy_specs():
+    for gate, part, scene, ths, fn, reduce_, tol, fmt, component, cond in _noisy_specs():
         per = []  # (label, {kb: samples})
         for label, results in rounds:
             sc = results.get(scene, {})
@@ -3046,20 +3088,31 @@ def pooled_verdicts(rounds):
             return 'pass' if abs(f_ - g_) <= tol + 1e-9 else 'FAIL'
         now = {kb: reduce_(per[-1][1][kb]) for kb in KBS}
         pool = {kb: reduce_([v for _, got in per for v in got[kb]]) for kb in KBS}
+        sc = rounds[-1][1].get(scene, {})
+        misses = [] if cond is None else [m for th in ths if ('gboard', th) in sc and ('frog', th) in sc
+                                          for m in (cond(sc[('gboard', th)], sc[('frog', th)]),) if m]
         gb = [(label, reduce_(got['gboard'])) for label, got in per if got['gboard']]
         vals = [v for _, v in gb]
         spread = max(vals) - min(vals) if len(vals) > 1 else None
         variable = spread is not None and spread > tol + 1e-9
-        rec = {'gate': gate, 'part': part, 'tolerance': tol, 'rounds': [label for label, _ in per],
-               'now': now, 'now_verdict': verdict(now['gboard'], now['frog']),
-               'pooled': pool, 'pooled_verdict': verdict(pool['gboard'], pool['frog']),
+        def with_cond(v):
+            return 'FAIL' if misses and v != 'n/a' else v
+        rec = {'gate': gate, 'part': part, 'component': component, 'tolerance': tol, 'rounds': [label for label, _ in per],
+               'now': now, 'now_component_verdict': verdict(now['gboard'], now['frog']),
+               'pooled': pool, 'pooled_component_verdict': verdict(pool['gboard'], pool['frog']),
+               'other_conditions': misses,
                'gboard_per_round': dict(gb), 'gboard_spread': spread, 'gboard_variable': variable}
+        rec['now_verdict'] = with_cond(rec['now_component_verdict'])
+        rec['pooled_verdict'] = with_cond(rec['pooled_component_verdict'])
         recs.append(rec)
-        lines.append('POOLED %s (%s): %s Gboard %s, Frog %s: %s; pooled over %s Gboard %s, Frog %s (gate: within %s): %s; '
+        name = gate if component is None else '%s %s' % (gate, component)
+        miss = '' if not misses else ' (%s %s; the gate fails whatever the timing)' % (per[-1][0], '; '.join(misses))
+        lines.append('POOLED %s (%s): %s Gboard %s, Frog %s: %s; pooled over %s Gboard %s, Frog %s (gate: within %s%s): %s%s; '
                      'Gboard per round %s: %s'
-                     % (gate, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), rec['now_verdict'],
+                     % (name, part, per[-1][0], _f(now['gboard'], fmt), _f(now['frog'], fmt), rec['now_verdict'],
                         ' '.join(rec['rounds']), _f(pool['gboard'], fmt), _f(pool['frog'], fmt), fmt % tol,
-                        rec['pooled_verdict'], ' '.join(_f(v, fmt) for v in vals) or '-',
+                        '' if cond is None else ' and the gate\'s other conditions', rec['pooled_verdict'], miss,
+                        ' '.join(_f(v, fmt) for v in vals) or '-',
                         'Gboard-variable (moves %s > %s)' % (fmt % spread, fmt % tol) if variable else
                         ('steady' if spread is not None else 'one round')))
     return lines, recs
@@ -3443,27 +3496,47 @@ def main(argv=None):
     data = dict(_json_ready(results), verdicts=verdicts(results), hold_ms=a.hold_ms, geometry=GEOM,
                 commit_lag=commit_lag_summary(results))
     text = report(results)
+
+    def write():
+        with open(os.path.join(out, 'metrics.json'), 'w') as f:
+            json.dump(data, f, indent=1, default=list)
+        with open(os.path.join(out, 'metrics.txt'), 'w') as f:
+            f.write(text + '\n')
+    write()  # this round's results first: an earlier round that fails must not lose them
     if history:
-        rounds = []
-        for label, kind, path in history:
-            if kind == 'capdir':
-                hv = recordings_in(path, HISTORY_SCENES)
-                hres, _ = analyse_recordings(hv, os.path.join(path, 'metrics', 'frames'), a.hold_ms, cols, ffmpeg, ffprobe)
-            else:
-                hres = analyse_frame_dirs(path, HISTORY_SCENES, a.hold_ms, cols)
-            rounds.append((label, hres))
+        rounds, skipped = history_rounds(history, a.hold_ms, cols, ffmpeg, ffprobe)
         rounds.append((round_label(a.capdir), results))
         plines, precs = pooled_verdicts(rounds)
+        plines = ['round %s skipped: %s' % s_ for s_ in skipped] + plines
         data['pooled'] = precs
         data['pooled_verdicts'] = plines
+        data['pooled_skipped'] = [{'round': l, 'error': e} for l, e in skipped]
         text += ('\n\nPooled over rounds (noisy gates; a Gboard-variable gate moves on Gboard itself by more than its '
                  'tolerance):\n' + '\n'.join(plines))
-    with open(os.path.join(out, 'metrics.json'), 'w') as f:
-        json.dump(data, f, indent=1, default=list)
-    with open(os.path.join(out, 'metrics.txt'), 'w') as f:
-        f.write(text + '\n')
+        write()
     print(json.dumps(data, indent=1, default=list) if a.json else text)
     return 0
+
+
+def history_rounds(history, hold_ms, cols, ffmpeg, ffprobe):
+    """The results of --history's rounds ((label, kind, path), history_source): ([(label, results)], skipped),
+    skipped listing (label, error) for each round that could not be read (an mp4 ffmpeg cannot decode, a
+    frames folder without frames), reported on stderr; the other rounds still pool."""
+    rounds, skipped = [], []
+    for label, kind, path in history:
+        try:
+            if kind == 'capdir':
+                hv = recordings_in(path, HISTORY_SCENES)
+                hres, _ = analyse_recordings(hv, os.path.join(path, 'metrics', 'frames'), hold_ms, cols, ffmpeg, ffprobe)
+            else:
+                hres = analyse_frame_dirs(path, HISTORY_SCENES, hold_ms, cols)
+        except (subprocess.CalledProcessError, OSError, ValueError) as e:
+            msg = '%s: %s' % (type(e).__name__, str(e).strip().splitlines()[0] if str(e).strip() else '')
+            print('round %s skipped: %s' % (label, msg), file=sys.stderr)
+            skipped.append((label, msg))
+            continue
+        rounds.append((label, hres))
+    return rounds, skipped
 
 
 if __name__ == '__main__':
