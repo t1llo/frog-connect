@@ -166,15 +166,19 @@ class EmojiMetricsDump : BroadcastReceiver() {
     ): IntArray? {
         val rows = (items.size + COLUMNS - 1) / COLUMNS
         val height = rows * ROW_PX
-        // Vertically as the panel places them (EmojiFont.cellDrop), with 😀's bounds top [INK_TOP] px
+        // Vertically as the panel places them (EmojiPanelLayout.cellDrop on bounds at the raster's
+        // size, EmojiPanelLayout.placementSize), with 😀's bounds top at [paint]'s size [INK_TOP] px
         // into its row, so the scan window cuts each glyph where emox.py cuts it in the captures.
         val r = Rect()
         paint.getTextBounds(REFERENCE, 0, REFERENCE.length, r)
         val refTop = r.top
-        val refBottom = r.bottom
+        val measure = Paint(paint).apply { textSize = EmojiPanelLayout.placementSize(paint.textSize) }
+        measure.getTextBounds(REFERENCE, 0, REFERENCE.length, r)
+        val placeTop = r.top
+        val placeBottom = r.bottom
         val baselines = FloatArray(items.size) { i ->
-            paint.getTextBounds(items[i], 0, items[i].length, r)
-            (i / COLUMNS) * ROW_PX + INK_TOP - refTop + EmojiFont.cellDrop(refTop, refBottom, r.top, r.bottom).toFloat()
+            measure.getTextBounds(items[i], 0, items[i].length, r)
+            (i / COLUMNS) * ROW_PX + INK_TOP - refTop + EmojiPanelLayout.cellDrop(placeTop, placeBottom, r.top, r.bottom).toFloat()
         }
         val draw = { canvas: Canvas ->
             canvas.drawColor(bg)

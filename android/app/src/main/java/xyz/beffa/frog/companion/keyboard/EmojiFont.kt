@@ -336,8 +336,9 @@ internal object EmojiFont {
      * baseline, at the drawing size) is drawn so it is centred as Gboard centres it, relative to the
      * reference glyph's [refTop] to [refBottom]: Gboard puts a glyph's top at half the spare height,
      * rounded down, so the centre is its top plus half its height, rounded down. 0 for empty bounds.
-     * The rule at the layout size, which the debug EmojiMetricsDump still uses; since r22 [place]
-     * takes bounds at the raster's size and rounds by [EmojiPanelLayout.cellDrop].
+     * The rule before r22, at the layout size; nothing draws by it now. Kept because EmojiFontTest
+     * pins the layout-size measurements with it. Since r22 [place] (and the debug EmojiMetricsDump)
+     * take bounds at the raster's size and round by [EmojiPanelLayout.cellDrop].
      */
     fun cellDrop(refTop: Int, refBottom: Int, top: Int, bottom: Int): Int =
         if (bottom <= top || refBottom <= refTop) 0 else (refTop + (refBottom - refTop) / 2) - (top + (bottom - top) / 2)

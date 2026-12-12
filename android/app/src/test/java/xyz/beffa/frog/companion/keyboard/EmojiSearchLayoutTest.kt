@@ -1,5 +1,8 @@
 package xyz.beffa.frog.companion.keyboard
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -179,19 +182,72 @@ class EmojiSearchLayoutTest {
         assertEquals(-1, cols.columnAt(-1f))
     }
 
-    @Test fun theCutColumnPlacesItsGlyphsAsEveryOtherColumn() {
-        // r21c emoji_search, both themes: only the cut column's crying cat sat 1 px low. Its cell is
-        // placed as every other: the same row centre, and the same centre within its column, so its
-        // glyph's origin differs from a full cell's only by its glyph's own drop (EmojiPlacementTest).
+    @Test fun theCutColumnPlacesItsGlyphsAsTheGridDoes() {
+        // r21c emoji_search, both themes: only the cut column's crying cat sat 1 px low. Draw it, and
+        // a glyph without a placement, through EmojiFont.drawInCell in every result cell, the cut
+        // column's included, and in every grid column: each lands at the same offset from the centre
+        // and baseline its view passes, its own drop (-1 px at 90 px bounds, EmojiPlacementTest) applied.
+        val cat = "\uD83D\uDE3F"
+        val size = EmojiPanelLayout.emojiTextSize(32f * d, 107)
+        EmojiFont.install(size, mapOf(cat to -1), emptyMap())
+        val paint = PenPaint(size, 111f)
         val cardLeft = EmojiSearchLayout.cardLeft(d)
         val strip = (EmojiSearchLayout.cardRight(1080f, d) - cardLeft).toInt()
         val cols = EmojiSearchLayout.Columns(d, strip)
         assertEquals(7, cols.peekColumn)
-        for (i in 0 until 18) {
-            val col = EmojiSearchLayout.resultColumn(i)
-            val row = EmojiSearchLayout.resultRow(i)
-            assertEquals("result $i y", EmojiSearchLayout.resultCenterY(row, d), EmojiSearchLayout.resultCenterY(i, d), 0.01f)
-            assertEquals("result $i x", cols.left(col) + cols.pitch / 2f, EmojiSearchLayout.resultCenterX(i, d, columns = cols), 0.01f)
+        assertTrue("column 7 is cut", cols.left(7) + cols.pitch > strip)
+        val pad = 5f * d
+        val cellW = (1080f - pad * 2f) / 9
+        for (glyph in listOf(cat, "\uD83D\uDE00")) {
+            val grid = (0 until 9).map { col -> offset(glyph, pad + (col + 0.5f) * cellW, 1846f, paint) }
+            val want = grid[0]
+            for ((col, o) in grid.withIndex()) {
+                assertEquals("grid $col x", want[0], o[0], 0.01f)
+                assertEquals("grid $col y", want[1], o[1], 0.01f)
+            }
+            assertEquals(if (glyph == cat) -1f else 0f, want[1], 0.01f)
+            for (i in 0 until 18) {
+                val o = offset(glyph, EmojiSearchLayout.resultCenterX(i, d, columns = cols), EmojiSearchLayout.resultCenterY(i, d) + 40f, paint)
+                assertEquals("result $i x", want[0], o[0], 0.01f)
+                assertEquals("result $i y", want[1], o[1], 0.01f)
+            }
+        }
+    }
+
+    @After fun clearPlacements() {
+        EmojiFont.clearPlacements()
+    }
+
+    /** Where drawInCell puts [glyph]'s pen for a cell centred on [cx] with its baseline at [baseline], relative to both. */
+    private fun offset(glyph: String, cx: Float, baseline: Float, paint: Paint): FloatArray {
+        val canvas = PenCanvas()
+        EmojiFont.drawInCell(canvas, glyph, cx, baseline, paint)
+        assertEquals(1, canvas.pens.size)
+        return floatArrayOf(canvas.pens[0][0] - cx, canvas.pens[0][1] - baseline)
+    }
+
+    /** The grid's and search's emoji paint at [size], measuring [advance]. The mockable android.jar is empty. */
+    private class PenPaint(private var size: Float, private val advance: Float) : Paint() {
+        private var align: Align = Align.LEFT
+        override fun getTextSize(): Float = size
+        override fun setTextSize(textSize: Float) {
+            size = textSize
+        }
+        override fun measureText(text: String): Float = advance
+        override fun getTextAlign(): Align = align
+        override fun setTextAlign(align: Align) {
+            this.align = align
+        }
+    }
+
+    /** Records each draw's pen. */
+    private class PenCanvas : Canvas() {
+        val pens = ArrayList<FloatArray>()
+        override fun save(): Int = 0
+        override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean = true
+        override fun restoreToCount(saveCount: Int) {}
+        override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+            pens.add(floatArrayOf(x, y))
         }
     }
 
