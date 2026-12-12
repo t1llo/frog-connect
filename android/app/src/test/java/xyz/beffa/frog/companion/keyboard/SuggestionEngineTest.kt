@@ -101,8 +101,11 @@ class SuggestionEngineTest {
         e.learn("hello", TypingContext.START)
         assertTrue(fieldStart(prepared = true))
         assertFalse(fieldStart(prepared = true))
+        // Drained between calls: a call a newer one follows before its task runs hands nothing (r22).
+        drain()
         // Another layout, or glide not prepared (its index still building, or none for these languages).
         assertTrue(fieldStart(prepared = true, layout = KeyLayout.QWERTZ))
+        drain()
         assertTrue(fieldStart(prepared = false, layout = KeyLayout.QWERTZ))
         drain()
         assertEquals(4, handed)
@@ -843,5 +846,46 @@ class SuggestionEngineTest {
         assertEquals(listOf("task prepare", "task prepare", "task warm"), clock.ran())
         val warm = clock.lines.single { clock.value(it, "name") == "warm" }
         assertEquals("idle", clock.value(warm, "lane"))
+    }
+
+    /**
+     * Two language switches before the worker got to the housekeeping: the stale glide task does nothing
+     * (it would build its languages' predictor again over the newer prepare's), the newer one hands its
+     * words, and each predictor is built once and the one in use warmed.
+     */
+    @Test fun aStaleGlideTaskDoesNotRebuildOverANewerPrepare() = traced {
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        w.runAll()
+        order.clear()
+        val glided = ArrayList<Set<String>>()
+        e.prepare(listOf("de", "en"), KeyLayout.QWERTY)
+        e.glideWords(listOf("de", "en"), KeyLayout.QWERTY, 3) { lexicons, _ -> glided.add(lexicons.keys) }
+        e.prepare(listOf("fr", "en"), KeyLayout.QWERTY)
+        e.glideWords(listOf("fr", "en"), KeyLayout.QWERTY, 3) { lexicons, _ -> glided.add(lexicons.keys) }
+        w.runAll()
+        assertEquals(listOf("build 2", "build 2", "ask t"), order)
+        assertEquals(listOf(setOf("fr", "en")), glided)
+        // The question asks the predictor the last prepare built: nothing is built again.
+        order.clear()
+        e.request(query("bonjour", languages = listOf("fr", "en"))) {}
+        w.runAll()
+        assertEquals(listOf("ask bonjour"), order)
+    }
+
+    /** A glide task that builds the predictor itself (no prepare before it) warms what it built, as housekeeping. */
+    @Test fun aPredictorAGlideTaskBuildsIsWarmed() = traced { clock ->
+        val w = ManualWorker()
+        val order = ArrayList<String>()
+        val e = laneEngine(w, order)
+        e.prepare(listOf("en"), KeyLayout.QWERTY)
+        w.runAll()
+        order.clear()
+        e.glideWords(listOf("de", "en"), KeyLayout.QWERTY, 3) { _, _ -> order.add("glide") }
+        w.runAll()
+        assertEquals(listOf("build 2", "glide", "ask t"), order)
+        assertEquals("warm", clock.ran().last().removePrefix("task "))
     }
 }

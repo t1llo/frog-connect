@@ -132,6 +132,8 @@ class SuggestionEngine(
     @Volatile private var drainQueuedAt = 0L
     /** What [glideWords] last queued, with the history changes asked for by then ([requested]). Main thread. */
     private var glideAsked: GlideAsk? = null
+    /** Numbers [glideWords]' tasks as they are queued: a task whose number is not the latest one is stale. */
+    @Volatile private var glideLatest = 0
 
     private data class GlideAsk(val languages: List<String>, val keyLayout: KeyLayout, val minLearned: Int, val generation: Int)
 
@@ -242,7 +244,8 @@ class SuggestionEngine(
      * sets nothing the strip reads ([last], [requested], [applied]) and delivers nothing.
      */
     private fun warm(p: Predictor, queued: Long) {
-        if (!StripTrace.on) return warmOnce(p)
+        // Asked with the trace off ([queued] 0), it is not traced, as every task queued then.
+        if (!StripTrace.on || queued == 0L) return warmOnce(p)
         StripTrace.task("warm", queued, StripTrace.IDLE) { warmOnce(p) }
     }
 
@@ -414,6 +417,11 @@ class SuggestionEngine(
      * call was for, no learn, keep, unlearn or block asked for since. Every field start asks (r16: the
      * task, a walk over the whole history, sat in the worker's queue ahead of the first letter's question).
      * Returns whether a task was queued.
+     *
+     * A task whose call a newer one followed before it ran does nothing: in the [idle] lane it can run after
+     * a newer [prepare], and building its own languages' predictor again would drop that prepare's (r22
+     * review: languages A, B, C before the worker got to it built C twice, the second time never warmed).
+     * The newer call hands [onReady] its words. A predictor a task does build is warmed ([warmBuilt]).
      */
     fun glideWords(
         languages: List<String>,
@@ -424,8 +432,14 @@ class SuggestionEngine(
     ): Boolean {
         val ask = GlideAsk(languages, keyLayout, minLearned, requested)
         if (unlessUnchanged && ask == glideAsked) return false
+        // Set before the task is queued, which the worker may run at once.
+        val serial = ++glideLatest
+        val asked = StripTrace.stamp()
         val queued = enqueue("glideWords", idle = true) {
-            predictorFor(languages, keyLayout)
+            if (serial != glideLatest) return@enqueue
+            val before = predictor
+            build(languages, keyLayout)
+            if (predictor !== before) execute(idle = true) { warmBuilt(asked) }
             val glide = HashMap<String, GlideLexicon>()
             for (dictionary in SuggestionLanguage.dictionariesFor(languages)) lexicons[dictionary]?.let { glide[dictionary] = it.glideLexicon() }
             val own = SuggestionLanguage.ownWordsFirst(languages)
