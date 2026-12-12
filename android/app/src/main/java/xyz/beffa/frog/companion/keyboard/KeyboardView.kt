@@ -1573,7 +1573,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     /**
      * The trail's ribbon first drew the glide, in the overlay's draw: a key still held lets go before the
-     * overlay draws the bubbles ([glideKeyHold]), and its first live word shows from the next frame.
+     * overlay draws the bubbles ([glideKeyHold]: only when this draw came past the hold's end before
+     * [glideTrailHoldEnd] ran, which lets it go otherwise), and its first live word shows from the next frame.
      */
     private val glideTrailFirstFrame = Runnable {
         letGoGlideKey()
@@ -1582,7 +1583,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     /**
      * Draws the overlay in the frame being started: the one at the end of a new stroke's hold, the ribbon's
-     * first, in which the glide's key lets go of its press and preview ([glideKeyHold]).
+     * first (it always draws the new stroke, [GlideKeyHold]), in which the glide's key lets go of its press
+     * and preview ([glideKeyHold]).
      */
     private val glideTrailHoldEnd = Runnable {
         letGoGlideKey()

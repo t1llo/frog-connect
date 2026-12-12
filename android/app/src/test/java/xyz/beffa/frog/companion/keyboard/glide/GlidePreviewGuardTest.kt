@@ -494,6 +494,97 @@ class GlidePreviewGuardTest {
         }
     }
 
+    /**
+     * r23 review: a recognised glide lifted before its show was due (sooner than GlideInput.ONSET_MIN_MS
+     * after the touch-down) shows at the lift and is handed back there: a short fast slide with no word
+     * for it. GlideInput.up has let go of the pointer by then, so its show names no pointer and the key
+     * never let go, with the key let go at the show (r22) as with the hold: both keep the bubble and press
+     * a tap has, moved to the letter the slide ended on, and type that letter with the bubble lingering.
+     * A rolled tap that never became a glide does the same. (A glide handed back after a show that came
+     * before its lift: [aShortSlideHandedBackKeepsItsBubble].)
+     */
+    @Test fun aGlideShownAtItsLiftAndHandedBackKeepsItsBubbleAsBefore() {
+        val g = kb.indexOf('g')
+        val h = kb.indexOf('h')
+        val y = kb.centerY[g]
+        for (slide in listOf(false, true)) for (holdKey in listOf(true, false)) {
+            val rig = VsyncRig(holdKey = holdKey, g0 = 1_000.0)
+            rig.typed = false
+            rig.down(kb.centerX[g], y, 1_000L, handledLag = 0L)
+            var t = 1_000L
+            var x = kb.centerX[g]
+            // A rolled tap: a few px inside g. A slide: to h within 24 ms, quick enough to be recognised.
+            val to = if (slide) kb.centerX[h] else kb.centerX[g] + kb.keyWidth / 4f
+            while (x < to) {
+                t += 4
+                x = (x + if (slide) 12f else 3f).coerceAtMost(to)
+                rig.moves(GlideTestKit.Batch(t, floatArrayOf(x), floatArrayOf(y), longArrayOf(t)))
+            }
+            val lift = t + 4
+            assertTrue(lift < 1_000L + GlideInput.ONSET_MIN_MS)
+            rig.up(x, y, lift)
+            rig.advance(lift + 200, inclusive = true)
+            val label = "slide $slide holdKey $holdKey: ${rig.out.log}"
+            assertTrue(label, rig.frames.none { it.ribbon })
+            val key = if (slide) h else g
+            assertEquals(label, if (slide) listOf(lift) else emptyList(), rig.shownAt)
+            assertEquals(label, listOf("show:$g") + (if (slide) listOf("show:$h") else emptyList()) + listOf("commit:$key", "linger"), rig.out.log)
+            assertTrue(label, rig.frames.filter { it.time in 1_000L until lift }.all { it.bubble && it.pressed })
+        }
+    }
+
+    /**
+     * r23 review: KeyboardView lets the held key go in the hold-end frame's callback, before that frame
+     * draws, without asking the trail whether the frame will draw the new stroke: it always does. The
+     * stroke's first sample, the touch-down, goes into the ring at the show (GlideInput.show adds the path
+     * so far), the frame of recognition marks every sample there is as had, and the hold-end frame's
+     * ribbon reaches at least those, so it has ink however long the finger rested before sliding, however
+     * fast the touch samples come, and however late either frame draws. (A frame drawn at the hold's end
+     * before that callback runs, asked for by something else, is the ribbon's first instead: the
+     * first-frame report lets the key go there, GlideTrail.onFirstFrame.)
+     */
+    @Test fun theHoldEndFrameAlwaysDrawsTheNewStroke() {
+        var checked = 0
+        for (restMs in longArrayOf(0L, 300L, 1_200L)) for (sampleMs in longArrayOf(1L, 4L, 8L)) {
+            for (recLag in 0L..16L) for (drawLag in 0L..16L) {
+                val p = TrailPoints(GlideTrail.CAPACITY)
+                val down = 1_000L
+                val show = down + restMs + GlideInput.ONSET_MIN_MS
+                var x = 100f
+                // GlideInput.show: the trail starts with the whole path so far, each point as old as its sample.
+                p.start()
+                p.add(x, 300f, down, 3f, 9f)
+                var t = down + restMs
+                while (t <= show) {
+                    x += 2f
+                    p.add(x, 300f, t, 3f, 9f)
+                    t += sampleMs
+                }
+                // The frame of recognition: nothing of the stroke, nothing older; the hold-end frame asked for.
+                val rec = show + recLag
+                assertTrue(p.dropExpired(rec - TrailPoints.LIFETIME_MS))
+                assertFalse(p.beginFrame(rec))
+                assertEquals(0, p.shownSize)
+                p.markShown()
+                val end = p.holdEnd
+                assertTrue(end > rec)
+                val now = end + drawLag
+                while (t < now) {
+                    x += 2f
+                    p.add(x, 300f, t, 3f, 9f)
+                    t += sampleMs
+                }
+                // GlideTrail.draw at the hold-end frame: something to draw.
+                val label = "rest $restMs sample $sampleMs rec +$recLag draw +$drawLag"
+                assertTrue(label, p.dropExpired(now - TrailPoints.LIFETIME_MS))
+                assertTrue(label, p.beginFrame(now))
+                assertTrue(label, p.shownSize > 0 || (p.restTime != TrailPoints.NO_REST && !p.holding))
+                checked++
+            }
+        }
+        assertEquals(9 * 17 * 17, checked)
+    }
+
     /** [GlideKeyHold] itself: held from the show with a ribbon to come, let go once; none without a ribbon, none once dropped. */
     @Test fun theKeyHoldLetsGoOnce() {
         val hold = GlideKeyHold()
