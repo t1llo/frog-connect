@@ -22,7 +22,7 @@ into the numbers the open decisions and the judging rest on:
     emoji, emoji_search, skin_tone
                        (stills, read with rec_glide) Frog's emoji raster against Gboard's (scale and shift);
                        emoji_search also the host field's cursor
-    extras_autofill    (still, read with rec_glide) the strip's autofill chips
+    extras_autofill    (still, read with rec_glide) the strip's autofill chips and their text
     theme_panel        (still, read with rec_glide) the title's ink centroid and the scrollbar thumb's red
 
 usage: recording_metrics.py CAPDIR [--scenes rec_typing,rec_glide,...] [--out OUTDIR]
@@ -188,6 +188,12 @@ GEOM = {
     # background (the median of af_bg_box, the strip's left end, left of every button) by > oh_diff in any
     # of the rows af_rows; their fractional edges are read on row af_edge_y as the one-handed faces' are.
     'af_bg_box': (0, 1555, 12, 1605), 'af_rows': (1560, 1580, 1600), 'af_edge_y': 1580, 'af_min_w': 180,
+    # A chip's text (AUTOFILL CHIP): ink |luma - the chip's fill (the median of its inner box)| > strip_ink and
+    # > half the box's largest difference, in strip_ink_y, af_inset px inside its edges; clusters split at
+    # empty columns. An ellipsis: the last three
+    # clusters at most af_dot_px wide and tall, their bottoms within 2 px of the text's baseline (the median
+    # bottom of the taller clusters before them: letters; the masked chip's bullets have none).
+    'af_inset': 4, 'af_dot_px': 10,
     # theme_panel: the title's ink (|luma - the box's most common luma| > title_floor) and the scrollbar's
     # thumb (its largest red value in thumb_box).
     'title_box': (40, 440, 400, 580), 'title_floor': 10, 'thumb_box': (1066, 585, 1080, 1540),
@@ -228,7 +234,7 @@ HINT_BOX_TOL_PX = 1  # FLOATING HINTS: every side of the ink box
 RASTER_RATIO_TOL = 0.001  # EMOJI RASTER: |radius ratio - 1|
 RASTER_SHIFT_TOL_PX = 0.05  # EMOJI RASTER: |dx|, |dy|
 CURSOR_TOL_ROWS = 5  # HOST CURSOR: Frog's ink rows <= Gboard's + this
-AUTOFILL_MIN_W = 560  # AUTOFILL CHIP: the login chip's width, px
+AF_TOL_PX = 2  # AUTOFILL CHIP: the login chip's right padding against the masked chip's, the row's two margins
 TITLE_TOL_PX = 0.3  # THEME TITLE: |Frog's ink centroid x - Gboard's|
 THUMB_RED = (48, 116)  # THEME THUMB (dark): Frog's largest red value in thumb_box (Gboard 83 on r20c)
 TEXT_TOL_PX = 2  # UNDO AFTER LIFT: the text's extents against Gboard's
@@ -1607,6 +1613,36 @@ def autofill_chips(luma, g=GEOM):
     return [(round(l, 2), round(r, 2)) for l, r in face_edges(luma[g['af_edge_y']], bg, g, spans)]
 
 
+def autofill_text(luma, chip, g=GEOM):
+    """The text of one autofill chip ((left, right) edges, autofill_chips'): dict ink_right (the last ink
+    column + 1, px), pad (the chip's right edge - ink_right) and ellipsis (the text ends in three baseline
+    dots). None without ink."""
+    np = _np()
+    l, r = chip
+    x0, x1 = int(np.ceil(l)) + g['af_inset'], int(np.floor(r)) - g['af_inset']
+    iy0, iy1 = g['strip_ink_y']
+    box = np.asarray(luma[iy0:iy1, x0:x1], dtype=float)
+    if box.size == 0:
+        return None
+    d = np.abs(box - float(np.median(box)))
+    ink = d > max(g['strip_ink'], 0.5 * float(d.max()))  # half the text's contrast, as ink_extent
+    cl = runs(ink.any(0), 1, 0)
+    if not cl:
+        return None
+    ink_right = cl[-1][1] + x0 + 1
+    shapes = []
+    for a, b in cl:
+        rows = np.nonzero(ink[:, a:b + 1].any(1))[0]
+        shapes.append((b - a + 1, int(rows.max() - rows.min() + 1), int(rows.max())))
+    ellipsis = False
+    dot = g['af_dot_px']
+    letters = [bot for _, h, bot in shapes[:-3] if h > dot]
+    if len(shapes) >= 4 and letters:
+        base = statistics.median(letters)
+        ellipsis = all(w <= dot and h <= dot and abs(bot - base) <= 2 for w, h, bot in shapes[-3:])
+    return {'ink_right': int(ink_right), 'pad': round(r - ink_right, 2), 'ellipsis': ellipsis}
+
+
 def title_centroid(luma, g=GEOM):
     """The theme panel's title: the ink centroid x of title_box, weights |luma - the box's most common
     luma| above title_floor. None without ink."""
@@ -1657,7 +1693,10 @@ def panel_stills(stills, g=GEOM):
                     rec['cursor_rows'] = host_cursor_rows(lum[(scene, kb, th)], g)
         for kb in KBS:
             if has('extras_autofill', kb):
-                out.setdefault('extras_autofill', {})[(kb, th)] = {'chips': autofill_chips(lum[('extras_autofill', kb, th)], g)}
+                lu = lum[('extras_autofill', kb, th)]
+                chips = autofill_chips(lu, g)
+                out.setdefault('extras_autofill', {})[(kb, th)] = {
+                    'chips': chips, 'texts': [autofill_text(lu, c, g) for c in chips], 'width': int(lu.shape[1])}
             if has('theme_panel', kb):
                 out.setdefault('theme_panel', {})[(kb, th)] = {'title_x': title_centroid(lum[('theme_panel', kb, th)], g),
                                                                'thumb_red': thumb_red(images[('theme_panel', kb, th)], g)}
@@ -2489,6 +2528,33 @@ def _hint_boxes(hs):
     return ' '.join('-' if not h['box'] else '%d-%d/%d-%d' % h['box'] for h in hs) or '-'
 
 
+def _autofill_line(th, F, G):
+    """AUTOFILL CHIP: Frog's login chip (the chip after the masked lead chip) passes when its text is whole (no
+    ellipsis, its ink ending at least the masked chip's right padding - AF_TOL_PX before the pill's end), its
+    right padding is the masked chip's within AF_TOL_PX and the row is centred (left and right margins within
+    AF_TOL_PX). Gboard shows no login chip: no reference."""
+    def cs(r):
+        return ' '.join('%.2f-%.2f' % tuple(c) for c in r['chips']) or '-'
+    chips, texts = F['chips'], F.get('texts') or [None] * len(F['chips'])
+    gb = 'Gboard: no reference%s' % ('' if not G else ', chips x %s' % cs(G))
+    if len(chips) < 2 or texts[0] is None or texts[1] is None:
+        return ('AUTOFILL CHIP (%s): Frog\'s login chip after the masked lead chip none (chips x %s; %s) (gate: the login '
+                'chip\'s text whole, its right padding the masked chip\'s within %d px, the row centred within %d px): FAIL'
+                % (th, cs(F), gb, AF_TOL_PX, AF_TOL_PX))
+    (ml, mr), (ll, lr) = chips[0], chips[1]
+    m, t = texts[0], texts[1]
+    left, right = chips[0][0], F.get('width', GEOM['size'][0]) - chips[-1][1]
+    whole = not t['ellipsis'] and t['pad'] >= m['pad'] - AF_TOL_PX - 1e-9
+    same_pad = abs(t['pad'] - m['pad']) <= AF_TOL_PX + 1e-9
+    centred = abs(left - right) <= AF_TOL_PX + 1e-9
+    return ('AUTOFILL CHIP (%s): Frog\'s login chip x %.2f-%.2f (%.1f px), text %s, right padding %.0f px; masked lead chip x '
+            '%.2f-%.2f, right padding %.0f px; row margins %.0f / %.0f px (%s) (gate: the login chip\'s text whole: no '
+            'ellipsis and its ink ending >= the masked chip\'s padding - %d px before the pill\'s end; its right padding the '
+            'masked chip\'s within %d px; left and right margins within %d px): %s'
+            % (th, ll, lr, lr - ll, 'truncated (ellipsis)' if t['ellipsis'] else 'whole', t['pad'], ml, mr, m['pad'], left, right,
+               gb, AF_TOL_PX, AF_TOL_PX, AF_TOL_PX, 'pass' if whole and same_pad and centred else 'FAIL'))
+
+
 def _still_verdicts(results):
     """EMOJI RASTER, HOST CURSOR, AUTOFILL CHIP, THEME TITLE, THEME THUMB."""
     lines = []
@@ -2517,17 +2583,7 @@ def _still_verdicts(results):
         F = af.get(('frog', th))
         if not F:
             continue
-        G = af.get(('gboard', th))
-        chips = F['chips']
-        login = chips[1] if len(chips) > 1 else None
-        w = None if login is None else login[1] - login[0]
-        ok = w is not None and w >= AUTOFILL_MIN_W
-
-        def cs(r):
-            return ' '.join('%.2f-%.2f' % c for c in r['chips']) or '-'
-        lines.append('AUTOFILL CHIP (%s): Frog\'s login chip after the masked lead chip %s (chips x %s; Gboard n/a: %s) '
-                     '(gate: >= %d px): %s' % (th, 'none' if w is None else '%.1f px wide, x %.2f-%.2f' % (w, login[0], login[1]),
-                                              cs(F), cs(G) if G else '-', AUTOFILL_MIN_W, 'pass' if ok else 'FAIL'))
+        lines.append(_autofill_line(th, F, af.get(('gboard', th))))
     tp = results.get('theme_panel', {})
     for th in THEMES:
         G, F = tp.get(('gboard', th)), tp.get(('frog', th))

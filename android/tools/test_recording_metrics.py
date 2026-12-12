@@ -1637,25 +1637,55 @@ class StillGatesTest(unittest.TestCase):
     def test_autofill_chip(self):
         np = M._np()
 
-        def strip(*chips):
+        def strip(*chips, ellipsis=False, pads=None, bullets=False):
+            """Chips (x0, x1) on the strip: an icon at the left, then text ending pad px before the right edge
+            (letters 30 px tall on a baseline at y 1595; bullets at mid-height; an ellipsis: three 6 px dots)."""
             lum = np.full((H, W), 238.0)
-            for x0, x1 in chips:
+            for k, (x0, x1) in enumerate(chips):
+                pad = (pads or [40] * len(chips))[k]
                 lum[1545:1616, x0:x1 + 1] = 255.0
-                lum[1570:1590, x0 + 30:x0 + 60] = 30.0  # an icon at the chip's left
+                lum[1570:1590, x0 + 30:x0 + 60] = 30.0  # the icon
+                end = x1 + 1 - pad
+                if bullets and k == 0:
+                    for x in range(x0 + 90, end - 7, 20):
+                        lum[1577:1584, x:x + 7] = 30.0
+                    lum[1577:1584, end - 7:end] = 30.0
+                    continue
+                last = end - (40 if ellipsis and k == 1 else 0)
+                for x in range(x0 + 90, last - 12, 16):
+                    lum[1566:1596, x:x + 12] = 30.0
+                lum[1566:1596, last - 12:last] = 30.0
+                if ellipsis and k == 1:
+                    for x in (end - 34, end - 20, end - 6):
+                        lum[1590:1596, x:x + 6] = 30.0
             return lum
         self.assertEqual(M.autofill_chips(strip((146, 517), (542, 932))), [(146.0, 518.0), (542.0, 933.0)])
+        lum = strip((70, 441), (466, 1009), bullets=True)
+        texts = [M.autofill_text(lum, c) for c in M.autofill_chips(lum)]
+        self.assertEqual([(t['pad'], t['ellipsis']) for t in texts], [(40.0, False), (40.0, False)])  # bullets are no ellipsis
+        lum = strip((70, 441), (466, 1009), ellipsis=True, bullets=True)
+        self.assertTrue(M.autofill_text(lum, M.autofill_chips(lum)[1])['ellipsis'])
 
         def line(lum, gboard=None):
-            recs = {('frog', 'light'): {'chips': M.autofill_chips(lum)}}
+            chips = M.autofill_chips(lum)
+            recs = {('frog', 'light'): {'chips': chips, 'texts': [M.autofill_text(lum, c) for c in chips], 'width': W}}
             if gboard is not None:
                 recs[('gboard', 'light')] = {'chips': M.autofill_chips(gboard)}
             return M.verdicts({'extras_autofill': recs})[0]
-        self.assertEqual(line(strip((146, 517), (542, 932)), strip((354, 725))),
-                         "AUTOFILL CHIP (light): Frog's login chip after the masked lead chip 391.0 px wide, x 542.00-933.00 "
-                         "(chips x 146.00-518.00 542.00-933.00; Gboard n/a: 354.00-726.00) (gate: >= 560 px): FAIL")
-        self.assertTrue(line(strip((146, 330), (355, 914))).endswith('pass'))  # 560 px
-        self.assertTrue(line(strip((146, 330), (355, 913))).endswith('FAIL'))
-        self.assertEqual(M.autofill_chips(strip((146, 300), (355, 914))), [(355.0, 915.0)])  # narrower than a chip
+        # r21c: the login chip 466-1010 shows 'demo@frog.example' whole, both paddings 40, margins 70 / 70
+        self.assertEqual(line(strip((70, 441), (466, 1009), bullets=True), strip((354, 725))),
+                         "AUTOFILL CHIP (light): Frog's login chip x 466.00-1010.00 (544.0 px), text whole, right padding 40 px; "
+                         "masked lead chip x 70.00-442.00, right padding 40 px; row margins 70 / 70 px (Gboard: no reference, "
+                         "chips x 354.00-726.00) (gate: the login chip's text whole: no ellipsis and its ink ending >= the masked "
+                         "chip's padding - 2 px before the pill's end; its right padding the masked chip's within 2 px; left and "
+                         "right margins within 2 px): pass")
+        self.assertIn('text truncated (ellipsis)', line(strip((70, 441), (466, 1009), ellipsis=True)))
+        self.assertTrue(line(strip((70, 441), (466, 1009), ellipsis=True)).endswith('FAIL'))
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 38])).endswith('pass'))  # 2 px: the edge
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 37])).endswith('FAIL'))  # text too close to the end
+        self.assertTrue(line(strip((70, 441), (466, 1009), pads=[40, 43])).endswith('FAIL'))  # padding unlike the masked chip's
+        self.assertTrue(line(strip((70, 441), (466, 1011))).endswith('pass'))  # margins 70 / 68
+        self.assertTrue(line(strip((70, 441), (466, 1012))).endswith('FAIL'))  # margins 70 / 67: off centre
         self.assertIn('after the masked lead chip none', line(strip((146, 900))))  # one chip only
         self.assertTrue(line(strip((146, 900))).endswith('FAIL'))
 
