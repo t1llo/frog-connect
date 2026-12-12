@@ -81,6 +81,8 @@ class GlideLiveGuess {
     private var currentLift = false
     /** Whether a lift at the last decode would type [current] ([liftWord]). */
     private var liftsCurrent = false
+    /** Whether, besides, the finger was on [current]'s last key at the last decode ([strip]'s completion). */
+    private var liftArrived = false
     /** The word a lift at the decode being read would type, fitting as a finished glide fits its word, else null. */
     private var liftWord: String? = null
     /** How long the path was ([Decode.length]) when [onStrip] came up, NaN when unknown. */
@@ -108,6 +110,9 @@ class GlideLiveGuess {
     /** The live word decided last: on the strip or, with the cadence, waiting its turn ([dueAt]); null before the first. */
     val decided: String? get() = current
 
+    /** With the cadence, when the word on the strip came up there ([reachedStrip]); [NO_TIME] before the first, and without the cadence. */
+    val stripSince: Long get() = onStripAt
+
     /**
      * A new glide: nothing is known about its path yet. Its [languages] (the strip's, primary first): with
      * Schweizerdeutsch among them the cadence is off and every update decides as before r22. [hidden] says
@@ -124,6 +129,7 @@ class GlideLiveGuess {
         literal = false
         passedOver.clear()
         liftsCurrent = false
+        liftArrived = false
         onStripLength = Float.NaN
         lastLength = Float.NaN
         asideWord = null
@@ -153,8 +159,25 @@ class GlideLiveGuess {
         val word = decide(d, cad, now)
         if (!cad) return word
         liftsCurrent = liftWord != null && liftWord == current
+        liftArrived = liftsCurrent && d.atKey != NO_KEY && current?.let { d.atKey == lastLetter(it) } == true
         if (!d.length.isNaN()) lastLength = d.length
         return strip(now)
+    }
+
+    /**
+     * With the cadence, the strip draws the word [next] or [due] handed out last at [now] (the host's
+     * clock). GlideLiveOnset holds the first until the frame after the ribbon's first, which a touch-down
+     * handled late pushes past its turn (GlideInput's onset counts from the handled down): the next word's
+     * turn ([strip]) and the word's hold ([cadence]) count from when it really came up, so the strip's
+     * changes stay [GlideRules.LIVE_CADENCE_GAP_MS] apart ("134:hg 200:he" with the touch-down handled
+     * 30 ms late, before r22's review). [dueAt] moves with it; the host asks for [due] again.
+     */
+    fun reachedStrip(now: Long) {
+        if (!cadence || onStrip == null || now == NO_TIME || onStripAt == NO_TIME || now <= onStripAt) return
+        val late = now - onStripAt
+        onStripAt = now
+        onStripLength = lastLength
+        if (dueAt != NO_TIME) dueAt += late
     }
 
     /**
@@ -172,7 +195,9 @@ class GlideLiveGuess {
      * come, else null with [dueAt] set to when it does. The first word's turn is
      * [GlideRules.LIVE_FIRST_MS] after the touch-down, as Gboard's first change (105 to 124 ms); a later
      * word's [GlideRules.LIVE_CADENCE_GAP_MS] after the word on the strip came up, the word a lift would
-     * type [GlideRules.LIVE_LIFT_GAP_MS]. A word decided and replaced before its turn never shows.
+     * type [GlideRules.LIVE_LIFT_GAP_MS], or at once when it completes the word on the strip with the
+     * finger on its last key ("hello" on o after "hell": Gboard shows it 17 ms after "hell"). A word
+     * decided and replaced before its turn never shows.
      */
     private fun strip(now: Long): String? {
         val word = current
@@ -191,6 +216,9 @@ class GlideLiveGuess {
         val at = when {
             onStrip == null -> downAt + GlideRules.LIVE_FIRST_MS
             onStripAt == NO_TIME -> NO_TIME
+            // A completion the lift would type now, the finger on its last key, need not wait: the strip
+            // ends on the word the lift types, as Gboard's (rule iii), not on the one it completes.
+            liftArrived && onStrip?.let { it.length >= COMPLETES_FROM && extends(word, it) } == true -> NO_TIME
             currentLift -> onStripAt + GlideRules.LIVE_LIFT_GAP_MS
             else -> onStripAt + GlideRules.LIVE_CADENCE_GAP_MS
         }
@@ -625,6 +653,14 @@ class GlideLiveGuess {
 
         /** How near (key widths across, rows down) a key's centre the path passes to have passed it ([speltKeys]). */
         const val SPELT_RADIUS = 0.45f
+
+        /**
+         * How many letters the word on the strip needs for the word a lift would type that completes it to
+         * show at once ([strip]): "hello" 17 ms after "hell" on Gboard (r21c light), but "hey" 87 and 137
+         * ms after "he" (r21c, r20c light); a two-letter word on the strip is nearly always the glided
+         * word's start, and keeps its turn.
+         */
+        const val COMPLETES_FROM = 3
 
         /** [reset]'s default: every word may show. */
         private val NOTHING_HIDDEN: (String) -> Boolean = { false }

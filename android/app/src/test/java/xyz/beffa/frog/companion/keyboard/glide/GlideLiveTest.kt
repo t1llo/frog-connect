@@ -192,11 +192,14 @@ class GlideLiveTest {
 
         /**
          * r22: whether the last live word came up less than [GlideRules.LIVE_LIFT_GAP_MS] before the
-         * lift. The strip changes at Gboard's pace, never sooner than that after the last change, so a
-         * word decided after it waits for the lift, which then shows the typed word alone
-         * ([GlideRules.LONE_WORD_MS]).
+         * lift and the typed word does not go on from it. The strip changes at Gboard's pace, never sooner
+         * than that after the last change but for a completion with the finger on its last key ("hello"
+         * after "hell", which shows at once), so another word decided after it waits for the lift, which
+         * then shows the typed word alone ([GlideRules.LONE_WORD_MS]).
          */
-        val heldToLift: Boolean get() = shown.lastOrNull()?.let { liftAt - it.first < GlideRules.LIVE_LIFT_GAP_MS } == true
+        val heldToLift: Boolean get() = shown.lastOrNull()?.let { (at, word) ->
+            liftAt - at < GlideRules.LIVE_LIFT_GAP_MS && typed?.let { it.length > word.length && it.startsWith(word, ignoreCase = true) } != true
+        } == true
     }
 
     /**
@@ -527,8 +530,9 @@ class GlideLiveTest {
      * "help" for hello and "would", not "we", for world.) r22: at Gboard's pace (the first word 100 ms
      * after the down, changes [GlideRules.LIVE_CADENCE_GAP_MS] apart) such a stroke has room for two
      * live words: the last may be one that came up less than [GlideRules.LIVE_LIFT_GAP_MS] before the
-     * lift and stays to it ("hell", "work" at 10 ms an event), a word the glided one begins with, and
-     * the lift shows the typed word alone ([GlideRules.LONE_WORD_MS]).
+     * lift and stays to it ("work" at 10 ms an event), sharing the glided word's first three letters but
+     * no word the glided one completes (that shows at once: "hell" then "hello"), and the lift shows the
+     * typed word alone ([GlideRules.LONE_WORD_MS]).
      */
     @Test fun veryQuickGlidesStartOnTheShortWordTheyHaveSpelt() {
         val never = setOf("her", "help", "hero", "helps", "helped", "who", "whom", "working", "wet", "worth")
@@ -542,7 +546,7 @@ class GlideLiveTest {
             if (shown.firstOrNull() != (if (word == "hello") "he" else "we")) wrong.add("$word @$pace, $decodeMs ms decodes: starts ${shown.firstOrNull()}")
             for (w in shown) if (w in never) wrong.add("$word @$pace, $decodeMs ms decodes: shows $w")
             val last = shown.lastOrNull()
-            val held = last != null && word.startsWith(last.take(3)) && ts.last() + pace - times.last() < GlideRules.LIVE_LIFT_GAP_MS
+            val held = last != null && word.startsWith(last.take(3)) && !word.startsWith(last) && ts.last() + pace - times.last() < GlideRules.LIVE_LIFT_GAP_MS
             if (decodeMs <= 8 && last != word && !held) wrong.add("$word @$pace, $decodeMs ms decodes: ends $last")
         }
         assertTrue("$wrong", wrong.isEmpty())
@@ -552,12 +556,10 @@ class GlideLiveTest {
      * Over the eval's 30 clean strokes, glided in 0.6 s and in 1.2 s at 60 Hz (as keyboard_quality.py
      * does on the emulator) and lifted a frame after the last move or after resting 100 ms on the last
      * key: whenever the finger reached the word's last key 50 ms or more before the lift, the last live
-     * word is the word the lift types. r22: but for one stroke at most that holds its last live word to
-     * the lift ([LiveRun.heldToLift]: "think" in 600 ms, "thin" up on n 87 ms before the lift).
+     * word is the word the lift types.
      */
     @Test fun overTheCleanStrokesTheLastLiveWordIsTheTypedOne() {
         val wrong = ArrayList<String>()
-        val held = ArrayList<String>()
         var checked = 0
         for (path in GlideTestKit.evalPaths().filter { it.set == "clean" }) {
             for (strokeMs in longArrayOf(600L, 1_200L)) for (liftAfter in longArrayOf(16L, 100L)) {
@@ -580,19 +582,16 @@ class GlideLiveTest {
                 val lastKey = kb.nearestKey(xs.last(), ys.last())
                 var reached = frames
                 while (reached > 0 && kb.nearestKey(xs[reached - 1], ys[reached - 1]) == lastKey) reached--
-                val run = liveRun(decoder, xs, ys, ts, liftAfter = liftAfter)
+                val (shown, typed) = glideLive(decoder, xs, ys, ts, liftAfter = liftAfter)
                 if (lift - ts[reached] < 50) continue
                 checked++
-                if (run.words.lastOrNull() == run.typed) continue
-                val what = "${path.word} in $strokeMs ms, lifted after $liftAfter: ${run.words} -> ${run.typed}"
-                if (run.heldToLift) held.add(what) else wrong.add(what)
+                if (shown.lastOrNull() != typed) wrong.add("${path.word} in $strokeMs ms, lifted after $liftAfter: $shown -> $typed")
             }
         }
-        println("clean strokes: the last live word is the typed one in ${checked - wrong.size - held.size} of $checked; held to the lift: $held; $wrong")
+        println("clean strokes: the last live word is the typed one in ${checked - wrong.size} of $checked; $wrong")
         // Every stroke that rests before the lift, and most of those lifted on the move.
         assertTrue("$checked", checked >= 80)
         assertTrue("$wrong", wrong.isEmpty())
-        assertTrue("$held", held.size <= 1)
     }
 
     /**
@@ -928,7 +927,9 @@ class GlideLiveTest {
      * it came within 80 ms of the glide's first ("as" then "at", "going" then "go"). Not "hot" and
      * "sit", whose live decode reads "how" and "sorry" where the lift's types them (as before r18).
      * r22: one stroke in a hundred at most may hold its last live word to the lift ([LiveRun.heldToLift]:
-     * "win" glided in 200 and 300 ms, resting 100, "win" up 85 ms before the lift types "won").
+     * no completion, which shows at once): "win" glided in 200 and 300 ms, resting 100, where the live
+     * decode on n still reads "win" (up 85 ms before the lift) and the lift's decode "won"; a word decided
+     * after it keeps Gboard's spacing (79 ms and more between changes but for a completion).
      */
     @Test fun aShortQuickGlideThatRestsEndsOnTheTypedWord() {
         val words = listOf(
@@ -1243,7 +1244,9 @@ class GlideLiveTest {
     /**
      * The person's own words and a second language's common ones are common: the strip shows them live.
      * r22: but for one German word at most that holds its last live word to the lift
-     * ([LiveRun.heldToLift]: "eintritt", "Einheit" up on y 75 ms before the lift).
+     * ([LiveRun.heldToLift]: no completion, which shows at once): "eintritt", whose live decode on its
+     * last t reads "Einheit" (up 75 ms before the lift), where "eintritt", decided after it, keeps Gboard's
+     * spacing of 79 ms and more between changes that are no completion.
      */
     @Test fun learnedAndSecondLanguageWordsShowLive() {
         val chars = kb.chars.concatToString()

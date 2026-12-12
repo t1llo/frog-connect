@@ -58,7 +58,8 @@ class LiveReplay(
     /**
      * Replays [stroke] (its samples handed over in its batches, lifted at its [GlideTestKit.PacedStroke.liftAt])
      * with live decodes of [decodeMs] each, in [languages] ([GlideLiveGuess.reset]), [hidden] the words the
-     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN.
+     * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN, the DOWN
+     * handed to the view [handledLag] ms after its event time ([GlideInput.down]'s handledAt).
      */
     fun run(
         stroke: GlideTestKit.PacedStroke,
@@ -67,6 +68,7 @@ class LiveReplay(
         hidden: (String) -> Boolean = { false },
         context: GestureDecoder.Context? = null,
         phase: Double = 0.0,
+        handledLag: Long = 0L,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
@@ -135,6 +137,9 @@ class LiveReplay(
             override fun showLive(word: String, thisFrame: Boolean) {
                 if (live == word) return
                 live = word
+                // The strip's clock counts from here (FrogKeyboardService's showGlideLive).
+                guess.reachedStrip(now)
+                scheduleDue()
                 if (thisFrame) {
                     drawn = word
                     shown.add(Shown(now, word))
@@ -145,7 +150,15 @@ class LiveReplay(
             }
             override fun wordNow(): String? {
                 if (!input.isGliding) return null
-                val st = requests.takeNow() ?: return null
+                // No stroke without its decode back: the word decided whose turn has come, if one waits
+                // (FrogKeyboardService's glideLiveWordNow).
+                val st = requests.takeNow() ?: return guess.due(now).also {
+                    scheduleDue()
+                    if (it != null) {
+                        answers.add(now to it)
+                        decided.add(now to it)
+                    }
+                }
                 waiting = null
                 val w = guess.next(decode(st, now), now)
                 scheduleDue()
@@ -202,7 +215,7 @@ class LiveReplay(
             }
         }
         input.enabled = true
-        input.down(0, s.xs[0], s.ys[0], down, letterKey = true)
+        input.down(0, s.xs[0], s.ys[0], down, letterKey = true, handledAt = down + handledLag)
 
         /** Runs everything due up to [to] in time order, the vsync's own work last at its time. */
         fun advance(to: Long) {
@@ -232,6 +245,12 @@ class LiveReplay(
                         }
                     }
                     timerAt -> timer.runUntil(input, t)
+                    // The onset's frame callback runs before a due word's message at the same ms (the
+                    // Choreographer's frame jumps the queue): it must find that word itself ([wordNow]).
+                    onsetFrameAt -> {
+                        onsetFrameAt = Long.MAX_VALUE
+                        onset.frame()
+                    }
                     dueAt -> {
                         dueAt = Long.MAX_VALUE
                         if (input.isGliding) {
@@ -247,10 +266,6 @@ class LiveReplay(
                     capAt -> {
                         capAt = Long.MAX_VALUE
                         onset.cap()
-                    }
-                    onsetFrameAt -> {
-                        onsetFrameAt = Long.MAX_VALUE
-                        onset.frame()
                     }
                     ribbonAt -> {
                         ribbonAt = Long.MAX_VALUE

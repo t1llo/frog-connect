@@ -65,6 +65,58 @@ class GlideLiveCadenceTest {
         assertTrue("$wrong", wrong.isEmpty())
     }
 
+    /**
+     * r22 review: the touch-down handed to the view late (GlideInput's onset then counts from the handled
+     * down, so the ribbon's first frame and the first word come later; the brief measured 25 to 35 ms on
+     * stroke 1). The strip's clock counts from when the first word really reached the strip
+     * ([GlideLiveGuess.reachedStrip]), so the next change still keeps its distance: before, "134:hg 200:he".
+     * At lags of 14 and 30 ms: the first change 100 to 125 ms after the handled down, changes at least 79
+     * ms apart but for a completion, four changes or more (recording_metrics' LIVE_COUNT_TOL of one below
+     * Gboard's five), no hold over 339 ms, and the last word the one the lift types.
+     */
+    @Test fun aTouchDownHandledLateKeepsTheCadence() {
+        val wrong = ArrayList<String>()
+        for (word in listOf("hello", "world")) for (lag in longArrayOf(14, 30)) for (decodeMs in longArrayOf(0, 8, 25)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke(word, null, phase), decodeMs = decodeMs, phase = phase, handledLag = lag)
+            val holds = run.holds
+            val name = "$word, handled +$lag ms, decodes of $decodeMs ms, vsync +$phase"
+            println("late $name: $run | changes ${holds.changesMs.size}, shortest gap ${LiveGate.f0(holds.minGapMs)}")
+            assertEquals(word, run.typed)
+            val first = holds.changesMs.firstOrNull()
+            if (first == null || !firstInTime(first - lag)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
+            if (holds.changesMs.size < 4) wrong.add("$name: ${holds.changesMs.size} changes")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 339.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (run.words.lastOrNull() != word) wrong.add("$name: ends ${run.words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * [GlideLiveGuess.reachedStrip]: the first word, handed out at its turn but drawn later (GlideLiveOnset
+     * held it for the ribbon), starts the next word's wait when it is drawn; a word already waiting moves
+     * with it. Without the cadence (Schweizerdeutsch) nothing changes.
+     */
+    @Test fun theNextWordsTurnCountsFromWhenTheFirstReachedTheStrip() {
+        val down = 1_000L
+        fun decode(word: String, at: Long, length: Float) = GlideLiveGuess.Decode(
+            listOf(c(word)), emptyList(), emptyList(), time = at, down = down, atKey = word.last(), length = length, spelling = listOf(c(word)),
+        )
+        val g = GlideLiveGuess()
+        g.reset(listOf(SuggestionLanguage.EN))
+        assertEquals("he", g.next(decode("he", down + 100, 2f), down + 100))
+        // Drawn 34 ms later: the next word waits LIVE_CADENCE_GAP_MS from then.
+        g.reachedStrip(down + 134)
+        g.reachedStrip(down + 120)
+        assertEquals(down + 134, g.stripSince)
+
+        val off = GlideLiveGuess()
+        off.reset(gswEn)
+        assertEquals("he", off.next(decode("he", down + 100, 2f), down + 100))
+        off.reachedStrip(down + 134)
+        assertEquals(GlideLiveGuess.NO_TIME, off.stripSince)
+    }
+
     /** As [recGlideFollowsGboardsCadence], with "hello" before world (the capture glides it second). */
     @Test fun worldAfterHelloFollowsGboardsCadence() {
         val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))

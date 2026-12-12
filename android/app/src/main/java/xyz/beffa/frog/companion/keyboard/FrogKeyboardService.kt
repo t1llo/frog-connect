@@ -3642,7 +3642,11 @@ class FrogKeyboardService :
     private fun glideLiveWordNow(): String? {
         val engine = glideEngine ?: return null
         if (keys?.glide?.isGliding != true) return null
-        val stroke = engine.takePendingLive() ?: return null
+        // Every stroke's decode is back: the word decided last, if its turn on the strip has come in this
+        // frame ([GlideLiveGuess.due]; its glideLiveDue message may run only after the frame).
+        val stroke = engine.takePendingLive() ?: return glideLiveGuess.due(SystemClock.uptimeMillis()).also {
+            scheduleGlideLiveDue()
+        }?.let { GlideRules.applyShift(it, glideLiveShift, primaryLanguage.locale) }
         val started = System.nanoTime()
         val decoded = engine.decodeLiveNow(stroke, glideContext) ?: return null
         glideLiveShift = stroke.shift
@@ -3685,6 +3689,9 @@ class FrogKeyboardService :
         if (glideLive.singleOrNull() == word) return
         if (glideLive.isEmpty()) glideIsInput()
         glideLive = listOf(word)
+        // The live word's turns count from when it reaches the strip ([glideOnset] may have held it).
+        glideLiveGuess.reachedStrip(SystemClock.uptimeMillis())
+        scheduleGlideLiveDue()
         if (thisFrame) refreshStripNow() else refreshStrip()
     }
 
