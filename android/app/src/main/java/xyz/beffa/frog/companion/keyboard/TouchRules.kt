@@ -281,7 +281,7 @@ object TouchRules {
  * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
  * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
  * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
- * letter's bubble, else lingering, quiet ([Pool.release]: no frame per vsync while nothing changes).
+ * letter's bubble, else lingering.
  * Every key is drawn normally again the moment it is let go if it showed a bubble; one without a
  * bubble keeps its pressed colour a little longer ([pressHoldMs], [pressAmount]), but a held space let
  * go by the next letter's down is at rest in that letter's first frame ([holdsAtNewerDown]).
@@ -409,8 +409,6 @@ object PreviewTiming {
         private val releasedAt = LongArray(capacity)
         /** When the bubble was first drawn ([drawOrder]), 0 until then: [MIN_ON_SCREEN_MS] counts from it. */
         private val drawnAt = LongArray(capacity)
-        /** Released quiet ([release]): it lingers without a frame per vsync ([isAnimating], [quietUntil]). */
-        private val quiet = BooleanArray(capacity)
         private val active = BooleanArray(capacity)
         private var nextSerial = 1L
         private var nextTouch = 1L
@@ -455,7 +453,6 @@ object PreviewTiming {
             touch[slot] = touchOrder
             releasedAt[slot] = 0L
             drawnAt[slot] = 0L
-            quiet[slot] = false
             active[slot] = true
             return slot
         }
@@ -464,23 +461,11 @@ object PreviewTiming {
          * The finger lifted at [now]: its bubble lingers for [LINGER_MS], or goes at once with [linger]
          * false or while a newer touch's bubble is held (rollover). Other bubbles are left alone.
          * Returns its index or -1.
-         *
-         * A [quiet] one lingers the same time but asks for no frame meanwhile ([isAnimating] false): the
-         * overlay draws again once, at [quietUntil], or sooner for anything else. KeyTouchMachine's kept
-         * bubble lingering at its own lift beside a held space is one: frames drawn every vsync then,
-         * though nothing on screen changed, queued up on the emulator's slower display, and the next
-         * letter's press and bubble (whose down types the space and lets it go) reached the screen 2-3
-         * frames late (r22c rec_rollover: unchanged frames before each late one, none in r21c).
          */
-        fun release(pointerId: Int, now: Long, linger: Boolean, quiet: Boolean = false): Int {
+        fun release(pointerId: Int, now: Long, linger: Boolean): Int {
             val i = held(pointerId)
             if (i < 0) return -1
-            if (linger && !newerHeld(i)) {
-                releasedAt[i] = now.coerceAtLeast(1L)
-                this.quiet[i] = quiet
-            } else {
-                active[i] = false
-            }
+            if (linger && !newerHeld(i)) releasedAt[i] = now.coerceAtLeast(1L) else active[i] = false
             return i
         }
 
@@ -543,25 +528,8 @@ object PreviewTiming {
             return n
         }
 
-        /**
-         * True while bubble [i] still changes and asks for a frame per vsync: popping in, or lingering
-         * towards its removal frame unless released quiet ([release]; [quietUntil] says when it goes).
-         */
-        fun isAnimating(i: Int, now: Long): Boolean {
-            if (!active[i]) return false
-            if (quiet[i] && releasedAt[i] != 0L) return now - shownAt[i] < SHOW_MS
-            return PreviewTiming.isAnimating(now, shownAt[i], releasedAt[i], drawnAt[i])
-        }
-
-        /**
-         * When bubble [i], lingering quiet ([release]), goes ([isGone] turns true): the overlay asks for
-         * one frame then. 0 for a bubble held, lingering with a frame per vsync, or gone.
-         */
-        fun quietUntil(i: Int): Long {
-            if (!active[i] || !quiet[i] || releasedAt[i] == 0L) return 0L
-            val lingered = releasedAt[i] + LINGER_MS + DISMISS_MS
-            return if (drawnAt[i] == 0L) lingered else maxOf(lingered, drawnAt[i] + MIN_ON_SCREEN_MS)
-        }
+        /** True while bubble [i] still changes: popping in, or lingering towards its removal frame. */
+        fun isAnimating(i: Int, now: Long): Boolean = active[i] && PreviewTiming.isAnimating(now, shownAt[i], releasedAt[i], drawnAt[i])
 
         /** Always opaque: Gboard never fades a bubble. */
         fun alpha(i: Int, now: Long): Float = PreviewTiming.alpha(now, releasedAt[i])

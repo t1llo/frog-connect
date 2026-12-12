@@ -93,8 +93,6 @@ class KeyTouchMachineTest {
     private val aims = ArrayList<String>()
     /** Each preview hidden: "now" or "linger". */
     private val previewHides = ArrayList<String>()
-    /** The kept bubbles among them ([TouchOutput.hideKeptPreview]): "now" or "linger". */
-    private val keptHides = ArrayList<String>()
     /** Every press and down bubble, in call order: "press:key:true", "downPreview:pointer:key". */
     private val pressCalls = ArrayList<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
@@ -143,12 +141,6 @@ class KeyTouchMachineTest {
         override fun hidePreview(pointer: Int, linger: Boolean) {
             previewHides += if (linger) "linger" else "now"
             bubbles.release(pointer, clock, linger)
-        }
-        override fun hideKeptPreview(pointer: Int, linger: Boolean) {
-            previewHides += if (linger) "linger" else "now"
-            keptHides += if (linger) "linger" else "now"
-            // As the overlay does: a kept bubble lingers quiet, with no frame per vsync.
-            bubbles.release(pointer, clock, linger, quiet = true)
         }
         override fun dropLingeringPreviews() {
             bubbles.dropReleased()
@@ -856,11 +848,6 @@ class KeyTouchMachineTest {
         assertEquals("e", bubblesAt(1_070))
         up(0, "e", 1_100)
         assertEquals(listOf("linger"), previewHides)
-        // A kept bubble: it lingers without a frame per vsync, and the overlay draws once when it goes.
-        assertEquals(listOf("linger"), keptHides)
-        val e = (0 until bubbles.capacity).single { bubbles.isVisible(it, 1_100) }
-        for (t in 1_100L until 1_100L + linger) assertFalse("$t ms", bubbles.isAnimating(e, t))
-        assertEquals(1_100 + linger, bubbles.quietUntil(e))
         assertEquals("e", bubblesAt(1_100 + linger - 1))
         assertEquals("", bubblesAt(1_100 + linger))
         // Space, still held all along, is typed at its own up and holds its pressed look 8 ms more.
@@ -901,12 +888,8 @@ class KeyTouchMachineTest {
         assertFalse(looksPressedAt("SPACE", 1_170))
         up(0, "q", 1_240)
         assertEquals("the q", typed.toString())
-        // q, lifted with nothing newer down, lingers as a tapped key does: with a frame per vsync, as before.
-        assertEquals(listOf("linger"), keptHides)
+        // q, lifted with nothing newer down, lingers as a tapped key does.
         assertEquals(listOf("linger", "linger"), previewHides)
-        val q = (0 until bubbles.capacity).single { bubbles.isVisible(it, 1_240) }
-        assertTrue(bubbles.isAnimating(q, 1_240 + PreviewTiming.LINGER_MS - 1))
-        assertEquals(0L, bubbles.quietUntil(q))
     }
 
     @Test fun aSpaceWhoseLanguageLongPressIsArmedIsSimplyTyped() {

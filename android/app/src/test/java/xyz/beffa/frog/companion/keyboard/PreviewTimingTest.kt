@@ -357,51 +357,6 @@ class PreviewTimingTest {
         assertFalse(early.isNaN())
     }
 
-    @Test fun aQuietBubbleLingersTheSameTimeWithoutAFramePerVsync() {
-        // A kept bubble lingering beside a held space (KeyTouchMachine): on screen exactly as long as a
-        // lifted one, but it asks for no frame until the one it goes in.
-        val pool = PreviewTiming.Pool(4)
-        val order = IntArray(4)
-        val quiet = pool.show(0, 0L, keyId = 'e'.code, newTouch = true)
-        val loud = pool.show(1, 0L, keyId = 'k'.code, newTouch = true)
-        assertTrue("popping in", pool.isAnimating(quiet, 5L))
-        assertEquals(0L, pool.quietUntil(quiet))
-        assertEquals(2, pool.drawOrder(10L, order))
-        pool.release(1, 100L, linger = true)
-        pool.release(0, 100L, linger = true, quiet = true)
-        val linger = PreviewTiming.LINGER_MS
-        for (now in 100L until 100L + linger) {
-            assertTrue("at $now", pool.isVisible(quiet, now))
-            assertTrue("at $now", pool.isVisible(loud, now))
-            assertFalse("at $now", pool.isAnimating(quiet, now))
-            assertTrue("at $now", pool.isAnimating(loud, now))
-        }
-        assertEquals(100L + linger, pool.quietUntil(quiet))
-        assertEquals(0L, pool.quietUntil(loud))
-        assertFalse(pool.isVisible(quiet, 100L + linger))
-        assertFalse(pool.isVisible(loud, 100L + linger))
-        assertEquals(0L, pool.quietUntil(quiet))
-
-        // Drawn late, it still stays MIN_ON_SCREEN_MS from its first frame, and quietUntil says so.
-        val late = pool.show(0, 1_000L, keyId = 'e'.code, newTouch = true)
-        pool.release(0, 1_010L, linger = true, quiet = true)
-        assertEquals(1, pool.drawOrder(1_050L, order))
-        assertEquals(1_050L + PreviewTiming.MIN_ON_SCREEN_MS, pool.quietUntil(late))
-        assertTrue(pool.isVisible(late, 1_050L + PreviewTiming.MIN_ON_SCREEN_MS - 1))
-        assertFalse(pool.isVisible(late, 1_050L + PreviewTiming.MIN_ON_SCREEN_MS))
-
-        // A new touch's bubble in the same index is no longer quiet, and a newer key's down still
-        // replaces a quiet one at once.
-        val again = pool.show(0, 2_000L, keyId = 'e'.code, newTouch = true)
-        pool.release(0, 2_040L, linger = true)
-        assertTrue(pool.isAnimating(again, 2_050L))
-        val e = pool.show(0, 3_000L, keyId = 'e'.code, newTouch = true)
-        pool.release(0, 3_030L, linger = true, quiet = true)
-        val q = pool.show(1, 3_070L, keyId = 'q'.code, newTouch = true)
-        assertFalse(pool.isVisible(e, 3_070L) && e != q)
-        assertEquals(1, pool.visibleCount(3_070L))
-    }
-
     @Test fun onlyTheSpaceBarDropsItsHoldWhenANewerKeyLetsItGo() {
         // r21c and r22c rec_rollover: Gboard's held space is at rest in the frame that first shows the
         // next letter pressed with its bubble (12 of 12 taps). Its own lift keeps the 8 ms hold.
