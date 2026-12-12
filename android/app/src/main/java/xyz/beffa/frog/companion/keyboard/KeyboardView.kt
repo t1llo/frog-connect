@@ -1209,11 +1209,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
     /** Turns the touch machine's decisions into listener calls, previews and haptics. */
     private val output = object : TouchOutput<Slot> {
+        // A letter's down calls press and downPreview in the same event (rollover too): both invalidate
+        // here, nothing is deferred, so its pressed face and its bubble are drawn in the same frame.
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
         override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
         override fun downPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
         override fun hidePreview(pointer: Int, linger: Boolean) {
             overlay?.hidePreview(pointer, linger)
+        }
+        override fun dropLingeringPreviews() {
+            overlay?.dropLingeringPreviews()
         }
         override fun keyDownFeedback(kind: KeyFeedback) = listener.onKeyFeedback(kind)
         override fun haptic(kind: TouchHaptic) = tickHaptic(
@@ -1504,6 +1509,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
             slot.pressed = false
             slot.releasedAt = SystemClock.uptimeMillis()
         }
+        // Runs in the next frame's animation phase, before that frame's traversal, which also draws the
+        // overlay's invalidate() for a bubble shown in the same event: press and bubble land together.
         postInvalidateOnAnimation()
     }
 
@@ -1910,6 +1917,11 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
 
     fun hidePreview(pointerId: Int, linger: Boolean = true) {
         if (pool.release(pointerId, SystemClock.uptimeMillis(), linger) >= 0) invalidate()
+    }
+
+    /** Lingering bubbles go at once (the trackpad or the language card took over); held ones stay. */
+    fun dropLingeringPreviews() {
+        if (pool.dropReleased()) invalidate()
     }
 
     /** Shows [panel] (laid out in keyboard coordinates, offset by [dx], [dy] into this view) with the default selected. */

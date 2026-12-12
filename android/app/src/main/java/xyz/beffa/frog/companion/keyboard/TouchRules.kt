@@ -96,16 +96,6 @@ class TouchConfig(
          * quick flick that drifts sideways still types its space (Gboard 15.1, measured by Hex).
          */
         const val TRACKPAD_MIN_MS = 180L
-        /**
-         * A letter going down while an older finger keeps its bubble (rollover, [KeyTouchMachine]) shows
-         * its own bubble this much later, so it is drawn about a 60 Hz frame after the down. r20c
-         * rec_rollover: Gboard showed two bubbles in 9 / 8 recorded frames (light / dark, 30 fps) over 16
-         * letter pairs that overlap 30 ms, about 17-19 ms a pair (30 - 12), and on the first bubble's
-         * clock its later rollover bubbles came -3 / -7 ms against Frog's -26 / -20 when both drew at the
-         * down (rec_typing, no overlap: about +20 on both), so Gboard draws the newer bubble about a frame
-         * after a rollover down. Plain typing shows at once.
-         */
-        const val ROLLOVER_PREVIEW_DELAY_MS = 12L
         /** A second Shift press this soon after the first tap's release locks caps (ViewConfiguration double-tap timeout). */
         const val DOUBLE_TAP_SHIFT_MS = 300L
         /**
@@ -282,15 +272,18 @@ object TouchRules {
  * released bubble the moment a newer touch's bubble shows or a newer touch is held when it lifts.
  *
  * In rec_rollover (a key every 70 ms, each held 100 ms, so 30 ms of overlap) Gboard commits the older
- * key and draws it at rest at the newer key's down, but keeps the older bubble beside the newer one
- * until the older finger lifts, then removes it at once: r20c shows two bubbles in 9 / 8 recorded
- * frames (light / dark; longest runs 2 and 1), never three (t and h at 1066 ms light, t's label
- * unfaded and its face at rest, t's bubble gone at its lift at 1100). A word's last letter still held
- * as space goes down keeps its bubble the same way: it goes 17-134 ms after the space's down (its own
- * lift is 30 ms after it). The touch machine keeps that bubble held in the pool (no release) and
- * releases it at the older finger's lift, at once while a newer finger is down. Every key is drawn
- * normally again the moment it is let go if it showed a bubble; one without a bubble keeps its pressed
- * colour a little longer ([pressHoldMs], [pressAmount]).
+ * key and draws it at rest at the newer key's down, draws the newer key's press and bubble in the same
+ * frame there, and keeps the older bubble beside the newer one until the older finger lifts, never
+ * three (r20c: t and h at 1066 ms light, t's label unfaded and its face at rest, t's bubble gone at its
+ * lift at 1100). r21c shows two bubbles in 10 / 12 recorded frames (light / dark; longest runs 2), each
+ * newer key's bubble in the frame that first shows it pressed. The older bubble goes at its own lift:
+ * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), but a
+ * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
+ * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
+ * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
+ * letter's bubble, else lingering. Every key is drawn normally again the moment it is let go if it
+ * showed a bubble; one without a bubble keeps its pressed colour a little longer ([pressHoldMs],
+ * [pressAmount]).
  */
 object PreviewTiming {
     const val SHOW_MS = 17L
@@ -384,10 +377,10 @@ object PreviewTiming {
      *  - a key lifted while a newer touch's bubble is held goes at once ([release]): in rollover the
      *    two held keys show together, a lifted one never stays beside them.
      * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
-     * still held here, so a new touch's bubble leaves it alone; it is released when that finger lifts
-     * (at once while the newer touch's bubble is still up, held or lingering: [KeyTouchMachine] decides),
-     * and the newer touch's own bubble is drawn a frame after its down meanwhile
-     * ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS]), so two show for about a frame a pair.
+     * still held here, so a new touch's bubble, shown at its down in the same frame as its press, leaves
+     * it alone; it is released when that finger lifts (at once while the newer touch's bubble is still
+     * up, held or lingering, else lingering, as beside a held space: [KeyTouchMachine] decides), so two
+     * show for each pair's overlap and never three.
      * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
      * neighbour moves its own bubble and removes nothing else.
      */
@@ -464,6 +457,21 @@ object PreviewTiming {
 
         fun clear() {
             for (i in 0 until capacity) active[i] = false
+        }
+
+        /**
+         * Every released bubble still lingering goes at once (a gesture took over the keyboard: the
+         * space trackpad, the language card); held ones stay. Returns whether any went.
+         */
+        fun dropReleased(): Boolean {
+            var any = false
+            for (i in 0 until capacity) {
+                if (active[i] && releasedAt[i] != 0L) {
+                    active[i] = false
+                    any = true
+                }
+            }
+            return any
         }
 
         /** Whether bubble [i] is still on screen at [now]; a bubble whose linger is over is freed. */

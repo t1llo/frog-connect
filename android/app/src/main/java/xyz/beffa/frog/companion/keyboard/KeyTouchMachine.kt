@@ -30,6 +30,8 @@ interface TouchOutput<S : Any> {
      */
     fun downPreview(pointer: Int, slot: S) = showPreview(pointer, slot)
     fun hidePreview(pointer: Int, linger: Boolean)
+    /** Every bubble still lingering after its finger lifted goes at once ([PreviewTiming.Pool.dropReleased]). */
+    fun dropLingeringPreviews() = Unit
     /** Haptic and sound for a key going down. */
     fun keyDownFeedback(kind: KeyFeedback)
     fun haptic(kind: TouchHaptic)
@@ -88,20 +90,24 @@ interface TouchOutput<S : Any> {
 /**
  * The keyboard's touch behaviour as a pure state machine, matched to Gboard and AOSP LatinIME:
  *
- * - Rollover, as Gboard does it on the device (r18c-r20c rec_rollover: a key every 70 ms, each held
+ * - Rollover, as Gboard does it on the device (r18c-r21c rec_rollover: a key every 70 ms, each held
  *   100 ms): a letter or space going down types every older letter or space still down, oldest first,
  *   before it shows, and lets go of its press. Gboard commits the older key and ends its pressed fill
  *   at the newer key's down, not at the older one's lift (its letter is drawn pressed about 66-70 ms,
  *   never two keys at once; a held space is drawn pressed in two frames and let go at q's down, 50 ms
  *   before its lift), but keeps the older letter's bubble beside the newer one until the older finger
  *   lifts (r20c light: t and h both up at 1066 ms, t's label unfaded and its face at rest, t's bubble
- *   gone at 1100, t's lift), never three. So the older bubble stays ([Pointer.bubbleKept]) until its
- *   own lift, then goes at once while a newer finger is down (a held space too) or a newer letter's
- *   bubble still lingers, else lingers as a lifted one; the next key's down, a long-press panel or
- *   language card, a glide's trail, the trackpad, a cancel or the pointer's end removes it sooner.
- *   Meanwhile the newer letter's bubble is drawn a frame after its down
- *   ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS]), so the two show together about a frame a pair, as on
- *   Gboard's recordings. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
+ *   gone at 1100, t's lift), never three. The newer letter's press and bubble are drawn in the same
+ *   frame at its down: they go out in the same call (r21c: every Gboard frame with two bubbles shows
+ *   the newer key pressed with its bubble; Frog, which then held that bubble back 12 ms, showed the
+ *   newer key pressed with no bubble in 11-14 pairs a recording). The older bubble stays
+ *   ([Pointer.bubbleKept]) until its own lift, then goes at once beside a newer letter's bubble (held,
+ *   or still lingering after that finger lifted first), else lingers as a lifted one: a word's last
+ *   letter rolled into a held space lingers after its lift (Gboard r21c: it ends a median +68 / +60 ms
+ *   after the space's down, light / dark; Frog's, gone at once, +11 / +16). The next key's down, a
+ *   long-press panel or language card, a glide's trail, the trackpad, a cancel or the pointer's end
+ *   removes it sooner; the trackpad and the language card also remove one lingering after a lift
+ *   just before them. A finger in a gesture (glide, trackpad, Delete swipe), long-pressed, slid on
  *   from Shift or ?123, or holding a modifier stays live; a finger typed this way first types the
  *   older fingers its own lift would, so the order stays exact. A modifier (Shift, ?123, ABC, =\<) going down types
  *   every older finger first, their bubbles lingering as lifted ones. Delete, Enter, emoji and the
@@ -156,11 +162,6 @@ class KeyTouchMachine<S : Any>(
          */
         var bubbleKept = false
         /**
-         * A letter that went down beside a kept bubble shows its own one a frame later, at this time
-         * ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS], [showDeferredPreview]); [NO_DEADLINE] when shown.
-         */
-        var previewAt = NO_DEADLINE
-        /**
          * With [bubbleKept]: until when the bubble of a newer finger that lifted first still lingers. The
          * kept bubble goes at once at its own lift before then, so it never outlasts the newer one.
          */
@@ -203,7 +204,6 @@ class KeyTouchMachine<S : Any>(
             released = false
             letGo = false
             bubbleKept = false
-            previewAt = NO_DEADLINE
             newerLingersUntil = 0L
             longPressAt = NO_DEADLINE
             repeatAt = NO_DEADLINE
@@ -308,9 +308,9 @@ class KeyTouchMachine<S : Any>(
         out.keyDownFeedback(feedbackOf(type))
         when (type) {
             KeyType.CHAR -> {
-                // Beside an older finger's kept bubble this one is drawn a frame later (Gboard's two-bubble
-                // frames in rollover last about one display frame a pair); otherwise at once.
-                if (anyBubbleKept()) p.previewAt = config.handledAt(time) + TouchConfig.ROLLOVER_PREVIEW_DELAY_MS else out.downPreview(id, slot)
+                // Its bubble goes out in the same call as its press, so both are drawn in the same frame,
+                // beside an older finger's kept bubble too (Gboard r21c rec_rollover).
+                out.downPreview(id, slot)
                 scheduleLongPress(p, time)
             }
             // Nothing is deleted yet: a tap deletes on release, a hold from its first repeat.
@@ -343,11 +343,11 @@ class KeyTouchMachine<S : Any>(
             // newer key went down) or settled let go of its press then: its lift types nothing more, and
             // never lets go of the same key held by a newer finger.
             if (!p.letGo) out.press(p.slot, false)
-            // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once while a newer
-            // finger is still down, whose bubble stays (shown now if it was still waiting, so no frame is
-            // blank), or while a newer finger's bubble still lingers, else lingering as a lifted one does.
-            if (p.bubbleKept) showDeferredPreviews()
-            dropKeptBubble(p, linger = !hasNewerFinger(p) && time >= p.newerLingersUntil)
+            // Its bubble, kept since then, goes now (Gboard removes it at this lift): at once beside a newer
+            // letter's bubble, held or still lingering after that finger lifted first, so it never outlasts
+            // it; else it lingers as a lifted one does. A held space has no bubble: a word's last letter
+            // rolled into it lingers (Gboard r21c: gone a median +68 / +60 ms after the space's down).
+            dropKeptBubble(p, linger = !hasNewerBubble(p) && time >= p.newerLingersUntil)
         } else if (!p.ignored) {
             moveInternal(p, x, y, time, lifting = true)
             if (isHeldModifier(p)) releaseAll(except = p, time = time) else releaseOlderThan(p, time)
@@ -403,7 +403,6 @@ class KeyTouchMachine<S : Any>(
         if (board.faceDistanceSq(p.slot, x, y) < h * h) return
         val next = board.slotAt(x, y) ?: return
         if (next == p.slot || board.keyOf(next).type != KeyType.CHAR) return
-        showDeferredPreview(p)
         out.press(p.slot, false)
         p.slot = next
         p.aimed = false
@@ -418,7 +417,6 @@ class KeyTouchMachine<S : Any>(
     fun glideShown(id: Int) {
         val p = find(id) ?: return
         if (!p.gliding) return
-        p.previewAt = NO_DEADLINE
         dropKeptBubbles()
         glideShownId = id
         out.press(p.slot, false)
@@ -508,7 +506,6 @@ class KeyTouchMachine<S : Any>(
             if (p.ignored || p.released) continue
             if (p.longPressAt < at) at = p.longPressAt
             if (p.repeatAt < at) at = p.repeatAt
-            if (p.previewAt < at) at = p.previewAt
         }
         return at
     }
@@ -546,7 +543,7 @@ class KeyTouchMachine<S : Any>(
         panel.layout(count, board.faceCenterX(slot), board.faceTop(slot), board.boardWidth, board.popupMinTop, config.moreKeys)
     }
 
-    /** Runs deferred bubbles, long-presses and Delete repeats due at [now]. */
+    /** Runs long-presses and Delete repeats due at [now]. */
     fun onTimer(now: Long) {
         var guard = 0
         while (guard++ < MAX_TIMER_STEPS) {
@@ -556,11 +553,6 @@ class KeyTouchMachine<S : Any>(
             for (i in 0 until active.size) {
                 val p = active[i]
                 if (p.ignored || p.released) continue
-                if (p.previewAt <= now && p.previewAt < dueAt) {
-                    due = p
-                    dueAt = p.previewAt
-                    kind = TIMER_PREVIEW
-                }
                 if (p.longPressAt <= now && p.longPressAt < dueAt) {
                     due = p
                     dueAt = p.longPressAt
@@ -574,7 +566,6 @@ class KeyTouchMachine<S : Any>(
             }
             if (due == null) return
             when (kind) {
-                TIMER_PREVIEW -> showDeferredPreview(due)
                 TIMER_REPEAT -> fireRepeat(due, now)
                 else -> fireLongPress(due)
             }
@@ -623,7 +614,6 @@ class KeyTouchMachine<S : Any>(
     }
 
     private fun moveTo(p: Pointer<S>, next: S, time: Long) {
-        showDeferredPreview(p)
         out.press(p.slot, false)
         p.slot = next
         p.aimed = false
@@ -662,8 +652,10 @@ class KeyTouchMachine<S : Any>(
                 }
                 p.dragging = true
                 p.longPressAt = NO_DEADLINE
-                // The bar is a trackpad now: an older finger's kept bubble goes with the typing.
+                // The bar is a trackpad now: an older finger's bubble goes with the typing, kept or
+                // lingering after a lift just before (a word's last letter rolled into this space).
                 dropKeptBubbles()
+                out.dropLingeringPreviews()
                 if (p.slidOff) {
                     p.slidOff = false
                     out.press(p.slot, true)
@@ -742,15 +734,16 @@ class KeyTouchMachine<S : Any>(
                 moreKeysOwner = p
                 // The panel owns the keyboard: no bubble stays beside it, not even an older finger's kept one.
                 dropKeptBubbles()
-                p.previewAt = NO_DEADLINE
                 out.hidePreview(p.id, linger = false)
                 out.haptic(TouchHaptic.LONG_PRESS)
                 out.showMoreKeys(p.id, p.slot, items, moreKeys)
             }
             KeyType.SPACE, KeyType.LANGUAGE -> {
                 p.longPressed = true
-                // The language card owns the keyboard, as a letter's panel does: no kept bubble beside it.
+                // The language card owns the keyboard, as a letter's panel does: no bubble beside it,
+                // kept or lingering after a lift just before (a word's last letter rolled into space).
                 dropKeptBubbles()
+                out.dropLingeringPreviews()
                 out.haptic(TouchHaptic.LONG_PRESS)
                 out.spaceLongPress()
             }
@@ -896,9 +889,6 @@ class KeyTouchMachine<S : Any>(
      * finger is still down) stays until the finger's own lift ([keepBubbleUntilLift], [up]).
      */
     private fun release(p: Pointer<S>, time: Long, keepBubble: Boolean = false) {
-        // A bubble still waiting to be drawn shows now, so the typed letter's bubble lingers or is kept
-        // as any other's.
-        showDeferredPreview(p)
         p.released = true
         p.letGo = true
         p.longPressAt = NO_DEADLINE
@@ -952,8 +942,8 @@ class KeyTouchMachine<S : Any>(
 
     /**
      * [p] was typed at a newer key's down but its finger is still down: its bubble stays beside the
-     * newer one until [p] lifts, as Gboard's does (r20c rec_rollover). Only one bubble is kept at a
-     * time, so one kept before goes at once.
+     * newer one until [p] lifts, as Gboard's does (r20c, r21c rec_rollover). Only one bubble is kept at
+     * a time, so one kept before goes at once: with the newer key's own there are never three.
      */
     private fun keepBubbleUntilLift(p: Pointer<S>) {
         dropKeptBubbles()
@@ -972,36 +962,24 @@ class KeyTouchMachine<S : Any>(
         for (i in 0 until active.size) dropKeptBubble(active[i], linger = false)
     }
 
-    private fun anyBubbleKept(): Boolean {
-        for (i in 0 until active.size) if (active[i].bubbleKept) return true
-        return false
-    }
-
-    /** Shows [p]'s bubble now if it was waiting beside a kept one ([Pointer.previewAt]). */
-    private fun showDeferredPreview(p: Pointer<S>) {
-        if (p.previewAt == NO_DEADLINE) return
-        p.previewAt = NO_DEADLINE
-        out.downPreview(p.id, p.slot)
-    }
-
-    /** Shows every bubble still waiting beside a kept one, which is about to go. */
-    private fun showDeferredPreviews() {
-        for (i in 0 until active.size) showDeferredPreview(active[i])
-    }
-
-    /** Whether a finger that went down after [p] (a held space too) is still down on a key. */
-    private fun hasNewerFinger(p: Pointer<S>): Boolean {
+    /**
+     * Whether a finger that went down after [p] shows a letter's bubble now: still down on a letter
+     * (its bubble held), or typed by rollover and keeping its bubble. A finger on a key without a
+     * bubble (space, Delete, Enter, a modifier, emoji, the globe), one in a glide (its trail replaces
+     * the bubble), long-pressed (the panel replaces it) or ignored has none.
+     */
+    private fun hasNewerBubble(p: Pointer<S>): Boolean {
         for (i in active.size - 1 downTo 0) {
             val o = active[i]
             if (o === p) return false
-            if (!o.ignored) return true
+            if (o.ignored || o.gliding || board.keyOf(o.slot).type != KeyType.CHAR) continue
+            if (o.bubbleKept || (!o.released && !o.longPressed)) return true
         }
         return false
     }
 
     /** Ends a pointer without typing anything; its bubble goes at once, or with [lingerPreview] lingers. */
     private fun abandon(p: Pointer<S>, lingerPreview: Boolean = false) {
-        p.previewAt = NO_DEADLINE
         p.released = true
         p.longPressAt = NO_DEADLINE
         p.repeatAt = NO_DEADLINE
@@ -1082,7 +1060,6 @@ class KeyTouchMachine<S : Any>(
         private const val MAX_TIMER_STEPS = 64
         private const val TIMER_LONG_PRESS = 0
         private const val TIMER_REPEAT = 1
-        private const val TIMER_PREVIEW = 2
 
         private const val CHORD_NONE = 0
         private const val CHORD_SHIFT = 1

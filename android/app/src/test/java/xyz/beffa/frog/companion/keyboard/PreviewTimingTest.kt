@@ -58,6 +58,20 @@ class PreviewTimingTest {
         assertEquals(l, order[0])
     }
 
+    @Test fun droppingReleasedBubblesKeepsTheHeldOnes() {
+        // The trackpad or the language card taking over: a lingering bubble goes at once, a held one stays.
+        val pool = PreviewTiming.Pool(4)
+        val e = pool.show(0, 0L, keyId = 'e'.code, newTouch = true)
+        pool.release(0, 10L, linger = true)
+        val r = pool.show(1, 12L, keyId = 'r'.code)
+        assertTrue(pool.isVisible(e, 20L))
+        assertTrue(pool.dropReleased())
+        assertFalse(pool.isVisible(e, 20L))
+        assertTrue(pool.isVisible(r, 20L))
+        assertFalse(pool.dropReleased())
+        assertTrue(pool.isVisible(r, 20L))
+    }
+
     @Test fun pressingAKeyAgainTakesBackItsLingeringBubble() {
         // The second "l" of "hello" gets the first one's bubble back, as before.
         val pool = PreviewTiming.Pool(4)
