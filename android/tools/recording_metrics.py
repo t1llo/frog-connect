@@ -242,6 +242,7 @@ PANEL_STILLS = ('panel_floating', 'emoji', 'emoji_search', 'skin_tone', 'extras_
 UNDO_SCENES = {'rec_undo_chip': {}, 'rec_undo_chip_380': {'swipe_px': 380}}
 # FIRST WORDS outside rec_typing: the recordings whose first touch is a letter tap (first_words_state)
 FIRST_WORDS_SCENES = ('rec_rollover',) + tuple(UNDO_SCENES)
+FIRST_WORDS_FROM = ('chip', 'empty')  # the strip states FIRST WORDS starts from (first_words_state)
 CLASSES = ('mid-word', 'word-final', 'burst-final', 'repeat')
 LINGER_CLASSES = ('mid-word', 'word-final')  # the classes the LINGER gate compares (enough taps per class)
 LINGER_TOL_MS = FRAME_MS
@@ -1163,7 +1164,7 @@ def first_words_state(fr, keysets, taps, g=GEOM):
         return out
     out['from'] = strip_state(fr.luma(0), g)['state']
     fb = next((i for i, k in enumerate(keysets) if k), None)
-    if fb is None or out['from'] not in ('chip', 'empty'):
+    if fb is None or out['from'] not in FIRST_WORDS_FROM:
         return out
     out['first_bubble_s'] = times[fb]
     for i in range(fb, len(fr)):
@@ -2645,13 +2646,15 @@ def _rollover_older_verdicts(ro):
 
 
 def _first_words_verdicts(results):
-    """FIRST WORDS in the recordings other than rec_typing (first_words_state): within FRAME_MS of Gboard's."""
+    """FIRST WORDS in the recordings other than rec_typing (first_words_state): within FRAME_MS of Gboard's.
+    Only when both strips start as the clip chip or empty: one that starts on the toolbar or with words is no
+    reference (and no gap) for the other."""
     lines = []
     for scene in FIRST_WORDS_SCENES:
         recs = results.get(scene, {})
         for th in THEMES:
             G, F = (recs.get(('gboard', th)) or {}).get('first_words'), (recs.get(('frog', th)) or {}).get('first_words')
-            if not G or not F or G['from'] is None:
+            if not G or not F or G['from'] not in FIRST_WORDS_FROM or F['from'] not in FIRST_WORDS_FROM:
                 continue
             X, Y = G['first_words_ms'], F['first_words_ms']
             if X is None and Y is None:

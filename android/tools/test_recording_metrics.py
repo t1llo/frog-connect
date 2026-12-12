@@ -1931,6 +1931,12 @@ class FirstWordsStateTest(unittest.TestCase):
         self.assertTrue(next(l for l in v if l.startswith('FIRST WORDS (undo_chip light)')).endswith('pass'))
         v = M.verdicts({'rec_rollover': {('gboard', 'dark'): rec(None, 'toolbar'), ('frog', 'dark'): rec(None, 'toolbar')}})
         self.assertFalse(any(l.startswith('FIRST WORDS') for l in v))
+        # one strip that does not start as the chip or empty is no reference for the other: no line, no FAIL
+        for g_, f_ in ((rec(None, 'toolbar'), rec(91)), (rec(140), rec(None, 'words'))):
+            v = M.verdicts({'rec_rollover': {('gboard', 'dark'): g_, ('frog', 'dark'): f_}})
+            self.assertFalse(any(l.startswith('FIRST WORDS') for l in v), v)
+        v = M.verdicts({'rec_rollover': {('gboard', 'dark'): rec(140, 'empty'), ('frog', 'dark'): rec(None)}})
+        self.assertTrue(next(l for l in v if l.startswith('FIRST WORDS (rollover dark)')).endswith('FAIL'))  # no words in time
 
 
 class PressEndTest(unittest.TestCase):
