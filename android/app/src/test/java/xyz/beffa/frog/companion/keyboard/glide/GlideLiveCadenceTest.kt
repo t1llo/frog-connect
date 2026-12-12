@@ -93,25 +93,61 @@ class GlideLiveCadenceTest {
     }
 
     /**
-     * r22 review, r22c's light rec_glide stroke 2: on the device the main thread was busy at world's
-     * touch-down (its first moves came in a burst) and live decodes came about 50 ms apart, so the
-     * decode on o came less than [GlideRules.LIVE_MIN_SHOW_MS] after "we" and its "would" was dropped;
-     * the next found the path past o, and "we" stayed up to "work" (we 3.503 s, work 3.814 s, world
-     * 4.002 s: three changes against Gboard's six, a 291 ms hold). Replayed with the moves of the first
-     * 40 ms handed over at its end and decodes of 50 ms, at 60 and 30 Hz: before, "145:we 595:work
-     * 695:world" (a 450 ms hold) and "178:we 545:work 645:world". Now "would" shows after "we", kept back
-     * for the hold's end; four changes or more, no hold over 339 ms, changes at least 79 ms apart but for
-     * a completion, and the last word the one the lift types.
+     * r22 review, r22c's light rec_glide stroke 2 (world after hello): Frog's live word changed at 108
+     * (we), 398 (work) and 567 ms (world) from the touch, three changes and a 291 ms hold, against Gboard's
+     * six (we, WI, would, woot, work, workhorse) and 242 ms. A decision the word shown's
+     * [GlideRules.LIVE_MIN_SHOW_MS] held back was dropped, and with decodes far enough apart the next one
+     * found the path past the keys it had spelt; now it shows when the hold ends ([GlideLiveGuess.due]).
+     * Replayed with the touch-down handled at once, so the first change comes 100 to 111 ms after the touch
+     * as the device's did (108), decodes of 8 to 50 ms, at 60 Hz (a quarter of r22c's Frog frame
+     * intervals during the glides are 13 to 18 ms): recording_metrics' gates for that stroke hold, five
+     * changes or more (Gboard's six less one), no hold over 259 ms (Gboard's 242 + 17), changes at least 79
+     * ms apart but for a completion. Before, "we would work world" in 4 of these 15 runs (four changes,
+     * holds up to 250 ms). Now "we with would work world", or "well" for "with" with decodes of 50 ms
+     * and vsync +5 (the word kept back on i; Gboard's is "WI"). How far apart the device's decodes came is
+     * not measured (StripTrace's glideLive lines show it).
      */
     @Test fun aWordTheHoldKeepsBackShowsWhenTheHoldEnds() {
+        val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
+        val wrong = ArrayList<String>()
+        for (decodeMs in longArrayOf(8, 16, 25, 33, 50)) for (phase in doubleArrayOf(0.0, 5.0, 11.0)) {
+            val run = replay.run(GlideTestKit.recGlideStroke("world", null, phase), decodeMs = decodeMs, context = afterHello, phase = phase)
+            val holds = run.holds
+            val name = "world after hello, decodes of $decodeMs ms, vsync +$phase"
+            println("held back $name: $run | changes ${holds.changesMs.size}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
+            assertEquals("world", run.typed)
+            val words = run.words
+            val would = words.indexOf("would")
+            if (words.firstOrNull() != "we" || would < 1 || words.indexOf("work") < would) wrong.add("$name: $words")
+            val first = holds.changesMs.firstOrNull()
+            if (first == null || !firstInTime(first)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
+            if (holds.changesMs.size < 5) wrong.add("$name: ${holds.changesMs.size} changes")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 259.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            wrong.addAll(tooSoon(run).map { "$name: $it" })
+            if (words.lastOrNull() != "world") wrong.add("$name: ends ${words.lastOrNull()}")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * The same stroke with the touch-down handled 40 ms late and decodes of 50 ms, at 60 and 30 Hz: the
+     * replay that gives the device's three changes on the code before r22's review ("145:we 595:work
+     * 695:world", a 450 ms hold, and "178:we 545:work 645:world"), though not its timing (the device's
+     * "work" came at 398 ms). The first change is then 145 ms after the touch, and five changes do not fit
+     * before the lift at the cadence's turns: four in three of the four runs ("we would work world", holds
+     * of 234 to 334 ms), five at 30 Hz with vsync +0. Kept at four changes or more, no hold over 339 ms
+     * (r21c's dark limit), changes at least 79 ms apart but for a completion, the last word the one the lift
+     * types.
+     */
+    @Test fun aWordTheHoldKeepsBackShowsWhenTheHoldEndsAfterALateTouchDown() {
         val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
         val wrong = ArrayList<String>()
         for (frameMs in doubleArrayOf(1000.0 / 60, 1000.0 / 30)) for (phase in doubleArrayOf(0.0, 11.0)) {
             val st = GlideTestKit.recGlideStroke("world", null, phase)
             val paced = GlideTestKit.PacedStroke(st.samples, GlideTestKit.frameBatches(st.samples, frameMs, phase), st.liftAt)
-            val run = replay.run(paced, decodeMs = 50, context = afterHello, phase = phase, handledLag = 40, frameMs = frameMs, mainBusyMs = 40)
+            val run = replay.run(paced, decodeMs = 50, context = afterHello, phase = phase, handledLag = 40, frameMs = frameMs)
             val holds = run.holds
-            val name = "world, main thread busy 40 ms, decodes of 50 ms, ${LiveGate.f0(1000.0 / frameMs)} Hz, vsync +$phase"
+            val name = "world, handled +40 ms, decodes of 50 ms, ${LiveGate.f0(1000.0 / frameMs)} Hz, vsync +$phase"
             println("held back $name: $run | changes ${holds.changesMs.size}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
             assertEquals("world", run.typed)
             val words = run.words
