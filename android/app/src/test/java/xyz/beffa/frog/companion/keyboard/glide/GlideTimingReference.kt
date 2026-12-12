@@ -104,4 +104,76 @@ object GlideTimingReference {
         /** recording_metrics' ONSET gate: Frog's touch to trail within this of Gboard's, per stroke and theme. */
         const val GATE_MS = 17
     }
+
+    /**
+     * r22d's rec_glide stroke 2 ('world' after 'hello', the scripted path [GlideTestKit.recGlideStroke]
+     * draws), from the recordings' frames, in ms from the touch (the first frame with the key preview).
+     * Frog's frames came in pairs about 16 ms apart with 40 to 95 ms between pairs (Gboard's every 15 to
+     * 48 ms): its main thread was busy between them, from about 90 ms in dark and 180 ms in light.
+     */
+    object R22dStroke2 {
+        val FROG_FRAMES_LIGHT = longArrayOf(-34, 0, 26, 50, 75, 111, 133, 167, 184, 225, 244, 284, 300, 315, 362, 374, 426, 442, 500, 516, 582, 598, 661, 677, 747, 765, 834, 851)
+        val FROG_FRAMES_DARK = longArrayOf(-32, 0, 23, 44, 70, 83, 131, 149, 187, 205, 252, 265, 314, 330, 379, 392, 442, 458, 516, 533, 628, 662, 731, 785, 812, 893)
+
+        /** Frog's live word as recorded, (first frame showing it, word). */
+        val FROG_LIGHT = listOf(133L to "we", 374L to "work", 582L to "world")
+        val FROG_DARK = listOf(131L to "we", 314L to "would", 442L to "work", 628L to "world")
+
+        /** Gboard's changes before the lift ("we WI Wii wit with workhorse" light, "we WI would world work world" dark). */
+        val GBOARD_LIGHT_MS = listOf(115, 212, 326, 406, 532, 706)
+        val GBOARD_DARK_MS = listOf(76, 186, 307, 433, 539, 650)
+
+        /** recording_metrics' LIVE HOLD gate on this stroke: Gboard's longest hold + 17 ms. */
+        const val HOLD_GATE_LIGHT = 266.0
+        const val HOLD_GATE_DARK = 321.0
+
+        /** How far (ms) the recording's touch frame comes after the DOWN, as the replays that reproduce it take it. */
+        const val SCREEN_MS = 30L
+
+        /**
+         * recording_metrics' LIVE CHANGES gate on the first change, Gboard's usual one + 17 ms: 115 ms light
+         * (r21c 124 and 111, r22c 115 and 123); r22d dark's 76 is an outlier no replay of Frog's onset reaches.
+         */
+        const val FIRST_GATE_MS = 115L + 17L
+
+        /** One [LiveReplay.run] timing: the worker's first decode, the rest, the touch-down's lag, the vsync phase, and whether the next-word context is there. */
+        class Timing(val firstDecodeMs: Long, val decodeMs: Long, val handledLag: Long, val phase: Double, val context: Boolean) {
+            override fun toString(): String = "first decode $firstDecodeMs, decodes $decodeMs, +$handledLag, vsync +$phase${if (context) ", context" else ""}"
+        }
+
+        /**
+         * Every timing of a grid (the first decode 50, 120, 170, 200, 230, 260 or 290 ms, decodes of 33, 50 and
+         * 66 ms, the touch-down handled 0, 15 or 30 ms late, vsyncs 0, 5 or 11 ms after the DOWN, with and
+         * without the context) under which the code before r23 (gboard/r23-base) gives the dark recording's
+         * stroke 2 frame for frame with [busy] of [FROG_FRAMES_DARK] ([seen]: "131:we 314:would 442:work
+         * 628:world"); 18 of 378. Light has none: its words come back ("we work world") only with "work" 52 ms
+         * or more late (426 against 374), so no light replay reproduces the device.
+         */
+        val DARK_REPLAYS = listOf(
+            Timing(50, 50, 15, 11.0, false), Timing(50, 50, 15, 11.0, true),
+            Timing(120, 33, 15, 5.0, false), Timing(120, 33, 15, 5.0, true),
+            Timing(120, 33, 15, 11.0, false), Timing(120, 33, 15, 11.0, true),
+            Timing(120, 33, 30, 5.0, false), Timing(120, 33, 30, 5.0, true),
+            Timing(120, 50, 30, 0.0, false),
+            Timing(170, 33, 15, 5.0, false), Timing(170, 33, 15, 5.0, true),
+            Timing(170, 33, 15, 11.0, false), Timing(170, 33, 15, 11.0, true),
+            Timing(170, 50, 15, 0.0, false), Timing(170, 50, 30, 0.0, false), Timing(170, 66, 30, 0.0, false),
+            Timing(200, 33, 15, 0.0, false), Timing(200, 50, 15, 0.0, false),
+        )
+
+        /**
+         * The main thread busy between [frames]' pairs, for [LiveReplay.run]'s mainBusy (ms from the DOWN):
+         * from just after a frame followed by a gap of 40 ms or more (past the first 60 ms) to a frame
+         * before the next one, the screen [SCREEN_MS] behind the DOWN.
+         */
+        fun busy(frames: LongArray): List<LongRange> =
+            (1 until frames.size).filter { frames[it] - frames[it - 1] >= 40 && frames[it - 1] >= 60 }
+                .map { (frames[it - 1] + 1 + SCREEN_MS) until (frames[it] - 16 + SCREEN_MS) }
+
+        /** [run]'s changes as the recording would show them: (the first of [frames] showing each, word). */
+        fun seen(run: LiveReplay.Run, frames: LongArray): List<Pair<Long, String>> = run.shown.map { s ->
+            val t = s.at - run.down - SCREEN_MS
+            (frames.firstOrNull { it >= t } ?: t) to s.word
+        }
+    }
 }

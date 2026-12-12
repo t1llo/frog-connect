@@ -44,6 +44,8 @@ class LiveReplay(
         val answers: List<Pair<Long, String?>>,
         val typed: String?,
         val offered: List<String>,
+        /** Each decode [GlideLiveGuess.next] read, with when it was handed over and the answer it gave. */
+        val decodes: List<Triple<Long, GlideLiveGuess.Decode, String?>> = emptyList(),
     ) {
         val words: List<String> get() = shown.map { it.word }
 
@@ -59,8 +61,12 @@ class LiveReplay(
      * Replays [stroke] (its samples handed over in its batches, lifted at its [GlideTestKit.PacedStroke.liftAt])
      * with live decodes of [decodeMs] each, in [languages] ([GlideLiveGuess.reset]), [hidden] the words the
      * strip must not show, [context] the next-word context, vsyncs [phase] ms after the DOWN and
-     * [frameMs] apart (60 Hz by default; 30 Hz for a device that draws every other vsync), and the DOWN
-     * handed to the view [handledLag] ms after its event time ([GlideInput.down]'s handledAt).
+     * [frameMs] apart (60 Hz by default; 30 Hz for a device that draws every other vsync), the DOWN
+     * handed to the view [handledLag] ms after its event time ([GlideInput.down]'s handledAt), and the main
+     * thread busy through [mainBusy] (ms from the DOWN, each start inclusive, end exclusive): whatever falls
+     * due on it then (a batch of moves, a decode's result, a timer, a frame) runs when the span ends, and the
+     * worker goes on decoding meanwhile ([GlideTimingReference.R22dStroke2.busy] makes r22d's pattern); the
+     * worker's first decode of the stroke takes [firstDecodeMs].
      */
     fun run(
         stroke: GlideTestKit.PacedStroke,
@@ -71,9 +77,24 @@ class LiveReplay(
         phase: Double = 0.0,
         handledLag: Long = 0L,
         frameMs: Double = 1000.0 / 60,
+        mainBusy: List<LongRange> = emptyList(),
+        firstDecodeMs: Long = decodeMs,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
+        /** When the main thread is free at or after [t]. */
+        fun free(t: Long): Long {
+            var at = t
+            var moved = true
+            while (moved) {
+                moved = false
+                for (span in mainBusy) if (at - down in span) {
+                    at = down + span.last + 1
+                    moved = true
+                }
+            }
+            return at
+        }
         fun vsync(k: Int): Long = down + ceil(phase + k * frameMs).toLong()
         /** The first vsync at or after [t]. */
         fun vsyncFrom(t: Long): Long {
@@ -85,6 +106,7 @@ class LiveReplay(
         val shown = ArrayList<Shown>()
         val decided = ArrayList<Pair<Long, String>>()
         val answers = ArrayList<Pair<Long, String?>>()
+        val decodes = ArrayList<Triple<Long, GlideLiveGuess.Decode, String?>>()
         var typed: String? = null
         var offered = emptyList<String>()
         var now = down
@@ -97,6 +119,9 @@ class LiveReplay(
         var runningStart = 0L
         var runningEnd = Long.MAX_VALUE
         var waiting: Pair<GlideStroke, Int>? = null
+        // Results the worker posted while the main thread was busy, handed over when it is free.
+        val posted = ArrayList<Pair<Int, GlideLiveGuess.Decode>>()
+        var postedAt = Long.MAX_VALUE
         // The main thread's pending work: the onset's frame callback and cap, the due word, a strip rebuild.
         var onsetFrameAt = Long.MAX_VALUE
         var capAt = Long.MAX_VALUE
@@ -109,10 +134,11 @@ class LiveReplay(
         var drawn: String? = null
         lateinit var input: GlideInput
 
+        var started = 0
         fun startWorker(item: Pair<GlideStroke, Int>) {
             running = item
             runningStart = now
-            runningEnd = now + decodeMs
+            runningEnd = now + if (started++ == 0) firstDecodeMs else decodeMs
         }
 
         fun decode(st: GlideStroke, time: Long): GlideLiveGuess.Decode =
@@ -161,9 +187,11 @@ class LiveReplay(
                     }
                 }
                 waiting = null
-                val w = guess.next(decode(st, now), now)
+                val d = decode(st, now)
+                val w = guess.next(d, now)
                 scheduleDue()
                 answers.add(now to w)
+                decodes.add(Triple(now, d, w))
                 if (w != null) decided.add(now to w)
                 return w
             }
@@ -218,32 +246,61 @@ class LiveReplay(
         input.enabled = true
         input.down(0, s.xs[0], s.ys[0], down, letterKey = true, handledAt = down + handledLag)
 
+        /** The worker's [result] for [ticket] handed to the main thread ([GlideEngine.decodeLive]'s post). */
+        fun deliver(ticket: Int, result: GlideLiveGuess.Decode) {
+            if (requests.deliver(ticket) && input.isGliding) {
+                val w = guess.next(result, now)
+                scheduleDue()
+                answers.add(now to w)
+                decodes.add(Triple(now, result, w))
+                if (w != null) {
+                    decided.add(now to w)
+                    onset.word(w)
+                }
+            }
+        }
+
         /** Runs everything due up to [to] in time order, the vsync's own work last at its time. */
         fun advance(to: Long) {
             while (true) {
                 val timerAt = if (timer.at == GlideInput.NO_TIMER) Long.MAX_VALUE else timer.at
-                val t = minOf(minOf(timerAt, runningEnd, dueAt, capAt), minOf(onsetFrameAt, ribbonAt, stripAt))
+                val t = minOf(minOf(timerAt, runningEnd, dueAt, capAt), minOf(onsetFrameAt, ribbonAt, stripAt), postedAt)
                 if (t > to) break
                 now = t
+                // The main thread's work waits for the end of a busy span; the worker's does not.
+                val freeAt = free(t)
+                if (freeAt != t && t != runningEnd) {
+                    if (timerAt == t) timer.schedule(freeAt)
+                    if (dueAt == t) dueAt = freeAt
+                    if (capAt == t) capAt = freeAt
+                    if (onsetFrameAt == t) onsetFrameAt = freeAt
+                    if (ribbonAt == t) ribbonAt = freeAt
+                    if (stripAt == t) stripAt = freeAt
+                    if (postedAt == t) postedAt = freeAt
+                    continue
+                }
                 when (t) {
                     runningEnd -> {
                         val (st, ticket) = running!!
                         running = null
                         runningEnd = Long.MAX_VALUE
                         val result = decode(st, runningStart)
-                        if (requests.deliver(ticket) && input.isGliding) {
-                            val w = guess.next(result, now)
-                            scheduleDue()
-                            answers.add(now to w)
-                            if (w != null) {
-                                decided.add(now to w)
-                                onset.word(w)
-                            }
+                        if (freeAt == t) {
+                            deliver(ticket, result)
+                        } else {
+                            posted.add(ticket to result)
+                            postedAt = minOf(postedAt, freeAt)
                         }
                         waiting?.let {
                             waiting = null
                             startWorker(it)
                         }
+                    }
+                    postedAt -> {
+                        postedAt = Long.MAX_VALUE
+                        val all = ArrayList(posted)
+                        posted.clear()
+                        for ((ticket, result) in all) deliver(ticket, result)
                     }
                     timerAt -> timer.runUntil(input, t)
                     // The onset's frame callback runs before a due word's message at the same ms (the
@@ -288,19 +345,22 @@ class LiveReplay(
         var x = s.xs[0]
         var y = s.ys[0]
         for (b in stroke.batches) {
-            advance(b.at - 1)
-            now = b.at
+            // Moves that come while the main thread is busy reach it together when it is free.
+            val at = free(b.at)
+            if (at - 1 > now) advance(at - 1)
+            now = at
             if (input.startMove(0, blocked = false)) {
                 for (i in 0 until b.size) input.sample(b.xs[i], b.ys[i], b.ts[i])
                 input.finishMove(b.ts[b.size - 1])
             }
             x = b.xs[b.size - 1]
             y = b.ys[b.size - 1]
-            advance(b.at)
+            advance(at)
         }
-        advance(stroke.liftAt - 1)
-        now = stroke.liftAt
+        val liftAt = free(stroke.liftAt)
+        if (liftAt - 1 > now) advance(liftAt - 1)
+        now = liftAt
         input.up(0, x, y, stroke.liftAt)
-        return Run(down, stroke.liftAt, shown, decided, answers, typed, offered)
+        return Run(down, stroke.liftAt, shown, decided, answers, typed, offered, decodes)
     }
 }
