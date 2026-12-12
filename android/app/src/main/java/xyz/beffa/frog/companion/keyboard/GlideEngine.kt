@@ -181,6 +181,10 @@ class GlideEngine internal constructor(
      */
     fun decodeLive(stroke: GlideStroke, context: GestureDecoder.Context?, onResult: (GlideLiveGuess.Decode) -> Unit) {
         val ticket = live.request(stroke)
+        // With StripTrace on: a `task name=glideLive` line per decode run (one replaced while it waited has
+        // none), and `task name=glideLiveResult` for its result on the main thread (wait: the time it waited
+        // there; ms: the live word and the strip's work with it). No letters are logged.
+        val queued = StripTrace.stamp()
         worker.removeCallbacksAndMessages(LIVE)
         worker.postAtTime({
             val current = indexes ?: return@postAtTime
@@ -190,10 +194,15 @@ class GlideEngine internal constructor(
                 workerDecoderFor = current
             }
             val decoder = workerDecoder ?: return@postAtTime
-            val result = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
+            var decoded: GlideLiveGuess.Decode? = null
+            StripTrace.task(LIVE_TASK, queued) {
+                decoded = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
+            }
+            val result = decoded ?: return@postAtTime
+            val posted = StripTrace.stamp()
             main.post {
                 if (!live.deliver(ticket)) return@post
-                onResult(result)
+                StripTrace.task(LIVE_RESULT_TASK, posted) { onResult(result) }
             }
         }, LIVE, SystemClock.uptimeMillis())
     }
@@ -252,6 +261,9 @@ class GlideEngine internal constructor(
     companion object {
         private const val TAG = "FrogGlide"
         private val LIVE = Any()
+        /** [StripTrace] task names of a live decode and of its result on the main thread ([decodeLive]). */
+        private const val LIVE_TASK = "glideLive"
+        private const val LIVE_RESULT_TASK = "glideLiveResult"
         /** Typed this often before a word the dictionary lacks glides too. */
         internal const val LEARNED_MIN_COUNT = 3
     }
