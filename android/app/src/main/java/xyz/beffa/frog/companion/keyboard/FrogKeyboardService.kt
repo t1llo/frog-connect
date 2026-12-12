@@ -255,7 +255,7 @@ class FrogKeyboardService :
     }
     /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]). */
     private val glideLoneWord = GlideLoneWord()
-    /** [GlideRules.LONE_WORD_MS] after the lift: the strip gets the word's alternatives. */
+    /** At [GlideLoneWord.dueAt] (on [mainHandler]): the strip gets the glided word's alternatives. */
     private val glideLoneWordEnd = Runnable { if (glideLoneWord.end()) refreshStrip() }
     /**
      * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
@@ -3682,7 +3682,7 @@ class FrogKeyboardService :
     /** The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's alternatives now. */
     private fun endGlideLoneWord(refresh: Boolean = true) {
         if (!glideLoneWord.end()) return
-        strip?.removeCallbacks(glideLoneWordEnd)
+        mainHandler.removeCallbacks(glideLoneWordEnd)
         if (refresh) refreshStrip()
     }
 
@@ -3721,6 +3721,8 @@ class FrogKeyboardService :
     }
 
     override fun onGlideEnd(stroke: GlideStroke): Boolean {
+        // The lift is handled now: the typed word's alternatives are due GlideRules.LONE_WORD_MS from here.
+        val handledAt = SystemClock.uptimeMillis()
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
         val engine = glideEngine ?: return false
@@ -3748,8 +3750,9 @@ class FrogKeyboardService :
         // The glide is input (its first live word did this already, unless none showed before the lift).
         glideIsInput()
         // What precedes the glided word once the word before it is finished (a composing word ends in a
-        // letter), and the words before it for the suggestion history.
-        val raw = ic.getTextBeforeCursor(CONTEXT_CHARS, 0) ?: ""
+        // letter), and the words before it for the suggestion history: the mirror's while it follows the
+        // cursor, so the lift's commit and frames wait for no editor read.
+        val raw = GlideContextRead.atLift(beforeCursor, ic, composing, CONTEXT_CHARS) ?: ""
         val before: CharSequence = if (composing.isNotEmpty()) composing.toString() else raw
         val space = GlideRules.needsLeadingSpace(before)
         ic.beginBatchEdit()
@@ -3776,10 +3779,11 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
-        // The typed word alone on the strip for its first frames, then its alternatives: the time alone
-        // starts with the rebuild that first shows it (glideStripSlots).
-        glideLoneWord.lifted(word)
-        strip?.removeCallbacks(glideLoneWordEnd)
+        // The typed word alone on the strip for its first frames, then its alternatives: LONE_WORD_MS from
+        // the handled lift, and a frame at the least from the rebuild that first shows it, which arms the
+        // timer (glideStripSlots), so a lift whose first frame comes late still draws the word alone.
+        glideLoneWord.lifted(word, handledAt)
+        mainHandler.removeCallbacks(glideLoneWordEnd)
         refreshStrip()
         return true
     }
@@ -4049,14 +4053,14 @@ class FrogKeyboardService :
         // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages,
         // nor when the blocklist flags it or the person removed it from the strip.
         val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
-        // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another.
-        // This rebuild is the first to show it alone (0 ms): its time counts from here.
-        val alone = glideLoneWord.sinceShown(word, SystemClock.uptimeMillis())
-        if (alone == 0L) strip?.let {
-            it.removeCallbacks(glideLoneWordEnd)
-            it.postDelayed(glideLoneWordEnd, GlideRules.LONE_WORD_MS)
+        // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another
+        // or its time is up. The first rebuild to show it alone sets its minimum and arms the timer.
+        val left = glideLoneWord.msLeft(word, SystemClock.uptimeMillis())
+        if (left > 0L) {
+            mainHandler.removeCallbacks(glideLoneWordEnd)
+            mainHandler.postAtTime(glideLoneWordEnd, glideLoneWord.dueAt)
         }
-        return GlideRules.afterLiftSlots(word, alternatives, emoji, alone)
+        return GlideRules.afterLiftSlots(word, alternatives, emoji, left)
     }
 
     // Password managers ----------------------------------------------------------------------------

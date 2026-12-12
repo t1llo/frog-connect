@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import xyz.beffa.frog.companion.keyboard.BeforeCursorMirror
+import xyz.beffa.frog.companion.keyboard.TextRules
+import xyz.beffa.frog.companion.keyboard.TypingContext
 import java.lang.reflect.Proxy
 
 /** [GlideContextRead]: where a glide's next-word context comes from at its touch-down. */
@@ -80,5 +82,145 @@ class GlideContextReadTest {
         assertEquals(text, GlideContextRead.late(fresh, ic.connection, 64).toString())
         assertEquals(2, ic.reads)
         assertNull(GlideContextRead.late(fresh, null, 64))
+    }
+
+    /**
+     * What FrogKeyboardService.onGlideEnd works out from the text before the cursor: the leading space
+     * ([GlideRules.needsLeadingSpace] of the composing word, else of that text), and the glided word's
+     * context for the history (TextRules.typingContext, with the space when one goes in).
+     */
+    private fun lift(raw: CharSequence, composing: String): Pair<Boolean, TypingContext> {
+        val before: CharSequence = if (composing.isNotEmpty()) composing else raw
+        val space = GlideRules.needsLeadingSpace(before)
+        return space to TextRules.typingContext(if (space) "$raw " else raw)
+    }
+
+    /**
+     * r23: at the lift, while the mirror tracks the cursor and knows the text, the glide asks the editor
+     * nothing: the text is the mirror's, exactly what getTextBeforeCursor(64) returns (its last 64 chars,
+     * the word being composed on the end), so the leading space and the glided word's context come out the
+     * same as from the editor.
+     */
+    @Test fun atTheLiftTheMirrorStandsInForTheEditorRead() {
+        val cases = listOf(
+            // A glide after a glide: the last glided word, no space yet.
+            "Hi there. see you" to "",
+            // After a space, and at the start of a sentence.
+            "see you " to "",
+            "Done. " to "",
+            // Text longer than one read: the read's last 64 chars.
+            "This is a rather long line of text that goes on well past one read of sixty four chars, then some" to "",
+            // A word being composed when the glide went down ("we" then a glide).
+            "and so " to "we",
+            "a much longer sentence typed before the composed word, more than sixty four chars " to "therefo",
+            // After "@": glued to the text before it.
+            "mail me@" to "",
+        )
+        for ((text, composing) in cases) {
+            val editor = text + composing
+            val ic = CountingConnection(editor)
+            val mirror = BeforeCursorMirror()
+            mirror.restart(text.length, text.length)
+            mirror.remember(text, requested = 64, cursor = text.length)
+            // The mirror follows the keyboard's own edits from there: more typed text, then the composing word.
+            if (composing.isNotEmpty()) mirror.composing(composing.length)
+            val read = GlideContextRead.atLift(mirror, ic.connection, composing, 64)
+            val label = "'$text' + '$composing'"
+            assertEquals(label, 0, ic.reads)
+            val expected = editor.substring((editor.length - 64).coerceAtLeast(0))
+            assertEquals(label, expected, read.toString())
+            assertEquals(label, lift(expected, composing), lift(read!!, composing))
+        }
+        // Known across the keyboard's own commits: the glided word and its space.
+        val ic = CountingConnection("")
+        val mirror = BeforeCursorMirror()
+        mirror.restart(0, 0)
+        mirror.remember("", requested = 64, cursor = 0)
+        mirror.committed("hello")
+        mirror.committed(" ")
+        mirror.committed("world")
+        assertEquals("hello world", GlideContextRead.atLift(mirror, ic.connection, "", 64).toString())
+        assertEquals(0, ic.reads)
+    }
+
+    /**
+     * When the mirror does not track the cursor, or tracks it without its text, the lift reads the editor
+     * once, as before r23, and the mirror keeps that read, so the next glide asks nothing; a word being
+     * composed is the mirror's too then (the text before it). No editor, no text.
+     */
+    @Test fun withoutTheTextTheLiftReadsTheEditorOnceAndWarmsTheMirror() {
+        val text = "see you "
+        val ic = CountingConnection(text)
+        val mirror = BeforeCursorMirror()
+        mirror.restart(text.length, text.length)
+        assertNull(GlideContextRead.atStart(mirror))
+        assertEquals(text, GlideContextRead.atLift(mirror, ic.connection, "", 64).toString())
+        assertEquals(1, ic.reads)
+        assertEquals(text, GlideContextRead.atLift(mirror, ic.connection, "", 64).toString())
+        assertEquals(1, ic.reads)
+
+        // Not tracking (an own edit it did not follow): the editor every time.
+        val lost = BeforeCursorMirror()
+        lost.restart(text.length, text.length)
+        lost.remember(text, requested = 64, cursor = text.length)
+        lost.clear()
+        assertEquals(text, GlideContextRead.atLift(lost, ic.connection, "", 64).toString())
+        assertEquals(2, ic.reads)
+
+        // A word being composed over unknown text: the read covers it, and the mirror keeps what is before it.
+        val composed = CountingConnection("see you th")
+        val m = BeforeCursorMirror()
+        m.restart(8, 8)
+        m.composing(2)
+        assertEquals("see you th", GlideContextRead.atLift(m, composed.connection, "th", 64).toString())
+        assertEquals(1, composed.reads)
+        assertEquals("see you ", m.known().toString())
+
+        // A selection: the editor (the mirror holds the text before a collapsed cursor).
+        val selected = BeforeCursorMirror()
+        selected.restart(4, 8)
+        assertEquals(text, GlideContextRead.atLift(selected, ic.connection, "", 64).toString())
+        assertEquals(3, ic.reads)
+        assertNull(GlideContextRead.atLift(BeforeCursorMirror().apply { restart(0, 0) }, null, "", 64))
+    }
+
+    /**
+     * r23 review: the mirror's text ends before the word it counts as being composed. When that count is
+     * not the service's composing word (a word finished without the mirror being told, or one composed it
+     * did not follow), the mirror's text plus the service's word is not what precedes the cursor: the lift
+     * reads the editor then, so the leading space is decided on the real text ("hello" + glide gives
+     * "hello there", never "hellothere").
+     */
+    @Test fun aComposingWordTheMirrorCountsOtherwiseReadsTheEditor() {
+        val text = "This is a sentence long enough for the mirror to know it. "
+        // The mirror counts "hello" as being composed; the service composes nothing.
+        val ic = CountingConnection(text + "hello")
+        val mirror = BeforeCursorMirror()
+        mirror.restart(text.length, text.length)
+        mirror.remember(text, requested = 64, cursor = text.length)
+        mirror.composing(5)
+        assertEquals(5, mirror.composingLength)
+        val read = GlideContextRead.atLift(mirror, ic.connection, "", 64)
+        assertEquals(1, ic.reads)
+        assertEquals((text + "hello").takeLast(64), read.toString())
+        assertEquals(true, lift(read!!, "").first)
+
+        // The service composes "we", the mirror counts another length: the editor, its text kept before the word.
+        val ic2 = CountingConnection(text + "we")
+        val m2 = BeforeCursorMirror()
+        m2.restart(text.length, text.length)
+        m2.remember(text, requested = 64, cursor = text.length)
+        m2.composing(3)
+        assertEquals((text + "we").takeLast(64), GlideContextRead.atLift(m2, ic2.connection, "we", 64).toString())
+        assertEquals(1, ic2.reads)
+
+        // The counts agree: the mirror stands in, no read.
+        val ic3 = CountingConnection(text + "we")
+        val m3 = BeforeCursorMirror()
+        m3.restart(text.length, text.length)
+        m3.remember(text, requested = 64, cursor = text.length)
+        m3.composing(2)
+        assertEquals((text + "we").takeLast(64), GlideContextRead.atLift(m3, ic3.connection, "we", 64).toString())
+        assertEquals(0, ic3.reads)
     }
 }

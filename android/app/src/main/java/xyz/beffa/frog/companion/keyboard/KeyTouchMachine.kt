@@ -421,8 +421,10 @@ class KeyTouchMachine<S : Any>(
     }
 
     /**
-     * The glide on [id] shows (its trail appears): its key lets go silently, press and preview gone, an
-     * older finger's kept bubble too.
+     * The glide on [id] shows its trail: its key lets go silently, press and preview gone, an older
+     * finger's kept bubble too. KeyboardView calls it in the frame the trail's ribbon first draws in (r23,
+     * GlideKeyHold: the bubble stays through the frame of recognition and the trail's hold), or at the
+     * show when no ribbon will draw.
      */
     fun glideShown(id: Int) {
         val p = find(id) ?: return

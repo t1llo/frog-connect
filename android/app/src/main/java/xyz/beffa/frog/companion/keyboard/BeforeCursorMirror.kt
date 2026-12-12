@@ -270,6 +270,9 @@ class BeforeCursorMirror(clock: () -> Long = ::monotonicMillis) {
     val expectedStart: Int get() = expected.start
     val expectedEnd: Int get() = expected.end
 
+    /** The length of the word being composed as the keyboard's own edits left it (0 for none): [known] is the text before it. */
+    val composingLength: Int get() = expected.composingLength
+
     /** A new field, with its selection at [selStart]..[selEnd] and its text not read yet. */
     fun restart(selStart: Int, selEnd: Int) {
         edits++
