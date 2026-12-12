@@ -1948,11 +1948,10 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         // The layers recorded ahead for this very panel are its pop-in's: its first frame only composites them.
         val ready = prepared.open(panel, dx, dy, items, popRecorded)
         if (!ready && popRecorded) releasePopIn()
-        // A panel replaced before its reveal lets its bubble go first.
-        if (reveal.isOpen) reveal.close(pool, SystemClock.uptimeMillis())
         choicesPanel = panel
         setChoices(panel, dx, dy, items)
-        reveal.show(SystemClock.uptimeMillis(), pointerId)
+        // A panel replaced before its reveal lets its bubble go first.
+        reveal.show(SystemClock.uptimeMillis(), pointerId, pool)
         popTraceCount = 0
         // A panel still lingering is replaced: its close is done.
         panelClose.done()
@@ -2024,7 +2023,7 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
     fun hideChoices(linger: Boolean = false, onClosed: Runnable? = null, onLastFrame: Runnable? = null): Boolean {
         if (choicesPanel == null) return false
         // A panel never drawn yet (lifted within its show lag) has no frames to linger in: it goes at once.
-        if (linger && !reveal.isWaiting) {
+        if (linger && reveal.canLingerOnClose) {
             if (!panelClose.choiceTyped(onClosed, onLastFrame)) return false
             invalidate()
             return true

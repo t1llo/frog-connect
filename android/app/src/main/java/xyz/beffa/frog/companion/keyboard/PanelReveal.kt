@@ -27,12 +27,23 @@ class PanelReveal {
     /** Open and not yet drawn: its frames so far show the key's bubble and no panel. */
     val isWaiting: Boolean get() = isOpen && !popIn.isRevealed
 
-    /** A panel opened at [now] (uptime ms) for [pointerId]'s key. */
-    fun show(now: Long, pointerId: Int) {
+    /**
+     * The panel's close may linger its last frames ([KeyOverlay.hideChoices]): not while it waits for its
+     * first frame (lifted within [MoreKeysStyle.PANEL_SHOW_LAG_MS]), which has no frames to linger in.
+     */
+    val canLingerOnClose: Boolean get() = !isWaiting
+
+    /**
+     * A panel opened at [now] (uptime ms) for [pointerId]'s key. One it replaces lets a bubble still kept
+     * for it go from [pool] first. True if such a bubble went.
+     */
+    fun show(now: Long, pointerId: Int, pool: PreviewTiming.Pool): Boolean {
+        val dropped = isOpen && close(pool, now)
         popIn.reset(shownAt = now)
         isOpen = true
         owner = pointerId
         keptBubble = NO_POINTER
+        return dropped
     }
 
     /**

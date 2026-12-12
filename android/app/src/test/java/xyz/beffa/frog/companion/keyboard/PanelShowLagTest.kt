@@ -39,7 +39,7 @@ class PanelShowLagTest {
             // "e" down 300 ms before its long-press: its bubble held under pointer 0.
             pool.show(0, longPressAt - TouchConfig.LONG_PRESS_MS, keyId = 'e'.code, newTouch = true)
             // The long-press: the panel is shown, then the key's bubble hidden at once (KeyTouchMachine order).
-            reveal.show(longPressAt, pointerId = 0)
+            reveal.show(longPressAt, pointerId = 0, pool = pool)
             if (!reveal.keepsBubble(0, linger = false)) pool.release(0, longPressAt, linger = false)
             var hidden = false
             for (v in frames) {
@@ -132,7 +132,7 @@ class PanelShowLagTest {
         val reveal = PanelReveal()
         // No panel open: nothing is kept.
         assertFalse(reveal.keepsBubble(0, linger = false))
-        reveal.show(1_000L, pointerId = 0)
+        reveal.show(1_000L, pointerId = 0, pool = pool)
         assertTrue(reveal.isWaiting)
         // Another finger's bubble, or a lingering hide, goes as it would.
         assertFalse(reveal.keepsBubble(1, linger = false))
@@ -182,6 +182,135 @@ class PanelShowLagTest {
         assertEquals("choice:é", out.events.first { it.startsWith("choice:") })
         assertTrue(out.events.contains("hideMoreKeys"))
         assertFalse(machine.isMoreKeysOpen)
+    }
+
+    /**
+     * The overlay's side of the panel, as [KeyOverlay] wires it: bubbles in a [PreviewTiming.Pool], hides
+     * through [PanelReveal.keepsBubble], the panel opened with [PanelReveal.show] and closed at once unless
+     * [PanelReveal.canLingerOnClose] lets its last frames linger. [now] is the time of the event being handled.
+     */
+    private class OverlayFake : RecordingOutput() {
+        val pool = PreviewTiming.Pool(4)
+        val reveal = PanelReveal()
+        private val order = IntArray(4)
+        var now = 0L
+        var panelOpen = false
+            private set
+        var lingering = false
+            private set
+
+        override fun showPreview(pointer: Int, slot: Int) { pool.show(pointer, now, keyId = slot) }
+        override fun downPreview(pointer: Int, slot: Int) { pool.show(pointer, now, keyId = slot, newTouch = true) }
+        override fun hidePreview(pointer: Int, linger: Boolean) {
+            if (!reveal.keepsBubble(pointer, linger)) pool.release(pointer, now, linger)
+        }
+        override fun showMoreKeys(pointer: Int, slot: Int, items: List<String>, panel: MoreKeysPanel) {
+            super.showMoreKeys(pointer, slot, items, panel)
+            reveal.show(now, pointer, pool)
+            panelOpen = true
+            lingering = false
+        }
+        override fun hideMoreKeys() {
+            super.hideMoreKeys()
+            close(linger = false)
+        }
+        override fun closeMoreKeysAfterChoice() {
+            events += "closeAfterChoice"
+            close(linger = true)
+        }
+
+        private fun close(linger: Boolean) {
+            if (!panelOpen) return
+            if (linger && reveal.canLingerOnClose) {
+                lingering = true
+                return
+            }
+            reveal.close(pool, now)
+            panelOpen = false
+        }
+
+        /** The pop-in step ([NOT_OPEN] without a panel) and the bubbles drawn in a frame with vsync [v]. */
+        fun frame(v: Long): Pair<Int, Int> {
+            val step = if (panelOpen) reveal.frame(v, pool, v) else NOT_OPEN
+            return step to pool.drawOrder(v, order)
+        }
+    }
+
+    @Test fun aLiftWithinTheLagLeavesNeitherBubbleNorPanelThroughTheOverlaysPath() {
+        val board = RowKeys.standard()
+        val x = board.x(KeyType.CHAR, "e")
+        for (t in 1_300L until 1_317L) {
+            val out = OverlayFake()
+            val machine = KeyTouchMachine(board, out, TouchConfig(density = 1f))
+            val downAt = t - TouchConfig.LONG_PRESS_MS
+            out.now = downAt
+            machine.down(0, x, RowKeys.Y, downAt)
+            out.now = t
+            machine.onTimer(t)
+            assertTrue("long-press at $t", out.reveal.isWaiting)
+            // Kept for the panel's first frame, not released.
+            assertEquals("long-press at $t", 0, out.reveal.keptBubble)
+            val liftAt = t + 8
+            for (v in vsyncs(t + 1, 6)) {
+                if (v >= liftAt && out.panelOpen) {
+                    out.now = liftAt
+                    machine.up(0, x, RowKeys.Y, liftAt)
+                }
+                val (step, bubbles) = out.frame(v)
+                val what = "long-press at $t, frame at $v"
+                if (v < liftAt) {
+                    assertEquals(what, MoreKeysStyle.POP_IN_HIDDEN, step)
+                    assertEquals(what, 1, bubbles)
+                } else {
+                    // Closed at once (no lingering frames of a panel never drawn), its bubble gone with it.
+                    assertEquals(what, NOT_OPEN, step)
+                    assertEquals(what, 0, bubbles)
+                }
+            }
+            assertFalse("long-press at $t", out.panelOpen)
+            assertFalse("long-press at $t", out.lingering)
+            assertEquals("long-press at $t", PanelReveal.NO_POINTER, out.reveal.keptBubble)
+            assertEquals("long-press at $t", "choice:é", out.events.first { it.startsWith("choice:") })
+        }
+    }
+
+    @Test fun aLiftAfterTheRevealStillLingersThePanelsClose() {
+        val board = RowKeys.standard()
+        val x = board.x(KeyType.CHAR, "e")
+        val out = OverlayFake()
+        val machine = KeyTouchMachine(board, out, TouchConfig(density = 1f))
+        out.now = 1_000L
+        machine.down(0, x, RowKeys.Y, 1_000L)
+        out.now = 1_300L
+        machine.onTimer(1_300L)
+        for (v in vsyncs(1_301L, 4)) out.frame(v)
+        assertTrue(out.reveal.popIn.isRevealed)
+        assertTrue(out.reveal.canLingerOnClose)
+        out.now = 1_400L
+        machine.up(0, x, RowKeys.Y, 1_400L)
+        // A typed text choice closes through its lingering last frames, as before the show lag.
+        assertTrue(out.events.contains("closeAfterChoice"))
+        assertTrue(out.lingering)
+        assertTrue(out.panelOpen)
+        assertEquals(0, out.pool.visibleCount(1_400L))
+    }
+
+    @Test fun aPanelReplacedBeforeItsRevealReleasesItsKeptBubble() {
+        val pool = PreviewTiming.Pool(4)
+        val reveal = PanelReveal()
+        pool.show(0, 700L, keyId = 'e'.code, newTouch = true)
+        assertFalse(reveal.show(1_000L, pointerId = 0, pool = pool))
+        assertTrue(reveal.keepsBubble(0, linger = false))
+        assertEquals(1, pool.visibleCount(1_005L))
+        // Another long-press opens a panel before the first was drawn: the first one's bubble goes now.
+        assertTrue(reveal.show(1_005L, pointerId = 1, pool = pool))
+        assertEquals(PanelReveal.NO_POINTER, reveal.keptBubble)
+        assertEquals(0, pool.visibleCount(1_005L))
+        assertTrue(reveal.isWaiting)
+        assertFalse(reveal.canLingerOnClose)
+        // The new panel waits its own lag from its own show.
+        assertEquals(MoreKeysStyle.POP_IN_HIDDEN, reveal.frame(1_017L, pool, 1_017L))
+        assertEquals(0, reveal.frame(1_034L, pool, 1_034L))
     }
 
     private companion object {
