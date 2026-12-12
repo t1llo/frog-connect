@@ -122,26 +122,25 @@ class GlideEmojiTest {
     }
 
     /**
-     * r22: for [GlideRules.LONE_WORD_MS] after the lift the strip shows the typed word alone and centred,
-     * as the live word was, then the word's alternatives around its emoji, as ever ("helo | 🤗 | help",
-     * "works | 🌍 | worlds").
+     * r22: right after the lift the strip shows the typed word alone and centred, as the live word was,
+     * then the word's alternatives around its emoji, as ever ("helo | 🤗 | help", "works | 🌍 | worlds").
+     * r23: while some ms are left before they are due ([GlideLoneWord.msLeft]: [GlideRules.LONE_WORD_MS]
+     * after the handled lift, [GlideRules.LONE_MIN_SHOWN_MS] at the least after the first frame with it).
      */
     @Test fun theTypedWordShowsAloneForItsFirstFramesAfterTheLift() {
         val en = listOf(SuggestionLanguage.EN)
         val hello = GlideRules.withKeySpelling("hello", listOf("hello", "help", "hero"), en)
-        for (ms in listOf(0L, 16L, GlideRules.LONE_WORD_MS - 1)) {
+        for (ms in listOf(1L, GlideRules.LONE_MIN_SHOWN_MS, GlideRules.LONE_WORD_MS)) {
             assertEquals(GlideRules.liveSlots("hello"), GlideRules.afterLiftSlots("hello", hello, "🤗", ms))
         }
-        assertEquals(33L, GlideRules.LONE_WORD_MS)
-        for (ms in listOf(GlideRules.LONE_WORD_MS, 50L, Long.MAX_VALUE)) {
+        assertEquals(60L, GlideRules.LONE_WORD_MS)
+        for (ms in listOf(0L, -1L, Long.MIN_VALUE)) {
             val strip = GlideRules.afterLiftSlots("hello", hello, "🤗", ms)
             assertEquals(listOf("helo", "", "help"), strip.words)
             assertEquals("🤗", strip.emoji)
         }
-        val world = GlideRules.afterLiftSlots("world", listOf("world", "works", "worlds"), "🌍", GlideRules.LONE_WORD_MS)
+        val world = GlideRules.afterLiftSlots("world", listOf("world", "works", "worlds"), "🌍", 0L)
         assertEquals(listOf("works", "", "worlds"), world.words)
-        // A clock that went back (a lift time from another clock) is no lone word.
-        assertEquals(listOf("helo", "", "help"), GlideRules.afterLiftSlots("hello", hello, "🤗", -1L).words)
     }
 
     @Test fun theKeySpellingLeadsTheAlternativesWithAndWithoutAnEmoji() {
