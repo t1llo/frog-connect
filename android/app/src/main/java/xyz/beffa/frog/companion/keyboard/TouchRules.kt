@@ -277,11 +277,12 @@ object TouchRules {
  * three (r20c: t and h at 1066 ms light, t's label unfaded and its face at rest, t's bubble gone at its
  * lift at 1100). r21c shows two bubbles in 10 / 12 recorded frames (light / dark; longest runs 2), each
  * newer key's bubble in the frame that first shows it pressed. The older bubble goes at its own lift:
- * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), but a
- * word's last letter, rolled into a held space, which has no bubble, stays a median +68 / +60 ms after
- * the space's down (its own lift is 30 ms after it), so it lingers. The touch machine keeps that bubble
- * held in the pool (no release) and releases it at the older finger's lift: at once beside a newer
- * letter's bubble, else lingering.
+ * within about a frame beside a newer letter's bubble (median +16 / +12 ms after the lift), and so
+ * does a word's last letter rolled into a held space (r21c and r22c, 16 taps: gone a median 33 ms
+ * after the first frame with the space pressed, its lift being 30 ms after the space's down, with the
+ * space pressed and no bubble for a frame or two before the next letter's in 15). The touch machine
+ * keeps that bubble held in the pool (no release) and releases it at the older finger's lift: at once
+ * beside a newer letter's bubble or a held space, else lingering.
  * Every key is drawn normally again the moment it is let go if it showed a bubble; one without a
  * bubble keeps its pressed colour a little longer ([pressHoldMs], [pressAmount]), but a held space let
  * go by the next letter's down is at rest in that letter's first frame ([holdsAtNewerDown]).
@@ -393,7 +394,7 @@ object PreviewTiming {
      * A bubble its touch keeps after its key was typed (rollover: the older finger is still down) is
      * still held here, so a new touch's bubble, shown at its down in the same frame as its press, leaves
      * it alone; it is released when that finger lifts (at once while the newer touch's bubble is still
-     * up, held or lingering, else lingering, as beside a held space: [KeyTouchMachine] decides), so two
+     * up, held or lingering, or a newer space is held, else lingering: [KeyTouchMachine] decides), so two
      * show for each pair's overlap and never three.
      * Two held bubbles and a lingering one fit in a capacity of 3 or more. A finger sliding to a
      * neighbour moves its own bubble and removes nothing else.
