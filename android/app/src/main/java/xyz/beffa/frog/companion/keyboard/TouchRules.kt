@@ -355,6 +355,14 @@ object PreviewTiming {
     fun holdsAtNewerDown(type: KeyType, pad: Boolean): Boolean = type != KeyType.SPACE || pad
 
     /**
+     * The release time a key of [type] let go at [now] keeps for [pressAmount] (the view's
+     * `Slot.releasedAt`): [now], or 0 (idle at once) for one let go at a newer key's down ([atNewerDown])
+     * that [holdsAtNewerDown] says keeps no hold.
+     */
+    fun letGoAt(now: Long, type: KeyType, pad: Boolean, atNewerDown: Boolean): Long =
+        if (atNewerDown && !holdsAtNewerDown(type, pad)) 0L else now
+
+    /**
      * How pressed a key looks at [now]: 1 while [pressed]; a key without a preview keeps 1 for
      * [holdMs] ([pressHoldMs]) after [releasedAt] and is idle (-1) from then on, in one step. A key
      * that showed a preview ([previewed]) is idle the moment it is released: its face and label come

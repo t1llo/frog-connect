@@ -1214,8 +1214,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         override fun press(slot: Slot, down: Boolean) = this@KeyboardView.press(slot, down)
         // A held space typed by a newer key's down is drawn at rest in the frame of that key's press and
         // bubble (Gboard), not after its 8 ms hold in a later redraw.
-        override fun letGoAtNewerDown(slot: Slot) =
-            this@KeyboardView.press(slot, false, hold = PreviewTiming.holdsAtNewerDown(slot.key.type, layout.padStyle))
+        override fun letGoAtNewerDown(slot: Slot) = this@KeyboardView.press(slot, false, atNewerDown = true)
         override fun showPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot)
         override fun downPreview(pointer: Int, slot: Slot) = showPreviewFor(pointer, slot, newTouch = true)
         override fun hidePreview(pointer: Int, linger: Boolean) {
@@ -1509,14 +1508,17 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         super.onDetachedFromWindow()
     }
 
-    /** [slot] pressed or let go; let go with [hold] false it is idle at once (no [PreviewTiming.pressHoldMs]). */
-    private fun press(slot: Slot, down: Boolean, hold: Boolean = true) {
+    /**
+     * [slot] pressed or let go; let go at a newer key's down ([atNewerDown]) it may be idle at once, with
+     * no [PreviewTiming.pressHoldMs] ([PreviewTiming.letGoAt]).
+     */
+    private fun press(slot: Slot, down: Boolean, atNewerDown: Boolean = false) {
         if (down) {
             slot.releasedAt = 0L
             slot.pressed = true
         } else if (slot.pressed) {
             slot.pressed = false
-            slot.releasedAt = if (hold) SystemClock.uptimeMillis() else 0L
+            slot.releasedAt = PreviewTiming.letGoAt(SystemClock.uptimeMillis(), slot.key.type, layout.padStyle, atNewerDown)
         }
         // Runs in the next frame's animation phase, before that frame's traversal, which also draws the
         // overlay's invalidate() for a bubble shown in the same event: press and bubble land together.

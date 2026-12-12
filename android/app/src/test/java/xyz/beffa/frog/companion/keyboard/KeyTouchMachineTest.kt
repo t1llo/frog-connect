@@ -121,12 +121,16 @@ class KeyTouchMachineTest {
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) {
             pressCalls += "press:$slot:$down"
-            if (down) pressed += slot.toString() else if (pressed.remove(slot.toString())) letGoAt[slot.toString()] = clock
+            if (down) {
+                pressed += slot.toString()
+            } else if (pressed.remove(slot.toString())) {
+                letGoAt[slot.toString()] = PreviewTiming.letGoAt(clock, slot.key.type, pad = false, atNewerDown = false)
+            }
         }
         override fun letGoAtNewerDown(slot: Slot) {
             pressCalls += "letGo:$slot"
             if (pressed.remove(slot.toString())) {
-                letGoAt[slot.toString()] = if (PreviewTiming.holdsAtNewerDown(slot.key.type, pad = false)) clock else 0L
+                letGoAt[slot.toString()] = PreviewTiming.letGoAt(clock, slot.key.type, pad = false, atNewerDown = true)
             }
         }
         override fun showPreview(pointer: Int, slot: Slot) {

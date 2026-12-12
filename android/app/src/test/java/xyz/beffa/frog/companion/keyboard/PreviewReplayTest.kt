@@ -91,16 +91,18 @@ class PreviewReplayTest {
                         pressedBy[slot] = touch
                         pressedAt[touch] = now
                     } else {
-                        letGo(slot, hold = true)
+                        letGo(slot, atNewerDown = false)
                     }
                 }
-                override fun letGoAtNewerDown(slot: Int) =
-                    letGo(slot, hold = PreviewTiming.holdsAtNewerDown(board.keyOf(slot).type, pad = false))
-                private fun letGo(slot: Int, hold: Boolean) {
+                override fun letGoAtNewerDown(slot: Int) = letGo(slot, atNewerDown = true)
+                /** As KeyboardView: its release time ([PreviewTiming.letGoAt]) plus the hold it draws. */
+                private fun letGo(slot: Int, atNewerDown: Boolean) {
                     val touch = pressedBy.remove(slot) ?: return
                     letGoAt[touch] = now
                     val type = board.keyOf(slot).type
-                    restAt[touch] = now + if (!hold || type == KeyType.CHAR) 0L else PreviewTiming.pressHoldMs(type, pad = false)
+                    val releasedAt = PreviewTiming.letGoAt(now, type, pad = false, atNewerDown = atNewerDown)
+                    restAt[touch] = PreviewTiming.pressChangesAt(releasedAt, previewed = type == KeyType.CHAR, PreviewTiming.pressHoldMs(type, pad = false))
+                        .takeIf { it != 0L } ?: now
                 }
                 override fun downPreview(pointer: Int, slot: Int) {
                     val i = pool.show(pointer, now, keyId = board.keyOf(slot).text[0].code, newTouch = true)
@@ -357,12 +359,11 @@ class PreviewReplayTest {
 
     @Test fun rolloverDrawsTheSpaceAtRestInTheFrameThatFirstShowsTheNextLettersBubble() {
         // Gboard r21c and r22c rec_rollover: the held space's fill ends in the frame that first shows the
-        // next letter pressed with its bubble (12 of 12 taps, both themes), 30 ms before the space lifts:
-        // 2.2 recorded frames a tap. Frog r22c kept the space's 8 ms hold there, so that frame, when drawn
-        // within 8 ms of the down, still showed it pressed and its end waited for another redraw: 4.8 /
-        // 5.8 frames a tap. Every offset to the vsync, every phase of a 30 fps recording.
-        var taps = 0
-        var recorded = 0
+        // next letter pressed with its bubble (12 of 12 taps, both themes), 30 ms before the space lifts.
+        // Frog r22c kept the space's 8 ms hold there, so that frame, when drawn within 8 ms of the down,
+        // still showed it pressed and its end waited for another redraw. Every offset to the vsync. (With
+        // frames on time the space is then drawn pressed from its down to the next letter's, 70 ms; how
+        // many recorded frames that makes depends on the device's frames, which this cannot model.)
         for (t0 in 1_000L until 1_017L) {
             val touches = recRollover(t0)
             val replay = Replay(touches, 5_000L, viaMachine = true)
@@ -373,22 +374,8 @@ class PreviewReplayTest {
                 val rest = replay.restAt.getValue(touch)
                 assertEquals("t0 $t0 space at ${touch.down}", next.down, rest)
                 assertEquals("t0 $t0 space at ${touch.down}", bubble.firstFrame, replay.frameAtOrAfter(rest))
-                // Drawn pressed from the first frame after its down to the one before that frame.
-                val from = replay.frameAtOrAfter(replay.pressedAt.getValue(touch))
-                for (phase in 0 until 34) {
-                    var k = 0
-                    while (true) {
-                        val t = phase + k * 1000L / 30
-                        if (t > 5_000L) break
-                        if (t >= from && t < bubble.firstFrame) recorded++
-                        k++
-                    }
-                    taps++
-                }
             }
         }
-        val mean = recorded.toDouble() / taps
-        assertTrue("$mean recorded frames a space tap", mean in 2.2 - 1.0..2.2 + 1.0)
     }
 
     @Test fun rolloverKeepsAHeldKeysBubbleBesideTheNewerOneUntilItsOwnLift() {

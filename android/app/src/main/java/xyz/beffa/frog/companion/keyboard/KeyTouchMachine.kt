@@ -25,9 +25,10 @@ interface TouchOutput<S : Any> {
     /**
      * [slot]'s key was typed and let go at a newer key's down (rollover), in the same call that presses
      * the newer key and shows its bubble: [press] up, drawn at rest in that frame where
-     * [PreviewTiming.holdsAtNewerDown] says the key keeps no hold (the space bar), else as [press].
+     * [PreviewTiming.holdsAtNewerDown] says the key keeps no hold (the space bar), else as [press]
+     * ([PreviewTiming.letGoAt] with atNewerDown). No default, so no keyboard can miss it.
      */
-    fun letGoAtNewerDown(slot: S) = press(slot, false)
+    fun letGoAtNewerDown(slot: S)
     /** Finger [pointer]'s bubble shows [slot]: its own bubble moves along (a slide, a glide's follow). */
     fun showPreview(pointer: Int, slot: S)
     /**

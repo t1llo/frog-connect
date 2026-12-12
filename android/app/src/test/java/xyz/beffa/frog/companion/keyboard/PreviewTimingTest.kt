@@ -367,6 +367,12 @@ class PreviewTimingTest {
             assertTrue(type.name, PreviewTiming.holdsAtNewerDown(type, pad = false))
         }
         for (type in KeyType.entries) assertTrue("pad ${type.name}", PreviewTiming.holdsAtNewerDown(type, pad = true))
+        // The release time the view keeps (Slot.releasedAt): 0, idle at once, only for that space.
+        assertEquals(0L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = false, atNewerDown = true))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = false, atNewerDown = false))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.SPACE, pad = true, atNewerDown = true))
+        assertEquals(1_000L, PreviewTiming.letGoAt(1_000, KeyType.DELETE, pad = false, atNewerDown = true))
+        assertEquals(-1f, PreviewTiming.pressAmount(false, 0L, 1_000, previewed = false, holdMs = 8L))
     }
 
     @Test fun nothingDimsAtRestOrOnTheTrackpad() {
