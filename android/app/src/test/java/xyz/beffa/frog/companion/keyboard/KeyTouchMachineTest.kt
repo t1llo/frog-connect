@@ -93,6 +93,8 @@ class KeyTouchMachineTest {
     private val aims = ArrayList<String>()
     /** Each preview hidden: "now" or "linger". */
     private val previewHides = ArrayList<String>()
+    /** Every press and down bubble, in call order: "press:key:true", "downPreview:pointer:key". */
+    private val pressCalls = ArrayList<String>()
     private lateinit var machine: KeyTouchMachine<Slot>
     /** Space on the symbols page returns to the letters, as the service does after a symbol. */
     private var spaceLeavesSymbols = false
@@ -108,6 +110,7 @@ class KeyTouchMachineTest {
 
     private val output = object : TouchOutput<Slot> {
         override fun press(slot: Slot, down: Boolean) {
+            pressCalls += "press:$slot:$down"
             if (down) pressed += slot.toString() else pressed -= slot.toString()
         }
         override fun showPreview(pointer: Int, slot: Slot) {
@@ -115,6 +118,7 @@ class KeyTouchMachineTest {
             bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = false)] = slot.toString()
         }
         override fun downPreview(pointer: Int, slot: Slot) {
+            pressCalls += "downPreview:$pointer:$slot"
             events += "preview:$slot"
             bubbleKey[bubbles.show(pointer, clock, slot.toString().hashCode(), newTouch = true)] = slot.toString()
         }
@@ -280,10 +284,9 @@ class KeyTouchMachineTest {
     @Test fun aRolledOverKeysBubbleStaysUntilItsOwnLiftThenGoesAtOnce() {
         // r20c rec_rollover: Gboard commits the older key and lets go of its press at the newer key's
         // down, but keeps its bubble beside the newer one until the older finger lifts; with the newer
-        // finger still down it goes at once then. The newer key's bubble is drawn a frame after its down.
-        // The newest lingers after its own lift.
+        // finger still down it goes at once then. The newer key's bubble shows at its down, with its
+        // press (r21c). The newest lingers after its own lift.
         val linger = PreviewTiming.LINGER_MS
-        val delay = TouchConfig.ROLLOVER_PREVIEW_DELAY_MS
         down(0, "o", 0)
         assertEquals("o", bubblesAt(0))
         down(1, "r", 30)
@@ -291,11 +294,7 @@ class KeyTouchMachineTest {
         assertFalse("o" in pressed)
         assertTrue("r" in pressed)
         assertEquals(emptyList<String>(), previewHides)
-        assertEquals("o", bubblesAt(30))
-        assertEquals(30 + delay, machine.nextDeadline())
-        clock = 30 + delay
-        runTimersUntil(clock)
-        assertEquals("or", bubblesAt(30 + delay))
+        assertEquals("or", bubblesAt(30))
         assertEquals("or", bubblesAt(59))
         up(0, "o", 60)
         // The older finger's own lift types nothing more; its bubble goes at once beside the held r.
@@ -316,10 +315,8 @@ class KeyTouchMachineTest {
         val linger = PreviewTiming.LINGER_MS
         down(0, "a", 1_000)
         down(1, "b", 1_030)
-        clock = 1_042
-        runTimersUntil(clock)
         assertEquals("a", typed.toString())
-        assertEquals("ab", bubblesAt(1_042))
+        assertEquals("ab", bubblesAt(1_030))
         up(1, "b", 1_060)
         assertEquals("ab", typed.toString())
         assertEquals(listOf("linger"), previewHides)
@@ -338,8 +335,6 @@ class KeyTouchMachineTest {
         val linger = PreviewTiming.LINGER_MS
         down(0, "a", 1_000)
         down(1, "b", 1_030)
-        clock = 1_042
-        runTimersUntil(clock)
         up(1, "b", 1_060)
         up(0, "a", 1_060 + linger)
         assertEquals(listOf("linger", "linger"), previewHides)
@@ -347,45 +342,88 @@ class KeyTouchMachineTest {
         assertEquals("", bubblesAt(1_060 + 2 * linger))
     }
 
-    @Test fun aNewerBubbleWaitsAFrameOnlyBesideAKeptOne() {
-        val delay = TouchConfig.ROLLOVER_PREVIEW_DELAY_MS
-        // Plain typing (the older finger lifted first): the bubble shows at the down.
+    /**
+     * r21c rec_rollover: Gboard draws the newer key's bubble in the frame that first shows it pressed,
+     * beside the older finger's kept bubble too. The machine hands the view both in the same call (the
+     * view invalidates both there, so they are drawn in one frame) and asks for no timer to show it.
+     */
+    @Test fun aRolloverLettersBubbleShowsInTheSameEventAsItsPress() {
+        val script = listOf(
+            Triple(0, "a", 0L) to true, Triple(1, "s", 70L) to true, Triple(0, "a", 100L) to false,
+            Triple(0, "d", 140L) to true, Triple(1, "s", 170L) to false, Triple(0, "d", 240L) to false,
+        )
+        for ((event, isDown) in script) {
+            val (id, key, t) = event
+            pressCalls.clear()
+            if (isDown) {
+                down(id, key, t)
+                // Its press, then its own new bubble, both from this one down.
+                assertEquals("$key at $t", listOf("press:$key:true", "downPreview:$id:$key"), pressCalls.filter { !it.endsWith(":false") })
+            } else {
+                up(id, key, t)
+                assertTrue("$key's lift shows no bubble", pressCalls.none { it.startsWith("downPreview") })
+            }
+            // Middle-row letters have no long-press: nothing is left for a timer to do.
+            assertEquals("after $key at $t", KeyTouchMachine.NO_DEADLINE, machine.nextDeadline())
+            when (t) {
+                70L -> assertEquals("as", bubblesAt(t))
+                100L -> assertEquals("s", bubblesAt(t))
+                140L -> assertEquals("ds", bubblesAt(t))
+                170L -> assertEquals("d", bubblesAt(t))
+            }
+        }
+        assertEquals("asd", typed.toString())
+        assertEquals(3, events.count { it.startsWith("preview:") })
+    }
+
+    @Test fun theOlderBubbleGoesAtOnceAtItsLiftBesideANewerLettersBubble() {
+        // Gboard r21c: an older key's bubble ends a median +16 / +12 ms after its lift (light / dark), the
+        // newer letter's bubble still up: within the frame its lift is drawn in.
         down(0, "a", 0)
-        up(0, "a", 40)
-        down(0, "s", 100)
+        down(1, "s", 70)
+        assertEquals("as", bubblesAt(70))
+        up(0, "a", 100)
+        assertEquals(listOf("now"), previewHides)
         assertEquals("s", bubblesAt(100))
-        up(0, "s", 140)
-        // Beside a kept bubble it shows a frame later; an older finger lifting before then shows it at
-        // once, so the screen is never blank between them.
-        down(0, "d", 1_000)
-        down(1, "f", 1_030)
-        assertEquals("d", bubblesAt(1_030))
-        up(0, "d", 1_030 + delay - 4)
-        assertEquals("f", bubblesAt(1_030 + delay - 4))
-        // Its timer has nothing left to show.
-        clock = 1_050
-        runTimersUntil(clock)
-        assertEquals(1, events.count { it == "preview:f" })
-        // A finger lifted before its bubble showed still shows it, lingering as a lifted one.
-        up(1, "f", 1_060)
-        down(0, "g", 2_000)
-        down(1, "h", 2_030)
-        up(1, "h", 2_035)
-        assertEquals("gh", typed.toString().takeLast(2))
-        assertEquals("gh", bubblesAt(2_035))
-        // A newer finger sliding on before its bubble showed: the bubble shows on the key it slid to.
-        up(0, "g", 2_060)
+        up(1, "s", 170)
+        assertEquals(listOf("now", "linger"), previewHides)
+        assertEquals("as", typed.toString())
+    }
+
+    /**
+     * A newer finger sliding to a neighbour moves its own bubble, beside the kept one; the older
+     * finger's lift then removes only its own.
+     */
+    @Test fun aNewerFingerSlidingBesideAKeptBubbleMovesOnlyItsOwn() {
         down(0, "j", 3_000)
         down(1, "k", 3_030)
+        assertEquals("jk", bubblesAt(3_030))
         val (x, y) = center("l")
         move(1, x, y, 3_035)
         assertEquals("jl", bubblesAt(3_035))
-        clock = 3_100
-        runTimersUntil(clock)
-        assertEquals("jl", bubblesAt(3_100))
         up(0, "j", 3_100)
+        assertEquals("l", bubblesAt(3_100))
         up(1, "l", 3_150)
-        assertTrue(typed.endsWith("jl"))
+        assertEquals("jl", typed.toString())
+        assertEquals(listOf("preview:j", "preview:k", "preview:l"), events.filter { it.startsWith("preview:") })
+    }
+
+    /** A, B and C each held 100 ms, 40 ms apart: never three bubbles on screen at any ms. */
+    @Test fun neverThreeBubblesWithThreeOverlappingLetters() {
+        val downs = mapOf(0L to (0 to "a"), 40L to (1 to "s"), 80L to (2 to "d"))
+        val ups = mapOf(100L to (0 to "a"), 140L to (1 to "s"), 180L to (2 to "d"))
+        var most = 0
+        for (t in 0L..300L) {
+            ups[t]?.let { (id, key) -> up(id, key, t) }
+            downs[t]?.let { (id, key) -> down(id, key, t) }
+            val shown = bubblesAt(t).length
+            assertTrue("$t ms: ${bubblesAt(t)}", shown <= 2)
+            most = maxOf(most, shown)
+        }
+        assertEquals(2, most)
+        assertEquals("asd", typed.toString())
+        // The kept bubble of a goes at d's down (one kept at a time), s's at its lift beside d's.
+        assertEquals(listOf("now", "now", "linger"), previewHides)
     }
 
     @Test fun aNewerFingersGestureRemovesTheKeptBubble() {
@@ -393,7 +431,6 @@ class KeyTouchMachineTest {
         down(0, "a", 0)
         down(1, "s", 30)
         clock = 42
-        runTimersUntil(clock)
         assertEquals("as", bubblesAt(42))
         machine.glideStarted(1)
         machine.glideShown(1)
@@ -432,17 +469,11 @@ class KeyTouchMachineTest {
         // so the screen shows two bubbles, never three.
         down(0, "t", 0)
         down(1, "h", 20)
-        assertEquals("t", bubblesAt(20))
-        clock = 32
-        runTimersUntil(clock)
-        assertEquals("ht", bubblesAt(32))
+        assertEquals("ht", bubblesAt(20))
         down(2, "e", 40)
         assertEquals("th", typed.toString())
         assertEquals(listOf("now"), previewHides)
-        assertEquals("h", bubblesAt(40))
-        clock = 52
-        runTimersUntil(clock)
-        assertEquals("eh", bubblesAt(52))
+        assertEquals("eh", bubblesAt(40))
         // t's lift has nothing left to hide; h's goes at once beside the held e.
         up(0, "t", 70)
         assertEquals(listOf("now"), previewHides)
@@ -459,7 +490,6 @@ class KeyTouchMachineTest {
         down(0, "a", 0)
         down(1, "s", 30)
         clock = 42
-        runTimersUntil(clock)
         machine.cancel(0)
         assertEquals(listOf("now"), previewHides)
         assertEquals("s", bubblesAt(42))
@@ -481,7 +511,6 @@ class KeyTouchMachineTest {
         down(0, "a", 2_000)
         down(1, "s", 2_030)
         clock = 2_045
-        runTimersUntil(clock)
         machine.cancelAll(lingerPreviews = true)
         assertEquals(listOf("linger", "linger"), previewHides)
         assertEquals("s", bubblesAt(2_045))
@@ -492,14 +521,11 @@ class KeyTouchMachineTest {
         previewHides.clear()
         down(0, "a", 3_000)
         down(1, "s", 3_030)
-        clock = 3_042
-        runTimersUntil(clock)
         down(0, "d", 3_050)
         assertEquals("as", typed.toString().takeLast(2))
         assertEquals(listOf("linger"), previewHides)
-        assertEquals("s", bubblesAt(3_050))
+        assertEquals("ds", bubblesAt(3_050))
         clock = 3_062
-        runTimersUntil(clock)
         assertEquals("ds", bubblesAt(3_062))
         machine.cancelAll()
         assertEquals(0, machine.pointerCount)
@@ -509,9 +535,7 @@ class KeyTouchMachineTest {
     @Test fun aLongPressPanelOpeningOnTheNewerFingerRemovesTheKeptBubble() {
         down(0, "a", 0)
         down(1, "e", 30)
-        clock = 42
-        runTimersUntil(clock)
-        assertEquals("ae", bubblesAt(42))
+        assertEquals("ae", bubblesAt(30))
         // Both held: e's long-press fires at 330 and the panel opens with no bubble beside it.
         clock = 330
         runTimersUntil(330)
@@ -672,11 +696,9 @@ class KeyTouchMachineTest {
         // nor type or buzz again: it only removes its own kept bubble, the newer one's stays.
         down(0, "l", 0)
         down(1, "l", 30)
-        clock = 42
-        runTimersUntil(clock)
         assertEquals("l", typed.toString())
         assertTrue("l" in pressed)
-        assertEquals("ll", bubblesAt(42))
+        assertEquals("ll", bubblesAt(30))
         val eventsBefore = events.toList()
         up(0, "l", 60)
         assertTrue("l" in pressed)

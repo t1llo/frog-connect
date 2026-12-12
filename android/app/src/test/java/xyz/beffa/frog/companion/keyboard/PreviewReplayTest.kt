@@ -15,12 +15,14 @@ import org.junit.Test
  * [KeyTouchMachine] itself, whose `downPreview` and `hidePreview` drive the pool as the overlay does.
  *
  * On r18c Gboard showed no rec_typing frame with two bubbles (0 of 158 light, 0 of 151 dark). In
- * rec_rollover (r18c-r20c) it commits a held key and lets go of its press as the next key goes down,
- * but keeps its bubble beside the newer one until the held key's own lift, then removes it at once:
- * two bubbles in 9 / 8 recorded frames on r20c (light / dark, runs of at most 2 and 1), never three.
- * Frog keeps the older bubble to the older finger's lift and draws the newer one a frame after its
- * down ([TouchConfig.ROLLOVER_PREVIEW_DELAY_MS]; the machine's timer runs it here as the view's
- * handler does), so two show for about one 60 Hz frame a pair.
+ * rec_rollover (r18c-r21c) it commits a held key and lets go of its press as the next key goes down,
+ * draws the newer key's press and bubble in the same frame, and keeps the older bubble beside the
+ * newer one until the held key's own lift, never three: two bubbles in 10 / 12 recorded frames on r21c
+ * (light / dark, runs of at most 2). At that lift the older bubble goes at once beside a newer letter's
+ * bubble, but a word's last letter rolled into a held space (no bubble) stays: gone a median +68 / +60
+ * ms after the space's down. Frog does the same: the newer bubble reaches the pool at its down, in the
+ * same event as its press, and the older finger's lift releases the kept one at once while a newer
+ * finger is down.
  */
 class PreviewReplayTest {
 
@@ -62,6 +64,8 @@ class PreviewReplayTest {
         val heldAtNewerDown = ArrayList<Pair<Touch, Boolean>>()
         /** With [viaMachine], when each touch's key was let go (the machine's press off), by touch. */
         val letGoAt = HashMap<Touch, Long>()
+        /** With [viaMachine], when each touch's key was pressed (the machine's press on), by touch. */
+        val pressedAt = HashMap<Touch, Long>()
         /** With [viaMachine], what it typed. */
         val typed = StringBuilder()
 
@@ -77,16 +81,17 @@ class PreviewReplayTest {
             object : RecordingOutput() {
                 override fun press(slot: Int, down: Boolean) {
                     if (down) {
-                        pressedBy[slot] = downTouch ?: return
+                        val touch = downTouch ?: return
+                        pressedBy[slot] = touch
+                        pressedAt[touch] = now
                     } else {
                         pressedBy.remove(slot)?.let { letGoAt[it] = now }
                     }
                 }
                 override fun downPreview(pointer: Int, slot: Int) {
                     val i = pool.show(pointer, now, keyId = board.keyOf(slot).text[0].code, newTouch = true)
-                    // At the down, or later from the machine's timer (a bubble waiting beside a kept one):
-                    // the latest touch of this pointer.
-                    val s = seen.filter { it.touch.pointer == pointer && it.touch.down <= now }.maxBy { it.touch.down }
+                    // Only ever at a down: the touch going down now.
+                    val s = seen.first { it.touch === downTouch }
                     owner[i] = s
                     s.slot = i
                 }
@@ -125,7 +130,7 @@ class PreviewReplayTest {
                             if (held) heldAtNewerDown += s.touch to (owner[s.slot] === s && pool.isVisible(s.slot, t))
                         }
                     }
-                    // The view posts the machine's next deadline (a deferred bubble) on its handler.
+                    // The view posts the machine's next deadline (a long-press, a repeat) on its handler.
                     if (machine.nextDeadline() <= t) machine.onTimer(t)
                 } else {
                     // Lifts first, then slides, then bubbles that reach the pool now.
@@ -179,6 +184,9 @@ class PreviewReplayTest {
                 screen[t.toInt()] = shown
             }
         }
+
+        /** The first frame drawn at or after [t], or -1. */
+        fun frameAtOrAfter(t: Long): Long = frames.firstOrNull { it >= t } ?: -1L
 
         /** The next bubble's first frame after [s]'s, or -1. */
         fun nextFirstFrame(s: Seen): Long =
@@ -273,27 +281,32 @@ class PreviewReplayTest {
         val replay = Replay(touches, 5_000L, viaMachine = true)
         assertEquals(ROLLOVER_TEXT, replay.typed.toString())
         assertTrue(replay.runsOf(3).isEmpty())
-        // Two bubbles only from the newer key's bubble, drawn a frame after its down, to the first frame
-        // at or after the older finger's lift (30 ms after that down): one 60 Hz frame a pair.
-        val delay = TouchConfig.ROLLOVER_PREVIEW_DELAY_MS
+        // Two bubbles only from the newer key's down (its bubble drawn in the first frame after it) to the
+        // first frame at or after the older finger's lift (30 ms after that down): one or two 60 Hz
+        // frames a pair.
         for ((t, keys) in replay.screen.withIndex()) {
             if (keys.length < 2) continue
             val pair = touches.withIndex().any { (i, older) ->
                 val newer = touches.getOrNull(i + 1)
-                newer != null && t >= newer.down + delay && t < older.up!! + 17
+                newer != null && t >= newer.down && t < older.up!! + 17
             }
             assertTrue("$t ms: '$keys'", pair)
         }
-        for (run in replay.runsOf(2)) assertTrue("a two-bubble run of $run ms", run <= 17)
+        for (run in replay.runsOf(2)) assertTrue("a two-bubble run of $run ms", run <= 34)
         for (s in replay.seen) assertTrue("'${s.touch.key}' at ${s.touch.down} never drawn", s.firstFrame >= 0)
     }
 
     @Test fun rolloverShowsTwoInAboutAsManyRecordedFramesAsGboard() {
-        // Gboard r20c rec_rollover, a 30 fps recording: two bubbles in 9 / 8 frames (light / dark, runs of
-        // at most 2 / 1), never three; the lead's gate is Frog within 3 frames of that, runs at most one
-        // frame longer. Every recording phase, with the touches at every offset to the 60 Hz vsync.
+        // Gboard r21c rec_rollover, a 30 fps recording: two bubbles in 10 / 12 frames (light / dark, runs
+        // of at most 2), never three, each newer bubble in the frame that first shows its key pressed.
+        // The lead's gate: Frog within 3 frames of that, its longest run at most one frame longer, never
+        // three. Every recording phase, with the touches at every offset to the 60 Hz vsync. Frog r21c,
+        // which held the newer bubble back 12 ms, read 3 / 3 (runs of 1) where this replay predicted a
+        // mean of 8.7 (4-12 per phase): the replay reads about 5 frames over the device. Drawn at the down,
+        // as now, it gives about 14 (one recorded frame for most of the 16 letter pairs' 30 ms overlaps).
         var frames = 0
         var recordings = 0
+        var longest = 0
         for (t0 in 1_000L until 1_017L) {
             val replay = Replay(recRollover(t0), 5_000L, viaMachine = true)
             for (phase in 0 until 34) {
@@ -302,18 +315,30 @@ class PreviewReplayTest {
                 var run = 0
                 for (c in counts) {
                     run = if (c >= 2) run + 1 else 0
-                    assertTrue("t0 $t0 phase $phase: two bubbles in $run frames running", run <= 2)
+                    longest = maxOf(longest, run)
                 }
                 val two = counts.count { it >= 2 }
-                assertTrue("t0 $t0 phase $phase: $two frames with two", two <= 12)
+                assertTrue("t0 $t0 phase $phase: $two frames with two", two <= 16)
                 frames += two
                 recordings++
             }
         }
-        // On average within both themes' gates (6-12 light, 5-11 dark); drawn at the down as in plain
-        // typing, this replay gives 11-16 (r19c measured 5 / 13).
+        assertTrue("two bubbles in $longest recorded frames running", longest <= 3)
+        // Gboard's 10 / 12 within the lead's 3 frames either way.
         val mean = frames.toDouble() / recordings
-        assertTrue("$mean frames with two on average", mean in 6.0..11.0)
+        assertTrue("$mean frames with two on average", mean in 7.0..15.0)
+    }
+
+    @Test fun rolloverDrawsEachBubbleInTheFrameThatFirstShowsItsKeyPressed() {
+        // Gboard r21c: the newer key's bubble is drawn in the same frame as its pressed face (Frog's 12 ms
+        // deferral left 11-14 pairs a recording pressed with no bubble). Every offset to the vsync.
+        for (t0 in 1_000L until 1_017L) {
+            val replay = Replay(recRollover(t0), 5_000L, viaMachine = true)
+            for (s in replay.seen) {
+                val pressed = replay.pressedAt.getValue(s.touch)
+                assertEquals("t0 $t0 '${s.touch.key}' at ${s.touch.down}", replay.frameAtOrAfter(pressed), s.firstFrame)
+            }
+        }
     }
 
     @Test fun rolloverKeepsAHeldKeysBubbleBesideTheNewerOneUntilItsOwnLift() {
@@ -347,7 +372,7 @@ class PreviewReplayTest {
         val replay = Replay(listOf(a, b), 1_400L, viaMachine = true)
         assertEquals("ab", replay.typed.toString())
         val (sa, sb) = replay.seen
-        assertTrue("'b' drawn", sb.firstFrame >= b.down + TouchConfig.ROLLOVER_PREVIEW_DELAY_MS)
+        assertTrue("'b' drawn at ${sb.firstFrame}", sb.firstFrame >= b.down && sb.firstFrame - b.down < 17)
         assertTrue("'a' gone at ${sa.gone}, 'b' at ${sb.gone}", sa.gone <= sb.gone)
         assertTrue(sa.gone - a.up!! in 0L..16L)
         // With "b"'s bubble gone by the time "a" lifts, "a" lingers as any lifted key does.
