@@ -56,6 +56,13 @@ import xyz.beffa.frog.companion.BuildConfig
  * - `show typed=<w> answer=<w> stale=<0|1>`: the wait ends with words, applied now; then
  *   `frame vsync=<frame time ns> after=<ms>` for the first frame callback after it. A show inside the strip's
  *   own frame callback (no `deliver` or `floor` line just before it) drew in the frame before that one.
+ * - `frameGap ms=<gap> last=<event>`: the main thread's frame watch ([watchFrames], started when a field opens
+ *   with the trace on) saw two consecutive frame callbacks more than [FRAME_GAP_MS] apart (their frame times):
+ *   a frame the main thread missed. last is the name of the last event traced before it (any thread), the
+ *   likely culprit's neighbour. The watch asks for every frame while the keyboard shows, so it runs only with
+ *   the trace on and ends when the trace goes off or the keyboard hides; it allocates nothing per frame. A
+ *   gap over [FRAME_GAP_MAX_MS] is not logged: frames stop while the display is off, so it is a pause, not a
+ *   missed frame.
  *
  * Thread-safe: the worker logs its events itself.
  */
@@ -67,6 +74,15 @@ object StripTrace {
 
     /** A worker task's lane ([task]): housekeeping, run only when no question or change waits. */
     const val IDLE = "idle"
+
+    /** [watchFrames]: consecutive frame callbacks further apart than this (ms) log a `frameGap` line. */
+    const val FRAME_GAP_MS = 32L
+
+    /**
+     * [watchFrames]: a gap longer than this (ms) is not logged. Choreographer sends no frames while the display
+     * is off, so the first frame after it would log the whole pause, with an unrelated last event.
+     */
+    const val FRAME_GAP_MAX_MS = 1_000L
 
     /** What the trace reads and writes through: the device's, or a test's ([StripTraceTest]). */
     interface Env {
@@ -121,6 +137,47 @@ object StripTrace {
         if (on) write(line("frame").append(" vsync=").append(frameTimeNanos).ms(" after", shownAt, frameTimeNanos))
     }
 
+    /** The name of the last event traced ([line]), for a `frameGap` line; a `frameGap` itself is not one. */
+    @Volatile private var lastEvent = "none"
+
+    /** Main thread: the frame watch ([watchFrames]), whether its callback is posted, and its last frame time. */
+    private var watching = false
+    private var lastFrameNanos = 0L
+    private var watchShown: (() -> Boolean)? = null
+    private val watch = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val shown = watchShown
+            if (!on || shown == null || !shown()) {
+                // The trace went off or the keyboard hid: the chain ends here (the next field starts it again),
+                // and lets go of the caller's [shown] (it holds the service).
+                endWatch()
+                return
+            }
+            val last = lastFrameNanos
+            lastFrameNanos = frameTimeNanos
+            val gap = frameTimeNanos - last
+            if (last != 0L && gap > FRAME_GAP_MS * 1_000_000L && gap <= FRAME_GAP_MAX_MS * 1_000_000L) {
+                write(line("frameGap", remember = false).ms(" ms", last, frameTimeNanos).append(" last=").append(lastEvent))
+            }
+            env.postFrame(this)
+        }
+    }
+
+    /**
+     * Starts the main thread's frame watch for the field that just opened ([startField] first), while [shown]
+     * (the keyboard's window is showing) holds: every frame callback reposts itself, and two more than
+     * [FRAME_GAP_MS] apart log `frameGap`. Off, it returns at once; a watch already running keeps going with
+     * this [shown]. Main thread.
+     */
+    fun watchFrames(shown: () -> Boolean) {
+        if (!on) return
+        watchShown = shown
+        if (watching) return
+        watching = true
+        lastFrameNanos = 0L
+        env.postFrame(watch)
+    }
+
     /** A field opens: turns the trace on or off as the tag says, and logs the main thread's priority. Main thread. */
     fun startField() {
         on = runCatching { env.loggable() }.getOrDefault(false)
@@ -131,10 +188,20 @@ object StripTrace {
         priority("main")
     }
 
-    /** Turns the trace off (tests). */
+    /** Turns the trace off and forgets the frame watch (tests: a callback still posted ends on its own). */
     fun stop() {
         on = false
+        endWatch()
     }
+
+    private fun endWatch() {
+        watching = false
+        lastFrameNanos = 0L
+        watchShown = null
+    }
+
+    /** Whether the frame watch still holds a caller's [watchFrames] lambda ([StripTraceTest]). */
+    internal fun holdsWatchCaller(): Boolean = watchShown != null
 
     /** Now, when the trace is on; 0 otherwise (a start [ms] prints as `-`). */
     fun stamp(): Long = if (on) env.nanos() else 0L
@@ -261,7 +328,10 @@ object StripTrace {
         }
     }
 
-    private fun line(event: String, now: Long = env.nanos()): StringBuilder = StringBuilder(96).append("t=").append(now).append(" ev=").append(event)
+    private fun line(event: String, now: Long = env.nanos(), remember: Boolean = true): StringBuilder {
+        if (remember) lastEvent = event
+        return StringBuilder(96).append("t=").append(now).append(" ev=").append(event)
+    }
 
     private fun StringBuilder.id(id: Int): StringBuilder = append(" id=").append(id)
 

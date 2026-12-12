@@ -741,6 +741,7 @@ class FrogKeyboardService :
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         StripTrace.startField()
+        StripTrace.watchFrames { isInputViewShown }
         // The strip is rebuilt for this field below, not held for a panel still lingering from before.
         endChoiceClose()
         ComposingTaps.forget()

@@ -820,7 +820,7 @@ class UndoTest(unittest.TestCase):
 
     def test_the_same_strip_passes(self):
         v, _ = self.undo_lines(undo_state)
-        self.assertTrue(all(l.endswith('pass') for k, l in v.items() if k != 'LL GAP'), v)  # LL GAP: report only
+        self.assertTrue(all(l.endswith('pass') for k, l in v.items() if k not in ('LL GAP', 'FRAME GAPS')), v)  # report only
 
     def test_the_right_text_shown_late_fails(self):
         v, F = self.undo_lines(lambda t: undo_state(t, 'chip', 'text', 500))
@@ -1128,7 +1128,8 @@ class DeleteHoldTest(unittest.TestCase):
         self.assertEqual(F['chars'], 15)
         self.assertAlmostEqual(self.r['rate_ms'], 50, delta=1)
         # one character fewer at the same time per character: within Gboard's own 70 / 71 spread
-        v = M.verdicts({'rec_delete_hold': {('gboard', 'light'): self.r, ('frog', 'light'): F}})
+        v = [l for l in M.verdicts({'rec_delete_hold': {('gboard', 'light'): self.r, ('frog', 'light'): F}})
+             if not l.startswith('FRAME GAPS')]
         # the 'within 1' line is a report now; DELETE HOLD EXACT wants the same count
         self.assertEqual(v, ['DELETE HOLD (light): characters deleted Gboard 16, Frog 15; time per character Gboard %.2f, '
                              'Frog %.2f ms (median gap between changes 50.0 / 50.0); final text Gboard line 1 x67, Frog '
@@ -1233,10 +1234,23 @@ class GlidePostLiftTest(unittest.TestCase):
     def test_the_strip_just_after_the_lift(self):
         s = M.analyse_glide(vfr(glide_state, grid(2.1, STEP)))['strokes'][0]
         pl = s['post_lift']
-        self.assertGreaterEqual(pl['s'], T_LIFT + 0.1 - STEP)
-        self.assertLessEqual(pl['s'], T_LIFT + 0.1 + 1e-6)
+        # round 23: the first frame showing three slots after the last growth, not a fixed 100 ms probe
+        self.assertEqual(pl['at'], 'three slots')
+        self.assertEqual(pl['s'], s['slots_s'])
+        self.assertAlmostEqual(pl['s'], T_LIFT + STEP, delta=1e-6)
         self.assertEqual(len(pl['slots']), 1)  # synthetic slots without dividers: one slot
         self.assertGreater(pl['slots'][0]['w'], 600)
+        # LONE WORD AFTER LIFT's frames: from the last growth to the three-slot frame
+        self.assertEqual(s['lift_frames_s'][0], s['last_growth_s'])
+        self.assertEqual(s['lift_frames_s'][-1], s['slots_s'])
+
+    def test_without_three_slots_the_probe_is_post_lift_ms_after_the_last_growth(self):
+        s = M.analyse_glide(vfr(lambda t: dict(glide_state(t), slots=False), grid(2.1, STEP)))['strokes'][0]
+        pl = s['post_lift']
+        self.assertEqual(pl['at'], '100 ms')
+        self.assertGreaterEqual(pl['s'], s['last_growth_s'] + 0.1 - STEP)
+        self.assertLessEqual(pl['s'], s['last_growth_s'] + 0.1 + 1e-6)
+        self.assertEqual(s['lift_frames_s'], [])
 
 
 class SwipeTravelTest(unittest.TestCase):
@@ -2096,6 +2110,180 @@ class PooledTest(unittest.TestCase):
                 M.history_source(os.path.join(cap, 'metrics'))  # neither recordings nor frames/
 
 
+# round 23: ACCENT ONSET, STRIP TIMELINE, FRAME GAPS, the new pooled gates -------------------------------
+
+PANEL_BLUE = (90, 120, 230)  # B - R = 140, B > 150: the long-press panel's blue
+GRID_BLUE = (100, 130, 235)  # the strip's grid button: blue from frame 0 on, never new
+
+
+def accent_state(t, panel_at=2.33, full_at=2.36):
+    r = [((30, 1560, 90, 1600), GRID_BLUE)]
+    if t >= 2.0:  # the 'e' bubble above the strip
+        r.append(((200, 1495, 340, 1530), (90, 90, 90)))
+    if t >= panel_at:  # the panel grows: a strip of it, then all of it
+        r.append(((20, 1330, 680 if t >= full_at else 120, 1480), PANEL_BLUE))
+    return {'rects': tuple(r)}
+
+
+class AccentOnsetTest(unittest.TestCase):
+    def test_counts(self):
+        times = [round(k * 0.02, 6) for k in range(150)]
+        bubble = [600 if t >= 2.0 else 0 for t in times]
+        # blue before the bubble (a grid button that changed with the theme, say) is never the panel
+        blue = [400 if t < 1.0 else 0 if t < 2.32 else 200 if t < 2.34 else 9100 if t < 2.36 else 10000 for t in times]
+        o = M.accent_onset(times, bubble, blue)
+        self.assertAlmostEqual(o['bubble_s'], 2.0)
+        self.assertAlmostEqual(o['first_ms'], 320, places=6)
+        self.assertAlmostEqual(o['full_ms'], 340, places=6)  # 9100 >= 0.9 * 10000
+        # no bubble after acc_after_s: nothing
+        self.assertIsNone(M.accent_onset(times, [600 if t < 1.0 else 0 for t in times], blue)['first_ms'])
+        # fewer than acc_first_px new blue pixels is no panel
+        self.assertIsNone(M.accent_onset(times, bubble, [min(v, 149) for v in blue])['first_ms'])
+
+    @needs_imaging
+    def test_frames_and_the_grid_button(self):
+        r = M.analyse_accent(vfr(accent_state, grid(3.0, 1 / 60)))
+        o = r['onset']
+        self.assertAlmostEqual(o['bubble_s'], 2.0, delta=1 / 60)
+        self.assertAlmostEqual(o['first_ms'], 330, delta=1000 / 60)
+        self.assertAlmostEqual(o['full_ms'], 360, delta=1000 / 60)
+        self.assertIn('frame_gaps', r)
+
+    def test_verdict_line(self):
+        def rec(first, full):
+            return {'onset': {'bubble_s': 2.0, 'first_ms': first, 'full_ms': full}, 'panel_last_frame': 'words'}
+        v = M.verdicts({'rec_accent_cursor': {('gboard', 'light'): rec(346, 366), ('frog', 'light'): rec(294, 327),
+                                              ('gboard', 'dark'): rec(314, 335), ('frog', 'dark'): rec(309, 331)}})
+        on = [l for l in v if l.startswith('ACCENT ONSET')]
+        self.assertEqual(on[0], "ACCENT ONSET (light): the panel after the 'e' bubble (bubble Gboard 2.000, Frog 2.000 s) Gboard "
+                                "first +346 full +366, Frog first +294 full +327 ms (gate: Frog's first within 10 ms of Gboard's; "
+                                "the pooled medians decide): FAIL")
+        self.assertTrue(on[1].endswith('pass'), on[1])
+
+
+def word_state(t, delays=None, ink=INK, bubble_at=()):
+    """The strip with the typed word growing: k letters (20 px blocks 10 px apart, centred in the left slot as the
+    strip centres a word) from 1.0 + 0.1 k s, the k-th change late by delays[k] ms; a row-1 'o' bubble over the
+    strip's right part at the times in bubble_at (start, end)."""
+    delays = delays or {}
+    k = sum(1 for n in range(1, 6) if t * 1000 >= 1000 + 100 * n + delays.get(n, 0))
+    r = [((0, 1520, 1079, 1640), (236, 236, 239))]
+    x = 260 - (30 * k - 10) // 2
+    r += [((x + 30 * j, 1560, x + 30 * j + 19, 1590), ink) for j in range(k)]
+    st = {'rects': tuple(r)}
+    if any(a <= t < b for a, b in bubble_at):
+        st['bubbles'] = ['o']
+    return st
+
+
+@needs_imaging
+class StripTimelineTest(unittest.TestCase):
+    @staticmethod
+    def timeline(state, clock_ms=500.0):
+        fr = vfr(state, grid(2.0, 1 / 60))
+        tl = M.StripTimeline(fr.luma(0))
+        for i in range(len(fr)):
+            tl.add(fr.times[i], i, fr.luma(i))
+        return tl.result(clock_ms)
+
+    def test_states_and_bubbles(self):
+        r = self.timeline(lambda t: word_state(t, bubble_at=((1.12, 1.18), (1.33, 1.41))))
+        # frame 0 and the five words: a bubble coming and going over the strip is no state
+        self.assertEqual(len(r['states']), 6)
+        self.assertEqual(len(r['groups']), 6)
+        self.assertAlmostEqual(r['states'][1]['script_s'], 1.1 - 0.5, delta=1 / 60)
+        self.assertNotIn('_slot', M._public(r)['groups'][0])
+
+    def test_pairs_by_the_typed_word_and_a_late_state(self):
+        G = {'strip_timeline': self.timeline(word_state)}
+        F = {'strip_timeline': self.timeline(lambda t: word_state(t, {3: 60}))}
+        pairs = M.strip_timeline_pairs(G, F)
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual([round(p['ms'] / (1000 / 60)) for p in pairs], [0, 0, 4, 0, 0])  # 60 ms: 3.6 frames
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): F}})
+        (line,) = [l for l in v if l.startswith('STRIP TIMELINE')]
+        self.assertTrue(line.startswith('STRIP TIMELINE (rollover light): 5 word states paired of Gboard 5, Frog 5; '
+                                        'Frog - Gboard median +0, worst +67 ms (Gboard 0.800 s); late > 50 ms: 0.800 +67'), line)
+        self.assertTrue(line.endswith('; gate: none late): FAIL'), line)
+        v = M.verdicts({'rec_rollover': {('gboard', 'light'): G, ('frog', 'light'): G}})
+        self.assertTrue([l for l in v if l.startswith('STRIP TIMELINE')][0].endswith('pass'))
+
+    def test_another_word_is_not_paired(self):
+        G = {'strip_timeline': self.timeline(word_state)}
+        # Frog's third word is wider by half (another word): it stays unpaired, the others pair in order
+        def other(t):
+            st = word_state(t)
+            if 1.3 <= t < 1.4:
+                st = dict(st, rects=st['rects'][:1] + (((175, 1560, 345, 1590), INK),))
+            return st
+        pairs = M.strip_timeline_pairs(G, {'strip_timeline': self.timeline(other)})
+        self.assertEqual([round(p['gboard_s'], 2) for p in pairs], [0.6, 0.7, 0.9, 1.0])
+        # no clock: no pairs
+        self.assertIsNone(M.strip_timeline_pairs(G, {'strip_timeline': self.timeline(word_state, None)}))
+
+
+class FrameGapsTest(unittest.TestCase):
+    def test_gaps_while_something_animates(self):
+        times = [0, 0.016, 0.074, 0.090, 0.300, 0.316, 0.380, 0.600]
+        active = [None, 'bubble', None, None, 'trail', None, 'trail', None]
+        gaps = M.frame_gaps(times, active, [250.0])
+        self.assertEqual([(g['from_s'], round(g['ms']), g['why']) for g in gaps],
+                         [(0.016, 58, 'bubble'), (0.316, 64, 'key'), (0.38, 220, 'trail')])
+        # 0.090 -> 0.300 is within 300 ms after the event but longer than gap_rest_ms: the screen at rest
+        self.assertEqual(len(M.frame_gaps(times, [None] * 8)), 0)
+
+    def test_report_only_line(self):
+        g = [{'from_s': 3.188, 'to_s': 3.246, 'ms': 58.0, 'why': 'bubble'}]
+        v = M.verdicts({'rec_rollover': {('gboard', 'dark'): {'frame_gaps': []}, ('frog', 'dark'): {'frame_gaps': g}}})
+        self.assertIn('FRAME GAPS (rollover dark): Gboard 0; Frog 1 (3.188->3.246 58 bubble) (frame intervals > 45 ms '
+                      'while a bubble or a trail shows or within 300 ms after a touch event; recording s; report only)', v)
+
+    @needs_imaging
+    def test_typing_a_still_bubble(self):
+        r = M.analyse_typing(vfr(typing_state, grid(2.0, 1 / 60)), taps=TAPS)
+        # 'h' shows from 533 ms (517 on the 60 Hz grid's next frame); 'e' replaces it 100 ms later, no frame between
+        self.assertIn('bubble', [g['why'] for g in r['frame_gaps'] if abs(g['from_s'] - 0.533) < 0.01])
+        self.assertTrue(r['strip_timeline']['states'])
+
+
+class PooledRound23Test(unittest.TestCase):
+    @staticmethod
+    def rnd(g_last, f_last, g_live, f_live, g_acc, f_acc):
+        def glide(last, live):
+            return {'strokes': [{'onset_ms': 80, 'last_to_slots_ms': a, 'up_to_slots_ms': None if a is None else a + 50,
+                                 'live': {'changes_ms': c}} for a, c in zip(last, live)]}
+        return {'rec_glide': {('gboard', 'light'): glide(g_last, g_live), ('frog', 'light'): glide(f_last, f_live)},
+                'rec_accent_cursor': {('gboard', 'light'): {'onset': {'first_ms': g_acc, 'full_ms': g_acc + 20}},
+                                      ('frog', 'light'): {'onset': {'first_ms': f_acc, 'full_ms': f_acc + 30}}}}
+
+    def test_lone_word_live_changes_and_accent_onset(self):
+        rounds = [('r21c', self.rnd([0, 44], [70, 80], [[100, 200], [90]], [[105, 210], [95]], 334, 343)),
+                  ('r22c', self.rnd([65, 57], [80, 90], [[130, 200], [90]], [[100, 210], [95]], 360, 317)),
+                  ('r22d', self.rnd([30, 21], [74, None], [[100, 200, 300], [90]], [[110], [95]], 346, 294))]
+        lines, recs = M.pooled_verdicts(rounds)
+        by = {(r['gate'], r['component'], r['part']): r for r in recs}
+        lw = by[('LONE WORD AFTER LIFT', 'last growth -> three slots', 'light')]
+        self.assertEqual(lw['pooled'], {'gboard': 37.0, 'frog': 80.0})
+        self.assertTrue(lw['gboard_variable'])  # 22, 61, 25.5
+        self.assertEqual(by[('LONE WORD AFTER LIFT', 'scripted UP -> three slots', 'both')]['pooled']['gboard'], 87.0)
+        lc = by[('LIVE CHANGES', 'first change', 'light stroke 1')]
+        self.assertEqual(lc['now_component_verdict'], 'pass')  # 110 against 100
+        self.assertEqual(lc['now_verdict'], 'FAIL')  # 1 change against Gboard's 3: the count fails whatever the timing
+        self.assertTrue(lc['gboard_variable'])  # 100, 130, 100
+        acc = by[('ACCENT ONSET', 'first panel frame', 'both')]
+        self.assertEqual(acc['pooled'], {'gboard': 346, 'frog': 317})
+        self.assertIn('POOLED ACCENT ONSET first panel frame (both): r22d Gboard 346.0, Frog 294.0: FAIL; pooled over r21c r22c '
+                      'r22d Gboard 346.0, Frog 317.0 (gate: within 10.0): FAIL; Gboard per round 334.0 360.0 346.0: '
+                      'Gboard-variable (moves 26.0 > 10.0)', lines)
+        # the full panel frame is pooled report only: no verdict, no Gboard-variable mark
+        full = by[('ACCENT ONSET', 'full panel frame', 'both')]
+        self.assertEqual(full['pooled'], {'gboard': 366, 'frog': 347})
+        self.assertEqual((full['now_verdict'], full['pooled_verdict'], full['gboard_variable']),
+                         ('report only', 'report only', False))
+        self.assertIn('POOLED ACCENT ONSET full panel frame (both): r22d Gboard 366.0, Frog 324.0; pooled over r21c r22c '
+                      'r22d Gboard 366.0, Frog 347.0 (report only); Gboard per round 354.0 380.0 366.0: moves 26.0', lines)
+
+
 # strip_trace ---------------------------------------------------------------------------------------------
 
 T1, T2 = 1_000_000_000, 2_000_000_000
@@ -2286,6 +2474,61 @@ class StripTraceR22TaskTest(unittest.TestCase):
         self.assertIn('queue wait 3.00 ms (from its drain), ahead of 2 idle tasks', text)
         self.assertIn('  save         enqueue        -  start    35.00  end    40.00  (wait -, run 5.00, lane idle)', text)
         self.assertIn('save n1 wait median - max - (0 of 1 known), run median 5.00 max 5.00', text)
+
+
+GAP_FIXTURE = '\n'.join([
+    ln(T1, -50, 'field'),
+    ln(T1, -40, 'task name=prepare ms=20.00 cpu=18.00 wait=0.00 lane=order queued=%.2f start=%.2f end=%.2f'
+       % ((T1 - 40_000_000) / 1e6, (T1 - 40_000_000) / 1e6, (T1 - 20_000_000) / 1e6)),
+    ln(T1, 0, 'key kind=STANDARD'),
+    ln(T1, 0.5, 'commit len=1'),
+    ln(T1, 0.6, 'first since=1000'),
+    ln(T1, 1.0, 'ask id=3 kind=request typed=#1 ctx=set'),
+    ln(T1, 9.0, 'drain id=3 wait=8.00 age=8.00'),
+    ln(T1, 12.0, 'done id=3 ms=3.00 cpu=3.00'),
+    ln(T1, 70.0, 'deliver id=3 delay=58.00'),
+    ln(T1, 70.0, 'frameGap ms=58.00 last=done'),  # the main thread missed the frames from 12 to 70 ms
+    ln(T1, 71.0, 'show typed=#1 answer=#1 stale=0'),
+    ln(T1, 80.0, 'frame vsync=%d after=9.00' % (T1 + 80_000_000)),
+    ln(T1, 400.0, 'frameGap ms=40.00 last=frame'),  # later, outside the first letter's frame
+]) + '\n'
+
+
+class StripTraceFrameGapTest(unittest.TestCase):
+    """StripTrace.kt from round 23: the main thread's frame watch writes `frameGap ms=<gap> last=<event>`; the
+    tool shows each gap in its first letter's timeline and among its field's worker tasks, in time order."""
+
+    def setUp(self):
+        self.evs = S.parse(GAP_FIXTURE.splitlines())
+
+    def test_a_gap_in_its_first_letter_and_its_field(self):
+        (r,) = S.first_letters(self.evs)
+        self.assertEqual(r['frame_gaps'], [{'start': 12.0, 'ms': 58.0, 'last': 'done'}])
+        self.assertIn('  main-thread frame gaps: 58.00 ms from 12.00 (after done)', S.report([r]))
+        (f,) = S.fields(self.evs)
+        self.assertEqual([(g['at'], g['ms'], g['last']) for g in f['frame_gaps']], [(62.0, 58.0, 'done'), (410.0, 40.0, 'frame')])
+        gaps = S.frame_gaps(self.evs)
+        self.assertEqual((gaps['n'], gaps['median'], gaps['max']), (2, 49.0, 58.0))
+        text = S.fields_report([f], S.task_kinds(self.evs), gaps)
+        lines = text.splitlines()
+        task = next(i for i, l in enumerate(lines) if l.startswith('  prepare'))
+        gap = next(i for i, l in enumerate(lines) if l.startswith('  frameGap'))
+        self.assertLess(task, gap)  # the task was queued at 10 ms, the gap starts at 62
+        self.assertIn('  frameGap     at         62.00  gap 58.00 ms (after done)', text)
+        self.assertIn('main-thread frame gaps > 32 ms: n2, median 49.00, max 58.00 ms', text)
+
+    def test_main_prints_the_gaps(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'strip.log')
+            with open(path, 'w') as f:
+                f.write(GAP_FIXTURE)
+            out = io.StringIO()
+            old, sys.stdout = sys.stdout, out
+            try:
+                S.main([path])
+            finally:
+                sys.stdout = old
+        self.assertIn('gap 58.00 ms (after done)', out.getvalue())
 
 
 # smoke check on real frames (optional) -------------------------------------------------------------------

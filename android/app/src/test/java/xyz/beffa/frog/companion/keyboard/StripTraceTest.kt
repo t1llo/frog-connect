@@ -217,6 +217,93 @@ class StripTraceTest {
         assertEquals(2, env.frames.size)
     }
 
+    /** Drives the frame watch's chain: each call runs the callback it last posted at [vsyncNanos]. */
+    private fun frameAt(vsyncNanos: Long) {
+        env.frames.last().doFrame(vsyncNanos)
+    }
+
+    private val ms = 1_000_000L
+
+    @Test fun theFrameWatchWritesNothingAndPostsNothingWhenOff() {
+        start(FakeEnv(loggable = false).also { StripTrace.env = it })
+        StripTrace.watchFrames { true }
+        assertTrue((StripTrace.env as FakeEnv).frames.isEmpty())
+        assertTrue((StripTrace.env as FakeEnv).lines.isEmpty())
+    }
+
+    @Test fun aFiftyMsGapWritesOneLineWithTheLastEvent() {
+        start()
+        StripTrace.watchFrames { true }
+        assertEquals(1, env.frames.size)
+        val t0 = 5_000 * ms
+        frameAt(t0)
+        frameAt(t0 + 16 * ms)
+        StripTrace.key(KeyFeedback.STANDARD)
+        frameAt(t0 + 66 * ms)
+        frameAt(t0 + 83 * ms)
+        val gaps = lines().filter { field(it, "ev") == "frameGap" }
+        assertEquals(1, gaps.size)
+        assertEquals("50.00", field(gaps.single(), "ms"))
+        assertEquals("key", field(gaps.single(), "last"))
+        // A second start while the watch runs keeps one chain: one callback posted per frame.
+        val posted = env.frames.size
+        StripTrace.watchFrames { true }
+        assertEquals(posted, env.frames.size)
+    }
+
+    @Test fun aSixtyHertzCadenceWritesNothing() {
+        start()
+        StripTrace.watchFrames { true }
+        var t = 5_000 * ms
+        repeat(60) {
+            frameAt(t)
+            t += 16_666_667L
+        }
+        assertTrue(lines().none { field(it, "ev") == "frameGap" })
+        // a gap at the limit is no gap; just over it is
+        frameAt(t - 16_666_667L + 32 * ms)
+        assertTrue(lines().none { field(it, "ev") == "frameGap" })
+    }
+
+    @Test fun theWatchEndsWhenTheKeyboardHidesOrTheTraceGoesOff() {
+        start()
+        var shown = true
+        StripTrace.watchFrames { shown }
+        frameAt(1_000 * ms)
+        shown = false
+        val posted = env.frames.size
+        frameAt(1_100 * ms)
+        assertEquals("hidden: no callback posted again", posted, env.frames.size)
+        assertFalse("hidden: the caller's lambda (the service) is let go", StripTrace.holdsWatchCaller())
+        // The next field starts it again, without a gap across the time it was off.
+        shown = true
+        start()
+        StripTrace.watchFrames { shown }
+        assertEquals(posted + 1, env.frames.size)
+        frameAt(9_000 * ms)
+        assertTrue(StripTrace.holdsWatchCaller())
+        StripTrace.stop()
+        assertFalse("stopped: the caller's lambda is let go at once", StripTrace.holdsWatchCaller())
+        frameAt(9_100 * ms)
+        assertEquals(posted + 2, env.frames.size)
+        assertTrue(lines().none { field(it, "ev") == "frameGap" })
+    }
+
+    @Test fun aPauseLongerThanTheCapIsNoGap() {
+        start()
+        StripTrace.watchFrames { true }
+        val t0 = 5_000 * ms
+        frameAt(t0)
+        StripTrace.key(KeyFeedback.STANDARD)
+        // the display was off: no frames for 5 s, then the cadence goes on
+        frameAt(t0 + 5_000 * ms)
+        frameAt(t0 + 5_016 * ms)
+        assertTrue(lines().none { field(it, "ev") == "frameGap" })
+        // at the cap it is still a gap, and the watch measures on from the frame after the pause
+        frameAt(t0 + 5_016 * ms + StripTrace.FRAME_GAP_MAX_MS * ms)
+        assertEquals(listOf("1000.00"), lines().filter { field(it, "ev") == "frameGap" }.map { field(it, "ms") })
+    }
+
     /** Every build but debug (the capture build included) logs a word's length, never its letters. */
     @Test fun withoutTextOnlyTheWordsLengthIsLogged() {
         StripTrace.logsText = false
