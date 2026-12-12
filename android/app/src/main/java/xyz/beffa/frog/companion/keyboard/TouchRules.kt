@@ -107,6 +107,22 @@ class TouchConfig(
          * [RepeatSchedule] says.
          */
         const val REPEAT_START_MS = 400L
+
+        /**
+         * How much nearer the handled touch-down than [REPEAT_START_MS] a held Delete's first repeat is
+         * due ([RepeatSchedule.start]): Gboard's first repeat lands about 6 ms nearer its touch than Frog's
+         * did from its handled clock. rec_delete_hold (a 4.0 s hold), first change after the press on the
+         * recording clock: Gboard 398 384 411 380 431 393 406 375 ms (r19c-r22d both themes, mean 397),
+         * Frog at the full 400 402 401 388 408 410 411 (r21c-r22d, mean 403); time per character the same
+         * (pooled r20c-r22d, light / dark: Gboard 51.05 / 51.10, Frog 51.09 / 50.93). With the full 400
+         * Frog's 71st delete was due 4009 ms after the handled down, so a 4.0 s lift never reached it and
+         * Frog deleted 70 in all six r21c-r22d holds, while Gboard's count falls either side with its phase
+         * (70 in r20c and r22c, 70 / 71 in r21c, 71 in r22d, r19c and r07c). From 394 the 70th is due at
+         * 3951 and the 71st at 4003: a 4.0 s hold deletes 70, or 71 when its lift is handled 4 ms or more
+         * later after its event than the down was ([DeleteRepeatTimingTest]). The period is unchanged.
+         */
+        const val REPEAT_ANCHOR_LEAD_MS = 6L
+
         /** LatinIME's nominal repeat interval; Gboard's repeats come [REPEAT_PERIOD_CENTI_MS] apart on a device. */
         const val REPEAT_INTERVAL_MS = 50L
 
@@ -122,8 +138,8 @@ class TouchConfig(
          * is about 51.45 / 51.63 ms, 51.55 on average; 51 (fitted to r07c's 51.0 on the recording clock) was
          * 0.55 ms short a repeat, 38 ms over 70, enough for a 71st delete before a 4.0 s lift. Gboard deleted
          * 71 in r07c and r19c: its count flips with its phase, its period does not. With 51.55 the 70th
-         * delete (k = 69) is due 400 + 3557 = 3957 ms after the handled down and the 71st at 4009 (4008.5
-         * rounded up), so a 4.0 s hold deletes 70 even with its lift handled up to 8 ms late. A whole 52 ms
+         * delete (k = 69) is due 3557 ms after the first and the 71st 3609 (3608.5 rounded up): from the
+         * first at 394 ms ([REPEAT_ANCHOR_LEAD_MS]) 3951 and 4003 ms after the handled down. A whole 52 ms
          * would run 0.45 ms slow a repeat.
          */
         const val REPEAT_PERIOD_CENTI_MS = 5_155L
@@ -147,7 +163,8 @@ class TouchConfig(
  * When a held Delete repeats: one series per Delete (each touch pointer's, the emoji bar's), reused press
  * after press, so nothing is allocated per press or repeat.
  *
- * Repeat k (0 = the first, [TouchConfig.REPEAT_START_MS] after the handled touch-down) is due at
+ * Repeat k (0 = the first, [TouchConfig.REPEAT_START_MS] less [TouchConfig.REPEAT_ANCHOR_LEAD_MS] after
+ * the handled touch-down) is due at
  * [TouchConfig.repeatDueAt] of the series' anchor and k: 51.55 ms apart on average, however late each
  * timer runs or however long its delete takes, so lateness never adds up. Chained from each handling
  * (r19), Frog's timer ran about 1-3 ms late a repeat and its light r19c hold took 51.73 ms a character
@@ -161,9 +178,12 @@ class RepeatSchedule {
     /** The index in the series of the repeat due next. */
     private var index = 0
 
-    /** A press whose touch-down was handled at [handledDownAt] starts a series: returns its first repeat's due time. */
+    /**
+     * A press whose touch-down was handled at [handledDownAt] starts a series: returns its first repeat's
+     * due time, 394 ms on ([TouchConfig.REPEAT_START_MS] - [TouchConfig.REPEAT_ANCHOR_LEAD_MS]).
+     */
     fun start(handledDownAt: Long): Long {
-        anchor = handledDownAt + TouchConfig.REPEAT_START_MS
+        anchor = handledDownAt + TouchConfig.REPEAT_START_MS - TouchConfig.REPEAT_ANCHOR_LEAD_MS
         index = 0
         return anchor
     }

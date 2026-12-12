@@ -17,6 +17,10 @@ import kotlin.math.abs
  *   dark); Frog, on an anchored 51 ms, deleted 71, 50.68 / 50.64 ms apart. Frog's 51 ms reading 50.66 puts
  *   the recording clock at about 0.9934 of real time: Gboard's true period is about 51.55 ms. Its count
  *   flips between 70 and 71 with its phase; its period does not.
+ * - r21c-r22d: Gboard 70 / 71 (r21c), 70 / 70 (r22c), 71 / 71 (r22d); Frog, its first repeat 400 ms after
+ *   the handled down, 70 in all six. First change after the press: Gboard a mean 397 ms (r19c-r22d), Frog
+ *   403: Gboard's first repeat lands about 6 ms nearer its touch ([TouchConfig.REPEAT_ANCHOR_LEAD_MS]), so
+ *   Frog's is due 394 ms after the handled down and Gboard's chain below starts there too.
  *
  * In the model a touch reaches the keyboard [Device.dispatchMs] after its event time, each repeat's delete
  * takes [Device.workMs] of main-thread time, and the k-th timer fires [Device.late] ms after it is due.
@@ -80,12 +84,13 @@ class DeleteRepeatTimingTest {
 
     /**
      * When LatinIME's chain fires its repeats (r7 Frog's from the down's event time, [fromEvent]): the first
-     * 400 ms after the down (+ the timer's lateness), each next 50 ms after the last was handled, before its
-     * delete; [count] of them, on a clock where the down's event is at 0.
+     * 400 ms after the down (+ the timer's lateness; Gboard's, measured, 6 ms nearer the handled down:
+     * [TouchConfig.REPEAT_ANCHOR_LEAD_MS]), each next 50 ms after the last was handled, before its delete;
+     * [count] of them, on a clock where the down's event is at 0.
      */
     private fun latinImeFires(dispatchMs: Long, late: (Int) -> Long, count: Int, fromEvent: Boolean = false): List<Long> {
         val fires = ArrayList<Long>()
-        var due = (if (fromEvent) 0L else dispatchMs) + TouchConfig.REPEAT_START_MS
+        var due = if (fromEvent) TouchConfig.REPEAT_START_MS else dispatchMs + FIRST_MS
         for (n in 0 until count) {
             val at = due + late(n)
             fires += at
@@ -105,13 +110,13 @@ class DeleteRepeatTimingTest {
     }
 
     /**
-     * How many characters the anchored schedule takes when held [holdMs]: repeat k due 400 ms after the
+     * How many characters the anchored schedule takes when held [holdMs]: repeat k due 394 ms after the
      * handled down + round(k x 51.55) ms and run [late] ms after that; none once the up is handled. Released
      * before the first, it was a tap, which deletes one on its release.
      */
     private fun anchoredCount(holdMs: Long, late: (Int) -> Long): Int {
         var n = 0
-        while (TouchConfig.repeatDueAt(TouchConfig.REPEAT_START_MS, n) + late(n) < holdMs) n++
+        while (TouchConfig.repeatDueAt(FIRST_MS, n) + late(n) < holdMs) n++
         return if (n == 0) 1 else n
     }
 
@@ -132,15 +137,18 @@ class DeleteRepeatTimingTest {
     }
 
     /**
-     * The capture's 4.0 s hold stops where Gboard's did on r20c, 70 characters 51.55 ms apart, whatever Frog's
-     * own timer lateness (none, r7's 0.56 ms, Gboard's 1.55, 1, 2 and 3 ms a repeat: r19c's was about 2-3),
-     * however long its delete takes (0 to 3 ms) and however late its down and its lift are handled (0 to 8
-     * ms each, apart): the 70th is due 3957 ms after the handled down, the 71st 4009.
+     * The capture's 4.0 s hold stops where Gboard's did, 70 or 71 characters 51.55 ms apart (70 on r20c and
+     * r22c, 71 on r22d), whatever Frog's own timer lateness (none, r7's 0.56 ms, Gboard's 1.55, 1, 2 and 3 ms
+     * a repeat: r19c's was about 2-3), however long its delete takes (0 to 3 ms) and however late its down
+     * and its lift are handled (0 to 8 ms each, apart): the 70th is due 3951 ms after the handled down, the
+     * 71st 4003, so a lift handled on time (no later after its event than the down) stops at 70 and one
+     * handled more than 3 ms (plus the 71st timer's lateness) later than that takes the 71st.
      */
     @Test fun theCapturesHoldStopsWhereGboardsDid() {
         val late1: (Int) -> Long = { 1L }
         val late2: (Int) -> Long = { 2L }
         val late3: (Int) -> Long = { 3L }
+        val counts = HashSet<Int>()
         for ((most, late) in listOf(0L to NO_LATE, 1L to FROG_LATE, 2L to GBOARD_LATE, 1L to late1, 2L to late2, 3L to late3)) {
             for (work in 0L..3L) {
                 val device = Device(dispatchMs = 0, workMs = work, late = late)
@@ -149,16 +157,37 @@ class DeleteRepeatTimingTest {
                     for (upLate in 0L..8L) {
                         val deleted = device.hold(machine, 4_000, downLateMs = downLate, upLateMs = upLate).size
                         val what = "late $most, work $work, down +$downLate, up +$upLate"
-                        assertEquals(what, 70, deleted)
-                        assertEquals(what, "The quick brown f", sentence.dropLast(deleted))
+                        val takes71st = upLate - downLate > 3 + late(70)
+                        assertEquals(what, if (takes71st) 71 else 70, deleted)
+                        assertEquals(what, if (takes71st) "The quick brown " else "The quick brown f", sentence.dropLast(deleted))
+                        counts += deleted
+                        // Handled alike, it stops at 70 (r20c, r22c).
+                        if (upLate == downLate) assertEquals(what, 70, deleted)
                     }
                 }
-                // Any lift from 3.958 s + the lateness to 4.009 s, down and up handled alike.
-                for (hold in 3_958L + most..4_009L) assertEquals("late $most, work $work, hold $hold", 70, device.hold(machine, hold).size)
+                // Any lift from 3.952 s + the lateness to 4.003 s, down and up handled alike.
+                for (hold in 3_952L + most..4_003L) assertEquals("late $most, work $work, hold $hold", 70, device.hold(machine, hold).size)
                 device.hold(machine, 4_000)
                 assertEquals("late $most, work $work", 51.55, cadence(device.firedAt), 0.05)
             }
         }
+        // Both of Gboard's counts happen, as its lift's handling lag falls.
+        assertEquals(setOf(70, 71), counts)
+    }
+
+    /**
+     * The first change after the press, recording clock: Gboard 398 384 411 380 431 393 406 375 ms (r19c-r22d
+     * both themes, mean 397), Frog with its first repeat 400 ms after the handled down 402 401 388 408 410 411
+     * (r21c-r22d, mean 403). Frog's first change shows its first repeat's due time plus 3 ms (the input and
+     * draw path on that clock), so from 394 it shows at about 397, Gboard's mean.
+     */
+    @Test fun theFirstRepeatLandsWhereGboardsDid() {
+        val gboard = listOf(398, 384, 411, 380, 431, 393, 406, 375).average()
+        val frogAt400 = listOf(402, 401, 388, 408, 410, 411).average()
+        assertEquals(397.25, gboard, 0.01)
+        val path = frogAt400 - TouchConfig.REPEAT_START_MS
+        assertEquals(gboard, FIRST_MS + path, 1.0)
+        assertEquals(394L, FIRST_MS)
     }
 
     /** A chain from the handling falls behind on a late timer; the anchored schedule does not. */
@@ -234,12 +263,12 @@ class DeleteRepeatTimingTest {
         val machine = device.machine()
         device.now = 5_010L
         machine.down(0, device.board.x(KeyType.DELETE), RowKeys.Y, 5_000L)
-        assertEquals(5_010L + TouchConfig.REPEAT_START_MS, machine.nextDeadline())
+        assertEquals(5_010L + FIRST_MS, machine.nextDeadline())
         // The next is armed as this one is handled, before its delete's work: 52 ms (51.55 rounded) after it was due.
-        device.now = 5_410L
-        machine.onTimer(5_410L)
-        assertEquals(5_462L, machine.nextDeadline())
-        assertEquals(5_411L, device.now)
+        device.now = 5_404L
+        machine.onTimer(5_404L)
+        assertEquals(5_456L, machine.nextDeadline())
+        assertEquals(5_405L, device.now)
     }
 
     @Test fun repeatKIsDue5155HundredthsOfAMsTimesKRoundedAfterTheFirst() {
@@ -259,7 +288,7 @@ class DeleteRepeatTimingTest {
         for (lateMs in 0L..3L) {
             val schedule = RepeatSchedule()
             val first = schedule.start(handledDownAt = 1_010L)
-            assertEquals(1_410L, first)
+            assertEquals(1_404L, first)
             var due = first
             for (k in 1..70) {
                 due = schedule.next(handledAt = due + lateMs)
@@ -270,15 +299,15 @@ class DeleteRepeatTimingTest {
         }
         // A whole period late (at or after the next one's due time): a new series from the handling, no burst.
         val schedule = RepeatSchedule()
-        assertEquals(1_400L, schedule.start(1_000L))
-        assertEquals(1_452L, schedule.next(1_400L))
-        assertEquals(1_503L, schedule.next(1_451L))
-        assertEquals(1_555L, schedule.next(1_503L))
-        assertEquals(1_658L, schedule.next(1_606L))
-        assertEquals(1_709L, schedule.next(1_658L))
+        assertEquals(1_394L, schedule.start(1_000L))
+        assertEquals(1_446L, schedule.next(1_394L))
+        assertEquals(1_497L, schedule.next(1_445L))
+        assertEquals(1_549L, schedule.next(1_497L))
+        assertEquals(1_652L, schedule.next(1_600L))
+        assertEquals(1_703L, schedule.next(1_652L))
         // A new press starts a new series.
-        assertEquals(2_400L, schedule.start(2_000L))
-        assertEquals(2_452L, schedule.next(2_401L))
+        assertEquals(2_394L, schedule.start(2_000L))
+        assertEquals(2_446L, schedule.next(2_395L))
     }
 
     @Test fun aClockBehindTheEventKeepsTheEventsTime() {
@@ -299,16 +328,23 @@ class DeleteRepeatTimingTest {
 
     @Test fun theNominalTimingsStay() {
         assertEquals(400L, TouchConfig.REPEAT_START_MS)
+        assertEquals(6L, TouchConfig.REPEAT_ANCHOR_LEAD_MS)
         assertEquals(50L, TouchConfig.REPEAT_INTERVAL_MS)
         assertEquals(5_155L, TouchConfig.REPEAT_PERIOD_CENTI_MS)
         assertEquals(300L, TouchConfig.LONG_PRESS_MS)
         // A tap released just before the first repeat deletes once, on its release.
         val device = Device(dispatchMs = 10, workMs = 1)
-        assertEquals(listOf(0), device.hold(device.machine(), TouchConfig.REPEAT_START_MS - 1))
+        assertEquals(listOf(0), device.hold(device.machine(), FIRST_MS - 1))
+        // One held to it deletes from its first repeat (the one that undoes an autocorrection), nothing on release.
+        assertEquals(listOf(1), device.hold(device.machine(), FIRST_MS + 1))
+        assertTrue(TouchRules.isFirstOfPress(1))
         assertTrue(device.out.events.contains("deleteRelease"))
     }
 
     private companion object {
+        /** When a held Delete's first repeat is due after the handled down: 394 ms. */
+        const val FIRST_MS = TouchConfig.REPEAT_START_MS - TouchConfig.REPEAT_ANCHOR_LEAD_MS
+
         val NO_LATE: (Int) -> Long = { 0L }
 
         /** r7 Frog's timer: 0.56 ms late on average, in whole ms (14 of every 25 fire a ms late). */

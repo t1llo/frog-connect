@@ -3,7 +3,8 @@ package xyz.beffa.frog.companion.keyboard
 /**
  * A Delete button pressed outside the keys (the emoji panel's bar), timed as the keys' Delete is
  * ([KeyTouchMachine], [TouchConfig]): a tap deletes on its release (repeat 0); a hold deletes its
- * first at [TouchConfig.REPEAT_START_MS] after the handled touch-down (repeat 1), then as
+ * first [RepeatSchedule.start] says after the handled touch-down (repeat 1, 394 ms: [TouchConfig.REPEAT_START_MS]
+ * less [TouchConfig.REPEAT_ANCHOR_LEAD_MS]), then as
  * [RepeatSchedule] says (51.55 ms apart on average, anchored), one character each ([TouchRules.deletesWord]
  * never speeds up), every other one with the keys' click or buzz ([feedback]); a release after a hold deletes
  * nothing more. As on the keys, a tap deletes wherever the finger lifts (the keys' Delete has no
