@@ -141,4 +141,22 @@ class AutofillRevealTest {
         assertEquals(Step.NONE, gate.onTimeout(1, 49))
         assertEquals(Step.REVEAL, gate.onTimeout(1, 50))
     }
+
+    @Test fun theHeldGenerationIsWhatARebuildMoves() {
+        // AutofillCarry reads which response's logins are still being revealed (R24-06).
+        val gate = AutofillReveal()
+        assertEquals(null, gate.heldGeneration)
+        gate.onLogins(7, 1, 0)
+        assertEquals(7, gate.heldGeneration)
+        // The rebuild cancels the old row's reveal; the carried logins are held again under a new generation.
+        gate.cancel()
+        assertEquals(null, gate.heldGeneration)
+        assertEquals(Step.NONE, gate.onSurfaceCreated(7, 0))
+        gate.onLogins(8, 1, 10)
+        assertEquals(8, gate.heldGeneration)
+        assertEquals(Step.AWAIT_FRAME, gate.onSurfaceCreated(8, 0))
+        assertEquals(Step.SYNC, gate.onFrame(8))
+        assertEquals(Step.REVEAL, gate.onSynced(8))
+        assertEquals(null, gate.heldGeneration)
+    }
 }

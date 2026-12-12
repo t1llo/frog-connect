@@ -173,4 +173,53 @@ class AutofillLayoutTest {
         assertTrue(544 <= AutofillLayout.maxChipWidth(1080, 3f, 1f, stale.passwordField, leadPx = 372))
         assertEquals(70, AutofillLayout.rowStart(1080, 372 + 24 + 544, AutofillLayout.side(3f, 1f, passwordField = true)))
     }
+    @Test fun theRequestsStyleKeepsTheLightLook() {
+        // The numbers AutofillRow.request asks for, as before they moved here (R24-06): the light look that
+        // passes (login 544 px from x 466, right padding 40 px) is unchanged.
+        val light = AutofillLayout.chipStyle(3f, 1f, key = 0xFFFFFFFF.toInt(), ink = 0xFF1B1C1F.toInt(), muted = 0xFF5F6368.toInt())
+        assertEquals(16, light.padStart)
+        assertEquals(27, light.padEnd)
+        assertEquals(6, light.iconEnd)
+        assertEquals(AutofillLayout.TITLE_SP, light.titleSize, 0f)
+        assertEquals(12f, light.subtitleSize, 0f)
+        assertEquals(18, light.subtitleStart)
+        assertEquals(0xFFFFFFFF.toInt(), light.tint)
+        assertEquals(0xFF1B1C1F.toInt(), light.titleColor)
+        val size = AutofillLayout.requestSize(1080, 3f, 1f, passwordField = true, leadPx = 372)
+        assertEquals(AutofillLayout.RequestSize(minWidth = 144, maxWidth = 660, height = 96), size)
+    }
+
+    @Test fun aDarkThemesRequestIsBuiltFromValidNumbers() {
+        // (R24-06, H3) The dark pass's request: the same insets and sizes, the dark theme's colours, at
+        // every scale the strip's controls take, and before the strip is laid out.
+        val ink = 0xFFF1F3F4.toInt()
+        val key = 0xFF3C3C3C.toInt()
+        val muted = 0xFFA4A5A6.toInt()
+        for (scale in floatArrayOf(1f, FloatingGeometry.BAR_CONTROL_SCALE, 0.85f)) {
+            for (density in floatArrayOf(2f, 2.625f, 3f, 3.5f)) {
+                val dark = AutofillLayout.chipStyle(density, scale, key, ink, muted)
+                val light = AutofillLayout.chipStyle(density, scale, 0xFFFFFFFF.toInt(), 0xFF1B1C1F.toInt(), 0xFF5F6368.toInt())
+                assertEquals(light.copy(tint = key, titleColor = ink, subtitleColor = muted), dark)
+                assertTrue(dark.padStart >= 0 && dark.padEnd >= 0 && dark.iconEnd >= 0 && dark.subtitleStart >= 0)
+                assertTrue(dark.titleSize > 0f && dark.subtitleSize > 0f)
+                for (strip in intArrayOf(0, 1, 743, 1080, 1440)) {
+                    val width = AutofillLayout.requestWidth(strip, 1080, floating = scale != 1f)
+                    assertTrue(width > 0)
+                    for (password in booleanArrayOf(true, false)) {
+                        for (lead in intArrayOf(0, 372, 2000)) {
+                            val size = AutofillLayout.requestSize(width, density, scale, password, lead)
+                            assertTrue(size.height > 0)
+                            assertTrue(size.minWidth in 1..size.maxWidth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun aRequestBeforeTheStripIsLaidOutIsSizedForTheScreenOrTheCard() {
+        assertEquals(1080, AutofillLayout.requestWidth(0, 1080, floating = false))
+        assertEquals(743, AutofillLayout.requestWidth(0, 1080, floating = true))
+        assertEquals(1000, AutofillLayout.requestWidth(1000, 1080, floating = true))
+    }
 }
