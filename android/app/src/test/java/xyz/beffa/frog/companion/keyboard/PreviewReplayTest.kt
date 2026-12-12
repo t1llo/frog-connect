@@ -399,6 +399,33 @@ class PreviewReplayTest {
         assertTrue(last.gone - last.touch.up!! in PreviewTiming.LINGER_MS - 16..PreviewTiming.LINGER_MS + 16)
     }
 
+    @Test fun anOlderBubbleLiftedBesideANewerOneIsGoneInTheFirstFrameAtOrAfterItsLift() {
+        // r23: r22d light rec_rollover read 12 two-bubble frames against Gboard's 8, two of them with the
+        // older key already lifted ("r" at 1880, "p" at 2724 on the script clock). Nothing on Frog's path
+        // waits a frame: the lift releases the kept bubble in the pool at once and the overlay invalidates,
+        // so the first frame whose vsync is at or after the handled lift draws the newer bubble alone. Every
+        // offset to the vsync; two bubbles only from the newer key's down to that frame (the fingers' 30 ms
+        // overlap plus 0-16 ms to the vsync).
+        val after = ArrayList<Long>()
+        for (t0 in 1_000L until 1_017L) {
+            val touches = recRollover(t0)
+            val replay = Replay(touches, 5_000L, viaMachine = true)
+            for ((i, touch) in touches.withIndex()) {
+                val newer = touches.getOrNull(i + 1) ?: continue
+                val s = replay.seen.firstOrNull { it.touch === touch } ?: continue
+                val up = touch.up!!
+                assertEquals("t0 $t0 '${touch.key}' lifted at $up", replay.frameAtOrAfter(up), s.gone)
+                after += s.gone - up
+                // Still drawn in every frame before it: the bubble stays until its finger's own lift.
+                for (f in replay.frames) if (f in s.firstFrame until s.gone) assertTrue(replay.screen[f.toInt()].contains(touch.key))
+                for (t in newer.down until up) assertTrue("t0 $t0 $t ms", replay.screen[t.toInt()].length <= 2)
+            }
+        }
+        // Half a frame after the lift on average, never a whole frame.
+        assertTrue(after.average() in 7.0..9.0)
+        assertTrue(after.max() <= 16L)
+    }
+
     @Test fun aWordsLastLetterRolledIntoSpaceGoesAtItsLiftBeforeTheNextLettersBubble() {
         // Gboard r21c and r22c rec_rollover (16 taps): the last letter's bubble is gone a median 33 ms
         // (19-60) after the first frame that shows the space pressed, about its own lift 30 ms after the
