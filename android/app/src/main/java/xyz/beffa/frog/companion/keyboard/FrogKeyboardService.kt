@@ -42,6 +42,7 @@ import xyz.beffa.frog.companion.keyboard.glide.GlideContextRead
 import xyz.beffa.frog.companion.keyboard.glide.GlideEditor
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveGuess
 import xyz.beffa.frog.companion.keyboard.glide.GlideLiveOnset
+import xyz.beffa.frog.companion.keyboard.glide.GlideLoneWord
 import xyz.beffa.frog.companion.keyboard.glide.GlideRules
 import xyz.beffa.frog.companion.keyboard.glide.GlideSession
 import xyz.beffa.frog.companion.keyboard.spell.SharedLexicons
@@ -252,14 +253,10 @@ class FrogKeyboardService :
         scheduleGlideLiveDue()
         if (word != null) glideOnset.word(GlideRules.applyShift(word, glideLiveShift, primaryLanguage.locale))
     }
-    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]), and the lift's time. */
-    private var glideLoneWord: String? = null
-    private var glideLoneWordAt = 0L
+    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]). */
+    private val glideLoneWord = GlideLoneWord()
     /** [GlideRules.LONE_WORD_MS] after the lift: the strip gets the word's alternatives. */
-    private val glideLoneWordEnd = Runnable {
-        glideLoneWord = null
-        refreshStrip()
-    }
+    private val glideLoneWordEnd = Runnable { if (glideLoneWord.end()) refreshStrip() }
     /**
      * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
      * what it showed through that frame, as Gboard's does ([GlideLiveOnset]).
@@ -979,7 +976,7 @@ class FrogKeyboardService :
     override fun onKeyFeedback(kind: KeyFeedback) {
         KeyLatencyTrace.keyDown()
         // A key goes down: a glided word shown alone gets its alternatives now.
-        if (glideLoneWord != null) endGlideLoneWord()
+        if (glideLoneWord.active) endGlideLoneWord()
         StripTrace.key(kind)
         // One haptic per press, none on release; nothing at all with vibration off (the default).
         keyHaptics.perform(
@@ -3677,8 +3674,7 @@ class FrogKeyboardService :
 
     /** The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's alternatives now. */
     private fun endGlideLoneWord(refresh: Boolean = true) {
-        if (glideLoneWord == null) return
-        glideLoneWord = null
+        if (!glideLoneWord.end()) return
         strip?.removeCallbacks(glideLoneWordEnd)
         if (refresh) refreshStrip()
     }
@@ -3775,11 +3771,10 @@ class FrogKeyboardService :
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
         // The typed word alone on the strip for its first frames, then its alternatives (glideStripSlots).
         val liftAt = stroke.ts?.let { if (stroke.size > 0) it[stroke.size - 1] else null } ?: SystemClock.uptimeMillis()
-        glideLoneWord = word
-        glideLoneWordAt = liftAt
+        val loneUntil = glideLoneWord.lifted(word, liftAt)
         strip?.let {
             it.removeCallbacks(glideLoneWordEnd)
-            it.postDelayed(glideLoneWordEnd, (liftAt + GlideRules.LONE_WORD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            it.postDelayed(glideLoneWordEnd, (loneUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L))
         }
         refreshStrip()
         return true
@@ -4051,8 +4046,7 @@ class FrogKeyboardService :
         // nor when the blocklist flags it or the person removed it from the strip.
         val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
         // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another.
-        if (glideLoneWord != null && glideLoneWord != word) endGlideLoneWord(refresh = false)
-        val sinceLift = if (glideLoneWord != null) SystemClock.uptimeMillis() - glideLoneWordAt else Long.MAX_VALUE
+        val sinceLift = glideLoneWord.sinceLift(word, SystemClock.uptimeMillis())
         return GlideRules.afterLiftSlots(word, alternatives, emoji, sinceLift)
     }
 
