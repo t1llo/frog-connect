@@ -176,4 +176,75 @@ object GlideTimingReference {
             (frames.firstOrNull { it >= t } ?: t) to s.word
         }
     }
+
+    /**
+     * r23c's rec_glide (the recordings of Dec 12), stroke 1 'hello' and stroke 2 'world' after it, light and
+     * dark, in ms from the touch (the first frame with the key preview; the touch at 1.928, 1.926, 3.371 and
+     * 3.369 s and the trail's first frame at 2.027, 2.008, 3.446 and 3.443 s into the recordings). Frog's
+     * frames came in pairs about 16 ms apart with gaps between, as r22d's did ([R22dStroke2.busy],
+     * [R22dStroke2.seen]); each [Stroke]'s [Stroke.timing] replays it on the code before r24
+     * (gboard/r24-base) within one frame pair of the recording: the uinput glide
+     * ([GlideTestKit.uinputGlide]) of [Stroke.strokeMs], frame batches at its vsync phase, the stroke's own
+     * busy spans. Stroke 1 then shows "hg he hey", the 4-letter prefix of hello and "hello" as recorded.
+     */
+    object R23c {
+        val FRAMES_S1_LIGHT = longArrayOf(0, 30, 52, 99, 128, 150, 194, 214, 266, 281, 354, 374, 424, 436, 508, 544, 607, 631, 709, 744, 797, 813, 874, 890, 945, 977)
+        val FRAMES_S1_DARK = longArrayOf(0, 22, 60, 82, 121, 138, 175, 193, 237, 257, 305, 322, 373, 386, 443, 480, 511, 542, 583, 603, 673, 687, 760, 792, 839, 875, 907, 951, 986)
+        val FRAMES_S2_LIGHT = longArrayOf(-28, 0, 20, 58, 76, 121, 139, 180, 203, 251, 272, 320, 339, 388, 407, 462, 480, 540, 557, 620, 639, 682, 727, 743, 815, 831, 903, 922, 987)
+        val FRAMES_S2_DARK = longArrayOf(-26, 0, 29, 57, 74, 116, 152, 171, 216, 245, 278, 296, 362, 384, 438, 460, 525, 545, 620, 638, 720, 738, 810, 828, 896, 913, 977, 993)
+
+        /** recording_metrics' LIVE HOLD gates on r23c: Gboard's longest hold + 17 ms, and the shortest gap min(79, Gboard's shortest). */
+        const val HOLD_GATE_LIGHT = 303.0
+        const val HOLD_GATE_DARK = 292.0
+        const val GAP_GATE_LIGHT = 61.0
+        const val GAP_GATE_DARK = 79.0
+
+        /**
+         * One recorded stroke: its [word], [theme], [frames], Frog's changes as recorded ([frogMs]) and
+         * Gboard's ([gboardMs]), the gates, and the replay timing that reproduces Frog's ([strokeMs], [timing]).
+         */
+        class Stroke(
+            val word: String,
+            val theme: String,
+            val frames: LongArray,
+            val frogMs: List<Long>,
+            val gboardMs: List<Long>,
+            val strokeMs: Int,
+            val timing: R22dStroke2.Timing,
+        ) {
+            val dark: Boolean get() = theme == "dark"
+            val holdGate: Double get() = if (dark) HOLD_GATE_DARK else HOLD_GATE_LIGHT
+            val gapGate: Double get() = if (dark) GAP_GATE_DARK else GAP_GATE_LIGHT
+            override fun toString(): String = "r23c $theme $word"
+        }
+
+        /**
+         * The timing that replays three of the four strokes (stroke 1 in both themes, stroke 2 dark): a
+         * 735 ms glide, the worker's first decode 120 ms and the rest 50, the touch-down handled 30 ms late,
+         * vsyncs 5 ms after the DOWN. Stroke 2 light comes back with it only with "work" and "world" a frame
+         * pair or more late (462 and 639 against 407 and 557); a 700 ms glide with a first decode of 200 ms,
+         * decodes of 33 and the touch-down 15 ms late gives it within a frame pair (121, 272, 388, 620).
+         */
+        private val SHARED = R22dStroke2.Timing(120, 50, 30, 5.0, false)
+
+        /** Frog's changes as recorded: hg he hey, the 4-letter prefix, hello; we would work world. Gboard's: hg he hey hello. */
+        val STROKES = listOf(
+            Stroke("hello", "light", FRAMES_S1_LIGHT, listOf(128, 266, 374, 544, 744), listOf(154, 256, 388, 464), 735, SHARED),
+            Stroke("hello", "dark", FRAMES_S1_DARK, listOf(121, 237, 373, 443, 687), listOf(85, 199, 316, 482), 735, SHARED),
+            Stroke("world", "light", FRAMES_S2_LIGHT, listOf(121, 272, 407, 557), listOf(144, 206, 358, 475, 626, 712), 700, R22dStroke2.Timing(200, 33, 15, 0.0, false)),
+            Stroke("world", "dark", FRAMES_S2_DARK, listOf(116, 278, 460, 638), listOf(113, 226, 354, 442, 526), 735, SHARED),
+        )
+
+        /**
+         * [stroke]'s replay as the recording would show it: the live changes ([R22dStroke2.seen]) and the
+         * lift's frame, ms from the touch, judged by [LiveGate.liveHolds] from the touch to the lift.
+         */
+        fun seen(run: LiveReplay.Run, stroke: Stroke): Pair<List<Pair<Long, String>>, LiveGate.Holds> {
+            val seen = R22dStroke2.seen(run, stroke.frames)
+            val liftAt = run.lift - run.down - R22dStroke2.SCREEN_MS
+            val lift = stroke.frames.firstOrNull { it >= liftAt } ?: liftAt
+            val holds = LiveGate.liveHolds(seen.filter { it.first <= lift }.map { LiveGate.State(it.first / 1000.0) }, 0.0, lift / 1000.0)
+            return seen to holds
+        }
+    }
 }

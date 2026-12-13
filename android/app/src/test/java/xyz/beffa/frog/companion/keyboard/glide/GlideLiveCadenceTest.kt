@@ -384,6 +384,47 @@ class GlideLiveCadenceTest {
         assertTrue("five changes in $five of ${r22d.DARK_REPLAYS.size}", five >= 11)
     }
 
+    /** [stroke] of r23c's rec_glide replayed at its timing ([GlideTimingReference.R23c.Stroke.timing]), with its busy spans. */
+    private fun r23cRun(
+        stroke: GlideTimingReference.R23c.Stroke,
+        languages: List<SuggestionLanguage> = listOf(SuggestionLanguage.EN),
+        hidden: (String) -> Boolean = { false },
+    ): LiveReplay.Run {
+        val t = stroke.timing
+        val u = GlideTestKit.uinputGlide(stroke.word, t0 = 5_000L, durMs = stroke.strokeMs)
+        val st = GlideTestKit.PacedStroke(u.samples, GlideTestKit.frameBatches(u.samples, phase = t.phase), u.liftAt)
+        return replay.run(
+            st, decodeMs = t.decodeMs, firstDecodeMs = t.firstDecodeMs, languages = languages, hidden = hidden, phase = t.phase,
+            handledLag = t.handledLag, mainBusy = GlideTimingReference.R22dStroke2.busy(stroke.frames),
+        )
+    }
+
+    /** "128:hg 266:he ..." for [seen] changes. */
+    private fun timed(seen: List<Pair<Long, String>>): String = seen.joinToString(" ") { "${it.first}:${it.second}" }
+
+    /**
+     * r24: r23c's four rec_glide strokes ([GlideTimingReference.R23c]) replayed at the timings that
+     * reproduce them give each live word the recording showed, in order, at its frame or the one next
+     * to it: "hg he hey", the 4-letter prefix of hello and "hello" for stroke 1, "we would work world"
+     * for stroke 2.
+     */
+    @Test fun r23cReplaysReproduceTheRecordings() {
+        val recorded = mapOf("hello" to listOf("hg", "he", "hey", "hello".take(4), "hello"), "world" to listOf("we", "would", "work", "world"))
+        val wrong = ArrayList<String>()
+        for (s in GlideTimingReference.R23c.STROKES) {
+            val run = r23cRun(s)
+            val (seen, _) = GlideTimingReference.R23c.seen(run, s)
+            println("$s: $run | seen ${timed(seen)}")
+            assertEquals(s.word, run.typed)
+            if (seen.map { it.second } != recorded[s.word]) wrong.add("$s: ${timed(seen)}")
+            for ((k, at) in s.frogMs.withIndex()) {
+                val got = seen.getOrNull(k)?.first ?: continue
+                if (kotlin.math.abs(s.frames.indexOf(got) - s.frames.indexOf(at)) > 1) wrong.add("$s: change ${k + 1} at $got ms, recorded at $at")
+            }
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
     /**
      * r23: whatever the timing (decodes of 8 to 120 ms, the touch-down handled at once or 30 ms late, 60 and
      * 30 Hz, the main thread free or busy as in r22d's dark recording), every live word of rec_glide's

@@ -122,6 +122,10 @@ class LiveReplay(
         // Results the worker posted while the main thread was busy, handed over when it is free.
         val posted = ArrayList<Pair<Int, GlideLiveGuess.Decode>>()
         var postedAt = Long.MAX_VALUE
+        // When the first of them was posted, and when the due word's message fell due: Android's
+        // MessageQueue runs a busy span's messages in that order once the main thread is free.
+        var postedSince = Long.MAX_VALUE
+        var dueSince = Long.MAX_VALUE
         // The main thread's pending work: the onset's frame callback and cap, the due word, a strip rebuild.
         var onsetFrameAt = Long.MAX_VALUE
         var capAt = Long.MAX_VALUE
@@ -146,6 +150,7 @@ class LiveReplay(
 
         fun scheduleDue() {
             dueAt = if (guess.dueAt == GlideLiveGuess.NO_TIME) Long.MAX_VALUE else maxOf(guess.dueAt, now)
+            dueSince = dueAt
         }
 
         val onset = GlideLiveOnset(object : GlideLiveOnset.Host {
@@ -260,6 +265,20 @@ class LiveReplay(
             }
         }
 
+        /** The due word's message ([GlideLiveGuess.dueAt]): FrogKeyboardService's glideLiveDue. */
+        fun runDue() {
+            dueAt = Long.MAX_VALUE
+            if (input.isGliding) {
+                val w = guess.due(now)
+                scheduleDue()
+                answers.add(now to w)
+                if (w != null) {
+                    decided.add(now to w)
+                    onset.word(w)
+                }
+            }
+        }
+
         /** Runs everything due up to [to] in time order, the vsync's own work last at its time. */
         fun advance(to: Long) {
             while (true) {
@@ -279,6 +298,12 @@ class LiveReplay(
                     if (postedAt == t) postedAt = freeAt
                     continue
                 }
+                // A due word's message that fell due in the busy span before a result was posted there runs
+                // first (Android's MessageQueue orders messages by when they fell due).
+                if (t == dueAt && t == postedAt && dueSince < postedSince) {
+                    runDue()
+                    continue
+                }
                 when (t) {
                     runningEnd -> {
                         val (st, ticket) = running!!
@@ -288,6 +313,7 @@ class LiveReplay(
                         if (freeAt == t) {
                             deliver(ticket, result)
                         } else {
+                            if (posted.isEmpty()) postedSince = t
                             posted.add(ticket to result)
                             postedAt = minOf(postedAt, freeAt)
                         }
@@ -298,6 +324,7 @@ class LiveReplay(
                     }
                     postedAt -> {
                         postedAt = Long.MAX_VALUE
+                        postedSince = Long.MAX_VALUE
                         val all = ArrayList(posted)
                         posted.clear()
                         for ((ticket, result) in all) deliver(ticket, result)
@@ -309,18 +336,7 @@ class LiveReplay(
                         onsetFrameAt = Long.MAX_VALUE
                         onset.frame()
                     }
-                    dueAt -> {
-                        dueAt = Long.MAX_VALUE
-                        if (input.isGliding) {
-                            val w = guess.due(now)
-                            scheduleDue()
-                            answers.add(now to w)
-                            if (w != null) {
-                                decided.add(now to w)
-                                onset.word(w)
-                            }
-                        }
-                    }
+                    dueAt -> runDue()
                     capAt -> {
                         capAt = Long.MAX_VALUE
                         onset.cap()
