@@ -89,6 +89,11 @@ GEOM = {
     # bubble is brighter than the gap in both themes; a row-2 bubble's shadow there is darker) in at least
     # row3_min_rows rows of row3_band, runs at least row3_min_w px wide.
     'row3_band': (1806, 1816), 'row3_min_rows': 8, 'row3_min_w': 60,
+    # NEWER BUBBLE LAG also counts a newer key's bubble that an older or adjacent bubble partly covers or that
+    # is still rising into its band (bubble_scan merges two touching row-1 bubbles into one run and reads one
+    # key; a rising row-2 bubble crosses row2_band narrower than row2_min_w): at least nbl_part_frac of the
+    # key's own columns (its centre +- half a key pitch) pass its row's band test (bubble_bands).
+    'nbl_part_frac': 0.4,
     # Key centres: letters, x of the first key, y; one key every key_pitch px.
     'rows': {1: ('qwertyuiop', 54, 1714), 2: ('asdfghjkl', 108, 1876), 3: ('zxcvbnm', 216, 2038)},
     'key_pitch': 108,
@@ -257,6 +262,24 @@ GEOM = {
     # an interval longer than gap_rest_ms is the screen at rest (a held key's still bubble, a response that
     # is over; screenrecord writes no frame then), not a stall: a fading trail changes every frame.
     'gap_ms': 45, 'gap_after_key_ms': 300, 'gap_rest_ms': 150,
+    # EMOJI MOMENTS (rec_typing, rec_rollover, rec_glide, rec_undo_chip*, the emoji_suggest still): the strip's
+    # centre slot emoji_box shows an emoji when at least emoji_slot_px of its pixels have a chroma (max - min
+    # channel) above emoji_chroma (both keyboards draw it at about x 507-567, y 1552-1610; a word is grey).
+    # A frame without one whose box a row-1 bubble covers (|luma - frame 0| > bubble_diff in row1_band over
+    # the box's columns +- tl_pad) does not end a run. Two crops show the same emoji when their chroma masks
+    # overlap with an intersection over union of at least emoji_iou (the best of shifts up to emoji_shift px)
+    # and the overlap's mean |RGB difference| is at most emoji_rgb (r23c rollover: the same emoji 0.87-0.99
+    # and 2-9, another 0.26-0.81 and 20-126). Runs pair across the keyboards at most emoji_pair_ms apart.
+    'emoji_box': (480, 1548, 600, 1612), 'emoji_slot_px': 200, 'emoji_iou': 0.85, 'emoji_rgb': 15,
+    'emoji_shift': 3, 'emoji_pair_ms': 300,
+    # THEME PANEL THUMB (theme_panel) and EMOJI THUMB (emoji): a scrollbar thumb's rows are the rows of its
+    # box whose core columns thumb_core_x are flat (each channel's range at most thumb_flat) and differ from
+    # both the same row's colour at thumb_ref_x and that column's most common colour by more than thumb_diff in
+    # a channel; the longest run of them. Its x extent: the columns of thumb_scan_x differing from the row's
+    # colour at thumb_ref_x in its middle row; its colour: the median of its core. The theme track spans theme_track_y; a Gboard thumb over
+    # thumb_offline_frac of it is the reference offline (r23c: 588-2411, the panel's content not loaded).
+    'thumb_ref_x': 1060, 'thumb_scan_x': (1061, 1080), 'thumb_core_x': (1070, 1079), 'thumb_flat': 4, 'thumb_diff': 12,
+    'theme_track_y': (588, 2412), 'thumb_offline_frac': 0.95, 'emoji_thumb_y': (1240, 2140),
 }
 
 FRAME_MS = 17  # one 60 Hz frame: the tolerance of every gate below
@@ -269,6 +292,7 @@ STILLS = ('glide_hello_world',)  # <scene>__<kb>__<theme>.png in CAPDIR, read wi
 EDGE_STILLS = ('panel_onehanded',)  # stills whose key faces ONE-HANDED EDGES compares, read with rec_glide too
 # stills the round-21 gates read (with rec_glide too): FLOATING EDGES and HINTS, EMOJI RASTER, HOST CURSOR,
 # AUTOFILL CHIP, THEME TITLE and THUMB
+EMOJI_STILLS = ('emoji_suggest',)  # stills whose centre-slot emoji EMOJI MOMENTS compares, read with rec_glide
 PANEL_STILLS = ('panel_floating', 'emoji', 'emoji_search', 'skin_tone', 'extras_autofill', 'theme_panel')
 # The undo scenes and their touchscript parameters (rec_undo_chip_380: the 3-word swipe of Gboard's thresholds)
 UNDO_SCENES = {'rec_undo_chip': {}, 'rec_undo_chip_380': {'swipe_px': 380}}
@@ -305,6 +329,9 @@ THUMB_RED = (48, 116)  # THEME THUMB (dark): Frog's largest red value in thumb_b
 TEXT_TOL_PX = 2  # UNDO AFTER LIFT: the text's extents against Gboard's
 ACCENT_ONSET_TOL_MS = 10  # ACCENT ONSET: |Frog's panel first frame after the bubble - Gboard's|
 TIMELINE_LATE_MS = 50  # STRIP TIMELINE: a paired state more than this after Gboard's is late
+EMOJI_TOL_MS = 100  # EMOJI MOMENTS: |Frog's run start - Gboard's| on the script clock
+EMOJI_THUMB_TOL_PX = 0  # EMOJI THUMB: |top|, |bottom|, |x0|, |x1| against Gboard's
+EMOJI_THUMB_TOL_RGB = 2  # EMOJI THUMB: |colour - Gboard's| per channel
 NAME_RE = re.compile(r'^(?P<scene>.+)__(?P<kb>gboard|frog)__(?P<theme>light|dark)\.mp4$')
 
 
@@ -579,7 +606,8 @@ class StripTimeline:
     """STRIP TIMELINE: the strip's states, fed a frame at a time (add) by an analyser's own pass over the
     frames. A state starts with a frame whose tl_box band differs from the previous frame's by more than
     tl_diff over the columns no row-1 bubble covers in either. Each state keeps its left slot (tl_slot) from
-    its frame with the fewest covered columns, for pairing (slot_groups, pair_slot_groups)."""
+    its frame with the fewest covered columns, for pairing (slot_groups, pair_slot_groups), and that frame's index
+    (clean) and, when add is given the frame's RGB, its strip_slots (LATE STRIP STATE)."""
 
     def __init__(self, luma0, g=GEOM):
         self.luma0, self.g = luma0, g
@@ -597,7 +625,7 @@ class StripTimeline:
             m = np.convolve(m.astype(np.int32), np.ones(2 * g['tl_pad'] + 1, dtype=np.int32), 'same') > 0
         return m
 
-    def add(self, t, frame, luma):
+    def add(self, t, frame, luma, rgb=None):
         np = _np()
         g = self.g
         x0, y0, x1, y1 = g['tl_box']
@@ -613,10 +641,11 @@ class StripTimeline:
         if new or int(scov.sum()) < int(self.states[-1]['_cov'].sum()):
             slot = luma[sy0:sy1, sx0:sx1]
             ink = np.abs(slot - float(np.median(slot))) > g['strip_ink']
+            slots = None if rgb is None else strip_slots(rgb, luma, g)
             if new:
-                self.states.append({'t': t, 'frame': frame, '_slot': ink, '_cov': scov.copy()})
+                self.states.append({'t': t, 'frame': frame, '_slot': ink, '_cov': scov.copy(), 'clean': frame, 'slots': slots})
             else:
-                self.states[-1].update(_slot=ink, _cov=scov.copy())
+                self.states[-1].update(_slot=ink, _cov=scov.copy(), clean=frame, slots=slots)
         self._prev = (band, cov)
 
     def result(self, clock_ms):
@@ -659,17 +688,18 @@ def _same_slot(a, b, g=GEOM):
 def slot_groups(states, g=GEOM):
     """Consecutive states whose left slots match (slot_match >= tl_iou) as one: the typed word changes once
     per letter, whatever else the strip does. Dicts t, script_s, frame (the group's first state), states (its
-    count), _slot and _cov (its cleanest view)."""
+    count), _slot and _cov (its cleanest view), clean and slots (that view's frame and its strip_slots, None when
+    not read)."""
     out = []
     for s in states:
         if out:
             if _same_slot(out[-1], s, g):
                 out[-1]['states'] += 1
                 if int(s['_cov'].sum()) < int(out[-1]['_cov'].sum()):
-                    out[-1].update(_slot=s['_slot'], _cov=s['_cov'])
+                    out[-1].update(_slot=s['_slot'], _cov=s['_cov'], clean=s.get('clean'), slots=s.get('slots'))
                 continue
         out.append({'t': s['t'], 'script_s': s.get('script_s'), 'frame': s['frame'], 'states': 1,
-                    '_slot': s['_slot'], '_cov': s['_cov']})
+                    '_slot': s['_slot'], '_cov': s['_cov'], 'clean': s.get('clean'), 'slots': s.get('slots')})
     return out
 
 
@@ -697,6 +727,168 @@ def pair_slot_groups(ga, gb, g=GEOM):
         else:
             j += 1
     return pairs
+
+
+# EMOJI MOMENTS --------------------------------------------------------------------------------------
+
+def emoji_crop(rgb, g=GEOM):
+    """The strip's centre slot (emoji_box) as (RGB crop, chroma mask): chroma above emoji_chroma."""
+    x0, y0, x1, y1 = g['emoji_box']
+    c = rgb[y0:y1, x0:x1]
+    return c, (c.max(2) - c.min(2)) > g['emoji_chroma']
+
+
+def emoji_same(a, b, g=GEOM):
+    """How alike two centre-slot crops (emoji_crop's) are: (the best intersection over union of their chroma
+    masks over shifts up to emoji_shift px, the mean largest-channel |RGB difference| over that overlap), and
+    whether that is the same emoji (emoji_iou, emoji_rgb)."""
+    np = _np()
+    (ca, ma), (cb, mb) = a, b
+    h, w = ma.shape
+    k = g['emoji_shift']
+    best = (0.0, None)
+    for dy in range(-k, k + 1):
+        for dx in range(-k, k + 1):
+            # b moved by (dx, dy): compare a[y, x] with b[y - dy, x - dx] over the rows and columns both have
+            ya, yb = (dy, 0) if dy >= 0 else (0, -dy)
+            xa, xb = (dx, 0) if dx >= 0 else (0, -dx)
+            hh, ww = h - abs(dy), w - abs(dx)
+            A, B = ma[ya:ya + hh, xa:xa + ww], mb[yb:yb + hh, xb:xb + ww]
+            u = int((A | B).sum()) + int(ma.sum()) - int(A.sum()) + int(mb.sum()) - int(B.sum())
+            inter = A & B
+            iou = int(inter.sum()) / u if u else 0.0
+            if iou > best[0]:
+                pa, pb = ca[ya:ya + hh, xa:xa + ww][inter], cb[yb:yb + hh, xb:xb + ww][inter]
+                best = (iou, float(np.abs(pa.astype(np.int32) - pb).max(1).mean()))
+    iou, rgb = best
+    return iou, rgb, rgb is not None and iou >= g['emoji_iou'] and rgb <= g['emoji_rgb']
+
+
+def emoji_box_covered(luma, luma0, g=GEOM):
+    """Whether a row-1 bubble covers the centre slot: |luma - frame 0| > bubble_diff in row1_band over the
+    emoji_box's columns +- tl_pad."""
+    np = _np()
+    x0, _, x1, _ = g['emoji_box']
+    y0, y1 = g['row1_band']
+    a, b = max(0, x0 - g['tl_pad']), x1 + g['tl_pad']
+    return bool((np.abs(luma[y0:y1, a:b] - luma0[y0:y1, a:b]) > g['bubble_diff']).any())
+
+
+class EmojiMoments:
+    """EMOJI MOMENTS: the runs of frames whose strip centre slot shows an emoji, fed a frame at a time (add) by an
+    analyser's own pass. A run ends at a frame without one that no row-1 bubble covers, or at a frame showing
+    another emoji (emoji_same); a covered frame showing one continues the run. Each run keeps the crop of its
+    frame with the most emoji pixels for pairing (pair_emoji_runs)."""
+
+    def __init__(self, luma0, g=GEOM):
+        self.luma0, self.g = luma0, g
+        self.runs = []
+        self._open = None
+
+    def add(self, t, frame, rgb, luma):
+        crop, mask = emoji_crop(rgb, self.g)
+        n = int(mask.sum())
+        run = self._open
+        if n < self.g['emoji_slot_px']:
+            if run is not None and not emoji_box_covered(luma, self.luma0, self.g):
+                self._open = None
+            return
+        ys, xs = mask.nonzero()
+        x0, y0 = self.g['emoji_box'][:2]
+        box = (int(xs.min()) + x0, int(ys.min()) + y0, int(xs.max()) + x0, int(ys.max()) + y0)
+        if run is not None and (abs(n - run['px']) > 0.02 * run['px'] or max(abs(a - b) for a, b in zip(box, run['box'])) > 2):
+            # not the run's pixels: another emoji, unless a bubble over the slot explains it
+            if not emoji_box_covered(luma, self.luma0, self.g) and not emoji_same(run['_crop'], (crop, mask), self.g)[2]:
+                run = None
+        if run is None:
+            run = {'start_s': t, 'first': frame, 'px': -1}
+            self.runs.append(run)
+            self._open = run
+        run.update(end_s=t, last=frame)
+        if n > run['px']:
+            run.update(px=n, box=box, _crop=(crop.copy(), mask.copy()))
+
+    def result(self, clock_ms):
+        """The runs: dicts start_s, end_s (recording s; first and last frame showing it), first, last (frame indices),
+        px and box (its most complete frame's emoji pixels and their x0, y0, x1, y1), script_start_s and
+        script_end_s (on the clock, None without one), _crop."""
+        for r in self.runs:
+            off = None if clock_ms is None else clock_ms / 1000
+            r['script_start_s'] = None if off is None else r['start_s'] - off
+            r['script_end_s'] = None if off is None else r['end_s'] - off
+        return list(self.runs)
+
+
+def still_emoji(rgb, g=GEOM):
+    """EMOJI MOMENTS for a still (emoji_suggest): its centre-slot emoji as a run without times (EmojiMoments.result's
+    dict with start_s None), or None without one."""
+    crop, mask = emoji_crop(rgb, g)
+    n = int(mask.sum())
+    if n < g['emoji_slot_px']:
+        return None
+    ys, xs = mask.nonzero()
+    x0, y0 = g['emoji_box'][:2]
+    return {'start_s': None, 'end_s': None, 'px': n, 'script_start_s': None, 'script_end_s': None,
+            'box': (int(xs.min()) + x0, int(ys.min()) + y0, int(xs.max()) + x0, int(ys.max()) + y0), '_crop': (crop, mask)}
+
+
+def pair_emoji_runs(gb, fg, g=GEOM):
+    """EMOJI MOMENTS' pairs: each of Gboard's runs in time order with the unpaired Frog run starting at most
+    emoji_pair_ms from it, one showing the same emoji (emoji_same) before any other, then the nearest. Times
+    are the script clock's when both have one, else the recordings'. Returns (pairs: dicts gboard, frog
+    (the runs), ms (Frog's start - Gboard's), same, iou, rgb; Gboard's unpaired runs, Frog's unpaired runs,
+    the clock: 'script' or 'recording')."""
+    clocked = all(r.get('script_start_s') is not None for r in list(gb) + list(fg))
+    key = 'script_start_s' if clocked else 'start_s'
+    used, pairs, lone = set(), [], []
+    for a in gb:
+        cands = []
+        for j, b in enumerate(fg):
+            if j in used or a[key] is None or b[key] is None:
+                continue
+            ms = (b[key] - a[key]) * 1000
+            if abs(ms) <= g['emoji_pair_ms']:
+                iou, rgb, same = emoji_same(a['_crop'], b['_crop'], g)
+                cands.append((not same, abs(ms), j, ms, iou, rgb, same))
+        if not cands:
+            lone.append(a)
+            continue
+        _, _, j, ms, iou, rgb, same = min(cands)
+        used.add(j)
+        pairs.append({'gboard': a, 'frog': fg[j], 'ms': ms, 'same': same, 'iou': iou, 'rgb': rgb})
+    return pairs, lone, [b for j, b in enumerate(fg) if j not in used], 'script' if clocked else 'recording'
+
+
+# scrollbar thumbs ---------------------------------------------------------------------------------------
+
+def scroll_thumb(rgb, y_range, g=GEOM):
+    """A scrollbar thumb at the screen's right edge between y_range (y0, y1): dict y (its first and last row), x
+    (its first and last column) and rgb (its core's median colour), or None. Rows: the core columns thumb_core_x
+    flat (each channel's range <= thumb_flat) and differing by more than thumb_diff in a channel both from the
+    same row's colour at thumb_ref_x (what is beside the track: a header band above the content is not a thumb)
+    and from the background (that column's most common colour: a glyph reaching it is not one either); the
+    longest run of them. Columns: those of thumb_scan_x differing from the row's colour at thumb_ref_x in its
+    middle row."""
+    np = _np()
+    y0, y1 = y_range
+    ref = np.asarray(rgb[y0:y1, g['thumb_ref_x']], dtype=np.int32)
+    vals, counts = np.unique(ref, axis=0, return_counts=True)
+    bg = vals[counts.argmax()]
+    c0, c1 = g['thumb_core_x']
+    core = np.asarray(rgb[y0:y1, c0:c1], dtype=np.int32)
+    flat = (core.max(1) - core.min(1)).max(1) <= g['thumb_flat']
+    differs = ((np.abs(core - ref[:, None, :]).max(2) > g['thumb_diff']).all(1)
+               & (np.abs(core - bg).max(2) > g['thumb_diff']).all(1))
+    rs = runs(flat & differs, 1, 1)
+    if not rs:
+        return None
+    a, b = max(rs, key=lambda r: r[1] - r[0])
+    mid = a + (b - a) // 2
+    s0, s1 = g['thumb_scan_x']
+    xs = np.nonzero(np.abs(np.asarray(rgb[y0 + mid, s0:s1], dtype=np.int32) - ref[mid]).max(1) > g['thumb_diff'])[0]
+    med = np.median(core[a:b + 1].reshape(-1, 3), axis=0)
+    return {'y': (a + y0, b + y0), 'x': (int(xs.min()) + s0, int(xs.max()) + s0) if len(xs) else None,
+            'rgb': tuple(int(round(v)) for v in med)}
 
 
 def patch_diff(rgb, ref, xy, half):
@@ -1072,12 +1264,42 @@ def row3_bubbles(luma, luma0, g=GEOM):
     return sorted({key_in_row((a + b) / 2, 3, g) for a, b in runs(m, g['row3_min_w'], g['run_gap'])})
 
 
-def newer_bubble_lag(times, contrasts, keysets, occluded, row3, taps, offset, g=GEOM):
+def bubble_bands(luma, luma0, g=GEOM):
+    """The columns each row's bubble band test passes (bool arrays over the frame's width): row 1 and row 2 as
+    bubble_scan reads them before its runs (|luma - frame 0| > bubble_diff in min_rows rows of the band), row 3
+    as row3_bubbles (brighter only). NEWER BUBBLE LAG's partly covered bubbles (bubble_part)."""
+    np = _np()
+    d = g['bubble_diff']
+    out = []
+    for band, rows in (('row1_band', 'row1_min_rows'), ('row2_band', 'row2_min_rows')):
+        y0, y1 = g[band]
+        out.append((np.abs(luma[y0:y1] - luma0[y0:y1]) > d).sum(0) >= g[rows])
+    y0, y1 = g['row3_band']
+    out.append(((luma[y0:y1] - luma0[y0:y1]) > d).sum(0) >= g['row3_min_rows'])
+    return tuple(out)
+
+
+def bubble_part(bands, key, g=GEOM):
+    """Whether key's bubble shows at least in part: nbl_part_frac or more of its own columns (its centre +- half a
+    key pitch) pass its row's band test (bubble_bands). A neighbour's bubble is narrower than a key pitch and
+    reaches none of them; an older bubble over the newer one leaves the newer one's far side."""
+    for row, (letters, x0, _) in g['rows'].items():
+        if key in letters:
+            cx = x0 + g['key_pitch'] * letters.index(key)
+            half = g['key_pitch'] // 2
+            m = bands[row - 1][max(0, cx - half):cx + half]
+            return bool(len(m)) and float(m.mean()) >= g['nbl_part_frac']
+    return False
+
+
+def newer_bubble_lag(times, contrasts, keysets, occluded, row3, taps, offset, g=GEOM, bands=None):
     """NEWER BUBBLE LAG: in a rollover, the frames where the newer key of a pair (a letter going down while
     the previous tap is still held) shows its pressed face (its label contrast below old_face_frac of frame
     0's, as ROLLOVER OLDER FACE reads it) but no bubble of its own yet. Each newer tap is looked at from the
     midpoint of its DOWN and the previous DOWN to its UP (script ms on the clock `offset`), up to the first
-    frame showing its bubble (bubble_scan's keys for rows 1-2, row3_bubbles' for row 3). Frames where its
+    frame showing its bubble (bubble_scan's keys for rows 1-2, row3_bubbles' for row 3; with bands, a frame's
+    bubble_bands, also its bubble in part, bubble_part: r23c light Frog's i bubble half under the older u
+    bubble, its s bubble rising beside p). Frames where its
     label is under another bubble (bubble_covered, and a row-3 bubble over the row-2 keys within a key
     pitch) or where a row-1 bubble hides its row-2 bubble (occluded) cannot tell and are left out.
     Returns dicts key, index, frames (the lag frames' times, s) and ms (the first lag frame to the frame
@@ -1109,6 +1331,9 @@ def newer_bubble_lag(times, contrasts, keysets, occluded, row3, taps, offset, g=
                                                         if abs(kc[c][0] - kc[r][0]) < g['key_pitch']}
             if k in covered or k in occluded[i]:
                 continue
+            if bands is not None and bubble_part(bands[i], k, g):
+                shown_at = i
+                break
             if contrasts[i][k] < g['old_face_frac'] * base[k]:
                 lag.append(i)
                 after_last = i + 1 if i + 1 < len(times) else i
@@ -1255,9 +1480,11 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
     cx0, cy0, cx1, cy1 = g['chip_box']
     keysets, hidden, chip, space, dele, field = [], [], [], [], [], []
     tl = StripTimeline(luma0, g)
+    em = EmojiMoments(luma0, g)
     for i in range(len(fr)):
         luma, rgb = fr.luma(i), fr.rgb(i)
-        tl.add(fr.times[i], i, luma)
+        tl.add(fr.times[i], i, luma, rgb)
+        em.add(fr.times[i], i, rgb, luma)
         keys, occ = bubble_scan(luma, luma0, g)
         keysets.append(keys)
         hidden.append(occ)
@@ -1351,6 +1578,7 @@ def analyse_typing(fr, hold_ms=TS.TAP_DOWN_MS, g=GEOM, taps=None):
         'll_gap': ll_gap(times, keysets, hidden, taps, clock if mode == 'time' else None),  # no scripted clock: omitted
         # STRIP TIMELINE and FRAME GAPS: on the bubbles' median clock (none in the in-order fallback)
         'strip_timeline': tl.result(clock if mode == 'time' else None),
+        'emoji_runs': em.result(clock if mode == 'time' else None),
         'frame_gaps': frame_gaps(times, ['bubble' if k else None for k in keysets],
                                  _tap_events(taps, clock if mode == 'time' else None), g),
     }
@@ -1392,18 +1620,21 @@ def analyse_rollover(fr, g=GEOM, taps=None):
     luma0, rgb0 = fr.luma(0), fr.rgb(0)
     sx, sy = g['space_px']
     ref = rgb0[sy, sx].copy()
-    keysets, hidden, field, pressed, contrast, row3 = [], [], [], [], [], []
+    keysets, hidden, field, pressed, contrast, row3, bands = [], [], [], [], [], [], []
     tl = StripTimeline(luma0, g)
+    em = EmojiMoments(luma0, g)
     for i in range(len(fr)):
-        luma = fr.luma(i)
-        tl.add(fr.times[i], i, luma)
+        luma, rgb = fr.luma(i), fr.rgb(i)
+        tl.add(fr.times[i], i, luma, rgb)
+        em.add(fr.times[i], i, rgb, luma)
         keys, occ = bubble_scan(luma, luma0, g)
         keysets.append(keys)
         hidden.append(occ)
         row3.append(row3_bubbles(luma, luma0, g))
+        bands.append(bubble_bands(luma, luma0, g))
         field.append(field_text(luma, g))
         contrast.append(key_contrast(luma, g))
-        if int(np.abs(fr.rgb(i)[sy, sx] - ref).max()) > g['space_diff']:
+        if int(np.abs(rgb[sy, sx] - ref).max()) > g['space_diff']:
             pressed.append(i)
     times = fr.times
     out = {'frames': len(fr), 'stacking': stacking(times, keysets)}
@@ -1414,7 +1645,7 @@ def analyse_rollover(fr, g=GEOM, taps=None):
     active = ['bubble' if k else None for k in keysets]
     if off is None:
         return dict(out, align='none', space={'frames': [times[i] for i in pressed]},
-                    strip_timeline=tl.result(None), frame_gaps=frame_gaps(times, active, (), g))
+                    strip_timeline=tl.result(None), emoji_runs=em.result(None), frame_gaps=frame_gaps(times, active, (), g))
     spaces = [t for t in taps if t['key'] == 'space']
     frames, stray = press_frames(times, pressed, spaces, 'time', off, g['rollover_space_window_ms'])
     # the word-final bubbles on the median clock, as older_bubble_ends: a late first bubble would put the
@@ -1431,14 +1662,15 @@ def analyse_rollover(fr, g=GEOM, taps=None):
                 bubble_drift=bubble_drift(pairs, off), commit_after_bubble=commit_after_bubble(changes, taps, pairs, clock),
                 older_faces=older_faces(times, contrast, keysets, taps, clock, g),
                 older_bubble_ends=older_bubble_ends(pairs, taps, clock),
-                newer_bubble_lag=newer_bubble_lag(times, contrast, keysets, hidden, row3, taps, clock, g),
+                newer_bubble_lag=newer_bubble_lag(times, contrast, keysets, hidden, row3, taps, clock, g, bands),
                 first_words=first_words_state(fr, keysets, taps, g),
                 space={'frames': [times[i] for i in pressed],
                        'down_ms': [(times[p[0]] * 1000 - off) if p else None for p in frames],
                        'per_tap': [len(p) for p in frames], 'mean_per_tap': _mean([len(p) for p in frames]),
                        'span_ms': press_spans(times, frames), 'stray': [times[i] for i in stray]},
                 word_final_after_space=after,
-                strip_timeline=tl.result(clock), frame_gaps=frame_gaps(times, active, _tap_events(taps, clock), g))
+                strip_timeline=tl.result(clock), emoji_runs=em.result(clock),
+                frame_gaps=frame_gaps(times, active, _tap_events(taps, clock), g))
 
 
 # rec_glide ------------------------------------------------------------------------------------------
@@ -1705,6 +1937,9 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
     tracks = {x: [] for x in cols}
     samples = {x: [] for x in cols}
     fresh_px = {}  # frame -> (ys, xs) of its new trail pixels (screen px), for the head lag
+    em = EmojiMoments(luma0, g)
+    bx0, by0, bx1, by1 = g['tl_box']
+    prev_band = None
     for i in range(len(fr)):
         rgb, luma = fr.rgb(i), fr.luma(i)
         reg = rgb[ty0:ty1]
@@ -1740,10 +1975,14 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
         prev_live, prev_covered = live, covered
         if not covered:
             clean_live = live
+        em.add(times[i], i, rgb, luma)
+        band = luma[by0:by1, bx0:bx1]
         per.append({'trail_px': int(mask.sum()), 'new': new, 'keys': keys,
-                    'slots3': three_slots(luma, g),
+                    'slots3': three_slots(luma, g), 'field': field_text(luma, g),
+                    'strip_d': 0.0 if prev_band is None else float(np.abs(band - prev_band).mean()),
                     'near': [(int((fresh & d).sum()), int((mask & d).sum())) for d in discs],
                     'dots': detached_dots(mask, birth, t_ms, g, ty0)})
+        prev_band = band
         for x in cols:
             col = sig[:, max(0, x - half):x + half + 1].mean(1)
             kept = []
@@ -1816,6 +2055,25 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
             '_alts': next((i for i in range(first, last + 1) if per[i]['slots3']
                            and any(not per[j]['slots3'] for j in range(first, i))), None),
         })
+        # GLIDE TEXT TO SLOTS: the first frame from the first trail frame on whose field text changes (the glided
+        # word committed), and the first frame from the three-slot frame on whose strip band (tl_box) the next frame
+        # changes by at most tl_diff (the alternatives settled: three_slots may pass on a frame they fade in on); GLIDE
+        # FRAME CADENCE: the frame intervals while the trail shows (more than trail_new_px
+        # trail pixels in the interval's first frame), from the first trail frame to the last growth frame and
+        # from there until the trail has gone or the next stroke starts
+        text = next((i for i in range(max(1, first), nxt) if _changed(per[i - 1]['field'], per[i]['field'], g['field_edge_tol'])), None)
+        before, after = [], []
+        for i in range(first, min(nxt, len(per)) - 1):
+            if per[i]['trail_px'] <= g['trail_new_px']:
+                if i >= last:
+                    break
+                continue
+            (before if i < last else after).append((times[i + 1] - times[i]) * 1000)
+        settled = None if slots is None else next((i for i in range(slots, len(per))
+                                                   if i + 1 >= len(per) or per[i + 1]['strip_d'] <= g['tl_diff']), None)
+        strokes[-1].update(text_s=None if text is None else times[text], text_frame=text,
+                           slots_frame=slots, settled_s=None if settled is None else times[settled],
+                           cadence={'before_ms': before, 'after_ms': after})
         boundary = slots if slots is not None else last
     # A stroke whose touch shows no preview (Frog's light 'world' in r18c) takes its touch from the
     # script: the touch-down time on the clock of the strokes that do show one (preview latency included).
@@ -1864,6 +2122,7 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
     return {
         'frames': len(fr),
         'strokes': strokes,
+        'emoji_runs': em.result(statistics.median(offs) if offs else None),
         'frame_gaps': frame_gaps(times, active, events, g),
         'live_states': states,
         'trail_width': {str(x): {str(k): v for k, v in width_by_age(samples[x], g['age_bucket_ms']).items()} for x in cols},
@@ -2209,7 +2468,8 @@ def panel_stills(stills, g=GEOM):
     theme): record}}: panel_floating faces (floating_faces) and hints (floating_hints in Gboard's top-row
     boxes); emoji, emoji_search and skin_tone the blob count on Gboard and Frog's raster against Gboard's
     (emoji_raster, in Frog's record); emoji_search also the host cursor's rows; extras_autofill the chips;
-    theme_panel the title's centroid and the thumb's red."""
+    theme_panel the title's centroid and the thumb's red; from round 24 emoji and theme_panel the scrollbar
+    thumb (scroll_thumb)."""
     np = _np()
     out = {}
     images = {k: np.asarray(im.convert('RGB'), dtype=np.int16) for k, im in stills.items()}
@@ -2233,6 +2493,8 @@ def panel_stills(stills, g=GEOM):
                     rec['raster'] = emoji_raster(images[(scene, 'gboard', th)], images[(scene, 'frog', th)], g['raster_y'][scene], g)
                 if scene == 'emoji_search':
                     rec['cursor_rows'] = host_cursor_rows(lum[(scene, kb, th)], g)
+                if scene == 'emoji':
+                    rec['thumb'] = scroll_thumb(images[(scene, kb, th)], g['emoji_thumb_y'], g)
         for kb in KBS:
             if has('extras_autofill', kb):
                 lu = lum[('extras_autofill', kb, th)]
@@ -2241,7 +2503,8 @@ def panel_stills(stills, g=GEOM):
                     'chips': chips, 'texts': [autofill_text(lu, c, g) for c in chips], 'width': int(lu.shape[1])}
             if has('theme_panel', kb):
                 out.setdefault('theme_panel', {})[(kb, th)] = {'title_x': title_centroid(lum[('theme_panel', kb, th)], g),
-                                                               'thumb_red': thumb_red(images[('theme_panel', kb, th)], g)}
+                                                               'thumb_red': thumb_red(images[('theme_panel', kb, th)], g),
+                                                               'thumb': scroll_thumb(images[('theme_panel', kb, th)], g['theme_track_y'], g)}
     return out
 
 
@@ -2478,10 +2741,12 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
     letters = classify_letters(taps)
     luma0 = fr.luma(0)
     keysets, hidden = [], []
+    em = EmojiMoments(luma0, g)
     for i in range(len(fr)):
         keys, occ = bubble_scan(fr.luma(i), luma0, g)
         keysets.append(keys)
         hidden.append(occ)
+        em.add(fr.times[i], i, fr.rgb(i), fr.luma(i))
     times = fr.times
     bubbles = bubble_lifetimes(times, keysets, hidden)
     offset, pairs = align_bubbles(bubbles, letters)
@@ -2491,7 +2756,7 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
         offset = statistics.median(b['start_ms'] - L['down_ms'] for b, L in pairs) if pairs else None
     active = ['bubble' if k else None for k in keysets]
     if offset is None:
-        return {'frames': len(fr), 'align': 'none', 'frame_gaps': frame_gaps(times, active, (), g)}
+        return {'frames': len(fr), 'align': 'none', 'frame_gaps': frame_gaps(times, active, (), g), 'emoji_runs': em.result(None)}
     # the swipe's moves are key events too (script_events_ms); a test's taps have DOWN and UP only
     events = ([e + offset for e in script_events_ms(recipe, **(params or {}))] if scripted
               else _tap_events(taps, offset))
@@ -2535,6 +2800,7 @@ def analyse_undo(fr, g=GEOM, recipe='rec_undo_chip', params=None, taps=None):
         'll_gap': ll_gap(times, keysets, hidden, taps, median_offset(pairs) if mode == 'time' else offset),
         'first_words': first_words_state(fr, keysets, taps, g),
         'frame_gaps': frame_gaps(times, active, events, g),
+        'emoji_runs': em.result(offset),
     }
 
 
@@ -3137,14 +3403,16 @@ def _accent_onset_verdicts(ac):
 
 def strip_timeline_pairs(G, F, g=GEOM):
     """STRIP TIMELINE's pairs of two recordings' results (their strip_timeline): dicts gboard_s, frog_s (script
-    clock, s) and ms (Frog - Gboard), in the scripted keys' order; None when either has no clock."""
+    clock, s), ms (Frog - Gboard), gboard_group and frog_group (slot_groups'), in the scripted keys' order; None when
+    either has no clock."""
     tg, tf = (r.get('strip_timeline') or {} for r in (G, F))
     ga, gb = tg.get('groups') or [], tf.get('groups') or []
     if not ga or not gb or ga[0].get('script_s') is None or gb[0].get('script_s') is None:
         return None
     if not all('_slot' in x for x in ga + gb):
         return None  # read back from metrics.json: the slot images are not kept there
-    return [{'gboard_s': ga[i]['script_s'], 'frog_s': gb[j]['script_s'], 'ms': (gb[j]['script_s'] - ga[i]['script_s']) * 1000}
+    return [{'gboard_s': ga[i]['script_s'], 'frog_s': gb[j]['script_s'], 'ms': (gb[j]['script_s'] - ga[i]['script_s']) * 1000,
+             'gboard_group': ga[i], 'frog_group': gb[j]}
             for i, j in pair_slot_groups(ga, gb, g)]
 
 
@@ -3344,6 +3612,201 @@ def _still_verdicts(results):
     return lines
 
 
+# round 24 ---------------------------------------------------------------------------------------------------
+
+EMOJI_SCENES = ('rec_typing', 'rec_rollover', 'rec_glide') + tuple(UNDO_SCENES)
+
+
+def _emoji_run_str(r, clock):
+    a, b = (r['script_start_s'], r['script_end_s']) if clock == 'script' else (r['start_s'], r['end_s'])
+    return '%.3f..%.3f' % (a, b)
+
+
+def _emoji_moment_verdicts(results):
+    """EMOJI MOMENTS: the runs of frames whose strip centre slot shows an emoji (EmojiMoments), Frog's paired with
+    Gboard's by time and crop (pair_emoji_runs); gate: every Gboard run has a Frog run of the same emoji starting
+    within EMOJI_TOL_MS on the script clock. The emoji_suggest still: the same emoji."""
+    lines = []
+    for scene in EMOJI_SCENES:
+        recs = results.get(scene, {})
+        for th in THEMES:
+            G, F = recs.get(('gboard', th)), recs.get(('frog', th))
+            if not G or not F or 'emoji_runs' not in G or 'emoji_runs' not in F:
+                continue
+            gr, fr_ = G['emoji_runs'], F['emoji_runs']
+            if not gr and not fr_:
+                continue
+            if not all('_crop' in r for r in gr + fr_):
+                continue  # read back from metrics.json: the crops are not kept there
+            pairs, lone, extra, clock = pair_emoji_runs(gr, fr_)
+            good = [p for p in pairs if p['same'] and abs(p['ms']) <= EMOJI_TOL_MS + 1e-9]
+            ok = len(good) == len(gr) and (clock == 'script' or not gr)  # no Gboard run: nothing to match
+            unit = 'script s' if clock == 'script' else 'recording s, no script clock'
+            lines.append('EMOJI MOMENTS (%s %s): centre-slot emoji runs Gboard %d, Frog %d; %d of %d Gboard runs paired with the '
+                         'same emoji within %d ms (pairs Gboard / Frog start..end %s, Frog - Gboard ms, same emoji: %s; Gboard '
+                         'unpaired: %s; Frog\'s extra runs: %s; gate: every Gboard run paired with a Frog run of the same emoji '
+                         'starting within %d ms on the script clock): %s'
+                         % (scene[len('rec_'):], th, len(gr), len(fr_), len(good), len(gr), EMOJI_TOL_MS, unit,
+                            ', '.join('%s / %s %+.0f %s' % (_emoji_run_str(p['gboard'], clock), _emoji_run_str(p['frog'], clock),
+                                                             p['ms'], 'yes' if p['same'] else 'no') for p in pairs) or '-',
+                            ' '.join(_emoji_run_str(r, clock) for r in lone) or 'none',
+                            ' '.join(_emoji_run_str(r, clock) for r in extra) or 'none', EMOJI_TOL_MS, 'pass' if ok else 'FAIL'))
+    for still in EMOJI_STILLS:
+        recs = results.get(still, {})
+        for th in THEMES:
+            G, F = recs.get(('gboard', th)), recs.get(('frog', th))
+            if not G or not F or not all('_crop' in r for r in G.get('emoji_runs', ()) + F.get('emoji_runs', ())):
+                continue
+            a, b = (r['emoji_runs'][0] if r.get('emoji_runs') else None for r in (G, F))
+
+            def box(r):
+                return 'none' if r is None else 'x%d-%d y%d-%d (%d px)' % (r['box'][0], r['box'][2], r['box'][1], r['box'][3], r['px'])
+            if a is not None and b is not None:
+                iou, rgb, same = emoji_same(a['_crop'], b['_crop'])
+                how = 'same emoji %s (overlap %.2f, colour %s)' % ('yes' if same else 'no', iou, _f(rgb, '%.1f'))
+            else:
+                same = a is None and b is None
+                how = 'same emoji %s' % ('n/a' if same else 'no')
+            lines.append('EMOJI MOMENTS (%s %s): centre-slot emoji Gboard %s, Frog %s; %s (gate: Frog shows Gboard\'s emoji): %s'
+                         % (still, th, box(a), box(b), how, 'pass' if same else 'FAIL'))
+    return lines
+
+
+def _timeline_late_verdicts(results):
+    """LATE STRIP STATE (report only): for each STRIP TIMELINE pair more than TIMELINE_LATE_MS late, both states'
+    first frames (index, recording s) and their slots' ink boxes, read at each state's frame with the fewest
+    bubble-covered columns."""
+    lines = []
+    for scene in ('rec_rollover', 'rec_typing'):
+        recs = results.get(scene, {})
+        for th in THEMES:
+            G, F = recs.get(('gboard', th)), recs.get(('frog', th))
+            if not G or not F:
+                continue
+            for p in strip_timeline_pairs(G, F) or ():
+                if p['ms'] <= TIMELINE_LATE_MS:
+                    continue
+                a, b = p['gboard_group'], p['frog_group']
+
+                def slots(x):
+                    return '-' if x.get('slots') is None else '%s (frame %d)' % (slot_boxes_str(x['slots']), x['clean'])
+                lines.append('LATE STRIP STATE (%s %s): Gboard %.3f / Frog %.3f script s (%+.0f ms): Gboard frame %d at %.3f s, '
+                             'Frog frame %d at %.3f s; slots Gboard %s, Frog %s (ink box per slot x0-x1/y0-y1, read at the '
+                             'state\'s frame with the fewest bubble-covered columns; report only)'
+                             % (scene[len('rec_'):], th, p['gboard_s'], p['frog_s'], p['ms'], a['frame'], a['t'], b['frame'], b['t'],
+                                slots(a), slots(b)))
+    return lines
+
+
+def _glide_text_verdicts(gl):
+    """GLIDE TEXT TO SLOTS (report only): per stroke, the first frame whose field text changes after its first trail
+    frame (the glided word in the app) to the first three-slot frame after its last growth (the post-lift strip s)."""
+    lines = []
+    for th in THEMES:
+        G, F = gl.get(('gboard', th)), gl.get(('frog', th))
+        if not G or not F:
+            continue
+        if not any('text_s' in st for r in (G, F) for st in r['strokes']):
+            continue
+        parts = []
+        for k in range(max(len(G['strokes']), len(F['strokes']))):
+            def desc(r):
+                st = r['strokes'][k] if k < len(r['strokes']) else {}
+                a, b = st.get('text_s'), st.get('slots_s')
+                if 'text_s' not in st:
+                    return '-'
+                ms = '-' if a is None or b is None else '%+.0f' % ((b - a) * 1000)
+                c = st.get('settled_s')
+                if c is None or b is None or abs(c - b) < 1e-9:
+                    return '%s -> %s (%s)' % (_f(a, '%.3f'), _f(b, '%.3f'), ms)
+                return '%s -> %s (%s; settled %.3f, %s)' % (_f(a, '%.3f'), _f(b, '%.3f'), ms, c,
+                                                            '-' if a is None else '%+.0f' % ((c - a) * 1000))
+            parts.append('stroke %d Gboard %s, Frog %s' % (k + 1, desc(G), desc(F)))
+        if parts:
+            lines.append('GLIDE TEXT TO SLOTS (%s): text -> three slots %s (recording s and ms; text: the first frame whose field '
+                         'text changes from the stroke\'s first trail frame on; three slots: the first three-slot frame from its '
+                         'last growth on, the frame the post-lift strip s row reports; settled: the first frame from there '
+                         'whose strip the next frame no longer changes, when later; report only)' % (th, '; '.join(parts)))
+    return lines
+
+
+def _cadence_str(ms):
+    over = [v for v in ms if v > GEOM['gap_ms']]
+    return 'median %s, %d of %d over %d%s' % (_f(_median(ms)), len(over), len(ms), GEOM['gap_ms'],
+                                              '' if not over else ' (%s)' % ' '.join('%.0f' % v for v in over))
+
+
+def _glide_cadence_verdicts(gl):
+    """GLIDE FRAME CADENCE (report only): per stroke, the frame intervals while the trail shows, before and after
+    the last growth frame: their median and those over gap_ms."""
+    lines = []
+    for th in THEMES:
+        G, F = gl.get(('gboard', th)), gl.get(('frog', th))
+        if not G or not F:
+            continue
+        if not any('cadence' in st for r in (G, F) for st in r['strokes']):
+            continue
+        parts = []
+        for k in range(max(len(G['strokes']), len(F['strokes']))):
+            def desc(r):
+                c = (r['strokes'][k] if k < len(r['strokes']) else {}).get('cadence')
+                if not c:
+                    return '-'
+                return 'before the lift %s, after %s' % (_cadence_str(c['before_ms']), _cadence_str(c['after_ms']))
+            parts.append('stroke %d Gboard %s; Frog %s' % (k + 1, desc(G), desc(F)))
+        if parts:
+            lines.append('GLIDE FRAME CADENCE (%s): %s (frame intervals ms while the trail shows, split at the last growth '
+                         'frame; report only)' % (th, ' | '.join(parts)))
+    return lines
+
+
+def _thumb_str(t):
+    if not t:
+        return 'none'
+    return 'y%d-%d x%s RGB %s' % (t['y'][0], t['y'][1], '-' if t['x'] is None else '%d-%d' % t['x'], ','.join(map(str, t['rgb'])))
+
+
+def _thumb_verdicts(results):
+    """THEME PANEL THUMB (report only; Gboard's reference flagged offline when its thumb spans thumb_offline_frac of the
+    track) and EMOJI THUMB (gate: Frog's thumb at Gboard's rows and columns within EMOJI_THUMB_TOL_PX, its colour
+    within EMOJI_THUMB_TOL_RGB per channel)."""
+    lines = []
+    tp = results.get('theme_panel', {})
+    ty0, ty1 = GEOM['theme_track_y']
+    for th in THEMES:
+        G, F = tp.get(('gboard', th)), tp.get(('frog', th))
+        if not G or not F or 'thumb' not in G or 'thumb' not in F:
+            continue
+        gt = G['thumb']
+        frac = None if not gt else (gt['y'][1] - gt['y'][0] + 1) / (ty1 - ty0)
+        offline = frac is not None and frac >= GEOM['thumb_offline_frac']
+        lines.append('THEME PANEL THUMB (%s): Gboard %s%s, Frog %s (the track y%d-%d; a Gboard thumb over %.0f%% of it: '
+                     'Gboard reference offline; report only, THEME THUMB gates Frog\'s dark red)'
+                     % (th, _thumb_str(gt), '' if frac is None else ' (%.0f%% of the track%s)' % (
+                         100 * frac, ': Gboard reference offline' if offline else ''),
+                        _thumb_str(F['thumb']), ty0, ty1 - 1, 100 * GEOM['thumb_offline_frac']))
+    em = results.get('emoji', {})
+    for th in THEMES:
+        G, F = em.get(('gboard', th)), em.get(('frog', th))
+        if not G or not F or 'thumb' not in G or 'thumb' not in F:
+            continue
+        a, b = G['thumb'], F['thumb']
+        why = []
+        if not a or not b or a['x'] is None or b['x'] is None:
+            why.append('no thumb')
+        else:
+            for name, u, v in (('top', a['y'][0], b['y'][0]), ('bottom', a['y'][1], b['y'][1]),
+                               ('left', a['x'][0], b['x'][0]), ('right', a['x'][1], b['x'][1])):
+                if abs(u - v) > EMOJI_THUMB_TOL_PX:
+                    why.append('%s %d vs %d' % (name, v, u))
+            if max(abs(u - v) for u, v in zip(a['rgb'], b['rgb'])) > EMOJI_THUMB_TOL_RGB:
+                why.append('colour %s vs %s' % (','.join(map(str, b['rgb'])), ','.join(map(str, a['rgb']))))
+        lines.append('EMOJI THUMB (%s): Gboard %s, Frog %s (gate: top, bottom, left and right within %d px of Gboard\'s, the '
+                     'colour within %d per channel): %s' % (th, _thumb_str(a), _thumb_str(b), EMOJI_THUMB_TOL_PX, EMOJI_THUMB_TOL_RGB,
+                                                            'pass' if not why else 'FAIL (%s)' % '; '.join(why)))
+    return lines
+
+
 def verdicts(results):
     """The decision lines: LINGER, LINGER CONFIG, FIRST WORDS, SPACE PRESS, DELETE PRESS, SPACE PRESS MS,
     LL GAP, STACKING, COMMIT LAG, ROLLOVER SPACE, ROLLOVER SPACE BUBBLE, ROLLOVER OLDER FACE, ROLLOVER
@@ -3353,7 +3816,9 @@ def verdicts(results):
     from round 22 FIRST WORDS in every recording that starts with a letter, DELETE PRESS END, SPACE PRESS
     END, NEWER BUBBLE LAG, GLIDE ONSET DETAIL and LONE WORD AFTER LIFT. SPACE PRESS MS, DELETE PRESS END,
     SPACE PRESS END, LL GAP, STROKE, GLIDE ONSET DETAIL, POST-LIFT STRIP and DELETE HOLD are report only. From
-    round 23, last: ACCENT ONSET, STRIP TIMELINE and FRAME GAPS (report only)."""
+    round 23, last: ACCENT ONSET, STRIP TIMELINE and FRAME GAPS (report only). From round 24, after them: EMOJI
+    MOMENTS, LATE STRIP STATE, GLIDE TEXT TO SLOTS, GLIDE FRAME CADENCE, THEME PANEL THUMB (report only but
+    EMOJI MOMENTS) and EMOJI THUMB."""
     lines = []
     ty = results.get('rec_typing', {})
     if ty:
@@ -3395,6 +3860,11 @@ def verdicts(results):
     lines += _accent_onset_verdicts(results.get('rec_accent_cursor', {}))
     lines += _strip_timeline_verdicts(results)
     lines += _frame_gap_verdicts(results)
+    lines += _emoji_moment_verdicts(results)
+    lines += _timeline_late_verdicts(results)
+    lines += _glide_text_verdicts(results.get('rec_glide', {}))
+    lines += _glide_cadence_verdicts(results.get('rec_glide', {}))
+    lines += _thumb_verdicts(results)
     return lines
 
 
@@ -3452,6 +3922,12 @@ def _live_count_cond(k):
         ca, cb = len(a.get('changes_ms') or ()), len(b.get('changes_ms') or ())
         return None if cb >= ca - LIVE_COUNT_TOL else 'stroke %d Frog %d changes, Gboard %d' % (k + 1, cb, ca)
     return cond
+
+
+def _space_bubble_cond(G, F):
+    """ROLLOVER SPACE BUBBLE's other condition: Frog's median word-final bubble after the space's DOWN is > 0."""
+    fm = _median([a['ms'] for a in F.get('word_final_after_space', ())])
+    return None if fm is None or fm > 0 else 'Frog\'s median %+.0f ms, the gate wants > 0' % fm
 
 
 def _stroke_values(key):
@@ -3526,6 +4002,11 @@ def _noisy_specs():
         out.append(('ACCENT ONSET', part, 'rec_accent_cursor', ths,
                     lambda r: [] if (r.get('onset') or {}).get('full_ms') is None else [r['onset']['full_ms']],
                     _median, None, '%.1f', 'full panel frame', None))
+    # round 24: ROLLOVER SPACE BUBBLE, its median word-final bubble after the space's DOWN (Frog's > 0 the other condition)
+    for part, ths in parts:
+        out.append(('ROLLOVER SPACE BUBBLE', part, 'rec_rollover', ths,
+                    lambda r: [a['ms'] for a in r.get('word_final_after_space', ())], _median, WORD_FINAL_TOL_MS, '%.0f',
+                    None, _space_bubble_cond))
     return out
 
 
@@ -3960,6 +4441,14 @@ def main(argv=None):
                         with Image.open(path) as im:
                             fr = Frames([0.0], images=[im.convert('RGB')], name=os.path.basename(path))
                         results.setdefault(still, {})[(kb, th)] = {'slots': strip_slots(fr.rgb(0), fr.luma(0))}
+        for still in EMOJI_STILLS:
+            for kb in KBS:
+                for th in THEMES:
+                    path = os.path.join(a.capdir, '%s__%s__%s.png' % (still, kb, th))
+                    if os.path.exists(path):
+                        with Image.open(path) as im:
+                            rgb = _np().asarray(im.convert('RGB'), dtype=_np().int16)
+                        results.setdefault(still, {})[(kb, th)] = {'emoji_runs': [r for r in (still_emoji(rgb),) if r]}
         for still in EDGE_STILLS:
             for kb in KBS:
                 for th in THEMES:

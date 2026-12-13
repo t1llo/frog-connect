@@ -78,7 +78,7 @@ def frame(state):
         d.rectangle((540 - w // 2, 1565, 540 + w // 2, 1595), fill=INK)
     if state.get('slots'):
         for bx0, by0, bx1, by1 in (G['slot_left'], G['slot_right']):
-            d.rectangle((bx0 + 40, by0 + 15, bx1 - 40, by1 - 15), fill=INK)
+            d.rectangle((bx0 + 40, by0 + 15, bx1 - 40, by1 - 15), fill=state.get('slots_ink', INK))
     if state.get('panel'):
         px0, py0, px1, py1 = G['panel_box']
         d.rectangle((px0, py0, px1 - 1, py1 - 1), fill=(60, 60, 70))
@@ -2282,6 +2282,322 @@ class PooledRound23Test(unittest.TestCase):
                          ('report only', 'report only', False))
         self.assertIn('POOLED ACCENT ONSET full panel frame (both): r22d Gboard 366.0, Frog 324.0; pooled over r21c r22c '
                       'r22d Gboard 366.0, Frog 347.0 (report only); Gboard per round 354.0 380.0 366.0: moves 26.0', lines)
+
+
+# round-24 sections ---------------------------------------------------------------------------------------
+
+def emoji_arrays(kind=None, bubble=False, dx=0, bg=236):
+    """A screen's (rgb, luma) as int16 arrays: the strip's background, an emoji in the centre slot ('heart': a warm
+    disc with a dark spot, 'fox': an orange square with a white band, 'blue': the heart's disc in blue; dx moves it),
+    and with bubble a row-1 bubble over the slot (grey in row1_band and over the whole slot)."""
+    np = M._np()
+    rgb = np.full((H, W, 3), bg, dtype='int16')
+    yy, xx = np.mgrid[1548:1612, 480:600]
+    if kind in ('heart', 'blue'):
+        disc = (xx - 537 - dx) ** 2 + (yy - 1580) ** 2 <= 27 ** 2
+        rgb[1548:1612, 480:600][disc] = (170, 100, 70) if kind == 'heart' else (60, 110, 220)
+        rgb[1570:1580, 530 + dx:540 + dx] = (90, 40, 30)
+    elif kind == 'fox':
+        rgb[1555:1606, 510 + dx:565 + dx] = (240, 120, 20)
+        rgb[1585:1592, 510 + dx:565 + dx] = (250, 250, 250)
+    if bubble:
+        rgb[1480:1612, 470:610] = (200, 200, 200)
+    luma = rgb.mean(2).astype('int16')
+    return rgb, luma
+
+
+def emoji_runs(seq, clock_ms=0.0):
+    """EmojiMoments over (time s, kind, bubble) frames, frame 0 at rest."""
+    base = emoji_arrays()
+    em = M.EmojiMoments(base[1])
+    for i, (t, kind, bubble) in enumerate(seq):
+        rgb, luma = emoji_arrays(kind, bubble)
+        em.add(t, i, rgb, luma)
+    return em.result(clock_ms)
+
+
+@needs_imaging
+class EmojiMomentsTest(unittest.TestCase):
+    def test_same_emoji_by_crop(self):
+        a = M.emoji_crop(emoji_arrays('heart')[0])
+        self.assertTrue(M.emoji_same(a, M.emoji_crop(emoji_arrays('heart', dx=2)[0]))[2])  # a shift within emoji_shift
+        self.assertTrue(M.emoji_same(a, M.emoji_crop(emoji_arrays('heart', bg=28)[0]))[2])  # the dark theme's strip
+        iou, rgb, same = M.emoji_same(a, M.emoji_crop(emoji_arrays('blue')[0]))
+        self.assertGreater(iou, 0.95)  # the same shape in another colour
+        self.assertFalse(same)
+        self.assertFalse(M.emoji_same(a, M.emoji_crop(emoji_arrays('fox')[0]))[2])
+
+    def test_runs_bridge_a_covering_bubble_and_split_at_another_emoji(self):
+        r = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.02, 'heart', True), (1.04, 'heart', False),
+                        (1.06, None, False), (1.2, 'fox', False), (1.25, 'heart', False), (1.3, None, True), (1.4, None, False)],
+                       clock_ms=500.0)
+        self.assertEqual([(x['start_s'], x['end_s'], x['first'], x['last']) for x in r],
+                         [(1.0, 1.04, 1, 3), (1.2, 1.2, 5, 5), (1.25, 1.25, 6, 6)])
+        self.assertAlmostEqual(r[0]['script_start_s'], 0.5)
+        self.assertEqual(r[0]['box'], (510, 1553, 564, 1607))
+        self.assertNotIn('_crop', M._public(r)[0])
+        self.assertIsNone(emoji_runs([(0.0, None, False), (1.0, 'fox', False)], None)[0]['script_start_s'])
+
+    def test_pairs_and_the_gate(self):
+        G = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.1, None, False), (1.5, 'fox', False), (1.6, None, False)])
+        F = emoji_runs([(0.0, None, False), (0.94, 'heart', False), (1.0, None, False), (1.55, 'fox', False), (1.6, None, False),
+                        (2.0, 'heart', False), (2.1, None, False)], clock_ms=-10.0)
+        pairs, lone, extra, clock = M.pair_emoji_runs(G, F)
+        self.assertEqual(clock, 'script')
+        self.assertEqual([(round(p['ms']), p['same']) for p in pairs], [(-50, True), (60, True)])
+        self.assertEqual((lone, [x['start_s'] for x in extra]), ([], [2.0]))
+        v = M._emoji_moment_verdicts({'rec_rollover': {('gboard', 'light'): {'emoji_runs': G}, ('frog', 'light'): {'emoji_runs': F}}})
+        self.assertIn("EMOJI MOMENTS (rollover light): centre-slot emoji runs Gboard 2, Frog 3; 2 of 2 Gboard runs paired with "
+                      "the same emoji within 100 ms (pairs Gboard / Frog start..end script s, Frog - Gboard ms, same emoji: "
+                      "1.000..1.000 / 0.950..0.950 -50 yes, 1.500..1.500 / 1.560..1.560 +60 yes; Gboard unpaired: none; Frog's "
+                      "extra runs: 2.010..2.010; gate: every Gboard run paired with a Frog run of the same emoji starting within "
+                      "100 ms on the script clock): pass", v)
+        # Frog's fox 120 ms late, its heart another emoji: paired, both fail the gate
+        F2 = emoji_runs([(0.0, None, False), (1.0, 'blue', False), (1.1, None, False), (1.62, 'fox', False)])
+        line = next(l for l in M._emoji_moment_verdicts({'rec_typing': {('gboard', 'dark'): {'emoji_runs': G}, ('frog', 'dark'): {'emoji_runs': F2}}})
+                    if l.startswith('EMOJI MOMENTS'))
+        self.assertIn('0 of 2 Gboard runs paired', line)
+        self.assertIn('1.000..1.000 / 1.000..1.000 +0 no, 1.500..1.500 / 1.620..1.620 +120 yes', line)
+        self.assertTrue(line.endswith('FAIL'), line)
+        # a Gboard run with no Frog run near it
+        line = next(l for l in M._emoji_moment_verdicts({'rec_glide': {('gboard', 'light'): {'emoji_runs': G}, ('frog', 'light'): {'emoji_runs': []}}})
+                    if l.startswith('EMOJI MOMENTS'))
+        self.assertIn('Gboard unpaired: 1.000..1.000 1.500..1.500', line)
+        self.assertTrue(line.endswith('FAIL'))
+        # only Frog shows one (no clock): nothing to match, its run listed as extra
+        line = next(l for l in M._emoji_moment_verdicts({'rec_glide': {('gboard', 'dark'): {'emoji_runs': []},
+                                                                       ('frog', 'dark'): {'emoji_runs': F2[:1]}}}))
+        self.assertIn("Gboard unpaired: none; Frog's extra runs: 1.000..1.000", line)
+        self.assertTrue(line.endswith('pass'), line)
+        # no emoji on either: no line
+        self.assertFalse([l for l in M._emoji_moment_verdicts({'rec_glide': {('gboard', 'light'): {'emoji_runs': []},
+                                                               ('frog', 'light'): {'emoji_runs': []}}}) if l.startswith('EMOJI')])
+
+    def test_the_emoji_suggest_still(self):
+        a, b, c = (M.still_emoji(emoji_arrays(k)[0]) for k in ('heart', 'heart', 'fox'))
+        self.assertIsNone(M.still_emoji(emoji_arrays()[0]))
+        v = M._emoji_moment_verdicts({'emoji_suggest': {('gboard', 'light'): {'emoji_runs': [a]}, ('frog', 'light'): {'emoji_runs': [b]}}})
+        self.assertIn('EMOJI MOMENTS (emoji_suggest light): centre-slot emoji Gboard x510-564 y1553-1607 (2189 px), Frog '
+                      'x510-564 y1553-1607 (2189 px); same emoji yes (overlap 1.00, colour 0.0) (gate: Frog shows Gboard\'s '
+                      'emoji): pass', v)
+        v = M._emoji_moment_verdicts({'emoji_suggest': {('gboard', 'light'): {'emoji_runs': [a]}, ('frog', 'light'): {'emoji_runs': [c]}}})
+        self.assertTrue(v[0].endswith('FAIL'), v)
+
+    def test_analysers_keep_the_runs(self):
+        r = M.analyse_rollover(vfr(rollover_state, grid(1.2, 1 / 60)), taps=ROLL_TAPS)
+        self.assertEqual(r['emoji_runs'], [])
+
+
+@needs_imaging
+class NewerBubblePartTest(unittest.TestCase):
+    TAPS = [{'down_ms': 1000, 'up_ms': 1100, 'key': 'u'}, {'down_ms': 1070, 'up_ms': 1170, 'key': 'i'},
+            {'down_ms': 1140, 'up_ms': 1240, 'key': 'p'}, {'down_ms': 1210, 'up_ms': 1310, 'key': 's'}]
+
+    @staticmethod
+    def bands(*runs_):
+        """bubble_bands' arrays with (row, x0, x1) column runs set."""
+        np = M._np()
+        out = [np.zeros(W, dtype=bool) for _ in range(3)]
+        for row, a, b in runs_:
+            out[row - 1][a:b + 1] = True
+        return tuple(out)
+
+    def lag(self, frames):
+        """frames: (script ms, pressed keys, bubble_scan's keys, bands); frame 0 at rest."""
+        rest = {k: 100.0 for k in M.key_centres()}
+        times = [0.0] + [ms / 1000 for ms, _, _, _ in frames]
+        contrasts = [rest] + [{k: 30.0 if k in pr else 100.0 for k in rest} for _, pr, _, _ in frames]
+        keysets = [[]] + [list(k) for _, _, k, _ in frames]
+        bands = [self.bands()] + [b for _, _, _, b in frames]
+        n = len(times)
+        return M.newer_bubble_lag(times, contrasts, keysets, [set()] * n, [[]] * n, self.TAPS, 0.0, bands=bands)
+
+    def test_a_newer_bubble_half_under_the_older_one_counts(self):
+        # r23c light: u's bubble x 647-751 and i's overlapping it read as one run 647-858, bubble_scan's key u
+        frames = [(1080, 'ui', 'u', self.bands((1, 647, 858)))]
+        self.assertEqual(self.lag(frames)['lags'], [])
+        # without the bands (the round-23 reading) the pressed i is a lag frame
+        r = M.newer_bubble_lag([0.0, 1.08], [{k: 100.0 for k in M.key_centres()}, {'u': 30.0, 'i': 30.0}], [[], ['u']],
+                               [set(), set()], [[], []], self.TAPS, 0.0)
+        self.assertEqual([a['key'] for a in r['lags']], ['i'])
+
+    def test_a_rising_row2_bubble_counts(self):
+        # s's bubble crossing row2_band 55 px wide, narrower than row2_min_w, beside p's bubble
+        self.assertEqual(self.lag([(1230, 's', 'p', self.bands((1, 946, 1052), (2, 191, 246)))])['lags'], [])
+
+    def test_a_pressed_key_without_a_bubble_is_still_lag(self):
+        # i pressed, only u's bubble (its columns end before i's own)
+        (a,) = self.lag([(1080, 'ui', 'u', self.bands((1, 647, 751))), (1100, 'i', '', self.bands()),
+                         (1120, 'i', 'i', self.bands((1, 754, 858)))])['lags']
+        self.assertEqual((a['key'], a['frames']), ('i', [1.08, 1.1]))
+        self.assertAlmostEqual(a['ms'], 40)
+
+    def test_bubble_part_and_bands(self):
+        b = self.bands((1, 647, 858))
+        self.assertTrue(M.bubble_part(b, 'u'))
+        self.assertTrue(M.bubble_part(b, 'i'))
+        self.assertFalse(M.bubble_part(b, 'o'))  # x 864-972: none of its columns
+        self.assertFalse(M.bubble_part(self.bands((1, 750, 790)), 'i'))  # 35 of its 108 columns: under 0.4
+        self.assertFalse(M.bubble_part(b, 'space'))
+
+    @needs_imaging
+    def test_bands_read_the_bubbles(self):
+        np = M._np()
+        base = np.full((H, W), 236, dtype='int16')
+        lum = base.copy()
+        lum[1500:1530, 647:859] = 253  # two touching row-1 bubbles
+        lum[1640:1660, 191:247] = 253  # a row-2 bubble's narrow chord
+        self.assertEqual(M.bubble_scan(lum, base)[0], ['u'])  # one run, one key; the chord is too narrow
+        b = M.bubble_bands(lum, base)
+        self.assertEqual([M.bubble_part(b, k) for k in 'uios'], [True, True, False, True])
+
+
+@needs_imaging
+class GlideTextAndCadenceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # the word reaches the field 50 ms after the last growth; three slots come a frame after the lift (glide_state);
+        # from the lift on, every other frame interval is 70 ms (the frames fall on a coarser clock)
+        def state(t):
+            st = glide_state(t)
+            if t >= T_LIFT + 0.05 - 1e-9:
+                st = dict(st, rects=tuple(field_rects([(16, 124)])))
+            return st
+        times = [t for t in grid(2.1, STEP) if t <= T_LIFT + 1e-9 or int(round(t / STEP)) % 2 == 0]
+        cls.s = M.analyse_glide(vfr(state, times))['strokes'][0]
+
+    def test_text_then_three_slots(self):
+        s = self.s
+        self.assertAlmostEqual(s['text_s'], T_LIFT + 2 * STEP, delta=1e-6)  # the first frame from 50 ms on: 70 ms later
+        self.assertGreater(s['text_s'], s['slots_s'] - 1e-9)
+
+    def test_settled(self):
+        self.assertAlmostEqual(self.s['settled_s'], self.s['slots_s'], delta=1e-6)  # the slots come whole
+        # the alternatives fade in over two frames: three_slots passes on the first, the strip settles on the third
+        def fade(t):
+            st = glide_state(t)
+            k = int(round((t - T_LIFT) / STEP))
+            if 1 <= k <= 2:
+                st = dict(st, slots_ink=(150, 150, 150) if k == 1 else (95, 95, 95))
+            return st
+        s = M.analyse_glide(vfr(fade, grid(2.1, STEP)))['strokes'][0]
+        self.assertAlmostEqual(s['slots_s'], T_LIFT + STEP, delta=1e-6)
+        self.assertAlmostEqual(s['settled_s'], T_LIFT + 3 * STEP, delta=1e-6)
+
+    def test_cadence_before_and_after_the_lift(self):
+        c = self.s['cadence']
+        self.assertTrue(c['before_ms'])
+        self.assertAlmostEqual(M._median(c['before_ms']), STEP * 1000, delta=1)
+        self.assertTrue(c['after_ms'])
+        self.assertTrue(all(v > 45 for v in c['after_ms'][1:]), c['after_ms'])
+
+    def test_lines(self):
+        def gl(text, slots, before, after, settled=None):
+            return {'strokes': [{'text_s': text, 'slots_s': slots, 'settled_s': settled or slots,
+                                 'cadence': {'before_ms': before, 'after_ms': after}}]}
+        res = {'rec_glide': {('gboard', 'light'): gl(2.75, 2.75, [17, 33, 17], [17, 17]),
+                             ('frog', 'light'): gl(2.637, 2.802, [17, 52, 17, 73], [53, 16, 61])}}
+        v = M._glide_text_verdicts(res['rec_glide']) + M._glide_cadence_verdicts(res['rec_glide'])
+        self.assertIn("GLIDE TEXT TO SLOTS (light): text -> three slots stroke 1 Gboard 2.750 -> 2.750 (+0), Frog 2.637 -> "
+                      "2.802 (+165) (recording s and ms; text: the first frame whose field text changes from the stroke's first "
+                      "trail frame on; three slots: the first three-slot frame from its last growth on, the frame the post-lift "
+                      "strip s row reports; settled: the first frame from there whose strip the next frame no longer "
+                      "changes, when later; report only)", v)
+        self.assertIn('GLIDE FRAME CADENCE (light): stroke 1 Gboard before the lift median 17, 0 of 3 over 45, after median 17, '
+                      '0 of 2 over 45; Frog before the lift median 34, 2 of 4 over 45 (52 73), after median 53, 2 of 3 over 45 '
+                      '(53 61) (frame intervals ms while the trail shows, split at the last growth frame; report only)', v)
+        res['rec_glide'][('frog', 'light')] = gl(2.671, 2.802, [], [], settled=2.818)
+        self.assertIn('Frog 2.671 -> 2.802 (+131; settled 2.818, +147) (recording s', M._glide_text_verdicts(res['rec_glide'])[0])
+
+
+@needs_imaging
+class ThumbTest(unittest.TestCase):
+    @staticmethod
+    def screen(y0, y1, colour, bg=(238, 237, 244), x0=1068, glyph=False, band=None):
+        np = M._np()
+        a = np.empty((H, W, 3), dtype='int16')
+        a[:] = bg
+        if band:  # the emoji panel's header band above its content (y 1240-1274), across the track too
+            a[1240:1275] = band
+        a[y0:y1 + 1, x0:1080] = colour
+        if glyph:  # an emoji reaching the right edge's reference column, not the thumb
+            a[1400:1440, 1040:1066] = (240, 160, 30)
+        return a
+
+    def test_scroll_thumb(self):
+        t = M.scroll_thumb(self.screen(588, 1531, (150, 150, 158)), G['theme_track_y'])
+        self.assertEqual(t, {'y': (588, 1531), 'x': (1068, 1079), 'rgb': (150, 150, 158)})
+        t = M.scroll_thumb(self.screen(1275, 1301, (104, 105, 107), bg=(12, 14, 19), glyph=True), G['emoji_thumb_y'])
+        self.assertEqual(t, {'y': (1275, 1301), 'x': (1068, 1079), 'rgb': (104, 105, 107)})
+        # the header band (taller than the thumb, flat, unlike the content) is not the thumb
+        t = M.scroll_thumb(self.screen(1276, 1301, (149, 149, 149), bg=(255, 255, 255), band=(238, 237, 244)), G['emoji_thumb_y'])
+        self.assertEqual(t, {'y': (1276, 1301), 'x': (1068, 1079), 'rgb': (149, 149, 149)})
+        self.assertIsNone(M.scroll_thumb(self.screen(0, 0, (238, 237, 244)), G['theme_track_y']))
+
+    def test_theme_panel_thumb_and_the_offline_flag(self):
+        res = M.panel_stills({('theme_panel', 'gboard', 'light'): Image.fromarray(self.screen(588, 2411, (162, 162, 170)).astype('uint8')),
+                              ('theme_panel', 'frog', 'light'): Image.fromarray(self.screen(588, 1531, (150, 150, 158)).astype('uint8'))})
+        v = [l for l in M.verdicts(res) if l.startswith('THEME PANEL THUMB')]
+        self.assertEqual(v, ["THEME PANEL THUMB (light): Gboard y588-2411 x1068-1079 RGB 162,162,170 (100% of the track: Gboard "
+                             "reference offline), Frog y588-1531 x1068-1079 RGB 150,150,158 (the track y588-2411; a Gboard thumb "
+                             "over 95% of it: Gboard reference offline; report only, THEME THUMB gates Frog's dark red)"])
+        res['theme_panel'][('gboard', 'light')]['thumb'] = res['theme_panel'][('frog', 'light')]['thumb']
+        line = next(l for l in M.verdicts(res) if l.startswith('THEME PANEL THUMB'))
+        self.assertIn('Gboard y588-1531 x1068-1079 RGB 150,150,158 (52% of the track), Frog', line)
+
+    def test_emoji_thumb_gate(self):
+        def res(fy0, fcol):
+            return M.panel_stills({('emoji', 'gboard', 'dark'): Image.fromarray(self.screen(1276, 1301, (104, 105, 107), (12, 14, 19)).astype('uint8')),
+                                   ('emoji', 'frog', 'dark'): Image.fromarray(self.screen(fy0, 1301, fcol, (12, 14, 19)).astype('uint8'))})
+        v = [l for l in M.verdicts(res(1275, (104, 105, 107))) if l.startswith('EMOJI THUMB')]
+        self.assertEqual(v, ["EMOJI THUMB (dark): Gboard y1276-1301 x1068-1079 RGB 104,105,107, Frog y1275-1301 x1068-1079 RGB "
+                             "104,105,107 (gate: top, bottom, left and right within 0 px of Gboard's, the colour within 2 per "
+                             "channel): FAIL (top 1275 vs 1276)"])
+        self.assertTrue(next(l for l in M.verdicts(res(1276, (106, 103, 107))) if l.startswith('EMOJI THUMB')).endswith('pass'))
+        line = next(l for l in M.verdicts(res(1276, (108, 105, 107))) if l.startswith('EMOJI THUMB'))
+        self.assertTrue(line.endswith('FAIL (colour 108,105,107 vs 104,105,107)'), line)
+
+
+@needs_imaging
+class LateStripStateTest(unittest.TestCase):
+    def test_late_state_identity(self):
+        def timeline(state):
+            fr = vfr(state, grid(2.0, 1 / 60))
+            tl = M.StripTimeline(fr.luma(0))
+            for i in range(len(fr)):
+                tl.add(fr.times[i], i, fr.luma(i), fr.rgb(i))
+            return tl.result(500.0)
+        G = {'strip_timeline': timeline(word_state)}
+        F = {'strip_timeline': timeline(lambda t: word_state(t, {3: 60}, bubble_at=((1.38, 1.45),)))}
+        v = [l for l in M.verdicts({'rec_rollover': {('gboard', 'dark'): G, ('frog', 'dark'): F}}) if l.startswith('LATE STRIP')]
+        self.assertEqual(len(v), 1, v)
+        g3 = next(x for x in G['strip_timeline']['groups'] if abs(x['script_s'] - 0.8) < 0.01)
+        f3 = next(x for x in F['strip_timeline']['groups'] if abs(x['script_s'] - 0.867) < 0.01)
+        self.assertEqual(f3['clean'], f3['frame'])  # its first frame shows no bubble yet
+        self.assertTrue(v[0].startswith('LATE STRIP STATE (rollover dark): Gboard 0.800 / Frog 0.867 script s (+67 ms): Gboard '
+                                        'frame %d at 1.300 s, Frog frame %d at 1.367 s; slots Gboard %s (frame %d), Frog '
+                                        % (g3['frame'], f3['frame'], M.slot_boxes_str(g3['slots']), g3['clean'])), v[0])
+        self.assertIn('Frog 220-299/1560-1590 (frame %d)' % f3['frame'], v[0])  # the three letters' blocks, no bubble
+        self.assertTrue(v[0].endswith("(ink box per slot x0-x1/y0-y1, read at the state's frame with the fewest bubble-covered "
+                                      "columns; report only)"))
+        # no late state: no line
+        self.assertFalse([l for l in M.verdicts({'rec_rollover': {('gboard', 'dark'): G, ('frog', 'dark'): G}})
+                          if l.startswith('LATE STRIP')])
+
+
+class PooledRound24Test(unittest.TestCase):
+    def test_pooled_rollover_space_bubble(self):
+        def rnd(g, f):
+            return {'rec_rollover': {('gboard', 'light'): {'word_final_after_space': [{'key': 'e', 'ms': v} for v in g]},
+                                     ('frog', 'light'): {'word_final_after_space': [{'key': 'e', 'ms': v} for v in f]}}}
+        rounds = [('r22d', rnd([36, 19], [40, 30])), ('r23c', rnd([71], [30, 17]))]
+        lines, recs = M.pooled_verdicts(rounds)
+        self.assertIn('POOLED ROLLOVER SPACE BUBBLE (light): r23c Gboard 71, Frog 24: FAIL; pooled over r22d r23c Gboard 36, '
+                      'Frog 30 (gate: within 40 and the gate\'s other conditions): pass; Gboard per round 28 71: Gboard-variable '
+                      '(moves 44 > 40)', lines)
+        lines, _ = M.pooled_verdicts([('r22d', rnd([36, 19], [40, 30])), ('r23c', rnd([30], [-5, -10]))])
+        line = next(l for l in lines if l.startswith('POOLED ROLLOVER SPACE BUBBLE (light)'))
+        self.assertIn("(r23c Frog's median -8 ms, the gate wants > 0; the gate fails whatever the timing)", line)
 
 
 # strip_trace ---------------------------------------------------------------------------------------------
