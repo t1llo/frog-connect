@@ -85,15 +85,15 @@ object GlideRules {
     }
 
     /**
-     * The strip after a glided [word] was typed, [msLeft] ms before the word's alternatives are due (r23,
-     * [GlideLoneWord.msLeft]: [LONE_WORD_MS] after the handled lift, and [LONE_MIN_SHOWN_MS] at the least
-     * after the strip's first frame with it): while some are left the typed word alone and centred, as the
-     * live word was ([liveSlots]), so the lift's word is on the strip even when the last live word was
-     * another (one decided less than [LIVE_LIFT_GAP_MS] before the lift waits for it); from 0 ms on (and
-     * with no word alone) the word's [alternatives] and [emoji] ([afterGlideSlots]), never hidden longer.
+     * The strip after a glided [word] was typed: while it shows [alone] (r24, [GlideLoneWord.showsAlone]:
+     * the strip's first rebuild after the lift, through the frame that draws it, unless that rebuild came
+     * [LONE_LATE_MS] or more after the handled lift) the typed word alone and centred, as the live word was
+     * ([liveSlots]), so the lift's word is on the strip even when the last live word was another (one
+     * decided less than [LIVE_LIFT_GAP_MS] before the lift waits for it); otherwise the word's
+     * [alternatives] and [emoji] ([afterGlideSlots]), from the next frame on, never hidden longer.
      */
-    fun afterLiftSlots(word: String, alternatives: List<String>, emoji: String?, msLeft: Long): TextRules.StripSlots =
-        if (msLeft > 0) liveSlots(word) else afterGlideSlots(word, alternatives, emoji)
+    fun afterLiftSlots(word: String, alternatives: List<String>, emoji: String?, alone: Boolean): TextRules.StripSlots =
+        if (alone) liveSlots(word) else afterGlideSlots(word, alternatives, emoji)
 
     /**
      * Whether the strip offers [alternative] for a glided [word]: not the word itself in another case,
@@ -546,26 +546,31 @@ object GlideRules {
     const val LIVE_CADENCE_SPELT_KEYS = 4
 
     /**
-     * How long (ms) after a glide's lift is handled the strip shows the typed word alone ([afterLiftSlots],
-     * [GlideLoneWord]), [LONE_MIN_SHOWN_MS] at the least from the strip's first frame with it. Gboard's
-     * alternatives come a median 78 ms after rec_glide's scripted UP (r22c 104/104 light, 69 dark; r22d
-     * 83/68 light, 78/26 dark) and 30 after the trail's last growth (0-65, r21c-r22d), the lift's own frame;
-     * Frog's lift reaches the screen some 15-20 ms after it is handled. r22 first counted 33 ms from the
-     * handled lift (r22c light: the alternatives in the last growth's frame, 0 ms, the word never drawn
-     * alone), then from the strip's first rebuild after it (r22d: 80/117 ms after the last growth, 132-207
-     * after the UP); r23 counts from the handled lift again, with the frame's minimum on top. The handled
-     * lift is taken before the final decode and the commit (FrogKeyboardService.onGlideEnd), as Gboard's
-     * 78 ms from the UP includes its own: a slow decode eats into the time alone, never below
-     * [LONE_MIN_SHOWN_MS].
+     * Retired in r24, kept as history (nothing reads it): how long (ms) after a glide's lift was handled the
+     * strip showed the typed word alone in r23, [LONE_MIN_SHOWN_MS] at the least from the strip's first
+     * frame with it. r22c counted 33 ms from the handled lift (the alternatives in the trail's last growth's
+     * frame, the word never drawn alone), r22d 33 from the strip's first rebuild after it (80/117 ms after
+     * the last growth), r23c 60 from the handled lift with the frame's minimum on top (145/137 ms, Gboard's
+     * 20/25): a clock, a timer and the wait for the strip's next frame on top of each other. r24 counts
+     * frames instead ([GlideLoneWord], [LONE_LATE_MS]).
      */
     const val LONE_WORD_MS = 60L
 
     /**
-     * The least time (ms) the strip shows a glided word alone from its first rebuild after the lift
-     * ([GlideLoneWord]): one 60 Hz frame, so a lift whose first frame comes late still draws the word alone
-     * once before its alternatives.
+     * Retired in r24, kept as history (nothing reads it): r23's least time (ms) a glided word showed alone
+     * from the strip's first rebuild after the lift, one 60 Hz frame ([LONE_WORD_MS]).
      */
     const val LONE_MIN_SHOWN_MS = 17L
+
+    /**
+     * How late (ms after the handled lift) the strip's first rebuild after a glide's lift may come and still
+     * show the typed word alone ([GlideLoneWord.showsAlone]): a 60 Hz frame. A first rebuild this late or
+     * later ran after a vsync that went by without it (the main thread busy after the lift), and the
+     * alternatives show at once, as Gboard's often do in the frame its text appears in (r23c rec_glide:
+     * three slots with the text, +33, with the text, +21 ms). Sooner, the word shows alone in that frame and
+     * its alternatives in the next.
+     */
+    const val LONE_LATE_MS = 17L
 
     /**
      * The most keys of a word the path may have spelt for the strip to show it as a word whose beginning

@@ -105,6 +105,28 @@ class GlideSessionTest {
     }
 
     /**
+     * r24: right after the lift ([GlideLoneWord.showsAlone] true) the typed word alone and centred, as the
+     * live word was; otherwise the post-lift strips as ever: "helo | 🤗 | help" after "hello" and
+     * "works | 🌍 | worlds" after "world", the word between its alternatives without an emoji.
+     */
+    @Test fun afterTheLiftTheWordShowsAloneThenItsAlternatives() {
+        val en = listOf(SuggestionLanguage.EN)
+        val hello = GlideRules.withKeySpelling("hello", listOf("hello", "help", "hero"), en)
+        val world = listOf("world", "works", "worlds")
+        assertEquals(GlideRules.liveSlots("hello"), GlideRules.afterLiftSlots("hello", hello, "🤗", alone = true))
+        assertEquals(GlideRules.liveSlots("world"), GlideRules.afterLiftSlots("world", world, "🌍", alone = true))
+        assertEquals(TextRules.StripSlots(listOf("helo", "", "help"), -1, "🤗"), GlideRules.afterLiftSlots("hello", hello, "🤗", alone = false))
+        assertEquals(TextRules.StripSlots(listOf("works", "", "worlds"), -1, "🌍"), GlideRules.afterLiftSlots("world", world, "🌍", alone = false))
+        // Without an emoji: the word between its alternatives, or alone and centred with none to offer.
+        assertEquals(listOf("helo", "hello", "help"), GlideRules.afterLiftSlots("hello", hello, null, alone = false).words)
+        assertEquals(GlideRules.liveSlots("hi"), GlideRules.afterLiftSlots("hi", listOf("hi"), null, alone = false))
+        // Alone, nothing else shows: no emoji, no alternative, nothing bold.
+        val lone = GlideRules.afterLiftSlots("hello", hello, "🤗", alone = true)
+        assertNull(lone.emoji)
+        assertEquals(-1, lone.autoIndex)
+    }
+
+    /**
      * r08 removed a rule that left a glided word alone on the strip once the person had written it after
      * the word before it twice (CONFIDENT_PAIRS): the capture and the eval repeat "hello world", so it
      * tripped on every run, where Gboard kept "works | 🌍 | worlds" (or "would", "wood", "workforce") in
