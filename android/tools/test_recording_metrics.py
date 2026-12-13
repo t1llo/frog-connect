@@ -2289,7 +2289,8 @@ class PooledRound23Test(unittest.TestCase):
 def emoji_arrays(kind=None, bubble=False, dx=0, bg=236):
     """A screen's (rgb, luma) as int16 arrays: the strip's background, an emoji in the centre slot ('heart': a warm
     disc with a dark spot, 'fox': an orange square with a white band, 'blue': the heart's disc in blue; dx moves it),
-    and with bubble a row-1 bubble over the slot (grey in row1_band and over the whole slot)."""
+    and with bubble a row-1 bubble over the slot (grey in row1_band and over the whole slot; a pair (x0, x1): over
+    those columns only, as a t or y bubble covers part of it)."""
     np = M._np()
     rgb = np.full((H, W, 3), bg, dtype='int16')
     yy, xx = np.mgrid[1548:1612, 480:600]
@@ -2301,7 +2302,8 @@ def emoji_arrays(kind=None, bubble=False, dx=0, bg=236):
         rgb[1555:1606, 510 + dx:565 + dx] = (240, 120, 20)
         rgb[1585:1592, 510 + dx:565 + dx] = (250, 250, 250)
     if bubble:
-        rgb[1480:1612, 470:610] = (200, 200, 200)
+        a, b = (470, 610) if bubble is True else bubble
+        rgb[1480:1612, a:b] = (200, 200, 200)
     luma = rgb.mean(2).astype('int16')
     return rgb, luma
 
@@ -2338,6 +2340,27 @@ class EmojiMomentsTest(unittest.TestCase):
         self.assertNotIn('_crop', M._public(r)[0])
         self.assertIsNone(emoji_runs([(0.0, None, False), (1.0, 'fox', False)], None)[0]['script_start_s'])
 
+    def test_a_partly_covering_bubble_still_splits_at_another_emoji(self):
+        t_bubble = (470, 546)  # a t bubble: the box's columns up to x 554 covered, the emoji's right side visible
+        # the heart under the bubble, then the fox under it: two runs; the heart again under it: a third
+        r = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.02, 'heart', t_bubble), (1.04, 'fox', t_bubble),
+                        (1.06, 'fox', t_bubble), (1.08, 'heart', t_bubble)])
+        self.assertEqual([(x['first'], x['last']) for x in r], [(1, 2), (3, 4), (5, 5)])
+        # the emoji gone from the visible columns under the bubble ends the run; the next heart is a new one
+        r = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.02, None, t_bubble), (1.04, 'heart', False)])
+        self.assertEqual([(x['first'], x['last']) for x in r], [(1, 1), (3, 3)])
+        # too little of the emoji visible to tell (a bubble over most of it): the run bridges as under a full cover
+        r = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.02, None, (470, 560)), (1.04, 'fox', (470, 560)),
+                        (1.06, 'heart', False)])
+        self.assertEqual([(x['first'], x['last']) for x in r], [(1, 4)])
+
+    def test_box_visible_columns(self):
+        base = emoji_arrays()[1]
+        self.assertTrue(M.emoji_box_visible(emoji_arrays('heart')[1], base).all())
+        vis = M.emoji_box_visible(emoji_arrays('heart', (470, 546))[1], base)
+        self.assertEqual((len(vis), int(vis.argmax()) + 480), (120, 554))  # 546 - 1 + tl_pad 8 covered
+        self.assertTrue(M.emoji_box_covered(emoji_arrays('heart', (470, 546))[1], base))
+
     def test_pairs_and_the_gate(self):
         G = emoji_runs([(0.0, None, False), (1.0, 'heart', False), (1.1, None, False), (1.5, 'fox', False), (1.6, None, False)])
         F = emoji_runs([(0.0, None, False), (0.94, 'heart', False), (1.0, None, False), (1.55, 'fox', False), (1.6, None, False),
@@ -2368,7 +2391,10 @@ class EmojiMomentsTest(unittest.TestCase):
         line = next(l for l in M._emoji_moment_verdicts({'rec_glide': {('gboard', 'dark'): {'emoji_runs': []},
                                                                        ('frog', 'dark'): {'emoji_runs': F2[:1]}}}))
         self.assertIn("Gboard unpaired: none; Frog's extra runs: 1.000..1.000", line)
+        self.assertIn('runs Gboard 0, Frog 1; no Gboard reference (Gboard shows no emoji here, Frog\'s runs are not gated);', line)
         self.assertTrue(line.endswith('pass'), line)
+        line = next(l for l in M._emoji_moment_verdicts({'rec_rollover': {('gboard', 'light'): {'emoji_runs': G}, ('frog', 'light'): {'emoji_runs': F}}}))
+        self.assertNotIn('no Gboard reference', line)
         # no emoji on either: no line
         self.assertFalse([l for l in M._emoji_moment_verdicts({'rec_glide': {('gboard', 'light'): {'emoji_runs': []},
                                                                ('frog', 'light'): {'emoji_runs': []}}}) if l.startswith('EMOJI')])
@@ -2431,6 +2457,17 @@ class NewerBubblePartTest(unittest.TestCase):
                          (1120, 'i', 'i', self.bands((1, 754, 858)))])['lags']
         self.assertEqual((a['key'], a['frames']), ('i', [1.08, 1.1]))
         self.assertAlmostEqual(a['ms'], 40)
+
+    def test_bubbles_on_both_neighbours_are_not_the_key_s(self):
+        # i (x 756-864) pressed, u's and o's bubbles up, i's not: r23c widths (104-112 px) reach at most i's edge
+        b = self.bands((1, 650, 754), (1, 862, 966))
+        self.assertFalse(M.bubble_part(b, 'i'))
+        # even 160 px wide neighbours (48 % of i's columns between them) leave its middle third: still no bubble
+        b = self.bands((1, 622, 782), (1, 838, 998))
+        self.assertGreaterEqual(float(b[0][756:864].mean()), 0.4)
+        self.assertFalse(M.bubble_part(b, 'i'))
+        (a,) = self.lag([(1080, 'ui', 'uo', b), (1120, 'i', 'i', self.bands((1, 754, 858)))])['lags']
+        self.assertEqual((a['key'], a['frames']), ('i', [1.08]))
 
     def test_bubble_part_and_bands(self):
         b = self.bands((1, 647, 858))
@@ -2502,7 +2539,10 @@ class GlideTextAndCadenceTest(unittest.TestCase):
                       "2.802 (+165) (recording s and ms; text: the first frame whose field text changes from the stroke's first "
                       "trail frame on; three slots: the first three-slot frame from its last growth on, the frame the post-lift "
                       "strip s row reports; settled: the first frame from there whose strip the next frame no longer "
-                      "changes, when later; report only)", v)
+                      "changes, when later; negative ms: the word reaches the field after the slots show; report only)", v)
+        # the word reaching the field a frame after the slots (the r23c recapture's Gboard stroke 2): a negative interval
+        neg = M._glide_text_verdicts({('gboard', 'light'): gl(4.406, 4.279, [], []), ('frog', 'light'): gl(4.701, 4.938, [], [])})
+        self.assertIn('stroke 1 Gboard 4.406 -> 4.279 (-127), Frog 4.701 -> 4.938 (+237)', neg[0])
         self.assertIn('GLIDE FRAME CADENCE (light): stroke 1 Gboard before the lift median 17, 0 of 3 over 45, after median 17, '
                       '0 of 2 over 45; Frog before the lift median 34, 2 of 4 over 45 (52 73), after median 53, 2 of 3 over 45 '
                       '(53 61) (frame intervals ms while the trail shows, split at the last growth frame; report only)', v)

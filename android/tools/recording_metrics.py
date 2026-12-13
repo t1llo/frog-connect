@@ -92,7 +92,9 @@ GEOM = {
     # NEWER BUBBLE LAG also counts a newer key's bubble that an older or adjacent bubble partly covers or that
     # is still rising into its band (bubble_scan merges two touching row-1 bubbles into one run and reads one
     # key; a rising row-2 bubble crosses row2_band narrower than row2_min_w): at least nbl_part_frac of the
-    # key's own columns (its centre +- half a key pitch) pass its row's band test (bubble_bands).
+    # key's own columns (its centre +- half a key pitch) pass its row's band test (bubble_bands), and as many of
+    # its middle third (its centre +- a sixth of a pitch), which only its own bubble reaches (r23c: a bubble is
+    # 104-112 px wide in the bands, so a neighbour's ends 0-11 px inside the key's columns).
     'nbl_part_frac': 0.4,
     # Key centres: letters, x of the first key, y; one key every key_pitch px.
     'rows': {1: ('qwertyuiop', 54, 1714), 2: ('asdfghjkl', 108, 1876), 3: ('zxcvbnm', 216, 2038)},
@@ -270,8 +272,11 @@ GEOM = {
     # overlap with an intersection over union of at least emoji_iou (the best of shifts up to emoji_shift px)
     # and the overlap's mean |RGB difference| is at most emoji_rgb (r23c rollover: the same emoji 0.87-0.99
     # and 2-9, another 0.26-0.81 and 20-126). Runs pair across the keyboards at most emoji_pair_ms apart.
+    # Under a bubble the run's emoji is still compared in the box columns no bubble covers: when the run's
+    # crop has at least emoji_part_px emoji pixels there, the run ends if the frame keeps under emoji_part_gone
+    # of them, or if both have that many and the visible parts are not alike (emoji_part_iou, emoji_rgb).
     'emoji_box': (480, 1548, 600, 1612), 'emoji_slot_px': 200, 'emoji_iou': 0.85, 'emoji_rgb': 15,
-    'emoji_shift': 3, 'emoji_pair_ms': 300,
+    'emoji_shift': 3, 'emoji_pair_ms': 300, 'emoji_part_px': 100, 'emoji_part_gone': 0.25, 'emoji_part_iou': 0.6,
     # THEME PANEL THUMB (theme_panel) and EMOJI THUMB (emoji): a scrollbar thumb's rows are the rows of its
     # box whose core columns thumb_core_x are flat (each channel's range at most thumb_flat) and differ from
     # both the same row's colour at thumb_ref_x and that column's most common colour by more than thumb_diff in
@@ -774,11 +779,44 @@ def emoji_box_covered(luma, luma0, g=GEOM):
     return bool((np.abs(luma[y0:y1, a:b] - luma0[y0:y1, a:b]) > g['bubble_diff']).any())
 
 
+def emoji_box_visible(luma, luma0, g=GEOM):
+    """The emoji_box columns no row-1 bubble covers (bool array over the box's width): those with no column within
+    tl_pad px where |luma - frame 0| > bubble_diff in row1_band. All True exactly when emoji_box_covered is False."""
+    np = _np()
+    x0, _, x1, _ = g['emoji_box']
+    y0, y1 = g['row1_band']
+    p = g['tl_pad']
+    a, b = max(0, x0 - p), x1 + p
+    hit = (np.abs(luma[y0:y1, a:b] - luma0[y0:y1, a:b]) > g['bubble_diff']).any(0).astype(np.int32)
+    if p:
+        hit = np.convolve(hit, np.ones(2 * p + 1, dtype=np.int32), 'same')
+    return hit[x0 - a:x0 - a + (x1 - x0)] == 0
+
+
+def emoji_part_differs(run_crop, crop, visible, g=GEOM):
+    """Whether a frame under a bubble shows another emoji than a run's crop (emoji_crop's), judged in the visible
+    columns only: the run's crop has at least emoji_part_px emoji pixels there and the frame keeps under
+    emoji_part_gone of them, or both have that many and their visible parts are not alike (emoji_same with
+    emoji_part_iou for emoji_iou). False when too little of the run's emoji shows to tell."""
+    (ca, ma), (cb, mb) = run_crop, crop
+    ma, mb = ma & visible[None, :], mb & visible[None, :]
+    na, nb = int(ma.sum()), int(mb.sum())
+    if na < g['emoji_part_px']:
+        return False
+    if nb < g['emoji_part_gone'] * na:
+        return True
+    if nb < g['emoji_part_px']:
+        return False
+    iou, rgb, _ = emoji_same((ca, ma), (cb, mb), g)
+    return not (rgb is not None and iou >= g['emoji_part_iou'] and rgb <= g['emoji_rgb'])
+
+
 class EmojiMoments:
     """EMOJI MOMENTS: the runs of frames whose strip centre slot shows an emoji, fed a frame at a time (add) by an
     analyser's own pass. A run ends at a frame without one that no row-1 bubble covers, or at a frame showing
-    another emoji (emoji_same); a covered frame showing one continues the run. Each run keeps the crop of its
-    frame with the most emoji pixels for pairing (pair_emoji_runs)."""
+    another emoji (emoji_same); under a row-1 bubble it ends only when the columns the bubble leaves show the
+    run's emoji gone or another one (emoji_part_differs: t and y bubbles cover part of the slot all through a
+    rollover). Each run keeps the crop of its frame with the most emoji pixels for pairing (pair_emoji_runs)."""
 
     def __init__(self, luma0, g=GEOM):
         self.luma0, self.g = luma0, g
@@ -790,15 +828,22 @@ class EmojiMoments:
         n = int(mask.sum())
         run = self._open
         if n < self.g['emoji_slot_px']:
-            if run is not None and not emoji_box_covered(luma, self.luma0, self.g):
-                self._open = None
+            if run is not None:
+                vis = emoji_box_visible(luma, self.luma0, self.g)
+                if vis.all() or emoji_part_differs(run['_crop'], (crop, mask), vis, self.g):
+                    self._open = None
             return
         ys, xs = mask.nonzero()
         x0, y0 = self.g['emoji_box'][:2]
         box = (int(xs.min()) + x0, int(ys.min()) + y0, int(xs.max()) + x0, int(ys.max()) + y0)
         if run is not None and (abs(n - run['px']) > 0.02 * run['px'] or max(abs(a - b) for a, b in zip(box, run['box'])) > 2):
-            # not the run's pixels: another emoji, unless a bubble over the slot explains it
-            if not emoji_box_covered(luma, self.luma0, self.g) and not emoji_same(run['_crop'], (crop, mask), self.g)[2]:
+            # not the run's pixels: another emoji, unless a bubble over the slot explains it (then the columns it
+            # leaves tell)
+            vis = emoji_box_visible(luma, self.luma0, self.g)
+            if vis.all():
+                if not emoji_same(run['_crop'], (crop, mask), self.g)[2]:
+                    run = None
+            elif emoji_part_differs(run['_crop'], (crop, mask), vis, self.g):
                 run = None
         if run is None:
             run = {'start_s': t, 'first': frame, 'px': -1}
@@ -1281,14 +1326,17 @@ def bubble_bands(luma, luma0, g=GEOM):
 
 def bubble_part(bands, key, g=GEOM):
     """Whether key's bubble shows at least in part: nbl_part_frac or more of its own columns (its centre +- half a
-    key pitch) pass its row's band test (bubble_bands). A neighbour's bubble is narrower than a key pitch and
-    reaches none of them; an older bubble over the newer one leaves the newer one's far side."""
+    key pitch) and of their middle third (its centre +- a sixth of a pitch) pass its row's band test (bubble_bands).
+    A neighbour's bubble is about a key pitch wide and reaches at most the edge of them, never the middle third, so
+    bubbles on both neighbours of a key without its own do not count; an older bubble over the newer one leaves
+    the newer one's middle and far side."""
     for row, (letters, x0, _) in g['rows'].items():
         if key in letters:
             cx = x0 + g['key_pitch'] * letters.index(key)
-            half = g['key_pitch'] // 2
+            half, third = g['key_pitch'] // 2, g['key_pitch'] // 6
             m = bands[row - 1][max(0, cx - half):cx + half]
-            return bool(len(m)) and float(m.mean()) >= g['nbl_part_frac']
+            c = bands[row - 1][max(0, cx - third):cx + third]
+            return bool(len(m)) and float(m.mean()) >= g['nbl_part_frac'] and bool(len(c)) and float(c.mean()) >= g['nbl_part_frac']
     return False
 
 
@@ -2056,7 +2104,8 @@ def analyse_glide(fr, g=GEOM, cols=None, touches=None):
                            and any(not per[j]['slots3'] for j in range(first, i))), None),
         })
         # GLIDE TEXT TO SLOTS: the first frame from the first trail frame on whose field text changes (the glided
-        # word committed), and the first frame from the three-slot frame on whose strip band (tl_box) the next frame
+        # word committed; not from the last growth frame: the r23c recapture's Frog commits while its trail still
+        # grows, and the text may come after the three slots: Gboard's stroke 2 there, a frame later), and the first frame from the three-slot frame on whose strip band (tl_box) the next frame
         # changes by at most tl_diff (the alternatives settled: three_slots may pass on a frame they fade in on); GLIDE
         # FRAME CADENCE: the frame intervals while the trail shows (more than trail_new_px
         # trail pixels in the interval's first frame), from the first trail frame to the last growth frame and
@@ -3642,11 +3691,14 @@ def _emoji_moment_verdicts(results):
             good = [p for p in pairs if p['same'] and abs(p['ms']) <= EMOJI_TOL_MS + 1e-9]
             ok = len(good) == len(gr) and (clock == 'script' or not gr)  # no Gboard run: nothing to match
             unit = 'script s' if clock == 'script' else 'recording s, no script clock'
-            lines.append('EMOJI MOMENTS (%s %s): centre-slot emoji runs Gboard %d, Frog %d; %d of %d Gboard runs paired with the '
+            # Frog's runs with none of Gboard's: the gate has nothing to hold them to, said so in the line (r23c recapture
+            # dark: Gboard's strip shows no emoji at all)
+            noref = '; no Gboard reference (Gboard shows no emoji here, Frog\'s runs are not gated)' if not gr else ''
+            lines.append('EMOJI MOMENTS (%s %s): centre-slot emoji runs Gboard %d, Frog %d%s; %d of %d Gboard runs paired with the '
                          'same emoji within %d ms (pairs Gboard / Frog start..end %s, Frog - Gboard ms, same emoji: %s; Gboard '
                          'unpaired: %s; Frog\'s extra runs: %s; gate: every Gboard run paired with a Frog run of the same emoji '
                          'starting within %d ms on the script clock): %s'
-                         % (scene[len('rec_'):], th, len(gr), len(fr_), len(good), len(gr), EMOJI_TOL_MS, unit,
+                         % (scene[len('rec_'):], th, len(gr), len(fr_), noref, len(good), len(gr), EMOJI_TOL_MS, unit,
                             ', '.join('%s / %s %+.0f %s' % (_emoji_run_str(p['gboard'], clock), _emoji_run_str(p['frog'], clock),
                                                              p['ms'], 'yes' if p['same'] else 'no') for p in pairs) or '-',
                             ' '.join(_emoji_run_str(r, clock) for r in lone) or 'none',
@@ -3726,7 +3778,8 @@ def _glide_text_verdicts(gl):
             lines.append('GLIDE TEXT TO SLOTS (%s): text -> three slots %s (recording s and ms; text: the first frame whose field '
                          'text changes from the stroke\'s first trail frame on; three slots: the first three-slot frame from its '
                          'last growth on, the frame the post-lift strip s row reports; settled: the first frame from there '
-                         'whose strip the next frame no longer changes, when later; report only)' % (th, '; '.join(parts)))
+                         'whose strip the next frame no longer changes, when later; negative ms: the word reaches the field '
+                         'after the slots show; report only)' % (th, '; '.join(parts)))
     return lines
 
 
