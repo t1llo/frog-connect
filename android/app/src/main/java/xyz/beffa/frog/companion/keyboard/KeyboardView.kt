@@ -2108,7 +2108,9 @@ class KeyOverlay(context: Context, private val theme: KeyboardTheme) : View(cont
         val panel = choicesPanel
         // Taken before the bubbles are drawn: the panel's first frame drops the long-pressed key's bubble.
         val step = if (panel != null) reveal.frame(frameTime, pool, now) else MoreKeysStyle.POP_IN_STEPS
+        val trailAt = StripTrace.stamp()
         var needsNextFrame = glideTrail.draw(canvas, now)
+        StripTrace.trailDraw(trailAt, glideTrail.drawnPieces, glideTrail.layerArea)
         // Oldest first, so the newest bubble is drawn on top. A lingering bubble keeps frames coming
         // (isAnimating) until the frame in which it is gone.
         val count = pool.drawOrder(now, previewOrder)

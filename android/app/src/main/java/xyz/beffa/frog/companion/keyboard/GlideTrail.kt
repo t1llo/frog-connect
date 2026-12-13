@@ -93,6 +93,14 @@ class GlideTrail(private val theme: KeyboardTheme) {
     /** The ribbon's GPU programs were compiled ([warmUp]). */
     private var warm = false
 
+    /** Pieces of ribbon the last [draw] drew, 0 when it drew none (StripTrace's trailDraw); read only. */
+    var drawnPieces = 0
+        private set
+
+    /** The area (px²) of the layer the last [draw] drew the ribbon into, 0 when it drew none; read only. */
+    var layerArea = 0f
+        private set
+
     /**
      * Runs (inside [draw]) in the frame the stroke [start]ed last first draws its ribbon in, once per
      * stroke: the glide's first live word shows from the frame after it (GlideInput.onTrailFirstFrame,
@@ -161,6 +169,8 @@ class GlideTrail(private val theme: KeyboardTheme) {
      * the frame at the hold's end asked for ([TrailHoldFrames]): what is left of older strokes waits for that one.
      */
     fun draw(canvas: Canvas, now: Long): Boolean {
+        drawnPieces = 0
+        layerArea = 0f
         if (!warm && canvas.isHardwareAccelerated) warmUp(canvas)
         if (!points.dropExpired(now - TrailPoints.LIFETIME_MS)) {
             if (!drawing) points.clear()
@@ -199,12 +209,14 @@ class GlideTrail(private val theme: KeyboardTheme) {
         }
         val pad = headWidth
         val saved = canvas.saveLayer(left - pad, top - pad, right + pad, bottom + pad, null)
+        layerArea = (right - left + 2f * pad) * (bottom - top + 2f * pad)
         paint.color = theme.enterKey
         // Oldest first: each piece replaces whatever older part of the trail lies under it; the last one
         // ends where the fingertip was a frame ago (on it while the finger rests).
         points.drawFrame(
             now, headWidth, headAlpha,
             piece = { x0, y0, x1, y1, width, alpha ->
+                drawnPieces++
                 paint.strokeWidth = width
                 paint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
                 if (x0 == x1 && y0 == y1) canvas.drawPoint(x0, y0, paint) else canvas.drawLine(x0, y0, x1, y1, paint)

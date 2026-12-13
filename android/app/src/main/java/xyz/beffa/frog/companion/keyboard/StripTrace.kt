@@ -64,6 +64,28 @@ import xyz.beffa.frog.companion.BuildConfig
  *   gap over [FRAME_GAP_MAX_MS] is not logged: frames stop while the display is off, so it is a pause, not a
  *   missed frame.
  *
+ * A glide's lift (r24), all on the main thread, to tell where the time from the finger's lift to the
+ * strip's three slots goes (main-thread work at the lift, a late frame, or the trail's own drawing):
+ * - `glideUp up=<uptime ms> handled=<uptime ms> lag=<ms>`: FrogKeyboardService.onGlideEnd starts; up is the
+ *   stroke's last sample (the lift's event time, `-` without one), handled when the lift is handled.
+ * - `glideDecode ms=<wall> cpu=<ms> n=<candidates>`: the lift's final decode (GlideEngine.decode).
+ * - `glideRead path=<mirror|editor|none> ms=<wall>`: the text before the cursor at the lift
+ *   (GlideContextRead.atLift): the keyboard's own mirror, a blocking editor read, or neither.
+ * - `glideEnd ms=<wall> cpu=<ms>`: onGlideEnd returns, wall from the `glideUp` line (the commit and the
+ *   learn included).
+ * - `lone what=<lifted|alone|alts|end> reason=<frame|late|key|glide|cancel|field|swap|none>`: each step of
+ *   the strip's lone word ([xyz.beffa.frog.companion.keyboard.glide.GlideLoneWord]): lifted, first shown
+ *   alone, its alternatives (in the next frame, or at once for a late first rebuild), or ended by a key, a
+ *   new glide, a cancel, the field closing, a strip pick (swap) or another clock (none).
+ * - `slots kind=<live|alone|alts> n=<filled slots>`: the strip is given a glide's slots (the live word, the
+ *   typed word alone, or its alternatives; n counts the slots with a word or the emoji); then
+ *   `frame vsync=<frame time ns> after=<ms>` for the first frame callback after it, as for `show`.
+ * - `trailDraw ms=<wall> pieces=<n> area=<px^2>`: the overlay's draw of the glide trail (main thread: what it
+ *   records, not the RenderThread's raster), the pieces it drew and its layer's area; only frames that draw
+ *   some trail.
+ * - `glideSel ms=<wall>`: an onUpdateSelection while a glided word is the session's, or within [GLIDE_SEL_MS]
+ *   after a lift (an editor report the keyboard already had, BELATED, returns early and is not logged).
+ *
  * Thread-safe: the worker logs its events itself.
  */
 object StripTrace {
@@ -74,6 +96,17 @@ object StripTrace {
 
     /** A worker task's lane ([task]): housekeeping, run only when no question or change waits. */
     const val IDLE = "idle"
+
+    /** [glideSel]: onUpdateSelection is traced up to this long (ms) after a glide's lift. */
+    const val GLIDE_SEL_MS = 300L
+
+    /** [glideUp]: no time (the stroke has no sample times). */
+    const val NO_MS = Long.MIN_VALUE
+
+    /** [slots]' kinds: the live word while gliding, the typed word alone after the lift, its alternatives. */
+    const val SLOTS_LIVE = "live"
+    const val SLOTS_ALONE = "alone"
+    const val SLOTS_ALTS = "alts"
 
     /** [watchFrames]: consecutive frame callbacks further apart than this (ms) log a `frameGap` line. */
     const val FRAME_GAP_MS = 32L
@@ -321,11 +354,88 @@ object StripTrace {
         if (!on) return
         val now = env.nanos()
         write(line("show", now).typed(" typed", typed).typed(" answer", answerTyped).append(" stale=").append(if (stale) 1 else 0))
+        frameAfter(now)
+    }
+
+    /** The next frame callback logs its frame time, after something shown at [now] ([show], [slots]). Main thread. */
+    private fun frameAfter(now: Long) {
         shownAt = now
         if (!framePosted) {
             framePosted = true
             env.postFrame(frame)
         }
+    }
+
+    /**
+     * A glide's lift is handled at [handledMs] (uptime ms), its last sample at [upMs] ([NO_MS]: none): the
+     * start of FrogKeyboardService.onGlideEnd. Returns its stamp, for [glideEnd] (0 with the trace off).
+     */
+    fun glideUp(upMs: Long, handledMs: Long): Long {
+        if (!on) return 0L
+        val now = env.nanos()
+        val b = line("glideUp", now).append(" up=")
+        if (upMs == NO_MS) b.append('-') else b.append(upMs)
+        b.append(" handled=").append(handledMs).append(" lag=")
+        if (upMs == NO_MS) b.append('-') else b.append(handledMs - upMs)
+        write(b)
+        return now
+    }
+
+    /** The lift's final decode, started at [startedAt] ([stamp]) with the thread's CPU at [cpuAt], gave [candidates] words. */
+    fun glideDecode(startedAt: Long, cpuAt: Long, candidates: Int) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("glideDecode", now).ms(" ms", startedAt, now).ms(" cpu", cpuAt, env.threadCpuNanos()).append(" n=").append(candidates))
+    }
+
+    /** The text before the cursor at the lift came by [path] (mirror, editor or none), read from [startedAt] ([stamp]). */
+    fun glideRead(path: String, startedAt: Long) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("glideRead", now).append(" path=").append(path).ms(" ms", startedAt, now))
+    }
+
+    /** onGlideEnd returns: wall from its [glideUp] stamp [startedAt], CPU from [cpuAt]. */
+    fun glideEnd(startedAt: Long, cpuAt: Long) {
+        if (!on) return
+        val now = env.nanos()
+        write(line("glideEnd", now).ms(" ms", startedAt, now).ms(" cpu", cpuAt, env.threadCpuNanos()))
+    }
+
+    /** A step of the strip's lone word ([what]: lifted, alone, alts or end) for [reason]. */
+    fun lone(what: String, reason: String) {
+        if (!on) return
+        write(line("lone").append(" what=").append(what).append(" reason=").append(reason))
+    }
+
+    /**
+     * The strip is given a glide's [slots] of [kind] ([SLOTS_LIVE], [SLOTS_ALONE], [SLOTS_ALTS]); the next
+     * frame callback logs its frame time, as after [show]. Main thread.
+     */
+    fun slots(kind: String, slots: TextRules.StripSlots) {
+        if (!on) return
+        val now = env.nanos()
+        var n = if (slots.emoji != null) 1 else 0
+        for (w in slots.words) if (w.isNotEmpty()) n++
+        write(line("slots", now).append(" kind=").append(kind).append(" n=").append(n))
+        frameAfter(now)
+    }
+
+    /**
+     * The overlay drew the glide trail from [startedAt] ([stamp]): [pieces] pieces into a layer of [area]
+     * px². Logged only when it drew some ([pieces] above 0). Main thread.
+     */
+    fun trailDraw(startedAt: Long, pieces: Int, area: Float) {
+        if (!on || pieces <= 0) return
+        val now = env.nanos()
+        write(line("trailDraw", now).ms(" ms", startedAt, now).append(" pieces=").append(pieces).append(" area=").append(area.toLong()))
+    }
+
+    /** onUpdateSelection returns, stamped at [startedAt] when it was to be traced (0: not traced). Main thread. */
+    fun glideSel(startedAt: Long) {
+        if (!on || startedAt == 0L) return
+        val now = env.nanos()
+        write(line("glideSel", now).ms(" ms", startedAt, now))
     }
 
     private fun line(event: String, now: Long = env.nanos(), remember: Boolean = true): StringBuilder {

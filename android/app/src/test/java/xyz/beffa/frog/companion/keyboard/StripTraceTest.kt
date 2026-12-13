@@ -304,6 +304,96 @@ class StripTraceTest {
         assertEquals(listOf("1000.00"), lines().filter { field(it, "ev") == "frameGap" }.map { field(it, "ms") })
     }
 
+    /**
+     * r24, a glide's lift: `glideUp` (the stroke's last sample, the handled lift and the lag between them),
+     * `glideDecode`, `glideRead`, `glideEnd`, `lone`, `slots` (then the next frame's `frame` line), `trailDraw`
+     * and `glideSel`, each in the trace's line format.
+     */
+    @Test fun aGlidesLiftLogsEachStepInTheLineFormat() {
+        start()
+        // A CPU clock already running (a 0 stamp reads as not stamped).
+        env.cpu = 40_000_000
+        val up = StripTrace.glideUp(upMs = 2_640L, handledMs = 2_646L)
+        assertEquals(env.now, up)
+        val upCpu = StripTrace.cpuStamp()
+        val decodeAt = StripTrace.stamp()
+        val decodeCpu = StripTrace.cpuStamp()
+        env.ms(6.25)
+        env.cpu += 6_000_000
+        StripTrace.glideDecode(decodeAt, decodeCpu, candidates = 8)
+        val readAt = StripTrace.stamp()
+        env.ms(0.12)
+        StripTrace.glideRead("mirror", readAt)
+        StripTrace.lone("lifted", "none")
+        StripTrace.slots(StripTrace.SLOTS_ALONE, TextRules.StripSlots(listOf("", "hello", ""), 1))
+        env.ms(1.0)
+        env.cpu += 1_500_000
+        StripTrace.glideEnd(up, upCpu)
+        // The strip's next frame: its vsync 8 ms after the slots.
+        val vsync = env.now + 7_000_000
+        env.frames.single().doFrame(vsync)
+        StripTrace.lone("alone", "none")
+        StripTrace.slots(StripTrace.SLOTS_ALTS, TextRules.StripSlots(listOf("helo", "", "help"), -1, "x"))
+        StripTrace.lone("alts", "frame")
+        val drawAt = StripTrace.stamp()
+        env.ms(0.4)
+        StripTrace.trailDraw(drawAt, pieces = 212, area = 123_456.7f)
+        val selAt = StripTrace.stamp()
+        env.ms(0.8)
+        StripTrace.glideSel(selAt)
+        val format = Regex("""t=\d+ ev=[a-zA-Z]+( [a-zA-Z]+=\S*)*""")
+        for (l in lines()) assertTrue(l, format.matches(l))
+        assertEquals(
+            listOf(
+                "ev=glideUp up=2640 handled=2646 lag=6",
+                "ev=glideDecode ms=6.25 cpu=6.00 n=8",
+                "ev=glideRead path=mirror ms=0.12",
+                "ev=lone what=lifted reason=none",
+                "ev=slots kind=alone n=1",
+                "ev=glideEnd ms=7.37 cpu=7.50",
+                "ev=frame vsync=$vsync after=8.00",
+                "ev=lone what=alone reason=none",
+                "ev=slots kind=alts n=3",
+                "ev=lone what=alts reason=frame",
+                "ev=trailDraw ms=0.40 pieces=212 area=123456",
+                "ev=glideSel ms=0.80",
+            ),
+            lines().filter { field(it, "ev") !in setOf("field", "prio") }.map { it.substringAfter(' ') },
+        )
+        // The alternatives' slots ask for the next frame's line again.
+        assertEquals(2, env.frames.size)
+    }
+
+    /** A stroke without sample times logs `-` for its last sample and lag; a trail draw with nothing drawn and an untraced selection log nothing. */
+    @Test fun aGlideLiftWithoutTimesOrPiecesLogsWhatItKnows() {
+        start()
+        StripTrace.glideUp(StripTrace.NO_MS, handledMs = 5_000L)
+        StripTrace.trailDraw(StripTrace.stamp(), pieces = 0, area = 0f)
+        StripTrace.glideSel(0L)
+        StripTrace.glideRead("editor", 0L)
+        assertEquals(
+            listOf("ev=glideUp up=- handled=5000 lag=-", "ev=glideRead path=editor ms=-"),
+            lines().filter { field(it, "ev") !in setOf("field", "prio") }.map { it.substringAfter(' ') },
+        )
+    }
+
+    /** Off, the glide lift's calls write nothing, ask for no frame and return 0 stamps. */
+    @Test fun offTheGlideLiftWritesNothing() {
+        val off = FakeEnv(loggable = false)
+        start(off)
+        assertFalse(StripTrace.on)
+        assertEquals(0L, StripTrace.glideUp(1_000L, 1_004L))
+        StripTrace.glideDecode(0L, 0L, 3)
+        StripTrace.glideRead("mirror", 0L)
+        StripTrace.glideEnd(0L, 0L)
+        StripTrace.lone("lifted", "none")
+        StripTrace.slots(StripTrace.SLOTS_LIVE, TextRules.StripSlots(listOf("", "hey", ""), 1))
+        StripTrace.trailDraw(0L, 40, 1_000f)
+        StripTrace.glideSel(1L)
+        assertTrue(off.lines.isEmpty())
+        assertTrue(off.frames.isEmpty())
+    }
+
     /** Every build but debug (the capture build included) logs a word's length, never its letters. */
     @Test fun withoutTextOnlyTheWordsLengthIsLogged() {
         StripTrace.logsText = false
