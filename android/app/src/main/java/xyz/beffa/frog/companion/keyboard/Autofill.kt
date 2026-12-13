@@ -388,6 +388,13 @@ class AutofillRow(
         }
 
         /**
+         * The chip look a [request] for [theme] asks for: what the password manager draws its chips in, so
+         * logins moved to a rebuilt view keep it ([AutofillCarry.lookUnchanged]).
+         */
+        fun chipLook(theme: KeyboardTheme): AutofillLayout.ChipStyle =
+            AutofillLayout.chipStyle(theme.density, theme.stripControlScale, theme.key, theme.ink, theme.muted)
+
+        /**
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
          * (32 dp, 8 dp corners, key fill, regular text in ink, its insets ([AutofillLayout.CHIP_START_DP]),
          * all scaled like it one-handed and floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
@@ -407,7 +414,7 @@ class AutofillRow(
             val d = theme.density
             // The numbers are pure ([AutofillLayout.chipStyle], [AutofillLayout.requestSize]): JVM-tested for
             // every theme, the dark ones included (R24-06).
-            val look = AutofillLayout.chipStyle(d, k, theme.key, theme.ink, theme.muted)
+            val look = chipLook(theme)
             // The shape is white; the tint makes it the key colour of whatever theme is on.
             fun background() = Icon.createWithResource(context, R.drawable.keyboard_chip).setTint(look.tint)
             val chip = ViewStyle.Builder()

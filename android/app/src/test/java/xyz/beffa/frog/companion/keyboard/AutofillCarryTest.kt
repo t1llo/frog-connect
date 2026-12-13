@@ -11,7 +11,8 @@ import xyz.beffa.frog.companion.keyboard.AutofillReveal.Step
  * A rebuilt input view keeps a password manager's logins (R24-06): replays of the service's autofill
  * events (FrogKeyboardService's onInlineSuggestionsResponse, showAutofill, stepAutofill,
  * takeAutofillForRebuild, restageAutofill and onFinishInputView, mirrored by [Service] below) against
- * [AutofillReveal] and [AutofillCarry], with rows that hold login names instead of views.
+ * [AutofillReveal] and [AutofillCarry], with rows that hold login names instead of views. The rebuild's
+ * decision, page choice and reveal cancel are the service's own code ([AutofillCarry.rebuild]).
  */
 class AutofillCarryTest {
     /** An AutofillRow: its staged (back) and shown (front) logins, and whether the strip shows them. */
@@ -58,6 +59,9 @@ class AutofillCarryTest {
         var frame = 0
         var field: AutofillCarry.Field? = AutofillCarry.Field("playground", 16908291, 0x81)
 
+        /** The chip look the theme of the moment asks for (the request's; the rebuilt view's). */
+        var look: AutofillLayout.ChipStyle? = LIGHT
+
         /** Inflates still on their way: their generation and views. */
         val inflating = ArrayList<Pair<Int, List<String>>>()
 
@@ -72,7 +76,7 @@ class AutofillCarryTest {
 
         fun response(vararg logins: String) {
             val g = ++generation
-            carry.onResponse(field)
+            carry.onResponse(field, look)
             inflating += g to logins.toList()
         }
 
@@ -135,11 +139,8 @@ class AutofillCarryTest {
         /** onCreateInputView: a new row, the old one's logins carried over when [AutofillCarry] says so. */
         fun rebuild(): Carry {
             val old = row
-            val held = reveal.heldGeneration
-            val staged = if (held != null) old.staged.size else 0
-            val c = carry.onRebuild(generation, held, staged, old.front.size, carry.fieldUnchanged(field))
-            reveal.cancel()
-            val taken = if (c.carries) old.takeLogins(stagedPage = c == Carry.STAGED).takeIf { it.isNotEmpty() } else null
+            val c = carry.rebuild(reveal, generation, old.staged.size, old.front.size, carry.fieldUnchanged(field), carry.lookUnchanged(look))
+            val taken = if (c.carries) old.takeLogins(stagedPage = c.takesStaged).takeIf { it.isNotEmpty() } else null
             row = Row(rows++)
             count = 0
             if (taken != null) {
@@ -354,6 +355,76 @@ class AutofillCarryTest {
         assertTrue(s.row.staged.isEmpty())
     }
 
+    @Test fun aRebuildForAnotherChipLookCarriesNothing() {
+        // Dark mode switched with the field focused: the chips were drawn light (the request's style), so
+        // they are not moved onto the dark keyboard; the next field's request draws them dark.
+        val s = Service()
+        s.response("demo@frog.example")
+        s.inflated()
+        s.surfacesThenFrame()
+        assertEquals(1, s.count)
+        s.look = DARK
+        assertEquals(Carry.RESTYLED, s.rebuild())
+        s.runPosted()
+        assertTrue(s.row.staged.isEmpty())
+        assertEquals(0, s.count)
+        assertFalse(s.reveal.holding)
+        // The same while they are still being revealed: the old reveal ends and nothing lands later.
+        val t = Service()
+        t.response("demo@frog.example")
+        t.inflated()
+        t.look = DARK
+        assertEquals(Carry.RESTYLED, t.rebuild())
+        t.runPosted()
+        t.advance(AutofillReveal.TIMEOUT_MS)
+        assertTrue(t.row.staged.isEmpty())
+        assertEquals(0, t.count)
+    }
+
+    @Test fun aRequestStyledForTheComingLookCarriesOverItsRebuild() {
+        // The request came after dark mode switched but before the view was rebuilt for it: styled dark
+        // already (FrogKeyboardService.onCreateInlineSuggestionsRequest builds the coming theme), so the
+        // rebuild to the dark view carries the logins.
+        val s = Service()
+        s.look = DARK
+        s.response("demo@frog.example")
+        s.inflated()
+        assertEquals(Carry.STAGED, s.rebuild())
+        s.runPosted()
+        s.surfacesThenFrame()
+        assertEquals(1, s.count)
+    }
+
+    @Test fun aRebuildThatKeepsTheChipLookStillCarries() {
+        // A height or lift change keeps the strip controls' scale and colours: the chips still match.
+        val s = Service()
+        s.response("demo@frog.example")
+        s.inflated()
+        s.surfacesThenFrame()
+        s.look = LIGHT.copy()
+        assertEquals(Carry.SHOWN, s.rebuild())
+        // A failed request (no look known) never carries.
+        val t = Service()
+        t.look = null
+        t.response("demo@frog.example")
+        t.inflated()
+        t.surfacesThenFrame()
+        t.look = LIGHT
+        assertEquals(Carry.RESTYLED, t.rebuild())
+    }
+
+    @Test fun theServicesRebuildCountsStagedLoginsOnlyWhileHeldAndEndsTheReveal() {
+        val carry = AutofillCarry()
+        carry.onResponse(AutofillCarry.Field("playground", 1, 0x81), LIGHT)
+        val reveal = AutofillReveal()
+        // Nothing held: a staged page left over is not a reveal under way.
+        assertEquals(Carry.EMPTY, carry.rebuild(reveal, 1, stagedCount = 2, shownCount = 0, fieldUnchanged = true, lookUnchanged = true))
+        assertEquals(Step.HOLD, reveal.onLogins(1, 2, 0L))
+        assertEquals(Carry.STAGED, carry.rebuild(reveal, 1, stagedCount = 2, shownCount = 0, fieldUnchanged = true, lookUnchanged = true))
+        assertFalse(reveal.holding)
+        assertEquals(Step.NONE, reveal.onSurfaceCreated(1, 0))
+    }
+
     @Test fun decideFromTheGenerationsAndCounts() {
         val none = Int.MIN_VALUE
         assertEquals(Carry.SAME_ROW, AutofillCarry.decide(3, 3, 1, none, 0, fieldUnchanged = true, rowReplaced = false))
@@ -367,8 +438,16 @@ class AutofillCarryTest {
         assertEquals(Carry.SHOWN, AutofillCarry.decide(2, null, 0, 2, 1, fieldUnchanged = true))
         assertEquals(Carry.STALE, AutofillCarry.decide(3, null, 0, 2, 1, fieldUnchanged = true))
         assertEquals(Carry.OTHER_FIELD, AutofillCarry.decide(2, null, 0, 2, 1, fieldUnchanged = false))
+        // Another look stops a carry, but never hides why nothing would have moved anyway.
+        assertEquals(Carry.RESTYLED, AutofillCarry.decide(3, 3, 2, none, 0, fieldUnchanged = true, lookUnchanged = false))
+        assertEquals(Carry.RESTYLED, AutofillCarry.decide(2, null, 0, 2, 1, fieldUnchanged = true, lookUnchanged = false))
+        assertEquals(Carry.STALE, AutofillCarry.decide(4, 3, 2, none, 0, fieldUnchanged = true, lookUnchanged = false))
+        assertEquals(Carry.EMPTY, AutofillCarry.decide(3, null, 0, none, 0, fieldUnchanged = true, lookUnchanged = false))
         assertTrue(Carry.STAGED.carries && Carry.SHOWN.carries)
-        assertFalse(Carry.EMPTY.carries || Carry.STALE.carries || Carry.OTHER_FIELD.carries || Carry.SAME_ROW.carries)
+        assertFalse(Carry.EMPTY.carries || Carry.STALE.carries || Carry.OTHER_FIELD.carries || Carry.SAME_ROW.carries || Carry.RESTYLED.carries)
+        assertTrue(Carry.STAGED.takesStaged)
+        assertFalse(Carry.SHOWN.takesStaged)
+        assertEquals("restyled", Carry.RESTYLED.reason)
         assertEquals("reparent", Carry.SHOWN.what)
         assertEquals("none", Carry.STALE.what)
     }
@@ -383,5 +462,10 @@ class AutofillCarryTest {
         assertFalse(carry.fieldUnchanged(null))
         carry.onResponse(null)
         assertFalse(carry.fieldUnchanged(null))
+    }
+
+    private companion object {
+        val LIGHT = AutofillLayout.chipStyle(3f, 1f, key = 0xFFFFFFFF.toInt(), ink = 0xFF1B1C1F.toInt(), muted = 0xFF5F6368.toInt())
+        val DARK = AutofillLayout.chipStyle(3f, 1f, key = 0xFF3C4043.toInt(), ink = 0xFFE3E3E3.toInt(), muted = 0xFFC4C7C5.toInt())
     }
 }

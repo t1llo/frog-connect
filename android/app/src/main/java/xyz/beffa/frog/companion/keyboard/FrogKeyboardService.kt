@@ -4074,6 +4074,9 @@ class FrogKeyboardService :
     /** Moves a field's logins to a rebuilt input view's row (R24-06). */
     private val autofillCarry = AutofillCarry()
 
+    /** The chip look the last login request asked for (its chips are drawn in it); null when it failed. */
+    private var autofillRequestLook: AutofillLayout.ChipStyle? = null
+
     override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? {
         if (Build.VERSION.SDK_INT < 30) return null
         // The request is made as a field starts: the trace follows the tag from here.
@@ -4092,15 +4095,17 @@ class FrogKeyboardService :
             known = timing.known
             val sizing = AutofillLayout.requestSizing(timing.known, info?.inputType, stripField, field == FieldKind.PASSWORD)
             // Styled for the look the field will show: a dark-mode or theme change not yet applied (the
-            // input view is rebuilt for it as the field starts) is applied to the chips already, and a
-            // request before the service's first input view (no theme built yet: reading it threw, so the
-            // first field after the keyboard started got no request) gets the theme that view will have.
+            // input view is rebuilt for it as the field starts, after this request) is applied to the
+            // chips already, so they are not drawn in the old theme's colours.
             val look = if (appearanceKey() != appliedAppearanceKey) buildTheme() else theme
             // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
             lead = strip?.let { s -> stripChip(password = sizing.masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
             width = AutofillLayout.requestWidth(strip?.width ?: 0, resources.displayMetrics.widthPixels, look.floating)
-            AutofillRow.request(this, look, width, sizing.passwordField, lead)
+            AutofillRow.request(this, look, width, sizing.passwordField, lead).also {
+                autofillRequestLook = AutofillRow.chipLook(look)
+            }
         }
+        if (request.isFailure) autofillRequestLook = null
         // A request that cannot be built never takes the keyboard down: the field gets no logins, and
         // the trace says why.
         AutofillTrace.request(type, known, width, lead, request.exceptionOrNull())
@@ -4112,7 +4117,7 @@ class FrogKeyboardService :
         val generation = ++autofillGeneration
         val suggestions = response.inlineSuggestions
         AutofillTrace.response(suggestions.size, generation)
-        autofillCarry.onResponse(autofillField())
+        autofillCarry.onResponse(autofillField(), autofillRequestLook)
         AutofillRow.inflate(this, suggestions) { views ->
             AutofillTrace.inflated(views.size, generation, autofillGeneration)
             if (generation == autofillGeneration) showAutofill(views, generation)
@@ -4127,19 +4132,21 @@ class FrogKeyboardService :
     /**
      * The input view is rebuilt ([onCreateInputView]) while [autofill] is the old one's row: the logins it
      * holds (still being revealed, else shown) are taken off it for the new row ([restageAutofill]) while
-     * nothing came since their response ([AutofillCarry]); null when none move. The old row's reveal ends
-     * either way: its late surface and frame events change nothing.
+     * nothing came since their response, in their field, and the new view ([theme], already rebuilt)
+     * would ask for the look they were drawn in ([AutofillCarry]); null when none move. The old row's
+     * reveal ends either way: its late surface and frame events change nothing.
      */
     private fun takeAutofillForRebuild(): List<View>? {
         val old = autofill ?: return null
-        val held = autofillReveal.heldGeneration
-        val staged = if (held != null) old.stagedLogins else 0
-        AutofillTrace.rebuild(staged, old.shownLogins, autofillGeneration)
-        val carry = autofillCarry.onRebuild(autofillGeneration, held, staged, old.shownLogins, autofillCarry.fieldUnchanged(autofillField()))
-        autofillReveal.cancel()
+        AutofillTrace.rebuild(old.stagedLogins, old.shownLogins, autofillGeneration)
+        val carry = autofillCarry.rebuild(
+            autofillReveal, autofillGeneration, old.stagedLogins, old.shownLogins,
+            fieldUnchanged = autofillCarry.fieldUnchanged(autofillField()),
+            lookUnchanged = autofillCarry.lookUnchanged(AutofillRow.chipLook(theme)),
+        )
         AutofillTrace.carry(carry)
         if (!carry.carries) return null
-        return old.takeLogins(staged = carry == AutofillCarry.Carry.STAGED).takeIf { it.isNotEmpty() }
+        return old.takeLogins(staged = carry.takesStaged).takeIf { it.isNotEmpty() }
     }
 
     /**

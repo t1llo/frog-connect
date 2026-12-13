@@ -14,11 +14,22 @@ package xyz.beffa.frog.companion.keyboard
  *
  * How: the old row's login views (InlineContentViews) are moved into the new row ([Carry.carries]) and
  * revealed there as a new response's are (AutofillRow.stage, then [AutofillReveal] under a new
- * generation): moved out of the window their surfaces go, and they ask the autofill service's process for
- * new ones once in the new window, so the reveal waits for those again, and the logins come on with the
- * lead chip and the strip's AUTOFILL mode in one frame. Inflating the response's suggestions again is
- * not an option: an InlineSuggestion inflates once (AOSP InlineSuggestion.inflate throws "Already called
- * #inflate()" the second time).
+ * generation). Read in AOSP (frameworks/base main): InlineContentView.onDetachedFromWindow releases its
+ * SurfacePackage, and onAttachedToWindow asks for a new one through its SurfacePackageUpdater
+ * (InlineSuggestion's InlineContentCallbackImpl -> system_server's InlineContentProviderImpl
+ * .requestSurfacePackage -> RemoteInlineSuggestionUi, which hands back a refreshed package of the live
+ * remote view, or renders it again when it was released, 200 ms after its last reference). So the reveal
+ * waits for the new surfaces, and the logins come on with the lead chip and the strip's AUTOFILL mode in
+ * one frame. Not yet seen on a device (docs/gboard-parity.md C53c, lead check). Inflating the response's
+ * suggestions again is not an option: AOSP InlineSuggestion.inflate throws "Already called #inflate()"
+ * the second time.
+ *
+ * Only in the look they were drawn in: the password manager draws the chips from the request's style
+ * (AutofillLayout.ChipStyle: the theme's key, ink and muted colours, the strip controls' scale), fixed
+ * when the request is made. A rebuild for another look (dark mode switched, another theme or scale)
+ * would carry light chips onto a dark keyboard, so then nothing moves ([Carry.RESTYLED]): the logins
+ * come back at the next field, as before the carry. A rebuild that keeps the chips' look (the keyboard's
+ * height, lift, a configuration change that leaves the colours) carries them.
  *
  * Which logins: the ones still being revealed when there are, as they are the newest response's (the
  * reveal would have replaced the shown ones), else the ones shown (on the strip or kept off it while a
@@ -48,9 +59,15 @@ class AutofillCarry {
 
         /** The row is the same one: nothing moves. */
         SAME_ROW("none", "sameRow"),
+
+        /** The new view asks for another chip look than the logins were drawn in: they would not match it. */
+        RESTYLED("none", "restyled"),
         ;
 
         val carries: Boolean get() = this == STAGED || this == SHOWN
+
+        /** Whether the old row's staged page (else its front page) is the one to take. */
+        val takesStaged: Boolean get() = this == STAGED
     }
 
     /** A field, as told apart for [fieldUnchanged]: its app, its view id and its input type. */
@@ -61,9 +78,13 @@ class AutofillCarry {
     /** The field the last response came for. */
     private var responseField: Field? = null
 
-    /** A response came for [field] (null: none started). */
-    fun onResponse(field: Field?) {
+    /** The chip look the last response's chips were drawn in (the request's style). */
+    private var responseLook: AutofillLayout.ChipStyle? = null
+
+    /** A response came for [field] (null: none started), its chips drawn in [look] (null: unknown). */
+    fun onResponse(field: Field?, look: AutofillLayout.ChipStyle? = null) {
         responseField = field
+        responseLook = look
     }
 
     /** The logins of [generation] came on the row ([AutofillReveal.Step.REVEAL]), [count] of them. */
@@ -79,12 +100,37 @@ class AutofillCarry {
     /** Whether input is still in the field the last response came for, now in [current]. */
     fun fieldUnchanged(current: Field?): Boolean = current != null && current == responseField
 
+    /** Whether a request for the new input view's theme, [current], would ask for the look the last response's chips have. */
+    fun lookUnchanged(current: AutofillLayout.ChipStyle?): Boolean = current != null && current == responseLook
+
+    /**
+     * The service's side of a rebuild (FrogKeyboardService.takeAutofillForRebuild), shared with the JVM
+     * replays: the old row has [stagedCount] logins on its staged page and [shownCount] on its front page;
+     * the staged ones count only while [reveal] holds a generation. Whatever it answers, [reveal] ends: the
+     * old row's late surface, frame and timeout events change nothing. [Carry.carries]: take the page
+     * [Carry.takesStaged] says off the old row and show it under a new generation.
+     */
+    fun rebuild(
+        reveal: AutofillReveal,
+        current: Int,
+        stagedCount: Int,
+        shownCount: Int,
+        fieldUnchanged: Boolean,
+        lookUnchanged: Boolean,
+    ): Carry {
+        val held = reveal.heldGeneration
+        val carry = onRebuild(current, held, if (held != null) stagedCount else 0, shownCount, fieldUnchanged, lookUnchanged)
+        reveal.cancel()
+        return carry
+    }
+
     /**
      * The input view is rebuilt while the service's generation is [current]: the old row holds
      * [stagedCount] logins being revealed for [heldGeneration] ([AutofillReveal.heldGeneration]) and
      * shows [shownCount] (of the last [onRevealed] generation). [fieldUnchanged]: input is still in the field
-     * the response came for; [rowReplaced]: the new view has another row. Whatever it answers, the old
-     * row's logins are no longer shown: a carry reveals them anew ([onRevealed]).
+     * the response came for; [lookUnchanged]: the new view's chips would look as the carried ones;
+     * [rowReplaced]: the new view has another row. Whatever it answers, the old row's logins are no longer
+     * shown: a carry reveals them anew ([onRevealed]).
      */
     fun onRebuild(
         current: Int,
@@ -92,9 +138,10 @@ class AutofillCarry {
         stagedCount: Int,
         shownCount: Int,
         fieldUnchanged: Boolean,
+        lookUnchanged: Boolean = true,
         rowReplaced: Boolean = true,
     ): Carry {
-        val carry = decide(current, heldGeneration, stagedCount, shownGeneration, shownCount, fieldUnchanged, rowReplaced)
+        val carry = decide(current, heldGeneration, stagedCount, shownGeneration, shownCount, fieldUnchanged, lookUnchanged, rowReplaced)
         if (rowReplaced) shownGeneration = NONE
         return carry
     }
@@ -110,6 +157,7 @@ class AutofillCarry {
             shownGeneration: Int,
             shownCount: Int,
             fieldUnchanged: Boolean,
+            lookUnchanged: Boolean = true,
             rowReplaced: Boolean = true,
         ): Carry {
             if (!rowReplaced) return Carry.SAME_ROW
@@ -118,8 +166,12 @@ class AutofillCarry {
             if (!staged && !shown) return Carry.EMPTY
             if (!fieldUnchanged) return Carry.OTHER_FIELD
             // Logins being revealed are the newest response's: the shown ones would have gone at their reveal.
-            if (staged) return if (heldGeneration == current) Carry.STAGED else Carry.STALE
-            return if (shownGeneration == current) Carry.SHOWN else Carry.STALE
+            val carry = if (staged) {
+                if (heldGeneration == current) Carry.STAGED else Carry.STALE
+            } else {
+                if (shownGeneration == current) Carry.SHOWN else Carry.STALE
+            }
+            return if (carry.carries && !lookUnchanged) Carry.RESTYLED else carry
         }
     }
 }
