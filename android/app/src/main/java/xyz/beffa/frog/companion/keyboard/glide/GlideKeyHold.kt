@@ -53,12 +53,20 @@ class GlideKeyHold {
         private set
 
     /**
+     * The let-go posted on the animation clock ([letGoDelay], KeyboardView.glideKeyLetGo) belongs to the
+     * show now [held] ([arm]); cleared by a new show, [letGo] and [drop], so a callback left posted by a glide
+     * that ended or was handed back before it ran never lets a later glide's key go early ([letGoArmed]).
+     */
+    private var armed = false
+
+    /**
      * The glide on [pointerId] shows; [ribbonFollows]: its trail will draw a ribbon (the trail on, a view
      * to draw it in). True when its key lets go now (no ribbon to wait for); else it is held until
      * [letGo].
      */
     fun shown(pointerId: Int, ribbonFollows: Boolean): Boolean {
         held = if (ribbonFollows) pointerId else NONE
+        armed = false
         return !ribbonFollows
     }
 
@@ -71,12 +79,25 @@ class GlideKeyHold {
     fun letGo(): Int {
         val p = held
         held = NONE
+        armed = false
         return p
     }
+
+    /** The let-go for the show now [held] was posted ([letGoDelay]); nothing held, nothing armed. */
+    fun arm() {
+        armed = held != NONE
+    }
+
+    /**
+     * The posted let-go runs: [letGo] when it was posted for the show still [held] ([arm]), else [NONE] (a
+     * stale callback: its glide lifted, was cancelled or handed back, and a new show may hold its own key).
+     */
+    fun letGoArmed(): Int = if (armed) letGo() else NONE
 
     /** The glide was handed back, or a new touch went down with no glide in progress: nothing is held. */
     fun drop() {
         held = NONE
+        armed = false
     }
 
     companion object {

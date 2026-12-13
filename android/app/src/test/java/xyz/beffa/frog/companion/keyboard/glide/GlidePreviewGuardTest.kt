@@ -209,8 +209,7 @@ class GlidePreviewGuardTest {
         private var lastRibbon = false
 
         /** KeyboardView.letGoGlideKey: true when a held key let go. */
-        private fun letGo(): Boolean {
-            val id = keyHold.letGo()
+        private fun letGo(id: Int = keyHold.letGo()): Boolean {
             if (id == GlideKeyHold.NONE || !glide.isGlidingPointer(id) || !glide.isShown) return false
             machine.glideShown(id)
             return true
@@ -351,7 +350,7 @@ class GlidePreviewGuardTest {
             // Animation: the let-go callback (KeyboardView.glideKeyLetGo, r24), a frame before the hold's end.
             if (letGoAt != TrailHoldFrames.NONE && v >= letGoAt) {
                 letGoAt = TrailHoldFrames.NONE
-                if (letGo()) letGoFrames.add(v)
+                if (letGo(keyHold.letGoArmed())) letGoFrames.add(v)
             }
             // Animation: the hold-end callback (KeyboardView.glideTrailHoldEnd): a key still held lets go, the overlay draws.
             if (holdEndAt != TrailHoldFrames.NONE && v >= holdEndAt) {
@@ -386,6 +385,7 @@ class GlidePreviewGuardTest {
                             if (letGo()) letGoFrames.add(v)
                         } else {
                             letGoAt = d + delay
+                            keyHold.arm()
                         }
                     }
                 }
@@ -745,6 +745,45 @@ class GlidePreviewGuardTest {
         hold.shown(5, ribbonFollows = true)
         hold.drop()
         assertEquals(GlideKeyHold.NONE, hold.letGo())
+    }
+
+    /**
+     * The posted let-go (KeyboardView.glideKeyLetGo) lets go only the show it was armed for: one left posted
+     * by a glide that lifted, was cancelled or handed back never lets a later glide's held key go early.
+     */
+    @Test fun aStaleLetGoNeverLetsALaterGlidesKeyGo() {
+        val hold = GlideKeyHold()
+        // Armed for its own show: it lets go once, then nothing.
+        hold.shown(1, ribbonFollows = true)
+        hold.arm()
+        assertEquals(1, hold.letGoArmed())
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
+        // Not armed (the let-go ran at once, or none was posted): the callback lets nothing go, the hold
+        // end and the first-frame report still do.
+        hold.shown(2, ribbonFollows = true)
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
+        assertEquals(2, hold.held)
+        assertEquals(2, hold.letGo())
+        // Armed, then the glide ended and a new touch-down dropped it; the next glide shows and holds its key.
+        hold.shown(3, ribbonFollows = true)
+        hold.arm()
+        hold.drop()
+        hold.shown(4, ribbonFollows = true)
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
+        assertEquals(4, hold.held)
+        // Armed, then the next glide showed without a drop: the old callback is not its own either.
+        hold.arm()
+        hold.shown(5, ribbonFollows = true)
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
+        assertEquals(5, hold.held)
+        // Armed, then the hold end or the first-frame report let go first: the callback finds nothing.
+        hold.arm()
+        assertEquals(5, hold.letGo())
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
+        // Nothing held: arming arms nothing.
+        hold.arm()
+        hold.shown(6, ribbonFollows = true)
+        assertEquals(GlideKeyHold.NONE, hold.letGoArmed())
     }
 
     private companion object {

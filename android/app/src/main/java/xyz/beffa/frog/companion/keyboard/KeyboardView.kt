@@ -1393,7 +1393,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         val handled = touchConfig.handledAt(event.eventTime)
         if (xyz.beffa.frog.companion.BuildConfig.DEBUG) Log.d("FrogGlide", "down handled +${handled - event.eventTime} ms")
         // A new touch with no glide in progress: a key an earlier glide held is that glide's no more.
-        if (!glide.isGliding) glideKeyHold.drop()
+        if (!glide.isGliding) dropGlideKey()
         glide.down(id, x, y, event.eventTime, letter, handledAt = handled)
     }
 
@@ -1597,12 +1597,19 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * Runs as the frame before the ribbon's first starts ([GlideKeyHold.letGoDelay], posted by
      * [glideTrailFrameAt]; on a display over 60 Hz, a 60 Hz frame's worth of frames before it): the glide's
      * key lets go of its press and preview, so that frame shows neither bubble nor ribbon (r24: one blank
-     * frame, as Gboard's).
+     * frame, as Gboard's). Only the show it was posted for ([GlideKeyHold.arm]): one left posted by a glide
+     * that ended before it ran lets no later glide's key go.
      */
-    private val glideKeyLetGo = Runnable { letGoGlideKey() }
+    private val glideKeyLetGo = Runnable { letGoGlideKey(glideKeyHold.letGoArmed()) }
 
     /** The glide key's press and preview, kept from the glide's show to the frame before its ribbon's first. */
     private val glideKeyHold = GlideKeyHold()
+
+    /** Nothing held any more ([GlideKeyHold.drop]), and no let-go left posted for it. */
+    private fun dropGlideKey() {
+        glideKeyHold.drop()
+        overlay?.removeCallbacks(glideKeyLetGo)
+    }
 
     /** The display's frame interval (ms) as the glide on screen showed ([GlideHost.onGlideShown]), for [glideKeyLetGo]. */
     private var glideFrameMs = GlideKeyHold.DEFAULT_FRAME_MS
@@ -1612,8 +1619,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
      * callback the keys are redrawn in that frame (press asks for the next frame's), in the overlay's draw
      * the bubble is gone from it.
      */
-    private fun letGoGlideKey() {
-        val id = glideKeyHold.letGo()
+    private fun letGoGlideKey(id: Int = glideKeyHold.letGo()) {
         if (id == GlideKeyHold.NONE || !glide.isGlidingPointer(id) || !glide.isShown) return
         machine.glideShown(id)
         invalidate()
@@ -1634,7 +1640,12 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
         if (glideKeyHold.held == GlideKeyHold.NONE) return@FrameRequest
         val vsync = o.drawingTime
         val letGo = GlideKeyHold.letGoDelay(time, if (vsync > 0L) vsync else now, now, glideFrameMs)
-        if (letGo == GlideKeyHold.NOW) letGoGlideKey() else o.postOnAnimationDelayed(glideKeyLetGo, letGo)
+        if (letGo == GlideKeyHold.NOW) {
+            letGoGlideKey()
+        } else {
+            o.postOnAnimationDelayed(glideKeyLetGo, letGo)
+            glideKeyHold.arm()
+        }
     }
 
     private inner class GlideHost : GlideInput.Host {
@@ -1670,7 +1681,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme, private v
 
         override fun onGlideReverted(pointerId: Int, x: Float, y: Float, retarget: Boolean) {
             // A key press again: a key still held keeps its press and preview.
-            glideKeyHold.drop()
+            dropGlideKey()
             machine.glideReverted(pointerId, if (retarget) slotAt(x, y)?.takeIf { isGlideLetter(it.key) } else null)
         }
 
