@@ -16,7 +16,8 @@ usage
 Input: logcat lines in any format that keeps the message, each message `t=<uptime ns> ev=<name> k=v ...`
 (durations in ms with two decimals, `-` for one whose start was not stamped). Events, as StripTrace.kt
 documents them: field, prio, key, commit, first, ask, coalesced, attach, drain, done, deliver, task, offer,
-floor, hold, show, frame, frameGap.
+floor, hold, show, frame, frameGap; and, for --glide, glideUp, glideDecode, glideRead, glideEnd, lone, slots,
+trailDraw, glideSel.
 
 Per first letter (a `first` event; its key is the last `key` before it), all in ms from that key:
     commit        the key's text committed
@@ -52,6 +53,23 @@ in ms). A task queued while the trace was off logs `wait=-` and `queued=-`: its 
 kept in order with the questions; idle: housekeeping that runs only when no question waits) is printed with
 each task, and a drain's idle=<k> (housekeeping tasks the question went ahead of) with the field's first
 question.
+Glide lifts (round 24, --glide): StripTrace.kt's glide-lift events, all on the main thread:
+    glideUp up=<uptime ms of the stroke's last sample, '-' without> handled=<uptime ms> lag=<ms>
+    glideDecode ms=<wall> cpu=<ms> n=<candidates>      the lift's final decode
+    glideRead path=<mirror|editor|none> ms=<wall>      the text before the cursor at the lift
+    glideEnd ms=<wall from glideUp> cpu=<ms>           onGlideEnd returns (commit and learn included)
+    lone what=<lifted|alone|alts|end> reason=<frame|late|key|glide|cancel|field|swap|none>
+    slots kind=<live|alone|alts> n=<filled slots>      then `frame vsync=<ns> after=<ms>` for its next frame
+    trailDraw ms=<wall> pieces=<n> area=<px^2>         the overlay's trail draw (frames that draw some)
+    glideSel ms=<wall>                                 onUpdateSelection near a lift
+Per lift, in ms from the stroke's UP (its last sample; the handled lift when the stroke had no sample times):
+the handled lag, the decode (wall, CPU, candidates), the read (path, wall), onGlideEnd's total, each `lone`
+step, the first `slots kind=alone` and the first `slots kind=alts` after the lift with their frames' vsyncs
+(the alternatives' vsync is the lift-to-three-slots time), every frameGap from UP - 300 to the alternatives
++ 200 with its `last=`, the trail draws from the touch (the last `key` before the UP) to the next touch or
+the next lift's (count, median and largest wall, largest pieces and area) and the glideSel walls; then
+medians over the lifts.
+    python3 android/tools/strip_trace.py --glide glide.log [--json]
 Python 3, standard library only.
 """
 import argparse
@@ -382,10 +400,149 @@ def report(recs):
     return '\n'.join(lines)
 
 
+# ---- glide lifts (round 24) ----------------------------------------------------------------------------
+
+GLIDE_GAP_BEFORE_MS = 300.0   # frameGaps listed from this long before the UP
+GLIDE_GAP_AFTER_MS = 200.0    # ... to this long after the alternatives (or the lift's window end)
+
+
+def _uptime_ns(v):
+    """An uptime-ms field ('-' or missing: None) as ns on the trace's clock."""
+    x = num(v)
+    return None if x is None else int(round(x * 1e6))
+
+
+def _rel(t, t0):
+    return None if t is None or t0 is None else (t - t0) / 1e6
+
+
+def glide_lifts(evs):
+    """One dict per `glideUp` event: the lift's timeline in ms from the stroke's UP (see the module's doc)."""
+    ups = [i for i, e in enumerate(evs) if e['ev'] == 'glideUp']
+    out = []
+    for n, ui in enumerate(ups):
+        u = evs[ui]
+        up_ns = _uptime_ns(u.get('up'))
+        handled_ns = _uptime_ns(u.get('handled'))
+        t0 = up_ns if up_ns is not None else (handled_ns if handled_ns is not None else u['t'])
+        end = ups[n + 1] if n + 1 < len(ups) else len(evs)
+        prev = ups[n - 1] if n > 0 else -1
+        win = evs[ui:end]
+
+        def first(ev, after=None, cond=lambda e: True):
+            for e in win:
+                if e['ev'] == ev and (after is None or e['t'] >= after['t']) and cond(e):
+                    return e
+            return None
+
+        def frame_after(e):
+            if e is None:
+                return None
+            f = first('frame', e)
+            return None if f is None or num(f.get('vsync')) is None else int(f['vsync'])
+
+        decode, read, done = first('glideDecode'), first('glideRead'), first('glideEnd')
+        alone = first('slots', cond=lambda e: e.get('kind') == 'alone')
+        alts = first('slots', cond=lambda e: e.get('kind') == 'alts')
+        alone_v, alts_v = frame_after(alone), frame_after(alts)
+        # the touch: the last key down between the previous lift and this one
+        touch = next((evs[j] for j in range(ui, prev, -1) if evs[j]['ev'] == 'key'), None)
+        nxt = next((e for e in evs[ui:] if e['ev'] == 'key'), None)
+        stop = nxt['t'] if nxt is not None else (evs[end]['t'] if end < len(evs) else None)
+        lo = t0 - GLIDE_GAP_BEFORE_MS * 1e6
+        hi_ref = alts_v if alts_v is not None else (alts['t'] if alts else (evs[end - 1]['t'] if end > ui else t0))
+        hi = hi_ref + GLIDE_GAP_AFTER_MS * 1e6
+        gaps = [{'start': _rel(gap_start(e), t0), 'ms': num(e.get('ms')), 'last': e.get('last')}
+                for e in evs if e['ev'] == 'frameGap' and e['t'] >= lo and gap_start(e) <= hi]
+        t_from = touch['t'] if touch is not None else (evs[prev]['t'] if prev >= 0 else None)
+        draws = [e for e in evs if e['ev'] == 'trailDraw' and (t_from is None or e['t'] >= t_from)
+                 and (stop is None or e['t'] < stop)]
+        dms = [num(e.get('ms')) for e in draws if num(e.get('ms')) is not None]
+        sels = [num(e.get('ms')) for e in evs if e['ev'] == 'glideSel' and e['t'] >= u['t'] and (stop is None or e['t'] < stop)]
+        out.append({
+            'up_t': t0,
+            'up_known': up_ns is not None,
+            'touch': _rel(touch['t'], t0) if touch is not None else None,
+            'handled': _rel(handled_ns, t0) if up_ns is not None else 0.0,
+            'lag': num(u.get('lag')),
+            'decode_ms': num(decode.get('ms')) if decode else None,
+            'decode_cpu': num(decode.get('cpu')) if decode else None,
+            'candidates': int(decode['n']) if decode and str(decode.get('n', '')).isdigit() else None,
+            'read_path': read.get('path') if read else None,
+            'read_ms': num(read.get('ms')) if read else None,
+            'end': _rel(done['t'], t0) if done else None,
+            'end_ms': num(done.get('ms')) if done else None,
+            'end_cpu': num(done.get('cpu')) if done else None,
+            'lone': [{'ms': _rel(e['t'], t0), 'what': e.get('what'), 'reason': e.get('reason')} for e in win if e['ev'] == 'lone'],
+            'alone': _rel(alone['t'], t0) if alone else None,
+            'alone_vsync': _rel(alone_v, t0),
+            'alts': _rel(alts['t'], t0) if alts else None,
+            'alts_vsync': _rel(alts_v, t0),
+            'frame_gaps': gaps,
+            'trail_draws': len(draws),
+            'trail_median': statistics.median(dms) if dms else None,
+            'trail_max': max(dms) if dms else None,
+            'trail_pieces_max': max((int(num(e.get('pieces')) or 0) for e in draws), default=None),
+            'trail_area_max': max((int(num(e.get('area')) or 0) for e in draws), default=None),
+            'sel_ms': [v for v in sels if v is not None],
+        })
+    return out
+
+
+GLIDE_MEDIAN_KEYS = ('lag', 'decode_ms', 'decode_cpu', 'read_ms', 'end_ms', 'end_cpu', 'alone_vsync', 'alts_vsync',
+                     'trail_median', 'trail_max')
+
+
+def glide_medians(lifts):
+    out = {}
+    for k in GLIDE_MEDIAN_KEYS:
+        vs = [r[k] for r in lifts if r.get(k) is not None]
+        out[k] = statistics.median(vs) if vs else None
+    return out
+
+
+def glide_report(lifts, gaps=None):
+    if not lifts:
+        return 'no glide lifts in the log (is the trace on? see StripTrace.kt; glideUp lines come from round 24 builds)'
+    lines = []
+    for n, r in enumerate(lifts, 1):
+        lines.append('glide lift %d (UP at t=%d%s)' % (n, r['up_t'], '' if r['up_known'] else ', no sample times: from the handled lift'))
+        if r['touch'] is not None:
+            lines.append('  %9s  touch (key down)' % _f(r['touch']))
+        lines.append('  %9s  handled (lag %s ms)' % (_f(r['handled']), _f(r['lag'])))
+        if r['decode_ms'] is not None:
+            lines.append('             decode wall %s cpu %s ms, %s candidates' % (_f(r['decode_ms']), _f(r['decode_cpu']), r['candidates']))
+        if r['read_path'] is not None:
+            lines.append('             read path=%s wall %s ms' % (r['read_path'], _f(r['read_ms'])))
+        if r['end'] is not None:
+            lines.append('  %9s  glideEnd (onGlideEnd wall %s cpu %s ms)' % (_f(r['end']), _f(r['end_ms']), _f(r['end_cpu'])))
+        for s in r['lone']:
+            lines.append('  %9s  lone %s (%s)' % (_f(s['ms']), s['what'], s['reason']))
+        if r['alone'] is not None:
+            lines.append('  %9s  slots alone, frame vsync %s' % (_f(r['alone']), _f(r['alone_vsync'])))
+        lines.append('  %9s  slots alts (three slots), frame vsync %s' % (_f(r['alts']), _f(r['alts_vsync'])))
+        for g in r['frame_gaps']:
+            lines.append('  %9s  frameGap %s ms (after %s)' % (_f(g['start']), _f(g['ms']), g['last'] or '?'))
+        lines.append('             trailDraw n%d median %s max %s ms (pieces max %s, layer max %s px^2)'
+                     % (r['trail_draws'], _f(r['trail_median']), _f(r['trail_max']),
+                        '-' if r['trail_pieces_max'] is None else r['trail_pieces_max'],
+                        '-' if r['trail_area_max'] is None else r['trail_area_max']))
+        if r['sel_ms']:
+            lines.append('             glideSel ' + ', '.join(_f(v) for v in r['sel_ms']) + ' ms')
+        lines.append('')
+    m = glide_medians(lifts)
+    lines.append('medians over %d glide lifts (ms; vsyncs from the UP):' % len(lifts))
+    lines.append('  ' + '  '.join('%s %s' % (k, _f(m[k])) for k in GLIDE_MEDIAN_KEYS))
+    if gaps and gaps['n']:
+        lines.append('main-thread frame gaps > 32 ms in the log: n%d, median %s, max %s ms' % (gaps['n'], _f(gaps['median']), _f(gaps['max'])))
+    return '\n'.join(lines)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Lay out each first letter's strip timeline from `adb logcat -s FrogStrip` output.")
     ap.add_argument('log', help="the log file ('-' for stdin)")
     ap.add_argument('--json', action='store_true', help='print JSON (first letters and medians)')
+    ap.add_argument('--glide', action='store_true', help="lay out each glide's lift instead (round 24 events)")
     a = ap.parse_args(argv)
     if a.log == '-':
         lines = sys.stdin.readlines()
@@ -393,6 +550,13 @@ def main(argv=None):
         with open(a.log, errors='replace') as f:
             lines = f.readlines()
     evs = parse(lines)
+    if a.glide:
+        lifts = glide_lifts(evs)
+        if a.json:
+            print(json.dumps({'glide_lifts': lifts, 'glide_medians': glide_medians(lifts), 'frame_gaps': frame_gaps(evs)}, indent=1))
+        else:
+            print(glide_report(lifts, frame_gaps(evs)))
+        return 0
     recs = first_letters(evs)
     fs, kinds, gaps = fields(evs), task_kinds(evs), frame_gaps(evs)
     if a.json:

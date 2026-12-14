@@ -12,6 +12,20 @@ import xyz.beffa.frog.companion.keyboard.BeforeCursorMirror
  * without context.
  */
 object GlideContextRead {
+    /** Which way [atLift] got its text, for the strip trace's `glideRead` line (StripTrace.glideRead). */
+    enum class Path(val trace: String) {
+        /** The keyboard's mirror: no call into the app. */
+        MIRROR("mirror"),
+        /** A blocking getTextBeforeCursor into the app. */
+        EDITOR("editor"),
+        /** Neither: no editor to read. */
+        NONE("none"),
+    }
+
+    /** The way the last [atLift] took ([Path]); main thread. It changes nothing [atLift] returns. */
+    var liftPath = Path.NONE
+        private set
+
     /** The mirror's text before the cursor while it tracks the cursor and knows it, else null. */
     fun atStart(mirror: BeforeCursorMirror): CharSequence? = if (mirror.tracking) mirror.known() else null
 
@@ -40,9 +54,11 @@ object GlideContextRead {
         val follows = mirror.expectedStart == mirror.expectedEnd && mirror.composingLength == composing.length
         val known = if (follows) atStart(mirror) else null
         if (known != null) {
+            liftPath = Path.MIRROR
             val text = if (composing.isEmpty()) known else StringBuilder(known.length + composing.length).append(known).append(composing)
             return if (text.length > chars) text.subSequence(text.length - chars, text.length) else text
         }
+        liftPath = if (ic == null) Path.NONE else Path.EDITOR
         val read = ic?.getTextBeforeCursor(chars, 0) ?: return null
         if (composing.isEmpty()) {
             if (mirror.tracking && mirror.expectedStart == mirror.expectedEnd) mirror.remember(read, chars, mirror.expectedStart)

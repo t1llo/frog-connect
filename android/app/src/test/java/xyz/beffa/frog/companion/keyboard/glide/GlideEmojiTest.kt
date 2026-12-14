@@ -124,22 +124,17 @@ class GlideEmojiTest {
     /**
      * r22: right after the lift the strip shows the typed word alone and centred, as the live word was,
      * then the word's alternatives around its emoji, as ever ("helo | 🤗 | help", "works | 🌍 | worlds").
-     * r23: while some ms are left before they are due ([GlideLoneWord.msLeft]: [GlideRules.LONE_WORD_MS]
-     * after the handled lift, [GlideRules.LONE_MIN_SHOWN_MS] at the least after the first frame with it).
+     * r24: while it shows alone ([GlideLoneWord.showsAlone]: the strip's first rebuild after the lift,
+     * through the frame that draws it; GlideLoneWordTest).
      */
     @Test fun theTypedWordShowsAloneForItsFirstFramesAfterTheLift() {
         val en = listOf(SuggestionLanguage.EN)
         val hello = GlideRules.withKeySpelling("hello", listOf("hello", "help", "hero"), en)
-        for (ms in listOf(1L, GlideRules.LONE_MIN_SHOWN_MS, GlideRules.LONE_WORD_MS)) {
-            assertEquals(GlideRules.liveSlots("hello"), GlideRules.afterLiftSlots("hello", hello, "🤗", ms))
-        }
-        assertEquals(60L, GlideRules.LONE_WORD_MS)
-        for (ms in listOf(0L, -1L, Long.MIN_VALUE)) {
-            val strip = GlideRules.afterLiftSlots("hello", hello, "🤗", ms)
-            assertEquals(listOf("helo", "", "help"), strip.words)
-            assertEquals("🤗", strip.emoji)
-        }
-        val world = GlideRules.afterLiftSlots("world", listOf("world", "works", "worlds"), "🌍", 0L)
+        assertEquals(GlideRules.liveSlots("hello"), GlideRules.afterLiftSlots("hello", hello, "🤗", alone = true))
+        val strip = GlideRules.afterLiftSlots("hello", hello, "🤗", alone = false)
+        assertEquals(listOf("helo", "", "help"), strip.words)
+        assertEquals("🤗", strip.emoji)
+        val world = GlideRules.afterLiftSlots("world", listOf("world", "works", "worlds"), "🌍", alone = false)
         assertEquals(listOf("works", "", "worlds"), world.words)
     }
 

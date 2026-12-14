@@ -253,10 +253,22 @@ class FrogKeyboardService :
         scheduleGlideLiveDue()
         if (word != null) glideOnset.word(GlideRules.applyShift(word, glideLiveShift, primaryLanguage.locale))
     }
-    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]). */
-    private val glideLoneWord = GlideLoneWord()
-    /** At [GlideLoneWord.dueAt] (on [mainHandler]): the strip gets the glided word's alternatives. */
-    private val glideLoneWordEnd = Runnable { if (glideLoneWord.end()) refreshStrip() }
+    /** The word a glide's lift typed while the strip shows it alone ([GlideRules.afterLiftSlots]); its steps go to the strip trace. */
+    private val glideLoneWord = GlideLoneWord { step, reason -> StripTrace.lone(step.trace, reason.trace) }
+    /**
+     * The lone word's frame clock ([GlideLoneWord.frame]): posted at the lift after the strip's own frame
+     * request, so in a frame both run in the strip is rebuilt first, then once per frame until the frame
+     * after the one that drew the word alone, which rebuilds the strip with its alternatives before it draws.
+     */
+    private val glideLoneFrame: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            when (glideLoneWord.frame(frameTimeNanos, SystemClock.uptimeMillis())) {
+                GlideLoneWord.Tick.AGAIN -> Choreographer.getInstance().postFrameCallback(this)
+                GlideLoneWord.Tick.ALTERNATIVES -> refreshStripNow()
+                GlideLoneWord.Tick.DONE -> Unit
+            }
+        }
+    }
     /**
      * Holds each stroke's live words until the frame after its ribbon first draws, so the strip keeps
      * what it showed through that frame, as Gboard's does ([GlideLiveOnset]).
@@ -910,6 +922,7 @@ class FrogKeyboardService :
     }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+        val glideSelAt = glideSelStamp()
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         // Whether the keyboard followed its own edits up to here, so a report elsewhere is someone else's move.
         val tracked = beforeCursor.tracking
@@ -965,6 +978,7 @@ class FrogKeyboardService :
         }
         if (composing.isEmpty()) updateAutoShift()
         if (textEditPanel?.visibility == View.VISIBLE) syncTextEdit()
+        StripTrace.glideSel(glideSelAt)
     }
 
     // endregion
@@ -3680,12 +3694,30 @@ class FrogKeyboardService :
         if (at != GlideLiveGuess.NO_TIME) mainHandler.postAtTime(glideLiveDue, at)
     }
 
-    /** The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's alternatives now. */
-    private fun endGlideLoneWord(refresh: Boolean = true) {
-        if (!glideLoneWord.end()) return
-        mainHandler.removeCallbacks(glideLoneWordEnd)
+    /**
+     * The strip no longer shows a glided word alone ([glideLoneWord]); [refresh] gives it the word's
+     * alternatives now. [reason] is for the trace: a key down refreshes; a new glide (gliding by then) and
+     * the field closing do not.
+     */
+    private fun endGlideLoneWord(
+        refresh: Boolean = true,
+        reason: GlideLoneWord.Reason = when {
+            refresh -> GlideLoneWord.Reason.KEY
+            keys?.glide?.isGliding == true -> GlideLoneWord.Reason.GLIDE
+            else -> GlideLoneWord.Reason.FIELD
+        },
+    ) {
+        if (!glideLoneWord.end(reason)) return
+        Choreographer.getInstance().removeFrameCallback(glideLoneFrame)
         if (refresh) refreshStrip()
     }
+
+    /**
+     * onUpdateSelection's stamp for [StripTrace.glideSel]: with the trace on, while a glided word is the
+     * session's or within [StripTrace.GLIDE_SEL_MS] after a lift; else 0 (not traced).
+     */
+    private fun glideSelStamp(): Long =
+        if (StripTrace.on && (glideSession.word != null || glideLoneWord.msSinceLift(SystemClock.uptimeMillis()) < StripTrace.GLIDE_SEL_MS)) StripTrace.stamp() else 0L
 
     /**
      * [word] is the live word now ([glideOnset] decides when). The stroke's first makes the glide input:
@@ -3711,7 +3743,7 @@ class FrogKeyboardService :
     override fun onGlideCancel() {
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
-        endGlideLoneWord()
+        endGlideLoneWord(reason = GlideLoneWord.Reason.CANCEL)
         glideEngine?.cancelLive()
         glideContext = null
         glideContextSeq++
@@ -3722,17 +3754,30 @@ class FrogKeyboardService :
     }
 
     override fun onGlideEnd(stroke: GlideStroke): Boolean {
-        // The lift is handled now: the typed word's alternatives are due GlideRules.LONE_WORD_MS from here.
+        // The lift is handled now, before the final decode and the commit (GlideRules.LONE_LATE_MS counts from here).
         val handledAt = SystemClock.uptimeMillis()
+        val ts = stroke.ts
+        val traceAt = StripTrace.glideUp(if (ts == null || ts.isEmpty()) StripTrace.NO_MS else ts[ts.size - 1], handledAt)
+        val traceCpu = StripTrace.cpuStamp()
+        val typed = typeGlide(stroke, handledAt)
+        StripTrace.glideEnd(traceAt, traceCpu)
+        return typed
+    }
+
+    /** [onGlideEnd]'s work for the lift handled at [handledAt]: true when it typed the glided word. */
+    private fun typeGlide(stroke: GlideStroke, handledAt: Long): Boolean {
         glideOnset.end()
         mainHandler.removeCallbacks(glideLiveDue)
         val engine = glideEngine ?: return false
         engine.cancelLive()
         glideLive = emptyList()
         val locale = primaryLanguage.locale
+        val decodeAt = StripTrace.stamp()
+        val decodeCpu = StripTrace.cpuStamp()
         val candidates = engine.decode(stroke, glideContext)
             .map { GlideRules.applyShift(it.word, stroke.shift, locale) }
             .distinct()
+        StripTrace.glideDecode(decodeAt, decodeCpu, candidates.size)
         glideContext = null
         glideContextSeq++
         val word = candidates.firstOrNull()
@@ -3753,7 +3798,9 @@ class FrogKeyboardService :
         // What precedes the glided word once the word before it is finished (a composing word ends in a
         // letter), and the words before it for the suggestion history: the mirror's while it follows the
         // cursor, so the lift's commit and frames wait for no editor read.
+        val readAt = StripTrace.stamp()
         val raw = GlideContextRead.atLift(beforeCursor, ic, composing, CONTEXT_CHARS) ?: ""
+        StripTrace.glideRead(GlideContextRead.liftPath.trace, readAt)
         val before: CharSequence = if (composing.isNotEmpty()) composing.toString() else raw
         val space = GlideRules.needsLeadingSpace(before)
         ic.beginBatchEdit()
@@ -3780,12 +3827,14 @@ class FrogKeyboardService :
         lastCommittedWord = null
         composingContext = glideWordContext
         if (!shiftHeld && keys?.shift == ShiftState.ON) keys?.shift = ShiftState.OFF
-        // The typed word alone on the strip for its first frames, then its alternatives: LONE_WORD_MS from
-        // the handled lift, and a frame at the least from the rebuild that first shows it, which arms the
-        // timer (glideStripSlots), so a lift whose first frame comes late still draws the word alone.
+        // The typed word alone on the strip in the frame of its first rebuild, its alternatives in the frame
+        // after (glideLoneFrame), or at once when that rebuild comes GlideRules.LONE_LATE_MS late.
         glideLoneWord.lifted(word, handledAt)
-        mainHandler.removeCallbacks(glideLoneWordEnd)
         refreshStrip()
+        // After the strip's frame request: in a frame both run in, the strip's rebuild goes first.
+        val choreographer = Choreographer.getInstance()
+        choreographer.removeFrameCallback(glideLoneFrame)
+        choreographer.postFrameCallback(glideLoneFrame)
         return true
     }
 
@@ -4047,21 +4096,20 @@ class FrogKeyboardService :
      * word's emoji, or of the word itself); null otherwise.
      */
     private fun glideStripSlots(): TextRules.StripSlots? {
-        glideLive.firstOrNull()?.let { return GlideRules.liveSlots(it) }
+        glideLive.firstOrNull()?.let { return GlideRules.liveSlots(it).also { slots -> StripTrace.slots(StripTrace.SLOTS_LIVE, slots) } }
         val word = glideSession.word ?: return null
         if (suggestionsOff || composing.isNotEmpty()) return null
+        // Right after the lift the word alone, through the frame that draws it (glideLoneFrame ends it in the
+        // next); not once the session's word is another. Its emoji and alternatives are looked up only for
+        // the strip that shows them.
+        if (glideLoneWord.showsAlone(word, SystemClock.uptimeMillis())) {
+            return GlideRules.afterLiftSlots(word, emptyList(), null, alone = true).also { slots -> StripTrace.slots(StripTrace.SLOTS_ALONE, slots) }
+        }
         val emoji = glideEngine?.let { stripEmojiFor(word, it.emojiFor(word)) }
         // The word's key spelling first ("helo" after "hello"), never with Schweizerdeutsch among the languages,
         // nor when the blocklist flags it or the person removed it from the strip.
         val alternatives = GlideRules.withKeySpelling(word, glideSession.alternatives, suggestionLanguages, glideHides)
-        // Right after the lift the word alone, until glideLoneWordEnd; not once the session's word is another
-        // or its time is up. The first rebuild to show it alone sets its minimum and arms the timer.
-        val left = glideLoneWord.msLeft(word, SystemClock.uptimeMillis())
-        if (left > 0L) {
-            mainHandler.removeCallbacks(glideLoneWordEnd)
-            mainHandler.postAtTime(glideLoneWordEnd, glideLoneWord.dueAt)
-        }
-        return GlideRules.afterLiftSlots(word, alternatives, emoji, left)
+        return GlideRules.afterLiftSlots(word, alternatives, emoji, alone = false).also { slots -> StripTrace.slots(StripTrace.SLOTS_ALTS, slots) }
     }
 
     // Password managers ----------------------------------------------------------------------------

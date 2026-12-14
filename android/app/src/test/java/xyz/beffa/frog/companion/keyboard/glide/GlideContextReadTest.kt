@@ -223,4 +223,30 @@ class GlideContextReadTest {
         assertEquals((text + "we").takeLast(64), GlideContextRead.atLift(m3, ic3.connection, "we", 64).toString())
         assertEquals(0, ic3.reads)
     }
+
+    /**
+     * r24: [GlideContextRead.liftPath] names the way the last [GlideContextRead.atLift] took, for the strip
+     * trace's `glideRead` line: the mirror (no editor call), a blocking editor read, or neither (no editor);
+     * what atLift returns is unchanged.
+     */
+    @Test fun theLiftReportsWhichWayItReadTheText() {
+        val text = "see you "
+        val ic = CountingConnection(text)
+        val cold = BeforeCursorMirror()
+        cold.restart(text.length, text.length)
+        assertEquals(text, GlideContextRead.atLift(cold, ic.connection, "", 64).toString())
+        assertEquals(GlideContextRead.Path.EDITOR, GlideContextRead.liftPath)
+        assertEquals("editor", GlideContextRead.liftPath.trace)
+        // Warm now: the mirror.
+        assertEquals(text, GlideContextRead.atLift(cold, ic.connection, "", 64).toString())
+        assertEquals(GlideContextRead.Path.MIRROR, GlideContextRead.liftPath)
+        assertEquals("mirror", GlideContextRead.liftPath.trace)
+        assertEquals(1, ic.reads)
+        // No editor, no text it knows: neither.
+        val none = BeforeCursorMirror()
+        none.restart(0, 0)
+        assertNull(GlideContextRead.atLift(none, null, "", 64))
+        assertEquals(GlideContextRead.Path.NONE, GlideContextRead.liftPath)
+        assertEquals("none", GlideContextRead.liftPath.trace)
+    }
 }
