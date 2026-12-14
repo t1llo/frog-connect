@@ -546,6 +546,18 @@ object GlideRules {
     const val LIVE_CADENCE_SPELT_KEYS = 4
 
     /**
+     * r24, GlideLiveGuess's live completion: how much commoner (prior, nats) a common word that goes on
+     * from the live word (one ending in a double letter) by at most [LIVE_COMPLETE_LETTERS] letters must
+     * be to show in its place while the finger is on the live word's last key: ln 5. The shipped English dictionary has "hello" 5.8 times as
+     * common as its 4-letter beginning (1.76 nats), the word the path h-e-l fits at the l-l rest, where
+     * Gboard's live word is "hello" (rec_glide r23c light 464 ms, dark 482 ms after the touch).
+     */
+    const val LIVE_COMPLETE_PRIOR = 1.609f
+
+    /** The most letters a live completion adds to the live word (GlideLiveGuess: "hello" for its 4-letter beginning). */
+    const val LIVE_COMPLETE_LETTERS = 2
+
+    /**
      * Retired in r24, kept as history (nothing reads it): how long (ms) after a glide's lift was handled the
      * strip showed the typed word alone in r23, [LONE_MIN_SHOWN_MS] at the least from the strip's first
      * frame with it. r22c counted 33 ms from the handled lift (the alternatives in the trail's last growth's

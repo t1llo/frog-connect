@@ -28,7 +28,10 @@ class GlideLiveTest {
     private val decoder = GestureDecoder(index)
     private val beginnings = GestureDecoder(GlideIndex.beginnings(index))
 
-    /** The decode GlideEngine runs on its worker for a live update, word beginnings ([open]) included. */
+    /**
+     * The decode GlideEngine runs on its worker for a live update, word beginnings ([open]) included, and
+     * the live completions from [index] when [decoder] decodes with it, as GlideEngine hands its indexes over.
+     */
     private fun liveDecode(
         decoder: GestureDecoder,
         xs: FloatArray,
@@ -38,7 +41,8 @@ class GlideLiveTest {
         context: GestureDecoder.Context? = null,
         time: Long = GlideLiveGuess.NO_TIME,
         ts: LongArray? = null,
-    ): GlideLiveGuess.Decode = GlideLiveGuess.decode(decoder, open, kb, xs, ys, n, context, time, ts)
+    ): GlideLiveGuess.Decode =
+        GlideLiveGuess.decode(decoder, open, kb, xs, ys, n, context, time, ts, if (decoder === this.decoder) listOf(index) else emptyList())
 
     /** The live word for the path's first [n] points on their own (a fresh [GlideLiveGuess]). */
     private fun liveWord(xs: FloatArray, ys: FloatArray, n: Int): String? = GlideLiveGuess().next(liveDecode(decoder, xs, ys, n))
@@ -371,9 +375,11 @@ class GlideLiveTest {
      * r22: hello's live words as Gboard shows them at its pace (r21c: five changes, the first about
      * 120 ms after the down): the keys the path has passed when the strip's first word is due, 100 ms
      * after the down ([GlideRules.liveKeySpelling]: "hg" or "hgr", from h towards e, where Gboard shows
-     * "hg"), "he" once the path has spelt it (not when "hey" is due first), "hey" or not, "hell", "hello".
+     * "hg"), "he" once the path has spelt it (not when "hey" is due first), "hey" or not, the 4-letter
+     * prefix of hello or not (r24: at the l-l rest its live completion, hello, as Gboard's r23c "hg he hey
+     * hello"), "hello".
      */
-    private val helloLive = Regex("(hg[a-z]?( he)?|he)( hey)? hell hello")
+    private val helloLive = Regex("(hg[a-z]?( he)?|he)( hey)?( ${"hello".take(4)})? hello")
 
     /** Whether [shown] is a literal first state: two or three keys, no word of the dictionary ([GlideRules.liveKeySpelling]). */
     private fun literal(shown: String): Boolean = shown.length in GlideRules.LIVE_LITERAL_MIN..GlideRules.LIVE_LITERAL_MAX && index.idOf(shown) < 0
@@ -656,9 +662,11 @@ class GlideLiveTest {
             assertEquals("hello", hello.typed)
             // A first word or not, then he, hey, hell, and hello once the path rests on o. r22: the first
             // state is the keys the path has passed ("hg"), then he, which a fast pace ("hgr" at 17 ms an
-            // event) or a late decode may skip for "hey".
+            // event) or a late decode may skip for "hey". r24: hello for the 4-letter prefix at the l-l rest
+            // (its live completion, as Gboard's r23c "hg he hey hello").
             val after = if (h.firstOrNull() == "he") h else h.drop(1)
-            val golden = Regex(if (pace.full) "(he )?hey hell( hello)?" else "(he )?(hey )?hell( hello)?")
+            val prefix = "hello".take(4)
+            val golden = Regex(if (pace.full) "(he )?hey ($prefix( hello)?|hello)" else "(he )?(hey )?($prefix( hello)?|hello)")
             if (!golden.matches(after.joinToString(" "))) wrong.add("hello ${pace.name}: $h")
             if (hello.restMs >= 50 && h.lastOrNull() != "hello") wrong.add("hello ${pace.name} rests ${hello.restMs} ms on o, ends ${h.lastOrNull()}")
             for ((i, w) in h.withIndex()) if (w in neverHello || !w.startsWith("he") && !(i == 0 && literal(w) && w[0] == 'h')) wrong.add("hello ${pace.name} shows $w")

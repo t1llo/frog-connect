@@ -21,12 +21,14 @@ import kotlin.math.ceil
  * - a word shown from a frame callback is drawn in that frame, any other at the next vsync.
  *
  * [Run.shown] are the strip's live words with the vsync each was first drawn in, as recording_metrics
- * reads them off the recording's frames.
+ * reads them off the recording's frames. [lexicons] are the indexes [decoder] decodes with, for the live
+ * completion ([GlideLiveGuess.Decode.completions]), as GlideEngine hands them over; none for none.
  */
 class LiveReplay(
     private val kb: GlideKeyboard,
     private val decoder: GestureDecoder,
     private val beginnings: GestureDecoder?,
+    private val lexicons: List<GlideIndex> = emptyList(),
 ) {
     /** A live word on the strip from the vsync at [at] (ms). */
     class Shown(val at: Long, val word: String)
@@ -66,7 +68,8 @@ class LiveReplay(
      * thread busy through [mainBusy] (ms from the DOWN, each start inclusive, end exclusive): whatever falls
      * due on it then (a batch of moves, a decode's result, a timer, a frame) runs when the span ends, and the
      * worker goes on decoding meanwhile ([GlideTimingReference.R22dStroke2.busy] makes r22d's pattern); the
-     * worker's first decode of the stroke takes [firstDecodeMs].
+     * worker's first decode of the stroke takes [firstDecodeMs]. With [reportDrawn] off, the strip's frame
+     * does not tell the guess when it drew a word (no [GlideLiveGuess.drawn]), as before r24.
      */
     fun run(
         stroke: GlideTestKit.PacedStroke,
@@ -79,6 +82,7 @@ class LiveReplay(
         frameMs: Double = 1000.0 / 60,
         mainBusy: List<LongRange> = emptyList(),
         firstDecodeMs: Long = decodeMs,
+        reportDrawn: Boolean = true,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
@@ -122,6 +126,10 @@ class LiveReplay(
         // Results the worker posted while the main thread was busy, handed over when it is free.
         val posted = ArrayList<Pair<Int, GlideLiveGuess.Decode>>()
         var postedAt = Long.MAX_VALUE
+        // When the first of them was posted, and when the due word's message fell due: Android's
+        // MessageQueue runs a busy span's messages in that order once the main thread is free.
+        var postedSince = Long.MAX_VALUE
+        var dueSince = Long.MAX_VALUE
         // The main thread's pending work: the onset's frame callback and cap, the due word, a strip rebuild.
         var onsetFrameAt = Long.MAX_VALUE
         var capAt = Long.MAX_VALUE
@@ -142,10 +150,11 @@ class LiveReplay(
         }
 
         fun decode(st: GlideStroke, time: Long): GlideLiveGuess.Decode =
-            GlideLiveGuess.decode(decoder, beginnings, kb, st.xs, st.ys, st.size, context, time, st.ts)
+            GlideLiveGuess.decode(decoder, beginnings, kb, st.xs, st.ys, st.size, context, time, st.ts, lexicons)
 
         fun scheduleDue() {
             dueAt = if (guess.dueAt == GlideLiveGuess.NO_TIME) Long.MAX_VALUE else maxOf(guess.dueAt, now)
+            dueSince = dueAt
         }
 
         val onset = GlideLiveOnset(object : GlideLiveOnset.Host {
@@ -260,6 +269,20 @@ class LiveReplay(
             }
         }
 
+        /** The due word's message ([GlideLiveGuess.dueAt]): FrogKeyboardService's glideLiveDue. */
+        fun runDue() {
+            dueAt = Long.MAX_VALUE
+            if (input.isGliding) {
+                val w = guess.due(now)
+                scheduleDue()
+                answers.add(now to w)
+                if (w != null) {
+                    decided.add(now to w)
+                    onset.word(w)
+                }
+            }
+        }
+
         /** Runs everything due up to [to] in time order, the vsync's own work last at its time. */
         fun advance(to: Long) {
             while (true) {
@@ -279,6 +302,12 @@ class LiveReplay(
                     if (postedAt == t) postedAt = freeAt
                     continue
                 }
+                // A due word's message that fell due in the busy span before a result was posted there runs
+                // first (Android's MessageQueue orders messages by when they fell due).
+                if (t == dueAt && t == postedAt && dueSince < postedSince) {
+                    runDue()
+                    continue
+                }
                 when (t) {
                     runningEnd -> {
                         val (st, ticket) = running!!
@@ -288,6 +317,7 @@ class LiveReplay(
                         if (freeAt == t) {
                             deliver(ticket, result)
                         } else {
+                            if (posted.isEmpty()) postedSince = t
                             posted.add(ticket to result)
                             postedAt = minOf(postedAt, freeAt)
                         }
@@ -298,6 +328,7 @@ class LiveReplay(
                     }
                     postedAt -> {
                         postedAt = Long.MAX_VALUE
+                        postedSince = Long.MAX_VALUE
                         val all = ArrayList(posted)
                         posted.clear()
                         for ((ticket, result) in all) deliver(ticket, result)
@@ -309,18 +340,7 @@ class LiveReplay(
                         onsetFrameAt = Long.MAX_VALUE
                         onset.frame()
                     }
-                    dueAt -> {
-                        dueAt = Long.MAX_VALUE
-                        if (input.isGliding) {
-                            val w = guess.due(now)
-                            scheduleDue()
-                            answers.add(now to w)
-                            if (w != null) {
-                                decided.add(now to w)
-                                onset.word(w)
-                            }
-                        }
-                    }
+                    dueAt -> runDue()
                     capAt -> {
                         capAt = Long.MAX_VALUE
                         onset.cap()
@@ -335,6 +355,11 @@ class LiveReplay(
                         if (w != null && w != drawn) {
                             drawn = w
                             shown.add(Shown(now, w))
+                            // The strip's frame tells the guess when the word was drawn (FrogKeyboardService's glideLiveDrawn).
+                            if (reportDrawn) {
+                                guess.drawn(now)
+                                scheduleDue()
+                            }
                         }
                     }
                 }

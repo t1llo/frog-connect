@@ -3615,6 +3615,7 @@ class FrogKeyboardService :
         glideLiveGuess.reset(suggestionLanguages, glideHides)
         keys?.glide?.liveCadence = SuggestionLanguage.GSW !in suggestionLanguages
         mainHandler.removeCallbacks(glideLiveDue)
+        Choreographer.getInstance().removeFrameCallback(glideLiveDrawn)
         // The strip keeps what it shows until the first live word ([glideOnset]).
         endGlideLoneWord(refresh = false)
         glideEngine?.cancelLive()
@@ -3731,7 +3732,19 @@ class FrogKeyboardService :
         // The live word's turns count from when it reaches the strip ([glideOnset] may have held it).
         glideLiveGuess.reachedStrip(SystemClock.uptimeMillis())
         scheduleGlideLiveDue()
-        if (thisFrame) refreshStripNow() else refreshStrip()
+        if (thisFrame) refreshStripNow() else {
+            refreshStrip()
+            // Posted after the rebuild's frame callback, so it runs in the frame that draws the word.
+            Choreographer.getInstance().removeFrameCallback(glideLiveDrawn)
+            Choreographer.getInstance().postFrameCallback(glideLiveDrawn)
+        }
+    }
+
+    /** The frame that draws the live word [showGlideLive] handed to the strip's rebuild: its turns may count from it ([GlideLiveGuess.drawn]). */
+    private val glideLiveDrawn = Choreographer.FrameCallback {
+        if (keys?.glide?.isGliding != true) return@FrameCallback
+        glideLiveGuess.drawn(SystemClock.uptimeMillis())
+        scheduleGlideLiveDue()
     }
 
     /** The glide is input: the toolbar and an Undo chip give way to its words. */
