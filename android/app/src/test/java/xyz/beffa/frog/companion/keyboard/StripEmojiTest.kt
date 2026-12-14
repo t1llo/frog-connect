@@ -150,4 +150,38 @@ class StripEmojiTest {
         // Words without emoji have none, even where CLDR keywords would give some ("you" -> 😗, "it" -> 🇮🇹).
         for (word in listOf("you", "it", "the", "time", "a")) assertNull(word, strip(word))
     }
+
+    /**
+     * Gboard's emoji for a finished colour word, through the path the strip takes: WordPredictor.suggest's
+     * emoji for the word typed right, then the first in picker order the phone draws. Pinned after an r23c
+     * judge said Frog never offers the brown heart, which it does ("brown | 🤎 | Brown" in rec_rollover, as
+     * Gboard). A colour word's first letters have none. "blue" and "white" show an emoji too, but the
+     * shipped data puts another first in picker order (the cold face and the star, both before the hearts),
+     * so the heart is pinned among their emoji and the shown one as it is today, to be checked against Gboard.
+     */
+    @Test fun colourWordsShowTheirHeart() {
+        val p = WordPredictor(listOf(lexicon), UserHistory(), KeyLayout.QWERTY)
+        fun slots(word: String): TextRules.StripSlots {
+            val r = p.suggest(word, TypingContext.NONE)
+            val emoji = if (r.typedIsValid && r.autoCorrection == null) ShippedEmoji.pick(r.typed, r.emoji) else null
+            return TextRules.arrangeStrip(r.typed, r.suggestions, r.autoCorrection, emoji, r.besideEmoji)
+        }
+        val hearts = mapOf(
+            "brown" to "🤎", "red" to "❤️", "green" to "💚", "black" to "🖤",
+            "pink" to "🩷", "purple" to "💜", "orange" to "🧡", "yellow" to "💛",
+        )
+        val wrong = hearts.filter { (word, want) -> slots(word).emoji != want }.map { (w, want) -> "$w -> ${slots(w).emoji} (want $want)" }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+        // Blue and white: the heart is among the word's emoji, but picker order puts another first. Pinned
+        // exactly so a change is noticed; no capture shows Gboard's choice for them yet (check in r24c).
+        val others = mapOf("blue" to ("💙" to "🥶"), "white" to ("🤍" to "⭐"))
+        for ((word, pair) in others) {
+            val (heart, shown) = pair
+            val all = p.suggest(word, TypingContext.NONE).emoji
+            assertTrue("$word candidates $all", heart in all)
+            assertEquals(word, shown, slots(word).emoji)
+        }
+        assertEquals(listOf("brown", "", "Brown"), slots("brown").words)
+        for (prefix in listOf("bro", "gree", "yel")) assertNull(prefix, slots(prefix).emoji)
+    }
 }

@@ -163,4 +163,13 @@ class SchweizerdeutschTest {
         assertTrue(autocorrectCaption(gsw, on = false, master = true)!!.startsWith("Space keeps what you type."))
         assertTrue("never into German" in autocorrectCaption(gsw, on = true, master = true)!!)
     }
+
+    /** First-use learning: "guet" typed once is offered for "gu" from then on, before German's "gut". */
+    @Test fun aWordUsedOnceIsSuggestedFromItsFirstLetters() {
+        val history = UserHistory()
+        history.learn("guet", null)
+        val p = WordPredictor(listOf(Dictionaries.lexicon(gsw.dictionary)), history, KeyLayout.QWERTZ, ownWordsFirst = true)
+        assertEquals("guet", p.suggest("gu", TypingContext.NONE).suggestions.first())
+        assertNull(p.suggest("gu", TypingContext.NONE).autoCorrection)
+    }
 }

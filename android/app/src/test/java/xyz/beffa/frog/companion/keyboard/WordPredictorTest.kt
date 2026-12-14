@@ -1215,6 +1215,24 @@ class WordPredictorTest {
         assertTrue("worst ${worst / 1e6} ms", worst / 1e6 < WORST_BUDGET_MS)
     }
 
+    /**
+     * Learning pins for the held Delete's one-behind strip ([DeleteSettle.Behind.queryContext]): "fox" used 4
+     * times after "The quick brown" (as SuggestionEngine.keep learns a word typed: its previous word and the
+     * one before) leaves the bare prefix "fo" with "for" first, Gboard r23c's "fo | for | football"; with the
+     * words before it "fox" leads, as Gboard's rec_rollover shows "f | fox | for" after "brown ".
+     */
+    @Test fun fourUsesOfFoxLeaveTheBarePrefixToFor() {
+        val history = UserHistory()
+        val brown = TextRules.typingContext("The quick brown ")
+        repeat(4) { history.learn("fox", brown.previous, 1, brown.sentenceStart, brown.secondWord) }
+        assertEquals(4, history.count("fox"))
+        val p = english(history)
+        assertEquals("for", p.suggest("fo", TypingContext.NONE, false).suggestions.first())
+        assertEquals("for", p.suggest("f", TypingContext.NONE, false).suggestions.first())
+        assertEquals("fox", p.suggest("fo", brown, false).suggestions.first())
+        assertEquals("fox", en.suggest("fo", brown, false).suggestions.first())
+    }
+
     private companion object {
         const val WARM_UP = 30
         const val ROUNDS = 30
