@@ -17,7 +17,7 @@ class GlideLiveCadenceTest {
     private val index = GlideIndex.build(kb.chars.concatToString(), listOf(GlideTestKit.shippedEnglish()))
     private val decoder = GestureDecoder(index)
     private val beginnings = GestureDecoder(GlideIndex.beginnings(index))
-    private val replay = LiveReplay(kb, decoder, beginnings)
+    private val replay = LiveReplay(kb, decoder, beginnings, listOf(index))
 
     private val gswEn = listOf(SuggestionLanguage.GSW, SuggestionLanguage.EN)
 
@@ -38,9 +38,11 @@ class GlideLiveCadenceTest {
     /**
      * rec_glide's hello and world as the r21c capture plays them (uinput, 60 Hz frame batches at three
      * phases), decoded on the worker in 0, 8 and 25 ms: the first change 100 to 125 ms after the touch,
-     * after the trail's first frame; five changes or more before the lift; the first word "hg" or "he"
-     * for hello, "we" for world (never "with", which the path has not reached); no word held longer than
-     * 339 ms; changes at least 79 ms apart but for a completion; the last word the one the lift types.
+     * after the trail's first frame; five changes or more before the lift for world, four for hello (r24:
+     * Gboard's r23c hello is "hg he hey hello", and the live completion shows hello at the l dwell where
+     * the 4-letter prefix showed before); the first word "hg" or "he" for hello, "we" for world (never
+     * "with", which the path has not reached); no word held longer than 339 ms; changes at least 79 ms
+     * apart but for a completion; the last word the one the lift types.
      */
     @Test fun recGlideFollowsGboardsCadence() {
         val wrong = ArrayList<String>()
@@ -53,7 +55,7 @@ class GlideLiveCadenceTest {
             assertEquals(word, run.typed)
             val first = holds.changesMs.firstOrNull()
             if (first == null || !firstInTime(first)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
-            if (holds.changesMs.size < 5) wrong.add("$name: ${holds.changesMs.size} changes")
+            if (holds.changesMs.size < (if (word == "hello") 4 else 5)) wrong.add("$name: ${holds.changesMs.size} changes")
             val firstWord = run.words.firstOrNull()
             if (firstWord !in (if (word == "hello") setOf("hg", "he") else setOf("we"))) wrong.add("$name: first $firstWord")
             if ("with" == firstWord) wrong.add("$name: with first")
@@ -71,8 +73,9 @@ class GlideLiveCadenceTest {
      * stroke 1). The strip's clock counts from when the first word really reached the strip
      * ([GlideLiveGuess.reachedStrip]), so the next change still keeps its distance: before, "134:hg 200:he".
      * At lags of 14 and 30 ms: the first change 100 to 125 ms after the handled down, changes at least 79
-     * ms apart but for a completion, four changes or more (recording_metrics' LIVE_COUNT_TOL of one below
-     * Gboard's five), no hold over 339 ms, and the last word the one the lift types.
+     * ms apart but for a completion, four changes or more for world and three for hello (recording_metrics'
+     * LIVE_COUNT_TOL of one below Gboard's five and, in r23c, four), no hold over 339 ms, and the last word
+     * the one the lift types.
      */
     @Test fun aTouchDownHandledLateKeepsTheCadence() {
         val wrong = ArrayList<String>()
@@ -84,7 +87,7 @@ class GlideLiveCadenceTest {
             assertEquals(word, run.typed)
             val first = holds.changesMs.firstOrNull()
             if (first == null || !firstInTime(first - lag)) wrong.add("$name: first change at ${LiveGate.f0(first)} ms")
-            if (holds.changesMs.size < 4) wrong.add("$name: ${holds.changesMs.size} changes")
+            if (holds.changesMs.size < (if (word == "hello") 3 else 4)) wrong.add("$name: ${holds.changesMs.size} changes")
             if ((holds.longestHoldMs ?: Double.MAX_VALUE) > 339.0) wrong.add("$name: held ${LiveGate.f0(holds.longestHoldMs)} ms")
             wrong.addAll(tooSoon(run).map { "$name: $it" })
             if (run.words.lastOrNull() != word) wrong.add("$name: ends ${run.words.lastOrNull()}")
@@ -351,13 +354,15 @@ class GlideLiveCadenceTest {
      * "world"); in the other seven "worry" gets no turn (it falls in the main thread's busy span from 564
      * to 641 ms, or the path has left r-t-y by then) and the strip stays at four. None has fewer than four, none holds a word over the dark LIVE HOLD gate (321
      * ms), every change is 79 ms or more after the one before, the first is "we" within
-     * [GlideTimingReference.R22dStroke2.FIRST_GATE_MS], only "we", "would", "work", "worry" and "world"
-     * show, and the strip ends on "world" before the lift.
+     * [GlideTimingReference.R22dStroke2.FIRST_GATE_MS], only "we", "with", "would", "work", "worry" and
+     * "world" show, and the strip ends on "world" before the lift. r24: in five of them "with" (the word
+     * the path reaches on w-i, [GlideRules.reachedGuess]) follows "we" on the strip's next turn, as Gboard's
+     * r22d showed "WI" there and its r23c light stroke 2 a word on w-i about 206 ms after the touch.
      */
     @Test fun everyTimingThatReplaysR22dsDarkStroke2() {
         val r22d = GlideTimingReference.R22dStroke2
         val afterHello = GlideRules.contextOf(listOf("how", "world", "I"))
-        val allowed = setOf("we", "would", "work", "worry", "world")
+        val allowed = setOf("we", "with", "would", "work", "worry", "world")
         val busy = r22d.busy(r22d.FROG_FRAMES_DARK)
         val wrong = ArrayList<String>()
         var five = 0
@@ -403,24 +408,78 @@ class GlideLiveCadenceTest {
     private fun timed(seen: List<Pair<Long, String>>): String = seen.joinToString(" ") { "${it.first}:${it.second}" }
 
     /**
-     * r24: r23c's four rec_glide strokes ([GlideTimingReference.R23c]) replayed at the timings that
-     * reproduce them give each live word the recording showed, in order, at its frame or the one next
-     * to it: "hg he hey", the 4-letter prefix of hello and "hello" for stroke 1, "we would work world"
-     * for stroke 2.
+     * r24 (R24-05a, L3): r23c's four rec_glide strokes ([GlideTimingReference.R23c]) at the timings that
+     * reproduce them. On the code before r24 they gave each live word the recording showed at its frame
+     * or the one next to it: "hg he hey", the 4-letter prefix of hello at the l-l rest (light 508 ms from
+     * the touch, recorded 544; dark 443, recorded 443) and "hello" only as the lift came near (709 and
+     * 673; recorded 744 and 687); dark's prefix 70 ms after "hey", under LIVE HOLD's 79. Now hello is the
+     * prefix's live completion ([GlideLiveGuess]; [GlideRules.LIVE_COMPLETE_PRIOR]) and takes the
+     * strip's turn at the l dwell: "hg he hey hello" in both themes as on Gboard (light 128 266 374 508,
+     * Gboard 154 256 388 464; dark 121 237 373 480, Gboard 85 199 316 482), the prefix never. Stroke 2
+     * keeps "we would work world" (light 121 272 388 620, dark 116 245 438 620): no decode at these
+     * timings sees the path on w-i, so no "with" follows "we" (Gboard's light has six changes, Frog's
+     * four). Every stroke keeps LIVE HOLD: the longest hold at most Gboard's longest + 17 (303 ms light,
+     * 292 dark), every gap 61 ms light and 79 dark or more; LIVE CHANGES' count, Gboard's less one,
+     * holds but for stroke 2 light; the lift types the stroke's word.
      */
-    @Test fun r23cReplaysReproduceTheRecordings() {
-        val recorded = mapOf("hello" to listOf("hg", "he", "hey", "hello".take(4), "hello"), "world" to listOf("we", "would", "work", "world"))
+    @Test fun r23cReplaysShowHelloAtTheLDwell() {
+        val prefix = "hello".take(4)
+        val expected = mapOf(
+            "light hello" to "128:hg 266:he 374:hey 508:hello",
+            "dark hello" to "121:hg 237:he 373:hey 480:hello",
+            "light world" to "121:we 272:would 388:work 620:world",
+            "dark world" to "116:we 245:would 438:work 620:world",
+        )
         val wrong = ArrayList<String>()
         for (s in GlideTimingReference.R23c.STROKES) {
             val run = r23cRun(s)
-            val (seen, _) = GlideTimingReference.R23c.seen(run, s)
-            println("$s: $run | seen ${timed(seen)}")
+            val (seen, holds) = GlideTimingReference.R23c.seen(run, s)
+            println("$s: $run | seen ${timed(seen)} | shortest gap ${LiveGate.f0(holds.minGapMs)}, longest hold ${LiveGate.f0(holds.longestHoldMs)}")
             assertEquals(s.word, run.typed)
-            if (seen.map { it.second } != recorded[s.word]) wrong.add("$s: ${timed(seen)}")
-            for ((k, at) in s.frogMs.withIndex()) {
-                val got = seen.getOrNull(k)?.first ?: continue
-                if (kotlin.math.abs(s.frames.indexOf(got) - s.frames.indexOf(at)) > 1) wrong.add("$s: change ${k + 1} at $got ms, recorded at $at")
-            }
+            if (timed(seen) != expected["${s.theme} ${s.word}"]) wrong.add("$s: ${timed(seen)}")
+            if (prefix in run.words) wrong.add("$s: the prefix shows")
+            if ((holds.longestHoldMs ?: Double.MAX_VALUE) > s.holdGate) wrong.add("$s: held ${LiveGate.f0(holds.longestHoldMs)} ms")
+            if ((holds.minGapMs ?: Double.MAX_VALUE) < s.gapGate) wrong.add("$s: a gap of ${LiveGate.f0(holds.minGapMs)} ms")
+            val count = if (s.word == "world" && !s.dark) 4 else s.gboardMs.size - LiveGate.LIVE_COUNT_TOL
+            if (holds.changesMs.size < count) wrong.add("$s: ${holds.changesMs.size} changes")
+        }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /**
+     * r24: the live completion never shows a word the strip must not show. With "hello" hidden (as the
+     * blocklist and words the person removed are, FrogKeyboardService's glideHides), r23c's stroke 1
+     * shows the 4-letter prefix of hello at the l-l rest as before the completion, and never "hello"
+     * live; the lift still types hello (the finished glide's decode is not the live word's).
+     */
+    @Test fun aHiddenCompletionNeverShows() {
+        val prefix = "hello".take(4)
+        for (s in GlideTimingReference.R23c.STROKES.filter { it.word == "hello" }) {
+            val run = r23cRun(s, hidden = { it == "hello" })
+            println("$s, hello hidden: $run")
+            assertTrue("$s: $run", "hello" !in run.words && prefix in run.words)
+            assertEquals("hello", run.typed)
+        }
+    }
+
+    /**
+     * r24, the owner's rule for Schweizerdeutsch: with it among the languages the cadence is off, and
+     * so is the live completion; r23c's four strokes give the live words they gave before r24 (the times
+     * from the DOWN, as gboard/r24-base gives them).
+     */
+    @Test fun schweizerdeutschKeepsItsLiveWords() {
+        val prefix = "hello".take(4)
+        val before = mapOf(
+            "light hello" to "139:he 456:$prefix 739:hello -> hello",
+            "dark hello" to "139:he 387:hey 472:$prefix 689:hello -> hello",
+            "light world" to "135:we 300:would 434:work 634:world -> world",
+            "dark world" to "139:with 539:work 739:world -> world",
+        )
+        val wrong = ArrayList<String>()
+        for (s in GlideTimingReference.R23c.STROKES) {
+            val run = r23cRun(s, languages = gswEn)
+            println("$s, gsw: $run")
+            if ("$run" != before["${s.theme} ${s.word}"]) wrong.add("$s: $run")
         }
         assertTrue("$wrong", wrong.isEmpty())
     }

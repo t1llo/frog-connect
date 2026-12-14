@@ -84,6 +84,20 @@ class LiveGateTest {
         assertTrue(changesOkD)
     }
 
+    /**
+     * r23c ([GlideTimingReference.R23c]): Frog's recorded dark stroke 1 has the 4-letter prefix of hello 70
+     * ms after "hey" (373 and 443 ms from the touch), under LIVE HOLD's 79 ms gap; Gboard's shortest gap
+     * on r23c is longer, so the gate is 79. GlideLiveCadenceTest.r23cReplaysShowHelloAtTheLDwell holds
+     * the r24 replays to it.
+     */
+    @Test fun r23cDarkStroke1sRecordedGapIsUnderTheGate() {
+        val s = GlideTimingReference.R23c.STROKES.first { it.word == "hello" && it.dark }
+        val recorded = LiveGate.liveHolds(s.frogMs.map { LiveGate.State(it / 1000.0) }, 0.0, s.frogMs.last() / 1000.0)
+        assertEquals(70.0, recorded.minGapMs!!, 1e-6)
+        assertTrue(recorded.minGapMs!! < s.gapGate)
+        assertEquals(LiveGate.CHANGE_MIN_MS, s.gapGate, 0.0)
+    }
+
     /** The rules the port keeps: only live states change, a hold ends at the next state or the window's end, none before the first change. */
     @Test fun holdsEndAtTheNextStateLiveOrNot() {
         val s = states(0.9, 1.1, 1.3 to false, 1.4, 2.0)

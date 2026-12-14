@@ -21,12 +21,14 @@ import kotlin.math.ceil
  * - a word shown from a frame callback is drawn in that frame, any other at the next vsync.
  *
  * [Run.shown] are the strip's live words with the vsync each was first drawn in, as recording_metrics
- * reads them off the recording's frames.
+ * reads them off the recording's frames. [lexicons] are the indexes [decoder] decodes with, for the live
+ * completion ([GlideLiveGuess.Decode.completions]), as GlideEngine hands them over; none for none.
  */
 class LiveReplay(
     private val kb: GlideKeyboard,
     private val decoder: GestureDecoder,
     private val beginnings: GestureDecoder?,
+    private val lexicons: List<GlideIndex> = emptyList(),
 ) {
     /** A live word on the strip from the vsync at [at] (ms). */
     class Shown(val at: Long, val word: String)
@@ -146,7 +148,7 @@ class LiveReplay(
         }
 
         fun decode(st: GlideStroke, time: Long): GlideLiveGuess.Decode =
-            GlideLiveGuess.decode(decoder, beginnings, kb, st.xs, st.ys, st.size, context, time, st.ts)
+            GlideLiveGuess.decode(decoder, beginnings, kb, st.xs, st.ys, st.size, context, time, st.ts, lexicons)
 
         fun scheduleDue() {
             dueAt = if (guess.dueAt == GlideLiveGuess.NO_TIME) Long.MAX_VALUE else maxOf(guess.dueAt, now)
@@ -351,6 +353,9 @@ class LiveReplay(
                         if (w != null && w != drawn) {
                             drawn = w
                             shown.add(Shown(now, w))
+                            // The strip's frame tells the guess when the word was drawn (FrogKeyboardService's glideLiveDrawn).
+                            guess.drawn(now)
+                            scheduleDue()
                         }
                     }
                 }

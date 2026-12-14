@@ -196,7 +196,7 @@ class GlideEngine internal constructor(
             val decoder = workerDecoder ?: return@postAtTime
             var decoded: GlideLiveGuess.Decode? = null
             StripTrace.task(LIVE_TASK, queued) {
-                decoded = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
+                decoded = GlideLiveGuess.decode(decoder, workerOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts, lexicons = current.all)
             }
             val result = decoded ?: return@postAtTime
             val posted = StripTrace.stamp()
@@ -226,7 +226,7 @@ class GlideEngine internal constructor(
     fun decodeLiveNow(stroke: GlideStroke, context: GestureDecoder.Context?): GlideLiveGuess.Decode? {
         val current = indexes ?: return null
         val decoder = mainDecoders(current)
-        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts)
+        return GlideLiveGuess.decode(decoder, mainOpenDecoder, stroke.keyboard, stroke.xs, stroke.ys, stroke.size, context, ts = stroke.ts, lexicons = current.all)
     }
 
     /**
