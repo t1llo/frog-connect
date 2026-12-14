@@ -273,6 +273,9 @@ class OwnWordsTest {
         e.learn("Grüezi", TypingContext.NONE)
         var swiss: Pair<Set<String>, List<Pair<String, Int>>>? = null
         e.glideWords(listOf("gsw"), KeyLayout.QWERTZ, minLearned = 3) { lexicons, learned -> swiss = lexicons.keys to learned }
+        // glideWords is newest-wins: a task the worker has not started yet is dropped once a newer one is asked,
+        // so let the Swiss one run before asking for German (CI failed here on 2026-12-12 with swiss still null).
+        worker.submit {}.get(10, TimeUnit.SECONDS)
         var german: Pair<Set<String>, List<Pair<String, Int>>>? = null
         e.glideWords(listOf("de"), KeyLayout.QWERTZ, minLearned = 3) { lexicons, learned -> german = lexicons.keys to learned }
         worker.submit {}.get(10, TimeUnit.SECONDS)
