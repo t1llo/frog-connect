@@ -183,9 +183,11 @@ object GlideTimingReference {
      * 3.369 s and the trail's first frame at 2.027, 2.008, 3.446 and 3.443 s into the recordings). Frog's
      * frames came in pairs about 16 ms apart with gaps between, as r22d's did ([R22dStroke2.busy],
      * [R22dStroke2.seen]); each [Stroke]'s [Stroke.timing] replays it on the code before r24
-     * (gboard/r24-base) within one frame pair of the recording: the uinput glide
-     * ([GlideTestKit.uinputGlide]) of [Stroke.strokeMs], frame batches at its vsync phase, the stroke's own
-     * busy spans. Stroke 1 then shows "hg he hey", the 4-letter prefix of hello and "hello" as recorded.
+     * (gboard/r24-base): the uinput glide ([GlideTestKit.uinputGlide]) of [Stroke.strokeMs], frame batches
+     * at its vsync phase, the stroke's own busy spans. Stroke 1 (both themes) and stroke 2 dark come back
+     * word for word, each word at its recorded frame or the next one: "hg he hey", the 4-letter prefix of
+     * hello and "hello"; "we would work world". Stroke 2 light is only approximate: no timing reproduces
+     * it (see [STROKES]).
      */
     object R23c {
         val FRAMES_S1_LIGHT = longArrayOf(0, 30, 52, 99, 128, 150, 194, 214, 266, 281, 354, 374, 424, 436, 508, 544, 607, 631, 709, 744, 797, 813, 874, 890, 945, 977)
@@ -222,8 +224,12 @@ object GlideTimingReference {
          * The timing that replays three of the four strokes (stroke 1 in both themes, stroke 2 dark): a
          * 735 ms glide, the worker's first decode 120 ms and the rest 50, the touch-down handled 30 ms late,
          * vsyncs 5 ms after the DOWN. Stroke 2 light comes back with it only with "work" and "world" a frame
-         * pair or more late (462 and 639 against 407 and 557); a 700 ms glide with a first decode of 200 ms,
-         * decodes of 33 and the touch-down 15 ms late gives it within a frame pair (121, 272, 388, 620).
+         * pair or more late (462 and 639 against 407 and 557). Its own timing, a 700 ms glide with a first
+         * decode of 200 ms, decodes of 33 and the touch-down 15 ms late, is an approximation: "we would work
+         * world" at 121, 272, 388 and 620, "world" 63 ms (two frame pairs) late. No timing of a grid of 378
+         * (first decodes of 50 to 290 ms, decodes of 33 to 66, the touch-down 0 to 30 ms late, vsyncs 0 to 11
+         * ms after the DOWN, glides of 700 and 735 ms) gives all four words within a frame pair on
+         * gboard/r24-base; the closest are 63 ms off.
          */
         private val SHARED = R22dStroke2.Timing(120, 50, 30, 5.0, false)
 

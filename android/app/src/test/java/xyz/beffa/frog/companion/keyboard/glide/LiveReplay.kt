@@ -68,7 +68,8 @@ class LiveReplay(
      * thread busy through [mainBusy] (ms from the DOWN, each start inclusive, end exclusive): whatever falls
      * due on it then (a batch of moves, a decode's result, a timer, a frame) runs when the span ends, and the
      * worker goes on decoding meanwhile ([GlideTimingReference.R22dStroke2.busy] makes r22d's pattern); the
-     * worker's first decode of the stroke takes [firstDecodeMs].
+     * worker's first decode of the stroke takes [firstDecodeMs]. With [reportDrawn] off, the strip's frame
+     * does not tell the guess when it drew a word (no [GlideLiveGuess.drawn]), as before r24.
      */
     fun run(
         stroke: GlideTestKit.PacedStroke,
@@ -81,6 +82,7 @@ class LiveReplay(
         frameMs: Double = 1000.0 / 60,
         mainBusy: List<LongRange> = emptyList(),
         firstDecodeMs: Long = decodeMs,
+        reportDrawn: Boolean = true,
     ): Run {
         val s = stroke.samples
         val down = s.ts[0]
@@ -354,8 +356,10 @@ class LiveReplay(
                             drawn = w
                             shown.add(Shown(now, w))
                             // The strip's frame tells the guess when the word was drawn (FrogKeyboardService's glideLiveDrawn).
-                            guess.drawn(now)
-                            scheduleDue()
+                            if (reportDrawn) {
+                                guess.drawn(now)
+                                scheduleDue()
+                            }
                         }
                     }
                 }

@@ -4,7 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.beffa.frog.companion.keyboard.Lexicon
 import xyz.beffa.frog.companion.keyboard.SuggestionLanguage
+import java.io.File
 
 /**
  * r24 (R24-05a): the live completion. With the cadence on, while the finger is on the last key of the
@@ -105,6 +107,62 @@ class GlideLiveCompletionTest {
         assertEquals(before, liveAfter('l', listOf(barely)))
         assertEquals(before, liveAfter('l', listOf(hello.copy(word = "Hello"))))
         assertEquals(before, liveAfter('l', emptyList()))
+    }
+
+    /** A shipped dictionary (`assets/dict/<lang>.dict`) as the app indexes it, core words included. */
+    private fun shipped(lang: String): GlideLexicon {
+        val f = listOf("src/main/assets/dict/$lang.dict", "app/src/main/assets/dict/$lang.dict").map(::File).first { it.exists() }
+        return CoreWords.withCoreWords(lang, f.inputStream().use(Lexicon::read).glideLexicon())!!
+    }
+
+    /**
+     * Every pair the completion can fire on in [index]: each common lowercase word ending in a double
+     * letter, as a live decode fitting it perfectly would have it, and its completions ("w>c").
+     */
+    private fun pairs(index: GlideIndex): Set<String> {
+        val out = HashSet<String>()
+        for (id in index.words.indices) {
+            val w = index.words[id]
+            if (!index.common[id] || !GlideLiveGuess.endsDoubled(w) || !w.all { it.isLowerCase() }) continue
+            for (c in completions(index, GestureDecoder.Candidate(w, index.prior[id], prior = index.prior[id], fit = 0f, common = true))) out.add("$w>$c")
+        }
+        return out
+    }
+
+    /**
+     * Review of r24: the pairs [GlideLiveGuess.completionsOf] can fire on in each shipped dictionary, and
+     * in English with each other one as the app merges them (one index for all of a person's languages,
+     * GlideEngine's base). French, Spanish and Portuguese have none. German has its short imperatives and
+     * stems ("komm" > "kommen"/"kommt", "stell" > "stellen"...) and Dutch "will" > "willen": the live word
+     * shows the far commoner inflection while the finger rests on the double letter, as for hello in
+     * English; lifting there still types the word glided (the lift's decode is not the live word's).
+     * Merged, a word of one language may complete one of the other ("litt" > "little", "null" > "nulla",
+     * "nee" > "need"). Pinned so a dictionary or rule change that adds pairs shows up here. Schweizerdeutsch
+     * has no cadence and so no completion ([noCompletionWithSchweizerdeutsch]).
+     */
+    @Test fun thePairsTheCompletionFiresOnInEveryShippedDictionary() {
+        val en = shipped("en")
+        val got = LinkedHashMap<String, Set<String>>()
+        for (lang in listOf("en", "de", "fr", "es", "it", "nl", "pt")) {
+            val lex = if (lang == "en") en else shipped(lang)
+            got[lang] = pairs(GlideIndex.build(kb.chars.concatToString(), listOf(lex)))
+            if (lang != "en") got["en+$lang"] = pairs(GlideIndex.build(kb.chars.concatToString(), listOf(en, lex)))
+        }
+        val english = setOf("fee>feel", "$prefix>hello", "bee>been")
+        val german = setOf("stell>stellte", "stell>stellt", "stell>stellen", "dritt>dritte", "dritt>dritten", "komm>kommt", "komm>kommen")
+        val expected = mapOf(
+            "en" to english,
+            "de" to german + setOf("all>alle", "all>alles"),
+            "en+de" to english + german + "litt>little",
+            "fr" to emptySet(), "en+fr" to english,
+            "es" to emptySet(), "en+es" to english,
+            "it" to setOf("dell>delle", "dell>della", "mass>massa"),
+            "en+it" to english + setOf("dell>delle", "null>nulla"),
+            "nl" to setOf("will>willen", "all>alle", "all>alles", "all>allen", "zoo>zoon", "vee>veel"),
+            "en+nl" to english + setOf("vee>veel", "nee>needs", "nee>need"),
+            "pt" to emptySet(), "en+pt" to english,
+        )
+        for ((k, v) in expected) assertEquals(k, v, got[k])
     }
 
     /** With Schweizerdeutsch among the languages (no cadence), no completion: the prefix stays the live word. */
