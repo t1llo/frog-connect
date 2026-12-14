@@ -538,6 +538,40 @@ object EmojiPanelLayout {
      */
     const val OPEN_THUMB_MS = 1700L
 
+    /** The thumb's width at the grid's right edge (x 1068-1079 on both keyboards' r23c captures). */
+    const val THUMB_WIDTH_DP = 4f
+
+    /**
+     * Its shortest length. The platform's ScrollBarDrawable floors the length at twice the width
+     * anyway; this is the drawable's intrinsic height, kept equal to that floor.
+     */
+    const val THUMB_MIN_LENGTH_DP = 8f
+
+    /** Thumb colours measured on Gboard's r23c emoji captures: 149,149,149 light, 104,105,107 dark. */
+    const val THUMB_LIGHT = 0xFF959595.toInt()
+    const val THUMB_DARK = 0xFF68696B.toInt()
+
+    fun thumbColor(dark: Boolean): Int = if (dark) THUMB_DARK else THUMB_LIGHT
+
+    /**
+     * Rows the thumb leaves empty at the top of the bounds the scroll bar gives it. On the r23c
+     * captures both grids start at y 1275 and both thumbs end at y 1301, but Gboard's thumb starts
+     * at y 1276, one pixel below the grid's top, where the platform's thumb (no inset) started at
+     * 1275. One device pixel at 480 dpi, so a third of the density, never less than a pixel.
+     * Only the top moves: the bottom, the width and the colours stay.
+     */
+    fun thumbTopInsetPx(density: Float): Int = max(1, (density / 3f).roundToInt())
+
+    /**
+     * The rows the thumb paints, [top] inclusive to [bottom] exclusive, for the bounds
+     * [boundsTop]..[boundsBottom] (exclusive) that the scroll bar gives it at [density]: the
+     * inset trims the top, the bottom edge is the platform's.
+     */
+    fun thumbPaintedRows(boundsTop: Int, boundsBottom: Int, density: Float): IntRange {
+        val top = minOf(boundsTop + thumbTopInsetPx(density), boundsBottom)
+        return top until boundsBottom
+    }
+
     /** How long to keep the thumb up when the platform asks for [requested] ms, [sinceOpen] ms after opening. */
     fun thumbDelay(requested: Int, sinceOpen: Long): Int {
         val hold = OPEN_THUMB_MS - sinceOpen

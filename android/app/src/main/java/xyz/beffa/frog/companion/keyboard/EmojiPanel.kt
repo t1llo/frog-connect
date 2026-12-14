@@ -179,10 +179,18 @@ class EmojiPanel(context: Context, private val theme: KeyboardTheme, private val
         scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
         if (Build.VERSION.SDK_INT >= 29) {
-            verticalScrollbarThumbDrawable = GradientDrawable().apply {
-                setColor(if (theme.dark) 0xFF68696B.toInt() else 0xFF959595.toInt())
-                setSize(dp(4f).toInt(), dp(8f).toInt())
+            val thumbBar = GradientDrawable().apply {
+                setColor(EmojiPanelLayout.thumbColor(theme.dark))
+                setSize(
+                    dp(EmojiPanelLayout.THUMB_WIDTH_DP).toInt(),
+                    dp(EmojiPanelLayout.THUMB_MIN_LENGTH_DP).toInt(),
+                )
             }
+            // Gboard's thumb starts a pixel below the grid's top; a top-only inset keeps the
+            // platform's bottom edge and width ([EmojiPanelLayout.thumbTopInsetPx]).
+            verticalScrollbarThumbDrawable = android.graphics.drawable.InsetDrawable(
+                thumbBar, 0, EmojiPanelLayout.thumbTopInsetPx(theme.density), 0, 0,
+            )
         }
         addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         setOnScrollChangeListener { _, _, y, _, _ ->
