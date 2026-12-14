@@ -107,11 +107,6 @@ class GlideLiveGuess {
     private var drawnAt = NO_TIME
     /** With the cadence, when [current] is a live completion ([completion]), when the finger reached the last key of the word it completes; else [NO_TIME]. */
     private var completedAt = NO_TIME
-    /** With the cadence, the word to follow the glide's first on the strip's next turn ([followOf]) and its decode, until the first is up. */
-    private var follow: String? = null
-    private var followDecode: Decode? = null
-    /** Whether [current] is such a follower: it stood for an older path than any decode since ([hadItsTime]). */
-    private var interim = false
 
     /**
      * With the cadence, when the word decided last waits for its turn on the strip ([strip]), or a word
@@ -149,9 +144,6 @@ class GlideLiveGuess {
         lastDecode = null
         drawnAt = NO_TIME
         completedAt = NO_TIME
-        follow = null
-        followDecode = null
-        interim = false
         onStripLength = Float.NaN
         lastLength = Float.NaN
         asideWord = null
@@ -178,11 +170,8 @@ class GlideLiveGuess {
         if (downAt == NO_TIME) downAt = d.down
         val cad = cadence && downAt != NO_TIME
         liftWord = null
-        // A newer decode decides afresh: what the hold kept back from the one before is no longer due, nor
-        // the word the one before had to follow the first ([first]).
+        // A newer decode decides afresh: what the hold kept back from the one before is no longer due.
         heldBack = null
-        follow = null
-        followDecode = null
         val word = decide(d, cad, now)
         if (!cad) return word
         lastDecode = d
@@ -312,23 +301,7 @@ class GlideLiveGuess {
             dueAt = at
             return null
         }
-        val first = onStrip == null
-        return show(word, now).also { if (first) followUp(now) }
-    }
-
-    /**
-     * r24: the glide's first word is up at [now]; the word [first] found to follow it ([follow]), if any,
-     * is the word decided from now, and takes the strip's next turn ([strip]) unless a newer decode
-     * decides another first. It stood for its decode's path only ([interim]).
-     */
-    private fun followUp(now: Long) {
-        val f = follow ?: return
-        val d = followDecode ?: return
-        follow = null
-        followDecode = null
-        adopt(f, d, cad = true, spelt = true, lifted = false, at = now)
-        interim = true
-        dueAt = onStripAt + GlideRules.LIVE_CADENCE_GAP_MS
+        return show(word, now)
     }
 
     /** [word] goes on the strip at [now]. */
@@ -637,7 +610,6 @@ class GlideLiveGuess {
             currentSpelt = spelt
             currentLift = lifted
             literal = false
-            interim = false
             completedAt = NO_TIME
             // With the cadence, a word decided and replaced before it reached the strip may still come.
             if (was != null && was !in replaced && (!cad || was == onStrip)) replaced.add(was)
@@ -665,25 +637,7 @@ class GlideLiveGuess {
         if (hidden(word)) return null
         adopt(word, d, cad = true, spelt = false, lifted = lifted && word == finished)
         literal = word != finished && d.spelling.none { it.word == word }
-        follow = followOf(d, word)
-        followDecode = d.takeIf { follow != null }
         return word
-    }
-
-    /**
-     * r24, with the cadence: the word to follow [first], the glide's first word, decided for decode [d], on
-     * the strip's next turn: when the path has gone on from [first] (not [Decode.early], the finger off its
-     * last key) and spelt the first keys of a common word in small letters ([GlideRules.reachedGuess], as
-     * a word that has had its time gives way to one: "with" on i), else null. Never one the strip must not
-     * show ([hidden]).
-     */
-    private fun followOf(d: Decode, first: String): String? {
-        if (d.early || d.atKey == NO_KEY || d.atKey == lastLetter(first)) return null
-        val w = GlideRules.reachedGuess(
-            d.reached, d.between, d.onKeys, d.words, d.atKey, GlideRules.LIVE_CADENCE_SPELT_KEYS, GlideRules.LIVE_SPELT_FIT,
-        ) ?: return null
-        if (w.equals(first, ignoreCase = true) || !w.all { it.isLowerCase() } || hidden(w)) return null
-        return w
     }
 
     /**
@@ -751,8 +705,6 @@ class GlideLiveGuess {
      */
     private fun hadItsTime(d: Decode, cad: Boolean): Boolean {
         val cur = current ?: return false
-        // r24: the first word's follower ([followUp]) stood for an older path than any decode after it.
-        if (interim) return true
         if (!fits(cur, d)) return true
         if (d.time == NO_TIME || shownAt == NO_TIME || d.length.isNaN() || shownLength.isNaN()) return false
         val hold = if (cad) GlideRules.LIVE_CADENCE_MS else GlideRules.LIVE_HOLD_MS
