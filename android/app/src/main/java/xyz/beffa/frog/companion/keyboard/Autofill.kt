@@ -176,6 +176,30 @@ class AutofillRow(
         return contents.takeIf { it.isNotEmpty() }
     }
 
+    /** How many logins are staged off the window ([stage]), waiting for their [reveal]. */
+    val stagedLogins: Int get() = back.logins
+
+    /** How many logins the front page has: on the strip, or kept off it while [onStrip] is false. */
+    val shownLogins: Int get() = front.logins
+
+    /**
+     * Takes the [staged] page's logins ([stage]) or the front page's out of this row, in order, for a
+     * rebuilt input view's row to [stage] again ([AutofillCarry]); the lead chip stays. Out of the window
+     * their surfaces go; in the new row's window they are made anew.
+     */
+    fun takeLogins(staged: Boolean): List<View> {
+        val page = if (staged) back else front
+        val cell = page.lead
+        val views = ArrayList<View>(page.logins)
+        for (i in 0 until page.childCount) {
+            val v = page.getChildAt(i)
+            if (v !== cell) views += v
+        }
+        empty(page)
+        place()
+        return views
+    }
+
     /** Takes every login away: the ones shown or kept off the strip, and any staged. */
     fun clear() {
         empty(front)
@@ -364,6 +388,13 @@ class AutofillRow(
         }
 
         /**
+         * The chip look a [request] for [theme] asks for: what the password manager draws its chips in, so
+         * logins moved to a rebuilt view keep it ([AutofillCarry.lookUnchanged]).
+         */
+        fun chipLook(theme: KeyboardTheme): AutofillLayout.ChipStyle =
+            AutofillLayout.chipStyle(theme.density, theme.stripControlScale, theme.key, theme.ink, theme.muted)
+
+        /**
          * What we ask autofill services for: up to six chips in Frog's style, as tall as the clip chip
          * (32 dp, 8 dp corners, key fill, regular text in ink, its insets ([AutofillLayout.CHIP_START_DP]),
          * all scaled like it one-handed and floating) and at most as wide as the row between the side buttons (or, in a [passwordField],
@@ -381,11 +412,14 @@ class AutofillRow(
         ): InlineSuggestionsRequest {
             val k = theme.stripControlScale
             val d = theme.density
+            // The numbers are pure ([AutofillLayout.chipStyle], [AutofillLayout.requestSize]): JVM-tested for
+            // every theme, the dark ones included (R24-06).
+            val look = chipLook(theme)
             // The shape is white; the tint makes it the key colour of whatever theme is on.
-            fun background() = Icon.createWithResource(context, R.drawable.keyboard_chip).setTint(theme.key)
+            fun background() = Icon.createWithResource(context, R.drawable.keyboard_chip).setTint(look.tint)
             val chip = ViewStyle.Builder()
                 .setBackground(background())
-                .setPadding(AutofillLayout.px(AutofillLayout.CHIP_START_DP, d, k), 0, AutofillLayout.px(AutofillLayout.CHIP_END_DP, d, k), 0)
+                .setPadding(look.padStart, 0, look.padEnd, 0)
                 .build()
             val style = InlineSuggestionUi.newStyleBuilder()
                 .setSingleIconChipStyle(
@@ -395,27 +429,21 @@ class AutofillRow(
                         .build(),
                 )
                 .setChipStyle(chip)
-                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, AutofillLayout.px(AutofillLayout.ICON_END_DP, d, k), 0).build())
+                .setStartIconStyle(ImageViewStyle.Builder().setLayoutMargin(0, 0, look.iconEnd, 0).build())
                 .setTitleStyle(
-                    TextViewStyle.Builder().setTextColor(theme.ink).setTextSize(AutofillLayout.TITLE_SP * k)
+                    TextViewStyle.Builder().setTextColor(look.titleColor).setTextSize(look.titleSize)
                         .setTypeface(chipFamily, Typeface.NORMAL).build(),
                 )
                 .setSubtitleStyle(
-                    TextViewStyle.Builder().setLayoutMargin((theme.dp(6f) * k).toInt(), 0, 0, 0)
-                        .setTextColor(theme.muted).setTextSize(12f * k).setTypeface(chipFamily, Typeface.NORMAL).build(),
+                    TextViewStyle.Builder().setLayoutMargin(look.subtitleStart, 0, 0, 0)
+                        .setTextColor(look.subtitleColor).setTextSize(look.subtitleSize).setTypeface(chipFamily, Typeface.NORMAL).build(),
                 )
                 .build()
             val styles = UiVersions.newStylesBuilder().addStyle(style).build()
-            val height = AutofillLayout.chipHeight(theme.density, k)
-            val width = if (stripWidth > 0) {
-                stripWidth
-            } else {
-                // Not laid out yet: the screen, or the floating card's default share of it.
-                val screen = context.resources.displayMetrics.widthPixels
-                if (theme.floating) (screen * FloatingGeometry.WIDTH_FRACTION).roundToInt() else screen
-            }
-            val maxWidth = AutofillLayout.maxChipWidth(width, theme.density, k, passwordField, leadPx)
-            val spec = InlinePresentationSpec.Builder(Size((theme.dp(48f) * k).toInt(), height), Size(maxWidth, height))
+            // Not laid out yet: the screen, or the floating card's default share of it.
+            val width = AutofillLayout.requestWidth(stripWidth, context.resources.displayMetrics.widthPixels, theme.floating)
+            val size = AutofillLayout.requestSize(width, d, k, passwordField, leadPx)
+            val spec = InlinePresentationSpec.Builder(Size(size.minWidth, size.height), Size(size.maxWidth, size.height))
                 .setStyle(styles)
                 .build()
             return InlineSuggestionsRequest.Builder(listOf(spec)).setMaxSuggestionCount(MAX).build()
@@ -718,6 +746,67 @@ object AutofillLayout {
 
     /** The gap after a login chip's key icon ([CHIP_START_DP]). */
     const val ICON_END_DP = 2f
+
+    /**
+     * The numbers of the inline style a login request asks for ([AutofillRow.request]): the chip's fill
+     * ([tint], the theme's key colour on the white chip shape), its insets ([CHIP_START_DP], [CHIP_END_DP],
+     * [ICON_END_DP]), the title in [titleColor] (the theme's ink) at [TITLE_SP] and the subtitle in the
+     * theme's muted colour at 12 sp, 6 dp after the title, all times the strip controls' scale.
+     */
+    data class ChipStyle(
+        val tint: Int,
+        val padStart: Int,
+        val padEnd: Int,
+        val iconEnd: Int,
+        val titleColor: Int,
+        val titleSize: Float,
+        val subtitleColor: Int,
+        val subtitleSize: Float,
+        val subtitleStart: Int,
+    )
+
+    /** [ChipStyle] for a theme of [key], [ink] and [muted] colours at [density] and the strip controls' [scale]. */
+    fun chipStyle(density: Float, scale: Float, key: Int, ink: Int, muted: Int): ChipStyle = ChipStyle(
+        tint = key,
+        padStart = px(CHIP_START_DP, density, scale),
+        padEnd = px(CHIP_END_DP, density, scale),
+        iconEnd = px(ICON_END_DP, density, scale),
+        titleColor = ink,
+        titleSize = TITLE_SP * scale,
+        subtitleColor = muted,
+        subtitleSize = SUBTITLE_SP * scale,
+        subtitleStart = (SUBTITLE_START_DP * density * scale).toInt(),
+    )
+
+    /** The subtitle's text size, before the strip controls' scale. */
+    const val SUBTITLE_SP = 12f
+
+    /** The subtitle's gap after the title, before the strip controls' scale. */
+    const val SUBTITLE_START_DP = 6f
+
+    /** The size range a login request asks for: [minWidth] to [maxWidth] px wide, [height] px tall. */
+    data class RequestSize(val minWidth: Int, val maxWidth: Int, val height: Int)
+
+    /** [RequestSize] in a strip [stripWidth] px wide ([requestWidth]), as [maxChipWidth] and [chipHeight] say. */
+    fun requestSize(stripWidth: Int, density: Float, scale: Float, passwordField: Boolean = false, leadPx: Int = 0): RequestSize =
+        RequestSize(
+            minWidth = (MIN_CHIP_DP * density * scale).toInt(),
+            maxWidth = maxChipWidth(stripWidth, density, scale, passwordField, leadPx),
+            height = chipHeight(density, scale),
+        )
+
+    /** The narrowest login a request allows, before the strip controls' scale. */
+    const val MIN_CHIP_DP = 48f
+
+    /**
+     * The strip width a request is sized for: the strip's laid-out [stripWidth], or before it is laid out
+     * (0), the screen's [screenWidth], or the floating card's default share of it when [floating].
+     */
+    fun requestWidth(stripWidth: Int, screenWidth: Int, floating: Boolean): Int = when {
+        stripWidth > 0 -> stripWidth
+        floating -> (screenWidth * FloatingGeometry.WIDTH_FRACTION).roundToInt()
+        else -> screenWidth
+    }
 
     /** [dp] in whole px at [density], times the strip controls' [scale] (one-handed, floating). */
     fun px(dp: Float, density: Float, scale: Float): Int = (dp * density * scale).roundToInt()

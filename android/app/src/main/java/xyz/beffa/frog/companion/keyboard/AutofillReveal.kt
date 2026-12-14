@@ -58,6 +58,9 @@ class AutofillReveal(private val timeoutMs: Long = TIMEOUT_MS) {
     /** Whether the logins held off the strip are [generation]'s. */
     fun holds(generation: Int) = held != NONE_HELD && held == generation
 
+    /** The generation whose logins are held off the strip, or null ([AutofillCarry]: what a rebuild moves). */
+    val heldGeneration: Int? get() = if (held == NONE_HELD) null else held
+
     /** A response of [generation] inflated to [count] logins at [now] (ms, a monotonic clock). */
     fun onLogins(generation: Int, count: Int, now: Long): Step {
         if (count <= 0) {

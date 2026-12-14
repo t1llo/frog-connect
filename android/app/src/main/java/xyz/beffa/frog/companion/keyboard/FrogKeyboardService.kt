@@ -478,12 +478,15 @@ class FrogKeyboardService :
         emoji = emojiPanel
         // The emoji catalog loads in the background, once per process; the strip then gains its emoji.
         if (EmojiData.catalogOrNull() == null) EmojiData.prepare(this) { refreshStrip() }
+        // A password manager's logins move to the new row: the system sends a field's once (R24-06).
+        val carriedLogins = takeAutofillForRebuild()
         autofill = autofillRow
         featuresMenu = menu
         textEditPanel = textEdit
         resizePanel = resize
         changeKeyboard = ChangeKeyboardDialog(this, this)
         autofillCount = 0
+        carriedLogins?.let { restageAutofill(it) }
 
         val body = FrameLayout(this).apply {
             addView(keyboard, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -884,6 +887,8 @@ class FrogKeyboardService :
         changeKeyboard?.dismiss()
         // The field's logins go with it; one still inflating is dropped when it arrives.
         autofillGeneration++
+        AutofillTrace.startField()
+        AutofillTrace.finish(autofillGeneration)
         showAutofill(emptyList())
         clipChip.endDeleteRun()
         clipChip.onFieldClosed()
@@ -4127,28 +4132,93 @@ class FrogKeyboardService :
 
     // Password managers ----------------------------------------------------------------------------
 
-    override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? =
-        if (Build.VERSION.SDK_INT >= 30) {
-            runCatching {
-                // Sized for the field input is starting in (or has just started in), which the strip may
-                // not be set up for yet; a request that cannot tell its field (one run under a field that
-                // only shares its view id, a late or second one) is sized for a password field.
-                val info = currentInputEditorInfo
-                val timing = autofillRequestField.onRequest(info, info?.inputType, SystemClock.uptimeMillis())
-                val sizing = AutofillLayout.requestSizing(timing.known, info?.inputType, stripField, field == FieldKind.PASSWORD)
-                // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
-                val lead = strip?.let { s -> stripChip(password = sizing.masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
-                AutofillRow.request(this, theme, strip?.width ?: 0, sizing.passwordField, lead)
-            }.getOrNull()
-        } else {
-            null
+    /** Moves a field's logins to a rebuilt input view's row (R24-06). */
+    private val autofillCarry = AutofillCarry()
+
+    /** The chip look the last login request asked for (its chips are drawn in it); null when it failed. */
+    private var autofillRequestLook: AutofillLayout.ChipStyle? = null
+
+    override fun onCreateInlineSuggestionsRequest(uiExtras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        // The request is made as a field starts: the trace follows the tag from here.
+        AutofillTrace.startField()
+        var type = 0
+        var known = false
+        var width = 0
+        var lead = 0
+        val request = runCatching {
+            // Sized for the field input is starting in (or has just started in), which the strip may
+            // not be set up for yet; a request that cannot tell its field (one run under a field that
+            // only shares its view id, a late or second one) is sized for a password field.
+            val info = currentInputEditorInfo
+            type = info?.inputType ?: 0
+            val timing = autofillRequestField.onRequest(info, info?.inputType, SystemClock.uptimeMillis())
+            known = timing.known
+            val sizing = AutofillLayout.requestSizing(timing.known, info?.inputType, stripField, field == FieldKind.PASSWORD)
+            // Styled for the look the field will show: a dark-mode or theme change not yet applied (the
+            // input view is rebuilt for it as the field starts, after this request) is applied to the
+            // chips already, so they are not drawn in the old theme's colours.
+            val look = if (appearanceKey() != appliedAppearanceKey) buildTheme() else theme
+            // The logins follow the chip on offer ([AutofillRow.setLeadingChip]): sized to fit beside it.
+            lead = strip?.let { s -> stripChip(password = sizing.masked)?.let { s.chipFaceWidth(it).toInt() } } ?: 0
+            width = AutofillLayout.requestWidth(strip?.width ?: 0, resources.displayMetrics.widthPixels, look.floating)
+            AutofillRow.request(this, look, width, sizing.passwordField, lead).also {
+                autofillRequestLook = AutofillRow.chipLook(look)
+            }
         }
+        if (request.isFailure) autofillRequestLook = null
+        // A request that cannot be built never takes the keyboard down: the field gets no logins, and
+        // the trace says why.
+        AutofillTrace.request(type, known, width, lead, request.exceptionOrNull())
+        return request.getOrNull()
+    }
 
     override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         val generation = ++autofillGeneration
-        AutofillRow.inflate(this, response.inlineSuggestions) { views -> if (generation == autofillGeneration) showAutofill(views, generation) }
+        val suggestions = response.inlineSuggestions
+        AutofillTrace.response(suggestions.size, generation)
+        autofillCarry.onResponse(autofillField(), autofillRequestLook)
+        AutofillRow.inflate(this, suggestions) { views ->
+            AutofillTrace.inflated(views.size, generation, autofillGeneration)
+            if (generation == autofillGeneration) showAutofill(views, generation)
+        }
         return true
+    }
+
+    /** The field input is in, as [AutofillCarry] tells fields apart; null with none. */
+    private fun autofillField(): AutofillCarry.Field? =
+        currentInputEditorInfo?.let { AutofillCarry.Field(it.packageName, it.fieldId, it.inputType) }
+
+    /**
+     * The input view is rebuilt ([onCreateInputView]) while [autofill] is the old one's row: the logins it
+     * holds (still being revealed, else shown) are taken off it for the new row ([restageAutofill]) while
+     * nothing came since their response, in their field, and the new view ([theme], already rebuilt)
+     * would ask for the look they were drawn in ([AutofillCarry]); null when none move. The old row's
+     * reveal ends either way: its late surface and frame events change nothing.
+     */
+    private fun takeAutofillForRebuild(): List<View>? {
+        val old = autofill ?: return null
+        AutofillTrace.rebuild(old.stagedLogins, old.shownLogins, autofillGeneration)
+        val carry = autofillCarry.rebuild(
+            autofillReveal, autofillGeneration, old.stagedLogins, old.shownLogins,
+            fieldUnchanged = autofillCarry.fieldUnchanged(autofillField()),
+            lookUnchanged = autofillCarry.lookUnchanged(AutofillRow.chipLook(theme)),
+        )
+        AutofillTrace.carry(carry)
+        if (!carry.carries) return null
+        return old.takeLogins(staged = carry.takesStaged).takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Shows logins moved from a rebuilt input view's row ([takeAutofillForRebuild]) on the new one, as a
+     * new response's: a generation of their own (a late inflate of an older one is dropped) and the same
+     * reveal, once the new view is in the window and the field set up for it. A newer response or the
+     * field's end before then drops them.
+     */
+    private fun restageAutofill(views: List<View>) {
+        val generation = ++autofillGeneration
+        mainHandler.post { if (generation == autofillGeneration) showAutofill(views, generation) }
     }
 
     /**
@@ -4161,8 +4231,10 @@ class FrogKeyboardService :
         // A password field has no side buttons: the row reaches closer to the edges ([AutofillLayout.side]).
         row?.passwordField = AutofillLayout.requestField(currentInputEditorInfo?.inputType, stripField).password
         val step = autofillReveal.onLogins(generation, views.size, SystemClock.uptimeMillis())
+        AutofillTrace.logins(step, generation)
         if (row == null || step != AutofillReveal.Step.HOLD) {
             autofillReveal.cancel()
+            autofillCarry.onCleared()
             row?.clear()
             autofillCount = 0
             syncAutofillVisibility()
@@ -4171,7 +4243,9 @@ class FrogKeyboardService :
         }
         // Laid out behind the chip they will show with (StripModeRules.autofillLead once they show).
         val s = strip
+        AutofillTrace.stage(views.size)
         row.stage(views, s?.let { StripModeRules.autofillLead(stripChip(), autofillShowing = true) }, s) { i ->
+            AutofillTrace.surface(i)
             stepAutofill(autofillReveal.onSurfaceCreated(generation, i), generation)
         }
         mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
@@ -4184,6 +4258,7 @@ class FrogKeyboardService :
 
     /** Does what [AutofillReveal] answered for the logins of [generation]. */
     private fun stepAutofill(step: AutofillReveal.Step, generation: Int) {
+        if (step != AutofillReveal.Step.NONE) AutofillTrace.logins(step, generation)
         when (step) {
             AutofillReveal.Step.HOLD -> mainHandler.postDelayed({ autofillTimeout(generation) }, AutofillReveal.TIMEOUT_MS)
             AutofillReveal.Step.AWAIT_FRAME -> Choreographer.getInstance().postFrameCallback {
@@ -4194,6 +4269,8 @@ class FrogKeyboardService :
                 // One frame: the logins in place (already drawn off the window, where that can be told),
                 // the lead chip, and the strip's AUTOFILL mode.
                 autofillCount = autofill?.reveal() ?: 0
+                autofillCarry.onRevealed(generation, autofillCount)
+                AutofillTrace.reveal(autofillCount)
                 syncAutofillVisibility()
                 updatePadStrip()
             }
