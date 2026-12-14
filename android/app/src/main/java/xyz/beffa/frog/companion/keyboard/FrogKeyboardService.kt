@@ -2415,7 +2415,8 @@ class FrogKeyboardService :
 
     /**
      * The question for the completions of a held Delete's fragment ([DeleteSettle.Behind]): the fragment
-     * as it stood after the words before it. Nothing in the field changes, so nothing is corrected.
+     * alone, without the words before it ([DeleteSettle.Behind.queryContext]; Schweizerdeutsch keeps them),
+     * as Gboard's one-behind strip. Nothing in the field changes, so nothing is corrected.
      */
     private fun behindQuery(behind: DeleteSettle.Behind): SuggestionEngine.Query? =
         if (suggestionsOff) null else SuggestionEngine.Query(behind.typed, behind.queryContext(suggestionLanguages), suggestionLanguages.map { it.id }, keyLayout, autoCorrect = false)
